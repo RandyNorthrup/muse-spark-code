@@ -377,6 +377,19 @@ describe('a landing killed between the steps of one write', () => {
     expect(record?.conflicts).toEqual(['b.txt'])
   }, 120_000)
 
+  it('keeps a change to what went aside when the new file already stands, and names it', async () => {
+    const { fixture, running } = await stoppedAt('task-kill-aside-after', 'placed')
+    const asides = await asidesIn(fixture)
+    expect(asides).toHaveLength(1)
+    await writeFile(path.join(fixture.root, asides.join('')), SAVED)
+    await running.kill()
+    await recoverAfter(fixture)
+    const [record] = await landingRecords(fixture.storage)
+    expect(record?.conflicts).toEqual(['b.txt'])
+    const held = await asidesIn(fixture)
+    expect(await bytesIn(fixture, held.join(''))).toBe(SAVED)
+  }, 120_000)
+
   it('keeps a save made under the free name, and what went aside, and names them', async () => {
     const { fixture, running } = await stoppedAt('task-kill-free-name', 'aside')
     await writeFile(path.join(fixture.root, 'b.txt'), SAVED)

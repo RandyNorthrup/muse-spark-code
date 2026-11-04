@@ -260,8 +260,8 @@ after it judges modes by them. Reached first by a roll-back, they are taken once
 function landingFacts(staging: StagingCopy, root: string) {
   let kept: Promise<LandingFacts> | undefined
   return {
-    read: (through: StagingCopy = staging): Promise<LandingFacts> => {
-      kept ??= (async () => await through.fileModes(root, await through.head(root)))()
+    read: (): Promise<LandingFacts> => {
+      kept ??= (async () => await staging.fileModes(root, await staging.head(root)))()
       return kept
     },
     reading: async (folder: string): Promise<TeamTreeReading> => {
@@ -343,7 +343,8 @@ export async function landTeamTask(
       admitTrusted()
       await policy.validateTarget(file)
     },
-    facts: () => facts.read(backStaging),
+    // Read under the lock before the first write, so a roll-back never asks git for them.
+    facts: facts.read,
     ports: policy.writePorts,
   })
   const retention = { copy: false }

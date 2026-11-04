@@ -457,6 +457,32 @@ describe('a folder the person puts in a file’s place', () => {
     LONG_MS,
   )
 
+  it(
+    'does not stop a roll-back that meets it on the way, and is named',
+    async () => {
+      const fixture = await fixtureFor('task-folder-back', BATCH)
+      const moved = { isDone: false }
+      const { outcome } = await land(fixture, {
+        writePorts: {
+          step: async (file, step) => {
+            if (file === 'c.txt' && step === 'placed' && !moved.isDone) {
+              moved.isDone = true
+              await moveRef(fixture)
+            }
+            if (file === 'b.txt' && step === 'staged' && moved.isDone) await makeFolder(fixture)
+          },
+        },
+      })
+      expect(outcome.refusal).toMatchObject({ kind: 'changed', paths: ['b.txt'] })
+      expect(await textOf(fixture, 'b.txt/inside.txt')).toBe('the person\n')
+      expect(await textOf(fixture, 'a.txt')).toBe('before\n')
+      expect(await textOf(fixture, 'c.txt')).toBe('before\n')
+      expect(await hasFile(path.join(fixture.root, '.git', 'index.lock'))).toBe(false)
+      expect(await landingStatuses(fixture.storage)).toEqual(['changed'])
+    },
+    LONG_MS,
+  )
+
   it.each(['staged', 'aside', 'compared', 'placed'] as const)(
     'stays, with nothing stuck behind it, when it comes at the step %s',
     async (at: LandingWriteStep) => {
