@@ -21,6 +21,7 @@ import type { TeamGit } from '../../core/team/teamGit'
 import type { GitProcess } from '../git'
 import { samePathKey } from '../../core/paths'
 import { canonicalPath, errnoCode } from '../canonicalPath'
+import type { LandingWritePorts } from './landingWrite'
 import {
   StagingCopy,
   checkIdentity,
@@ -67,6 +68,8 @@ export interface TeamLandingPolicy {
   /** Confirmed takeover (K/I/X2): the person accepts recovering another
   window's open landing. Absent, foreign recovery is always denied. */
   readonly confirmTakeover?: ((record: LandingRecord) => Promise<boolean>) | undefined
+  /** Suites only: what stands between the steps of writing one file. */
+  readonly writePorts?: LandingWritePorts | undefined
 }
 
 const takeoverReceiptSchema = z.strictObject({
@@ -321,7 +324,11 @@ export async function landTeamTask(
     if (actual !== branchHead) throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
   }
   const facts = landingFacts(staging, root)
-  const access = landingFileAccess(root, staging, { validateTarget, facts: facts.read })
+  const access = landingFileAccess(root, staging, {
+    validateTarget,
+    facts: facts.read,
+    ports: policy.writePorts,
+  })
   // Trust still binds a roll-back; the abort that stopped the landing does not.
   const back = landingFileAccess(root, staging, {
     validateTarget: async (file) => {
@@ -329,6 +336,7 @@ export async function landTeamTask(
       await policy.validateTarget(file)
     },
     facts: facts.read,
+    ports: policy.writePorts,
   })
   const retention = { copy: false }
   try {
@@ -558,6 +566,7 @@ function rollbackLanding(input: {
   const access = landingFileAccess(root, staging, {
     validateTarget: policy.validateTarget,
     facts: facts.read,
+    ports: policy.writePorts,
   })
   return new TeamLanding({
     windowInstanceId: policy.owner.instanceId,
@@ -748,6 +757,7 @@ export interface EngineLandingPorts {
   readonly validateTarget?: TeamLandingPolicy['validateTarget']
   readonly hints?: TeamLandingPolicy['hints']
   readonly confirmTakeover?: TeamLandingPolicy['confirmTakeover']
+  readonly writePorts?: TeamLandingPolicy['writePorts']
 }
 
 /**
@@ -779,6 +789,7 @@ export function createEngineLanding(
     validateTarget: ports?.validateTarget ?? (() => Promise.resolve()),
     hints: ports?.hints ?? (() => Promise.resolve([])),
     confirmTakeover,
+    writePorts: ports?.writePorts,
   })
   const depsFor = async (confirmTakeover: TeamLandingPolicy['confirmTakeover']) => ({
     root: await input.root(),

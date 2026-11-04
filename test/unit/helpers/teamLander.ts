@@ -101,6 +101,7 @@ export async function startLander(
     readonly atRename: boolean
     readonly isRecovery?: boolean
     readonly viaEngine?: boolean
+    readonly atStep?: 'staged' | 'aside' | 'compared' | 'placed'
   },
 ): Promise<RunningLander> {
   const name = (part: string): string =>
@@ -126,6 +127,7 @@ export async function startLander(
       resultFile,
       stopFile: stop.file,
       stopAtRename: stop.atRename,
+      ...(stop.atStep !== undefined && { stopAtStep: stop.atStep }),
       isRecovery: stop.isRecovery ?? false,
       viaEngine: stop.viaEngine ?? false,
     }),

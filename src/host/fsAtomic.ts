@@ -100,7 +100,7 @@ const READ_BITS = 0o444
 const READ_TO_EXECUTE_SHIFT = 2
 
 /** The permissions with the execute bits set where readable, or all cleared. */
-function withExecuteBits(mode: number, isExecutable: boolean): number {
+export function withExecuteBits(mode: number, isExecutable: boolean): number {
   return isExecutable ? mode | ((mode & READ_BITS) >> READ_TO_EXECUTE_SHIFT) : mode & ~EXECUTE_BITS
 }
 

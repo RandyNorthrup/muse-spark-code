@@ -1,6 +1,5 @@
 import { lstat, readdir, readFile, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import * as z from 'zod/mini'
 import type { LandingIntent } from '../../core/team/teamMerge'
 import { lstatIdentity } from '../../core/fs/fileIdentity'
@@ -9,12 +8,14 @@ import {
   ATOMIC_RENAME_ATTEMPTS,
   ATOMIC_RENAME_DELAY_MS,
   ATOMIC_TEMPORARY_SUFFIX,
+  LANDING_ASIDE_SUFFIX,
   TEAM_SCHED_ID_MAX_CHARS,
   TEAM_WRITE_SET_MAX,
 } from '../../shared/constants'
 import { UI_TEXT } from '../../shared/constants'
 import { canonicalPath, isMissingPath } from '../canonicalPath'
-import { isOwnedFile, writeFileIfUnchanged } from '../fsAtomic'
+import { isOwnedFile } from '../fsAtomic'
+import { didLandOneFile, didTakeFreeName, type LandingWritePorts } from './landingWrite'
 import { blobId, guardMode, type LandingFacts, type StagingCopy } from './stagingCopy'
 import type { JournalRead, TeamJournal } from './teamJournal'
 
@@ -240,7 +241,7 @@ export function landingFileAccess(
     readonly validateTarget: (file: string) => Promise<void>
     /** Git's modes for this one landing; the bytes are never kept, each guard reads them. */
     readonly facts: () => Promise<LandingFacts>
-    readonly rename?: (from: string, to: string) => Promise<void>
+    readonly ports?: LandingWritePorts | undefined
   },
 ): LandingFileAccess {
   const held = new Map<string, Buffer>()
@@ -277,14 +278,14 @@ export function landingFileAccess(
     await options.validateTarget(target)
     return target
   }
-  const read = async (file: string): Promise<LandingFile['before']> => {
-    const target = await targetOf(file)
+  /** What stands at `at` now, read from the disk, judged as the landing's `file`. */
+  const blobAt = async (at: string, file: string): Promise<LandingFile['before']> => {
     try {
-      const info = await lstat(target)
+      const info = await lstat(at)
       if (!info.isFile()) throw new Error(UI_TEXT.checkpointFailed)
       const facts = await options.facts()
       return {
-        oid: blobId(await readFile(target), facts.head),
+        oid: blobId(await readFile(at), facts.head),
         mode: guardMode(file, info.mode, facts),
       }
     } catch (error: unknown) {
@@ -292,6 +293,8 @@ export function landingFileAccess(
       throw error
     }
   }
+  const read = async (file: string): Promise<LandingFile['before']> =>
+    await blobAt(await targetOf(file), file)
   /** The whole of one of `blobs`, or its start: a write killed while filling its stage. */
   const isLandingBytes = async (
     stage: string,
@@ -305,6 +308,38 @@ export function landingFileAccess(
         return true
     }
     return false
+  }
+  /**
+  A file a killed landing took aside. With its name free it goes back, whatever it holds. With the
+  name taken, it goes only if it holds this landing's bytes and so does the name; anything else is
+  the person's and stays, to be named.
+  */
+  const isAsideSettled = async (
+    aside: string,
+    target: string,
+    file: string,
+    blobs: readonly LandingFile['before'][],
+    canWrite: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    const held = await lstatIdentity(aside)
+    if (!held.isFile()) return true
+    if (!(await canWrite())) return false
+    const standing = await blobAt(target, file)
+    if (standing === null) {
+      if (!(await didTakeFreeName(aside, target, options.ports ?? {}))) return false
+      await unlink(aside)
+      return true
+    }
+    const isLandingBlob = (blob: LandingFile['before']): boolean =>
+      blobs.some((landed) => landed !== null && landed.oid === blob?.oid)
+    if (
+      !isLandingBlob(await blobAt(aside, file)) ||
+      !isLandingBlob(standing) ||
+      !(await isOwnedFile(aside, held))
+    )
+      return false
+    await unlink(aside)
+    return true
   }
   return {
     expect: (blobs) => {
@@ -327,8 +362,19 @@ export function landingFileAccess(
         if (isMissingPath(error)) return true
         throw error
       }
+      let isClear = true
       for (const name of names) {
         const lower = name.toLowerCase()
+        if (
+          lower.startsWith(prefix) &&
+          lower.endsWith(LANDING_ASIDE_SUFFIX) &&
+          stageIdSchema.safeParse(lower.slice(prefix.length, -LANDING_ASIDE_SUFFIX.length)).success
+        ) {
+          isClear =
+            (await isAsideSettled(path.join(folder, name), target, file, blobs, canWrite)) &&
+            isClear
+          continue
+        }
         if (
           !lower.startsWith(prefix) ||
           !lower.endsWith(ATOMIC_TEMPORARY_SUFFIX) ||
@@ -346,43 +392,27 @@ export function landingFileAccess(
           retryDelay: ATOMIC_RENAME_DELAY_MS,
         })
       }
-      return true
+      return isClear
     },
     replace: async (file, expected, replacement, canWrite) => {
       const target = await targetOf(file)
       if (!isSameBlob(await read(file), expected)) return false
-      if (replacement === null) {
-        if (expected === null) return true
-        const held = await lstatIdentity(target)
-        await targetOf(file)
-        if (
-          !isSameBlob(await read(file), expected) ||
-          !(await isOwnedFile(target, held)) ||
-          !(await canWrite())
-        )
-          return false
-        await unlink(target)
-        return true
-      }
-      if (replacement.mode === '120000') throw new Error(UI_TEXT.checkpointFailed)
-      const bytes = await blobBytes(replacement.oid)
-      return (
-        (await writeFileIfUnchanged(
+      if (replacement === null && expected === null) return true
+      if (replacement?.mode === '120000') throw new Error(UI_TEXT.checkpointFailed)
+      return await didLandOneFile(
+        {
           target,
-          async () => {
+          bytes: replacement === null ? undefined : await blobBytes(replacement.oid),
+          isExecutable: replacement?.mode === '100755',
+          expectsFile: expected !== null,
+          holdsExpected: async (at) => isSameBlob(await blobAt(at, file), expected),
+          guard: async () => isSameBlob(await read(file), expected) && (await canWrite()),
+          assertBound: async () => {
             await targetOf(file)
-            return isSameBlob(await read(file), expected) && (await canWrite())
           },
-          bytes,
-          {
-            sleep: delay,
-            // The bound path is canonical, as every writer passes it: the
-            // spelled target may sit under a system link (macOS `/var`).
-            expectedCanonicalPath: await canonicalPath(target),
-            executable: replacement.mode === '100755',
-            ...(options.rename !== undefined && { rename: options.rename }),
-          },
-        )) === 'written'
+          canWrite,
+        },
+        options.ports,
       )
     },
   }

@@ -6832,6 +6832,8 @@ export const SESSION_FILE_STALE_TEMPORARY_MS = 60_000
 // suffix is renamed over the target; a rename Windows refuses while a scanner
 // holds the file is tried this often, the wait doubling from the delay.
 export const ATOMIC_TEMPORARY_SUFFIX = '.tmp'
+/** A landing's file while it is compared: never a temporary to sweep, since it may be the person's. */
+export const LANDING_ASIDE_SUFFIX = '.muse-aside'
 export const ATOMIC_RENAME_ATTEMPTS = 5
 export const ATOMIC_RENAME_DELAY_MS = 25
 export const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000
