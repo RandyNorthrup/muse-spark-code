@@ -94,6 +94,16 @@ export class RunnerOfflineError extends Error {
 }
 
 /** The runner answered wrong: a self-test, snapshot or protocol reply the runner does not recognise. */
+/** Says of a failure that no process of the check ever began, so nothing can still be running. */
+export function checkNotStarted<Failure>(failure: Failure): Failure {
+  if (typeof failure === 'object' && failure !== null)
+    Object.defineProperty(failure, 'isCheckNotStarted', { value: true, configurable: true })
+  return failure
+}
+
+export const isCheckNotStarted = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && 'isCheckNotStarted' in error
+
 export class RunnerTestFailedError extends Error {
   public constructor(options?: ErrorOptions) {
     super(UI_TEXT.teamRunners.testFailed, options)

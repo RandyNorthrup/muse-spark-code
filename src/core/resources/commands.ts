@@ -324,7 +324,7 @@ export async function execResourceFileBytes(
   command: string,
   args: readonly string[],
   options: ExecFileOptionsWithStringEncoding & {
-    readonly input?: string | undefined
+    readonly input?: string | Uint8Array | undefined
     readonly workspaceRoot?: string | undefined
   },
 ): Promise<{ stdout: Buffer; stderr: string }> {

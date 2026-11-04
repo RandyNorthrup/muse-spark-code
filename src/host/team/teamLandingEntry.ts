@@ -134,11 +134,8 @@ function landingAdmit(deps: Pick<LandingDeps, 'isTrusted'>, signal: AbortSignal)
 function landingGit(admit: () => void, runGit: TeamGit): GitProcess {
   return async (args, input) => {
     admit()
-    const stdin =
-      typeof input.input === 'string' || input.input === undefined
-        ? input.input
-        : new TextDecoder().decode(input.input)
-    return Buffer.from(await runGit(args, input.cwd, stdin, input.env))
+    // As they are: what goes in may be a file's bytes, which no decoding leaves alone.
+    return Buffer.from(await runGit(args, input.cwd, input.input, input.env))
   }
 }
 
@@ -199,7 +196,10 @@ recovery asks.
 function landingJournalPorts(
   journal: LandingJournal,
   access: { readonly forward: LandingFiles; readonly back: LandingFiles },
-  around: Pick<ConstructorParameters<typeof TeamLanding>[0], 'prepare' | 'close' | 'checkBatch'>,
+  around: Pick<ConstructorParameters<typeof TeamLanding>[0], 'prepare' | 'close' | 'checkBatch'> & {
+    /** The record is settled through a roll-back, which closes it itself. */
+    readonly settled?: () => void
+  },
 ): Pick<
   ConstructorParameters<typeof TeamLanding>[0],
   'prepare' | 'close' | 'checkBatch' | 'replace' | 'recover' | 'undo'
@@ -208,7 +208,11 @@ function landingJournalPorts(
     ...around,
     replace: (_folder, file, canWrite) =>
       access.forward.replace(file.path, file.before, file.after, canWrite),
-    recover: (intent, canWrite) => journal.recover(intent, access.back, canWrite),
+    recover: async (intent, canWrite) => {
+      const kept = await journal.recover(intent, access.back, canWrite)
+      around.settled?.()
+      return kept
+    },
     undo: (intent, id, canWrite) => journal.undo(intent, id, access.back, canWrite),
   }
 }
@@ -256,8 +260,8 @@ after it judges modes by them. Reached first by a roll-back, they are taken once
 function landingFacts(staging: StagingCopy, root: string) {
   let kept: Promise<LandingFacts> | undefined
   return {
-    read: (): Promise<LandingFacts> => {
-      kept ??= (async () => await staging.fileModes(root, await staging.head(root)))()
+    read: (through: StagingCopy = staging): Promise<LandingFacts> => {
+      kept ??= (async () => await through.fileModes(root, await through.head(root)))()
       return kept
     },
     reading: async (folder: string): Promise<TeamTreeReading> => {
@@ -329,13 +333,17 @@ export async function landTeamTask(
     facts: facts.read,
     ports: policy.writePorts,
   })
-  // Trust still binds a roll-back; the abort that stopped the landing does not.
-  const back = landingFileAccess(root, staging, {
+  // Trust still binds a roll-back; the abort that stopped the landing does not, its git included.
+  const admitTrusted = () => {
+    if (!deps.isTrusted()) throw new Error(UI_TEXT.teamRunners.trustNotice)
+  }
+  const backStaging = new StagingCopy(landingGit(admitTrusted, runGit), process.env, scratch)
+  const back = landingFileAccess(root, backStaging, {
     validateTarget: async (file) => {
-      if (!deps.isTrusted()) throw new Error(UI_TEXT.teamRunners.trustNotice)
+      admitTrusted()
       await policy.validateTarget(file)
     },
-    facts: facts.read,
+    facts: () => facts.read(backStaging),
     ports: policy.writePorts,
   })
   const retention = { copy: false }
@@ -462,6 +470,9 @@ export async function landTeamTask(
             retention.copy = false
           },
           checkBatch: checkRef,
+          settled: () => {
+            retention.copy = false
+          },
         },
       ),
       // Owner-store recovery: this window's own open landing recovers at
@@ -506,9 +517,20 @@ export async function landTeamTask(
         break
       }
       case 'held': {
+        if (HELD_CODES.has(errnoCode(landed.cause) ?? '')) {
+          refusal = { kind: 'held', action: 'recheck', paths: landed.paths }
+          break
+        }
         // A failure that is no file being held keeps its own words, with the tree already back.
-        if (!HELD_CODES.has(errnoCode(landed.cause) ?? '')) throw landed.cause
-        refusal = { kind: 'held', action: 'recheck', paths: landed.paths }
+        if (landed.kept.length === 0) throw landed.cause
+        // Not all of it could go back: what stayed is named, and Undo Merge can still do it.
+        written = landed.kept
+        refusal = {
+          kind: 'changed',
+          action: 'recheck',
+          paths: landed.kept,
+          landingId: landed.intent.id,
+        }
         break
       }
       case 'branched': {

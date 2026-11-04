@@ -36,9 +36,7 @@ async function stagedRepo(beforeEachCall?: (args: readonly string[]) => Promise<
     async (args, options) => {
       if (args.includes('hash-object')) counted.hashes += 1
       await beforeEachCall?.(args)
-      const input =
-        options.input === undefined ? undefined : Buffer.from(options.input).toString('utf8')
-      return Buffer.from(await landingRunGit(args, options.cwd, input, options.env))
+      return Buffer.from(await landingRunGit(args, options.cwd, options.input, options.env))
     },
     process.env,
     path.join(root, '.git', 'muse-snapshot-scratch'),

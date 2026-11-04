@@ -16,7 +16,9 @@ export const realTeamGit: TeamGit = (args, cwd, input, env) => {
     const out = execFileSync('git', [...args], {
       cwd,
       encoding: 'buffer',
-      ...(input !== undefined && { input: Buffer.from(input, 'utf8') }),
+      ...(input !== undefined && {
+        input: typeof input === 'string' ? Buffer.from(input, 'utf8') : input,
+      }),
       // The adapter contract: an explicit environment replaces the inherited one.
       ...(env !== undefined && { env }),
     })

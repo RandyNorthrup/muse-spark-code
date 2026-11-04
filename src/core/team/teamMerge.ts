@@ -1010,6 +1010,7 @@ export type LandingOutcome =
       /** Files recovery left as they are, each holding other bytes. */
       readonly kept: readonly string[]
       readonly cause: unknown
+      readonly intent: LandingIntent
     }
 
 export interface LandingLock {
@@ -1197,8 +1198,10 @@ export class TeamLanding {
         // than leave the repository locked for the person. A recovery that fails too keeps the
         // lock and the open intent, as a killed window's do, and says why it failed.
         const kept = await this.deps.recover(intent, canWrite)
+        // What stayed in the tree is not recovered: Undo Merge still has it to put back.
+        if (kept.length > 0) await this.deps.close(intent, 'changed', kept)
         canRelease = true
-        return { status: 'held', paths: reached, kept, cause: error }
+        return { status: 'held', paths: reached, kept, cause: error, intent }
       }
       // Include untouched dependencies as well as every landed blob and HEAD.
       const after = await this.deps.snapshot(canonical)

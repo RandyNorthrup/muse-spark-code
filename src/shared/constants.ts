@@ -4772,6 +4772,8 @@ export const TEAM_SCHED_TEXT_MAX_CHARS = 8000
 export const TEAM_CHECK_HOST_BUSY =
   'this computer stayed short of memory or processor time for as long as the check may run, so it was not run: run it again when it has eased'
 export const TEAM_WRITE_SET_MAX = 256
+/** How many bytes of blobs a landing asks one git process for, well inside what a runner hands back. */
+export const TEAM_BLOB_PART_MAX_BYTES = 128 * 1024 * 1024
 /**
 A landing's record holds one entry per changed file (D121: no bound of ours on how many). This bounds
 only reading a broken file into memory, at the most git's runner would hand back for the same tree.

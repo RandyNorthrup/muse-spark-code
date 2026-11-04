@@ -52,7 +52,7 @@ export function fixtureGit(cwd: string, args: readonly string[], input?: string)
 /** The real git binary behind the `TeamGit` contract, honouring the
 explicit environment (staging supplies a temporary GIT_INDEX_FILE). */
 export const landingRunGit: TeamGit = (args, cwd, input, env) =>
-  new Promise((resolve, reject) => {
+  new Promise<Uint8Array>((resolve, reject) => {
     const child = execFile(
       'git',
       [
@@ -64,12 +64,18 @@ export const landingRunGit: TeamGit = (args, cwd, input, env) =>
         'core.autocrlf=false',
         ...args,
       ],
-      { cwd, maxBuffer: FIXTURE_GIT_MAX_BYTES, ...(env !== undefined && { env }) },
+      // As bytes: a blob is not text, and decoding one would change it.
+      {
+        cwd,
+        encoding: 'buffer',
+        maxBuffer: FIXTURE_GIT_MAX_BYTES,
+        ...(env !== undefined && { env }),
+      },
       (error, stdout, stderr) => {
-        if (error === null) resolve(Buffer.from(stdout))
+        if (error === null) resolve(stdout)
         else {
           const code = typeof error.code === 'number' ? error.code : 128
-          reject(new TeamGitError(code, stderr, args.join(' ')))
+          reject(new TeamGitError(code, stderr.toString('utf8'), args.join(' ')))
         }
       },
     )
@@ -144,7 +150,7 @@ async function spelled(
 }
 
 /** What a fixture's file holds on each side; every file the same, unless a suite needs otherwise. */
-export type FixtureBytes = (file: string, side: 'before' | 'after') => string
+export type FixtureBytes = (file: string, side: 'before' | 'after') => string | Uint8Array
 const SAME_BYTES: FixtureBytes = (_file, side) => `${side}\n`
 
 /** One worker's clone of `root` at its HEAD, its files at "after", published as its agents ref. */

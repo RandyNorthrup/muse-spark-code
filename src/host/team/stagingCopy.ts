@@ -6,6 +6,7 @@ import {
   CHECKPOINT_STORAGE_MODE,
   GIT_METADATA_OPTIONS,
   MCP_STDIO_ENV_ALLOWLIST,
+  TEAM_BLOB_PART_MAX_BYTES,
   UI_TEXT,
 } from '../../shared/constants'
 import type { MergeVersion } from '../../core/team/mergeRoutine'
@@ -58,6 +59,11 @@ export interface LandingFacts {
   readonly head: string
   readonly modes: ReadonlyMap<string, MergeVersion['mode']>
   readonly usesFilesystemMode: boolean
+}
+/** Blobs one git process can hand back together; a blob too big for that goes alone, through a file. */
+export interface BlobPart {
+  readonly oids: readonly string[]
+  readonly isAlone: boolean
 }
 /** What the tree holds now, and the facts it was read with. Nothing was written to read it. */
 export interface TeamTreeReading {
@@ -125,6 +131,7 @@ export class StagingCopy {
     private readonly git: GitProcess,
     environment: NodeJS.ProcessEnv,
     private readonly temporaryRoot: string,
+    private readonly blobPartBytes: number = TEAM_BLOB_PART_MAX_BYTES,
   ) {
     // An explicit allowlist keeps credentials and inherited GIT_* out of every child.
     this.env = Object.fromEntries(
@@ -272,7 +279,7 @@ export class StagingCopy {
           links.push({ name, target: Buffer.from(await readlink(target)) })
         } else {
           if (!info.isFile()) throw new Error(UI_TEXT.checkpointFailed)
-          files.push({ name, mode: this.regularFileMode(name, info.mode, facts) })
+          files.push({ name, mode: guardMode(name, info.mode, facts) })
         }
       } catch (error: unknown) {
         if (!isMissingPath(error)) throw error
@@ -312,18 +319,66 @@ export class StagingCopy {
     return output.toString('utf8').trim()
   }
 
-  /** Those blobs' bytes, in one git process however many they are. */
-  public async readBlobs(
-    root: string,
-    oids: readonly string[],
-  ): Promise<ReadonlyMap<string, Buffer>> {
-    if (oids.some((oid) => !/^[a-f0-9]+$/u.test(oid))) throw new Error(UI_TEXT.checkpointFailed)
+  /**
+  Those blobs in parts that each fit what one git process may hand back, however large they are
+  together: one process for all of them to find their sizes.
+  */
+  public async blobParts(root: string, oids: readonly string[]): Promise<readonly BlobPart[]> {
+    const wanted = [...new Set(oids)]
+    if (wanted.some((oid) => !/^[a-f0-9]+$/u.test(oid))) throw new Error(UI_TEXT.checkpointFailed)
     const output = await this.run(
       root,
-      ['cat-file', '--batch'],
-      Buffer.from(`${oids.join('\n')}\n`),
+      ['cat-file', '--batch-check'],
+      Buffer.from(`${wanted.join('\n')}\n`),
     )
-    return parseBlobBatch(output, oids)
+    const lines = output.toString('utf8').trim().split('\n')
+    const parts: BlobPart[] = []
+    let part: string[] = []
+    let bytes = 0
+    for (const [at, oid] of wanted.entries()) {
+      const answer = /^[a-f0-9]+ blob (\d+)$/u.exec(lines[at] ?? '')
+      if (answer === null) throw new Error(UI_TEXT.checkpointFailed)
+      const size = Number(answer[1])
+      if (size > this.blobPartBytes) {
+        parts.push({ oids: [oid], isAlone: true })
+        continue
+      }
+      if (bytes + size > this.blobPartBytes && part.length > 0) {
+        parts.push({ oids: part, isAlone: false })
+        part = []
+        bytes = 0
+      }
+      part.push(oid)
+      bytes += size
+    }
+    if (part.length > 0) parts.push({ oids: part, isAlone: false })
+    return parts
+  }
+
+  /** One part's bytes, in one git process. A blob too big to be handed back goes through a file. */
+  public async readBlobPart(root: string, part: BlobPart): Promise<ReadonlyMap<string, Buffer>> {
+    if (!part.isAlone) {
+      const output = await this.run(
+        root,
+        ['cat-file', '--batch'],
+        Buffer.from(`${part.oids.join('\n')}\n`),
+      )
+      return parseBlobBatch(output, part.oids)
+    }
+    const folder = path.join(this.temporaryRoot, randomUUID())
+    await mkdir(folder, { recursive: true, mode: CHECKPOINT_STORAGE_MODE })
+    try {
+      const gitDirectory = await this.gitDirectory(root)
+      const named = await this.run(folder, [
+        `--git-dir=${gitDirectory}`,
+        'unpack-file',
+        part.oids.join(''),
+      ])
+      const bytes = await readFile(path.join(folder, named.toString('utf8').trim()))
+      return new Map([[part.oids.join(''), bytes]])
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
   }
 
   /** Git's retained mode wins on filesystems where execute bits are not authoritative. */
@@ -333,11 +388,12 @@ export class StagingCopy {
   ): Promise<LandingFacts & { readonly committed: readonly string[] }> {
     const modes = new Map<string, MergeVersion['mode']>()
     const committed: string[] = []
-    // These queries only read metadata; retain every result and its precedence.
-    const [tree, index, difference, configured] = await Promise.all([
+    // What was committed and what is staged, and nothing that looks at the files: comparing a file
+    // with the index can run the repository's clean filter. A mode that matters here is read from
+    // the disk where execute bits are real, and where they are not git's retained mode is the answer.
+    const [tree, index, configured] = await Promise.all([
       this.run(root, ['ls-tree', '-r', '-z', head]),
       this.run(root, ['ls-files', '--stage', '-z']),
-      this.run(root, ['diff-files', '--raw', '-z', '--no-ext-diff', '--no-textconv']),
       // Execute bits are never real on Windows, whatever this says.
       process.platform === 'win32'
         ? undefined
@@ -356,13 +412,6 @@ export class StagingCopy {
       const mode = fileModeSchema.safeParse(entry.slice(0, entry.indexOf(' ')))
       if (mode.success) modes.set(entry.slice(tab + 1), mode.data)
     }
-    const entries = difference.toString('utf8').split('\0')
-    for (const [offset, header] of entries.entries()) {
-      if (!header.startsWith(':')) continue
-      const file = entries[offset + 1]
-      const mode = fileModeSchema.safeParse(header.split(' ', 2)[1])
-      if (file !== undefined && mode.success) modes.set(file, mode.data)
-    }
     return {
       head,
       modes,
@@ -371,26 +420,11 @@ export class StagingCopy {
     }
   }
 
-  public regularFileMode(
-    file: string,
-    filesystemMode: number,
-    retained: LandingFacts,
-  ): '100644' | '100755' {
-    const gitMode = retained.modes.get(file)
-    const observedMode = (filesystemMode & EXECUTABLE_BITS) === 0 ? '100644' : '100755'
-    if (gitMode === '100644' || gitMode === '100755') {
-      if (observedMode !== gitMode && retained.usesFilesystemMode)
-        throw new Error(UI_TEXT.checkpointFailed)
-      return gitMode
-    }
-    // Untracked files have no retained Git mode yet; POSIX supplies their first index entry.
-    return retained.usesFilesystemMode ? observedMode : '100644'
-  }
-
   /**
-  What the tree holds now, read under a landing's lock: every process only reads, and the file's bytes
-  are read fresh by git as `snapshot` reads them. It writes no object and makes no tree, so a tree
-  that matches an admission's has its objects from that admission's snapshot.
+  What the tree holds now, read under a landing's lock. Every process only reads and runs nothing of
+  the repository's: `ls-tree`, `ls-files`, `config --get`, `rev-parse`, and `hash-object` with no
+  filters. It writes no object and makes no tree, so a tree that matches an admission's has its
+  objects from that admission's snapshot.
   */
   public async reading(root: string): Promise<TeamTreeReading> {
     const head = await this.head(root)

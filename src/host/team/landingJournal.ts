@@ -16,7 +16,13 @@ import { UI_TEXT } from '../../shared/constants'
 import { canonicalPath, isMissingPath } from '../canonicalPath'
 import { isOwnedFile } from '../fsAtomic'
 import { besideStem, didLandOneFile, didTakeFreeName, type LandingWritePorts } from './landingWrite'
-import { blobId, guardMode, type LandingFacts, type StagingCopy } from './stagingCopy'
+import {
+  blobId,
+  guardMode,
+  type BlobPart,
+  type LandingFacts,
+  type StagingCopy,
+} from './stagingCopy'
 import type { JournalRead, TeamJournal } from './teamJournal'
 
 const blobSchema = z.strictObject({
@@ -244,15 +250,24 @@ export function landingFileAccess(
     readonly ports?: LandingWritePorts | undefined
   },
 ): LandingFileAccess {
+  // One part of the blobs in memory at a time: what a batch writes can be far more than fits at once.
   const held = new Map<string, Buffer>()
   const wanted = new Set<string>()
+  const partOf = new Map<string, BlobPart>()
   const blobBytes = async (oid: string): Promise<Buffer> => {
     const kept = held.get(oid)
     if (kept !== undefined) return kept
-    wanted.add(oid)
-    const fetched = await staging.readBlobs(root, [...wanted])
+    if (!partOf.has(oid)) {
+      wanted.add(oid)
+      const parts = await staging.blobParts(root, [...wanted])
+      for (const part of parts) for (const id of part.oids) partOf.set(id, part)
+      wanted.clear()
+    }
+    const part = partOf.get(oid)
+    if (part === undefined) throw new Error(UI_TEXT.checkpointFailed)
+    const fetched = await staging.readBlobPart(root, part)
+    held.clear()
     for (const [id, bytes] of fetched) held.set(id, bytes)
-    wanted.clear()
     const read = held.get(oid)
     if (read === undefined) throw new Error(UI_TEXT.checkpointFailed)
     return read
@@ -344,7 +359,7 @@ export function landingFileAccess(
   return {
     expect: (blobs) => {
       for (const blob of blobs) {
-        if (blob !== null && !held.has(blob.oid)) wanted.add(blob.oid)
+        if (blob !== null && !partOf.has(blob.oid)) wanted.add(blob.oid)
       }
     },
     read,

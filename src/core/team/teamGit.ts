@@ -32,6 +32,6 @@ explicit environment: automatic worker-copy calls supply credential-free
 export type TeamGit = (
   args: readonly string[],
   cwd: string,
-  input?: string,
+  input?: string | Uint8Array,
   env?: NodeJS.ProcessEnv,
 ) => Promise<Uint8Array>
