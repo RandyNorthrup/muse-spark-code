@@ -4772,13 +4772,10 @@ export const TEAM_SCHED_TEXT_MAX_CHARS = 8000
 export const TEAM_CHECK_HOST_BUSY =
   'this computer stayed short of memory or processor time for as long as the check may run, so it was not run: run it again when it has eased'
 export const TEAM_WRITE_SET_MAX = 256
+/** One journal file of a long landing's lists, well inside what a journal reads back. */
+export const TEAM_LANDING_PART_MAX_BYTES = 512 * 1024
 /** How many bytes of blobs a landing asks one git process for, well inside what a runner hands back. */
 export const TEAM_BLOB_PART_MAX_BYTES = 128 * 1024 * 1024
-/**
-A landing's record holds one entry per changed file (D121: no bound of ours on how many). This bounds
-only reading a broken file into memory, at the most git's runner would hand back for the same tree.
-*/
-export const TEAM_LANDING_RECORD_MAX_BYTES = 256 * 1024 * 1024
 export const TEAM_SCHED_HISTORY_MAX = 256
 export const RUNNER_CONFIG_MAX = 32
 export const RUNNER_MAX_JOBS = 64

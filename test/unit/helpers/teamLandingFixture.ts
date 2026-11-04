@@ -10,6 +10,7 @@ import type { TeamMergePort } from '../../../src/core/team/teamHostService'
 import {
   parseLandingEntry,
   scanLandingEntries,
+  wholeLanding,
   type LandingRecord,
 } from '../../../src/host/team/landingJournal'
 import { createTeamJournal } from '../../../src/host/team/teamJournal'
@@ -237,10 +238,12 @@ export async function landingRecords(storage: string): Promise<readonly LandingR
     }),
   )
   if (scanned.blocked) throw new Error('a landing journal is unreadable')
-  return scanned.entries.map((entry) => {
+  const records: LandingRecord[] = []
+  for (const entry of scanned.entries) {
     if (entry.raw.kind !== 'record') throw new Error('a landing record is broken')
-    return parseLandingEntry(entry.name, entry.raw.value)
-  })
+    records.push(await wholeLanding(entry.store, parseLandingEntry(entry.name, entry.raw.value)))
+  }
+  return records
 }
 
 /** Each landing record's status, as `landingRecords` reads it. */

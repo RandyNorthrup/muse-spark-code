@@ -9,11 +9,12 @@ import {
   ATOMIC_RENAME_DELAY_MS,
   ATOMIC_TEMPORARY_SUFFIX,
   LANDING_ASIDE_SUFFIX,
+  TEAM_LANDING_PART_MAX_BYTES,
   TEAM_SCHED_ID_MAX_CHARS,
   TEAM_WRITE_SET_MAX,
 } from '../../shared/constants'
 import { UI_TEXT } from '../../shared/constants'
-import { canonicalPath, isMissingPath } from '../canonicalPath'
+import { canonicalPath, errnoCode, isMissingPath } from '../canonicalPath'
 import { isOwnedFile } from '../fsAtomic'
 import { besideStem, didLandOneFile, didTakeFreeName, type LandingWritePorts } from './landingWrite'
 import {
@@ -53,6 +54,7 @@ const fileSchema = z.strictObject({
   after: z.nullable(blobSchema),
   tasks: z.array(landingIdSchema).check(z.minLength(1), z.maxLength(TEAM_WRITE_SET_MAX)),
 })
+const partCountSchema = z.int().check(z.gte(1))
 const recordSchema = z
   .strictObject({
     id: landingIdSchema,
@@ -62,9 +64,12 @@ const recordSchema = z
     snapshotTree: z.string(),
     checkIdentity: z.string(),
     status: z.enum(['open', 'landed', 'recovered', 'changed']),
-    // As many as the batch changed: no bound of ours on what one landing can carry (D121).
+    // As many as the batch changed: no bound of ours on what one landing can carry (D121). Past
+    // what one small record holds, they are in parts of their own, and these say how many.
     files: z.array(fileSchema),
     conflicts: z.array(z.string()),
+    fileParts: z.optional(partCountSchema),
+    conflictParts: z.optional(partCountSchema),
   })
   .check(
     z.refine(
@@ -75,12 +80,59 @@ const recordSchema = z
 export type LandingRecord = z.infer<typeof recordSchema>
 export type LandingFile = z.infer<typeof fileSchema>
 
+type LandingList = 'files' | 'conflicts'
+/** Past this many entries a list goes in parts without adding up its bytes first. */
+const LANDING_WHOLE_MAX_ENTRIES = 1000
+const LANDING_PART_PREFIX = 'landingpart-'
+const landingPartName = (id: string, list: LandingList, at: number): string =>
+  `${LANDING_PART_PREFIX}${id}-${list}-${String(at)}`
+const landingPartPattern = /^landingpart-(.+)-(?:files|conflicts)-\d+$/u
+
+/** Whether a list is small enough to stay in the record itself. */
+function isWithinTheRecord(entries: readonly unknown[]): boolean {
+  if (entries.length > LANDING_WHOLE_MAX_ENTRIES) return false
+  let bytes = 0
+  for (const entry of entries) bytes += Buffer.byteLength(JSON.stringify(entry))
+  return bytes <= TEAM_LANDING_PART_MAX_BYTES
+}
+
+/** A record, its lists read back from their parts: each a small read, with a turn between them. */
+export async function wholeLanding(
+  store: Pick<TeamJournal, 'read'>,
+  record: LandingRecord,
+): Promise<LandingRecord> {
+  const readList = async <T>(
+    list: LandingList,
+    parts: number | undefined,
+    schema: z.core.$ZodType<T>,
+  ): Promise<T[] | undefined> => {
+    if (parts === undefined) return undefined
+    const entries: T[] = []
+    for (let at = 0; at < parts; at += 1) {
+      const part = await store.read(landingPartName(record.id, list, at), z.array(schema))
+      if (part.kind !== 'record') throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
+      for (const entry of part.value) entries.push(entry)
+    }
+    return entries
+  }
+  const [files, conflicts] = [
+    await readList('files', record.fileParts, fileSchema),
+    await readList('conflicts', record.conflictParts, z.string()),
+  ]
+  return {
+    ...record,
+    ...(files !== undefined && { files }),
+    ...(conflicts !== undefined && { conflicts }),
+  }
+}
+
 /** One landing-* entry read across the window's and foreign journal stores. */
 export interface LandingScanEntry {
   readonly name: string
   readonly raw: JournalRead<unknown>
   /** The store that owns the entry: recovery authority is its owner's. */
   readonly owner: TeamJournal['owner']
+  readonly store: TeamJournal
 }
 
 export interface LandingScan {
@@ -99,10 +151,59 @@ export async function scanLandingEntries(journalStore: TeamJournal): Promise<Lan
     const names = await store.names()
     for (const name of names) {
       if (!name.startsWith('landing-')) continue
-      entries.push({ name, raw: await store.read(name, z.unknown()), owner: store.owner })
+      entries.push({ name, raw: await store.read(name, z.unknown()), owner: store.owner, store })
     }
   }
   return { blocked: false, entries }
+}
+
+/** What the file system answers while something holds a record: it goes next time. */
+const isHeldRecord = (error: unknown): boolean =>
+  ['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(errnoCode(error) ?? '')
+
+/**
+Removes what no one can need again: a landed or recovered record, of any window, with its parts; a
+changed one only Undo Merge reads, once no fresh window can be its owner; and parts left by a window
+killed before their record. Whatever cannot go now goes next time.
+*/
+export async function pruneFinishedLandings(
+  scanned: LandingScan,
+  liveWindows: ReadonlySet<string>,
+  own: TeamJournal,
+): Promise<void> {
+  const remove = async (store: TeamJournal, name: string): Promise<void> => {
+    try {
+      await store.remove(name)
+    } catch (error: unknown) {
+      if (!isHeldRecord(error)) throw error
+    }
+  }
+  const stores = new Map<string, TeamJournal>([[own.owner.instanceId, own]])
+  const kept = new Map<string, Set<string>>()
+  for (const entry of scanned.entries) {
+    stores.set(entry.owner.instanceId, entry.store)
+    const instance = entry.owner.instanceId
+    const read = entry.raw.kind === 'record' ? recordSchema.safeParse(entry.raw.value) : undefined
+    const status = read?.success === true ? read.data.status : undefined
+    const isFinished =
+      status === 'landed' ||
+      status === 'recovered' ||
+      (status === 'changed' && instance !== own.owner.instanceId && !liveWindows.has(instance))
+    if (!isFinished) {
+      const ids = kept.get(instance) ?? new Set<string>()
+      ids.add(entry.name.slice('landing-'.length))
+      kept.set(instance, ids)
+      continue
+    }
+    await remove(entry.store, entry.name)
+  }
+  for (const [instance, store] of stores) {
+    const names = await store.names()
+    for (const name of names) {
+      const id = landingPartPattern.exec(name)?.[1]
+      if (id !== undefined && kept.get(instance)?.has(id) !== true) await remove(store, name)
+    }
+  }
 }
 
 /** Parses one scanned value as the record its name claims; malformed input throws. */
@@ -136,6 +237,8 @@ referenced before/after blobs for the record's Recover/Undo lifetime.
 export interface LandingJournalStore {
   readonly read: (id: string) => Promise<unknown>
   readonly write: (record: LandingRecord) => Promise<void>
+  /** One part of a long list, durable before the record that counts it. */
+  readonly writePart: (recordId: string, name: string, entries: readonly unknown[]) => Promise<void>
 }
 
 export interface LandingFileAccess {
@@ -164,17 +267,72 @@ function isSameBlob(left: LandingFile['before'], right: LandingFile['before']): 
 }
 
 export class LandingJournal {
+  /** A record's files already in parts: closing it writes only what changed. */
+  private readonly fileParts = new Map<string, number>()
+
   public constructor(private readonly store: LandingJournalStore) {}
 
-  public async read(id: string): Promise<LandingRecord> {
-    return recordSchema.parse(await this.store.read(landingIdSchema.parse(id)))
+  private async inParts(
+    id: string,
+    list: LandingList,
+    entries: readonly unknown[],
+  ): Promise<number> {
+    let at = 0
+    let part: unknown[] = []
+    let bytes = 0
+    const flush = async (): Promise<void> => {
+      await this.store.writePart(id, landingPartName(id, list, at), part)
+      at += 1
+      part = []
+      bytes = 0
+    }
+    for (const entry of entries) {
+      const size = Buffer.byteLength(JSON.stringify(entry))
+      if (part.length > 0 && bytes + size > TEAM_LANDING_PART_MAX_BYTES) await flush()
+      part.push(entry)
+      bytes += size
+    }
+    await flush()
+    return at
+  }
+
+  /** The record as it goes on disk: small, whatever its landing's size, so that `close` always fits. */
+  private async written(
+    record: LandingIntent & { readonly fileParts?: number | undefined },
+  ): Promise<void> {
+    const { id, files, conflicts } = record
+    const knownParts = record.fileParts ?? this.fileParts.get(id)
+    const fileParts =
+      knownParts === undefined && isWithinTheRecord(files)
+        ? undefined
+        : (knownParts ?? (await this.inParts(id, 'files', files)))
+    if (fileParts !== undefined) this.fileParts.set(id, fileParts)
+    const conflictParts = isWithinTheRecord(conflicts)
+      ? undefined
+      : await this.inParts(id, 'conflicts', conflicts)
+    await this.store.write(
+      recordSchema.parse({
+        id,
+        windowInstanceId: record.windowInstanceId,
+        root: record.root,
+        head: record.head,
+        snapshotTree: record.snapshotTree,
+        checkIdentity: record.checkIdentity,
+        status: record.status,
+        files: fileParts === undefined ? files : [],
+        conflicts: conflictParts === undefined ? conflicts : [],
+        ...(fileParts !== undefined && { fileParts }),
+        ...(conflictParts !== undefined && { conflictParts }),
+      }),
+    )
   }
 
   /** All intents are durable before the first file; no completed-file inference. */
   public async prepare(record: LandingIntent): Promise<void> {
-    const parsed = recordSchema.parse(record)
-    if (parsed.status !== 'open') throw new Error('landing intent must be open')
-    await this.store.write(parsed)
+    if (record.status !== 'open') throw new Error('landing intent must be open')
+    if (new Set(record.files.map((file) => file.path)).size !== record.files.length)
+      throw new Error('landing intent names a file twice')
+    await this.written(record)
   }
 
   public async close(
@@ -182,7 +340,7 @@ export class LandingJournal {
     status: 'landed' | 'recovered' | 'changed',
     conflicts: readonly string[],
   ): Promise<void> {
-    await this.store.write(recordSchema.parse({ ...record, status, conflicts }))
+    await this.written({ ...record, status, conflicts })
   }
 
   /** Caller holds its own index.lock and has authorized recovery of this owner. */
@@ -192,7 +350,7 @@ export class LandingJournal {
     canWrite: () => Promise<boolean>,
   ): Promise<readonly string[]> {
     const conflicts: string[] = []
-    const parsed = recordSchema.parse(record)
+    const parsed = record
     access.expect(parsed.files.map((file) => file.before))
     for (const file of parsed.files.toReversed()) {
       const isClear = await access.removeStages(file.path, [file.before, file.after], canWrite)
@@ -216,7 +374,7 @@ export class LandingJournal {
     access: LandingFileAccess,
     canWrite: () => Promise<boolean>,
   ): Promise<readonly string[]> {
-    const parsed = recordSchema.parse(record)
+    const parsed = record
     const conflicts: string[] = []
     let isWhole = true
     access.expect(parsed.files.map((file) => file.before))

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
-import { open, readFile, readdir, rename } from 'node:fs/promises'
+import { lstat, open, readFile, readdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as z from 'zod/mini'
@@ -31,6 +31,8 @@ export interface TeamJournal {
   write<T>(name: string, value: T, schema: z.core.$ZodType<T>): Promise<void>
   read<T>(name: string, schema: z.core.$ZodType<T>): Promise<JournalRead<T>>
   names(): Promise<readonly string[]>
+  /** Removes a record no one will read again: its own window's, or a finished one of any window's. */
+  remove(name: string): Promise<void>
   /** Startup discovery reads other windows; it never elects an owner or writes their files. */
   otherWindows(): Promise<{
     readonly journals: readonly TeamJournal[]
@@ -53,7 +55,10 @@ export async function settleTeamJournalClaim(
   )
 }
 
-/** A foreign journal is read-only until Take over, regardless of hint freshness. */
+/**
+A foreign journal is read-only until Take over, regardless of hint freshness; the one exception is
+removing a record nobody can need again, which its owner never writes to.
+*/
 export function createTeamJournal(options: {
   readonly storageDirectory: string
   readonly authority: WindowAuthority
@@ -92,6 +97,16 @@ export function createTeamJournal(options: {
       throw new Error('TEAM_JOURNAL_PATH_CHANGED')
     }
     return canonicalTarget
+  }
+  /** Sized before it is read: a file too large is never read into memory to find that out. */
+  const isOversized = async (target: string): Promise<boolean> => {
+    try {
+      const info = await lstat(target)
+      return info.size > options.maxRecordBytes
+    } catch (error: unknown) {
+      if (!isStoreErrorCode(error, 'ENOENT')) throw error
+      return false
+    }
   }
   const flush = async (target: string) => {
     // FlushFileBuffers on Windows requires write access. POSIX permits the
@@ -156,6 +171,7 @@ export function createTeamJournal(options: {
           // A linked/unavailable record is unreadable evidence; do not follow or move it.
           return { kind: 'broken', file: target, wasMovedAside: false }
         }
+        if (await isOversized(target)) return { kind: 'broken', file: target, wasMovedAside: false }
         let content: string
         try {
           content = await readFile(target, 'utf8')
@@ -191,6 +207,13 @@ export function createTeamJournal(options: {
           }
           return { kind: 'broken', file: wasMovedAside ? broken : target, wasMovedAside }
         }
+      })
+    },
+    async remove(name) {
+      await serialize(async () => {
+        const target = targetFor(name)
+        await assertPath(target)
+        await rm(target, { force: true })
       })
     },
     async names() {
@@ -234,6 +257,10 @@ export function createTeamJournal(options: {
         for (const name of names) {
           if (!name.endsWith('.json')) continue
           const file = path.join(foreignDirectory, name)
+          if (await isOversized(file)) {
+            unreadable.push(file)
+            continue
+          }
           try {
             if (!recordNameSchema.safeParse(name.slice(0, -'.json'.length)).success)
               throw new Error('TEAM_JOURNAL_NAME_INVALID')

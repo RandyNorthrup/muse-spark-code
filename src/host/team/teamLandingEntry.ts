@@ -2,11 +2,7 @@ import * as z from 'zod/mini'
 import path from 'node:path'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import {
-  UI_TEXT,
-  GIT_METADATA_OPTIONS,
-  TEAM_LANDING_RECORD_MAX_BYTES,
-} from '../../shared/constants'
+import { UI_TEXT, GIT_METADATA_OPTIONS, HOOK_CONFIG_MAX_BYTES } from '../../shared/constants'
 import { setUiText } from '../../shared/l10n/text'
 import type { UiText } from '../../shared/l10n/en'
 import { applyTeamMerge, TeamLanding, type LandingIntent } from '../../core/team/teamMerge'
@@ -34,7 +30,9 @@ import {
   hasOpenLanding as journalHasOpenLanding,
   landingFileAccess,
   parseLandingEntry,
+  pruneFinishedLandings,
   scanLandingEntries,
+  wholeLanding,
   type LandingRecord,
 } from './landingJournal'
 import {
@@ -104,7 +102,7 @@ function createLandingStore(
       storageDirectory: storage,
       owner: recordOwner,
       authority,
-      maxRecordBytes: TEAM_LANDING_RECORD_MAX_BYTES,
+      maxRecordBytes: HOOK_CONFIG_MAX_BYTES,
       platform,
     })
   holder.store = storeFor(owner)
@@ -148,6 +146,8 @@ function storeLandingJournal(storeOf: (id: string) => TeamJournal): LandingJourn
       return read.value
     },
     write: (record) => storeOf(record.id).write(`landing-${record.id}`, record, z.unknown()),
+    writePart: (recordId, name, entries) =>
+      storeOf(recordId).write(name, entries, z.array(z.unknown())),
   })
 }
 
@@ -487,7 +487,10 @@ export async function landTeamTask(
         const entry = scanned.entries.find((item) => item.name === `landing-${intent.id}`)
         if (entry?.raw.kind !== 'record' || entry.owner.instanceId !== intent.windowInstanceId)
           return false
-        const record = parseLandingEntry(entry.name, entry.raw.value)
+        const record = await wholeLanding(
+          entry.store,
+          parseLandingEntry(entry.name, entry.raw.value),
+        )
         return await hasConfirmedTakeover({
           admit,
           policy,
@@ -649,12 +652,18 @@ export async function recoverOpenLandings(
   } = createLandingStore(storage, owner, deps.platform)
   const scanned = await scanLandingEntries(journalStore)
   if (scanned.blocked) return 0
+  const hints = await policy.hints()
+  await pruneFinishedLandings(
+    scanned,
+    new Set(hints.filter((hint) => hint.fresh).map((hint) => hint.windowInstanceId)),
+    journalStore,
+  )
   const open: { record: LandingRecord; storeOwner: WindowIdentity }[] = []
   for (const entry of scanned.entries) {
     if (entry.raw.kind !== 'record') return 0
     const record = parseLandingEntry(entry.name, entry.raw.value)
     if (record.status === 'open' && (await canonicalPath(record.root)) === root)
-      open.push({ record, storeOwner: entry.owner })
+      open.push({ record: await wholeLanding(entry.store, record), storeOwner: entry.owner })
   }
   if (open.length === 0) return 0
   const git = landingGit(admit, runGit)
@@ -718,7 +727,7 @@ export async function undoTeamLanding(
   const { store } = createLandingStore(storage, policy.owner, deps.platform)
   const read = await store.read(`landing-${landingId}`, z.unknown())
   if (read.kind !== 'record') throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
-  const record = parseLandingEntry(`landing-${landingId}`, read.value)
+  const record = await wholeLanding(store, parseLandingEntry(`landing-${landingId}`, read.value))
   if (record.status !== 'changed') throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
   const staging = new StagingCopy(
     landingGit(admit, runGit),
@@ -751,8 +760,9 @@ export async function openTeamLandings(
   let isLockRead = false
   for (const entry of scanned.entries) {
     if (entry.raw.kind !== 'record') continue
-    const record = parseLandingEntry(entry.name, entry.raw.value)
-    if (record.status !== 'open' || (await canonicalPath(record.root)) !== root) continue
+    const header = parseLandingEntry(entry.name, entry.raw.value)
+    if (header.status !== 'open' || (await canonicalPath(header.root)) !== root) continue
+    const record = await wholeLanding(entry.store, header)
     if (!isLockRead) {
       isLockRead = true
       const git = landingGit(landingAdmit(deps, new AbortController().signal), deps.runGit)
