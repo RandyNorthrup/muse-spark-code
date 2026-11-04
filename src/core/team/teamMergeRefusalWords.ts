@@ -5,8 +5,28 @@
 // leaves out goes to the log through `mergeRefusalForLog`.
 
 import { UI_TEXT } from '../../shared/constants'
-import { fill } from '../../shared/l10n/text'
+import { fill, plural } from '../../shared/l10n/text'
 import type { TeamMergeRefusal } from './teamHostService'
+
+/** How many names one sentence gives before saying how many more there are. */
+export const NAMES_SHOWN = 20
+const NAMES_MAX_CHARS = 2000
+
+/**
+Names for one sentence: a batch can hold any number of them, and a Traffic row or a
+card holds so much, so the rest are counted rather than listed.
+*/
+export function namesInWords(names: readonly string[]): string {
+  const shown: string[] = []
+  let chars = 0
+  for (const name of names) {
+    chars += name.length
+    if (shown.length >= NAMES_SHOWN || chars > NAMES_MAX_CHARS) break
+    shown.push(name)
+  }
+  const rest = names.length - shown.length
+  return [...shown, ...(rest > 0 ? [plural(UI_TEXT.teamMergeMorePaths, rest)] : [])].join(', ')
+}
 
 function textOf(value: object, key: string): string | undefined {
   const field: unknown = Reflect.get(value, key)
@@ -48,7 +68,7 @@ function holderWords(holder: unknown): string | undefined {
 /** The sentence for a refused landing. `changed`'s offers the Undo Merge a card and Traffic have. */
 export function mergeRefusalSentence(refusal: TeamMergeRefusal): string {
   const notices = UI_TEXT.teamTrafficNotices
-  const paths = (refusal.paths ?? []).join(', ')
+  const paths = namesInWords(refusal.paths ?? [])
   switch (refusal.kind) {
     case 'changed': {
       return fill(notices.changedDuringLanding, { path: paths })

@@ -14,7 +14,7 @@
 // On Windows a program holding the file without delete sharing refuses the rename, which is tried
 // again and then fails as a held file. For the moments the name is free, a reader finds no file.
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { access, constants, copyFile, link, mkdir, open, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -61,6 +61,23 @@ const NO_HARD_LINK_CODES: ReadonlySet<string> = new Set([
   'ENOSYS',
   'EISDIR',
 ])
+
+/** Room left in a file name for a uuid and a suffix, under the 255 of every file system here. */
+const STEM_MAX_BYTES = 200
+
+/**
+What a stage or an aside of this file starts its name with: the file's own name, or its hash where a
+long name would leave no room for what follows, so a long name lands like any other.
+*/
+export function besideStem(target: string): string {
+  const name = path.basename(target)
+  return Buffer.byteLength(name) <= STEM_MAX_BYTES
+    ? name
+    : createHash('sha256').update(name).digest('hex')
+}
+
+const besideName = (target: string, suffix: string): string =>
+  path.join(path.dirname(target), `${besideStem(target)}.${randomUUID()}${suffix}`)
 
 const isNameTaken = (error: unknown): boolean => errnoCode(error) === 'EEXIST'
 const isWithoutHardLink = (error: unknown): boolean =>
@@ -115,7 +132,7 @@ async function stageBeside(write: LandingWrite, bytes: Uint8Array): Promise<stri
   } else {
     await mkdir(path.dirname(target), { recursive: true })
   }
-  const stage = `${target}.${randomUUID()}${ATOMIC_TEMPORARY_SUFFIX}`
+  const stage = besideName(target, ATOMIC_TEMPORARY_SUFFIX)
   const handle = await open(stage, 'wx')
   try {
     await handle.writeFile(bytes)
@@ -134,7 +151,7 @@ async function takeAside(
   write: LandingWrite,
   ports: LandingWritePorts,
 ): Promise<string | undefined> {
-  const aside = `${write.target}.${randomUUID()}${LANDING_ASIDE_SUFFIX}`
+  const aside = besideName(write.target, LANDING_ASIDE_SUFFIX)
   try {
     await renameReplacing(
       write.target,

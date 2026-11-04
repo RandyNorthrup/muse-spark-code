@@ -15,7 +15,7 @@ import {
 import { UI_TEXT } from '../../shared/constants'
 import { canonicalPath, isMissingPath } from '../canonicalPath'
 import { isOwnedFile } from '../fsAtomic'
-import { didLandOneFile, didTakeFreeName, type LandingWritePorts } from './landingWrite'
+import { besideStem, didLandOneFile, didTakeFreeName, type LandingWritePorts } from './landingWrite'
 import { blobId, guardMode, type LandingFacts, type StagingCopy } from './stagingCopy'
 import type { JournalRead, TeamJournal } from './teamJournal'
 
@@ -354,7 +354,7 @@ export function landingFileAccess(
       // The name `writeFileIfUnchanged` gives a stage, in the target's folder:
       // no process ever finishes a dead lander's stage, and an untracked file
       // would ride every later snapshot. Only this landing's bytes go.
-      const prefix = `${path.basename(target)}.`.toLowerCase()
+      const prefix = `${besideStem(target)}.`.toLowerCase()
       let names: readonly string[]
       try {
         names = await readdir(folder)
