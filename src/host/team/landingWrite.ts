@@ -15,7 +15,20 @@
 // again and then fails as a held file. For the moments the name is free, a reader finds no file.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { access, constants, copyFile, link, mkdir, open, rm, stat, unlink } from 'node:fs/promises'
+import {
+  access,
+  constants,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readlink,
+  rm,
+  stat,
+  symlink,
+  unlink,
+} from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -93,7 +106,7 @@ const removeFile = (file: string): Promise<void> =>
   rm(file, { force: true, maxRetries: ATOMIC_RENAME_ATTEMPTS, retryDelay: ATOMIC_RENAME_DELAY_MS })
 
 /** `from` under `name` too, and false rather than ever replacing what has that name. */
-export async function didTakeFreeName(
+async function didTakeFreeName(
   from: string,
   name: string,
   ports: LandingWritePorts,
@@ -116,9 +129,30 @@ export async function didTakeFreeName(
   }
 }
 
+/** A link the person made, as a link: a hard link to one follows it on macOS. POSIX only needs this. */
+async function didTakeNameAsLink(aside: string, target: string): Promise<boolean> {
+  try {
+    await symlink(await readlink(aside), target)
+    return true
+  } catch (error: unknown) {
+    if (!isNameTaken(error)) throw error
+    return false
+  }
+}
+
 /** The file back under its name, unless the name is taken: then it stays aside, to be named. */
-async function putBack(aside: string, target: string, ports: LandingWritePorts): Promise<void> {
-  if (await didTakeFreeName(aside, target, ports)) await unlink(aside)
+export async function didPutBack(
+  aside: string,
+  target: string,
+  ports: LandingWritePorts,
+): Promise<boolean> {
+  const held = await lstat(aside)
+  const didTakeName =
+    process.platform !== 'win32' && held.isSymbolicLink()
+      ? await didTakeNameAsLink(aside, target)
+      : await didTakeFreeName(aside, target, ports)
+  if (didTakeName) await unlink(aside)
+  return didTakeName
 }
 
 /** The new bytes beside the target, with its permissions, under a name of their own. */
@@ -178,7 +212,7 @@ async function didSettleAside(
   const file = path.basename(write.target)
   await ports.step?.(file, 'aside')
   if (!(await write.holdsExpected(aside)) || !(await write.canWrite())) {
-    await putBack(aside, write.target, ports)
+    await didPutBack(aside, write.target, ports)
     return false
   }
   await write.assertBound()
@@ -221,7 +255,7 @@ export async function didLandOneFile(
     try {
       return await didSettleAside(write, aside, stage, ports)
     } catch (error: unknown) {
-      await putBack(aside, write.target, ports)
+      await didPutBack(aside, write.target, ports)
       throw error
     }
   } catch (error: unknown) {

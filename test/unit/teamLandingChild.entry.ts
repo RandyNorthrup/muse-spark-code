@@ -37,6 +37,14 @@ const planSchema = z.strictObject({
   stopAtRename: z.boolean(),
   // Inside the write of `stopFile`, at this step, for a kill between its steps.
   stopAtStep: z.optional(z.enum(['staged', 'aside', 'compared', 'placed'])),
+  // Once let go from there, a second stand for good, for a kill in what it did next.
+  next: z.optional(
+    z.strictObject({
+      file: z.string(),
+      step: z.enum(['staged', 'aside', 'compared', 'placed']),
+      readyFile: z.string(),
+    }),
+  ),
   isRecovery: z.boolean(),
   // Through the engine's merges port and the governed git, as the product lands a task.
   viaEngine: z.boolean(),
@@ -90,7 +98,13 @@ const validateTarget = async (target: string): Promise<void> => {
 }
 const writePorts = {
   step: async (file: string, step: string): Promise<void> => {
-    if (!reached.isStopped && file === plan.stopFile && step === plan.stopAtStep) await standThere()
+    if (!reached.isStopped && file === plan.stopFile && step === plan.stopAtStep) {
+      await standThere()
+      return
+    }
+    if (!reached.isStopped || file !== plan.next?.file || step !== plan.next.step) return
+    await writeFile(plan.next.readyFile, 'ready\n')
+    await new Promise(() => setInterval(() => undefined, POLL_MS))
   },
 }
 const deps = landingDeps(

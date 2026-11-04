@@ -12,7 +12,7 @@ import {
 import type { MergeVersion } from '../../core/team/mergeRoutine'
 import { canonicalPath, isMissingPath } from '../canonicalPath'
 import { isTeamGitError } from '../../core/team/teamGit'
-import { parseBlobBatch } from '../../core/team/teamMerge'
+import { blobBatches, parseBlobBatch, type BlobBatch } from '../../core/team/teamMerge'
 import { isGitExitError, type GitProcess } from '../git'
 
 export interface SnapshotBlob {
@@ -59,11 +59,6 @@ export interface LandingFacts {
   readonly head: string
   readonly modes: ReadonlyMap<string, MergeVersion['mode']>
   readonly usesFilesystemMode: boolean
-}
-/** Blobs one git process can hand back together; a blob too big for that goes alone, through a file. */
-export interface BlobPart {
-  readonly oids: readonly string[]
-  readonly isAlone: boolean
 }
 /** What the tree holds now, and the facts it was read with. Nothing was written to read it. */
 export interface TeamTreeReading {
@@ -277,6 +272,9 @@ export class StagingCopy {
         const info = await lstat(target)
         if (info.isSymbolicLink()) {
           links.push({ name, target: Buffer.from(await readlink(target)) })
+        } else if (info.isDirectory() && !name.endsWith('/')) {
+          // A folder where git has a file: the file has gone, as `git add -A` would read it.
+          gone.push(name)
         } else {
           if (!info.isFile()) throw new Error(UI_TEXT.checkpointFailed)
           files.push({ name, mode: guardMode(name, info.mode, facts) })
@@ -323,7 +321,7 @@ export class StagingCopy {
   Those blobs in parts that each fit what one git process may hand back, however large they are
   together: one process for all of them to find their sizes.
   */
-  public async blobParts(root: string, oids: readonly string[]): Promise<readonly BlobPart[]> {
+  public async blobParts(root: string, oids: readonly string[]): Promise<readonly BlobBatch[]> {
     const wanted = [...new Set(oids)]
     if (wanted.some((oid) => !/^[a-f0-9]+$/u.test(oid))) throw new Error(UI_TEXT.checkpointFailed)
     const output = await this.run(
@@ -331,32 +329,11 @@ export class StagingCopy {
       ['cat-file', '--batch-check'],
       Buffer.from(`${wanted.join('\n')}\n`),
     )
-    const lines = output.toString('utf8').trim().split('\n')
-    const parts: BlobPart[] = []
-    let part: string[] = []
-    let bytes = 0
-    for (const [at, oid] of wanted.entries()) {
-      const answer = /^[a-f0-9]+ blob (\d+)$/u.exec(lines[at] ?? '')
-      if (answer === null) throw new Error(UI_TEXT.checkpointFailed)
-      const size = Number(answer[1])
-      if (size > this.blobPartBytes) {
-        parts.push({ oids: [oid], isAlone: true })
-        continue
-      }
-      if (bytes + size > this.blobPartBytes && part.length > 0) {
-        parts.push({ oids: part, isAlone: false })
-        part = []
-        bytes = 0
-      }
-      part.push(oid)
-      bytes += size
-    }
-    if (part.length > 0) parts.push({ oids: part, isAlone: false })
-    return parts
+    return blobBatches(output, wanted, this.blobPartBytes)
   }
 
   /** One part's bytes, in one git process. A blob too big to be handed back goes through a file. */
-  public async readBlobPart(root: string, part: BlobPart): Promise<ReadonlyMap<string, Buffer>> {
+  public async readBlobPart(root: string, part: BlobBatch): Promise<ReadonlyMap<string, Buffer>> {
     if (!part.isAlone) {
       const output = await this.run(
         root,

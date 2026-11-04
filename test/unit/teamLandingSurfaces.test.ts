@@ -13,6 +13,8 @@ import { createAcpTeam } from '../../src/acp/acpTeamEntry'
 import type { AcpTeamPort } from '../../src/acp/teamPort'
 import { applyTeamMerge } from '../../src/core/team/teamMerge'
 import { processTeamGit } from '../../src/core/team/workers/workerOpsEntry'
+import { StagingCopy } from '../../src/host/team/stagingCopy'
+import type { EngineLandingPorts } from '../../src/host/team/teamLandingEntry'
 import { workspaceKey } from '../../src/runtime/dataFolder'
 import {
   createExecTeam,
@@ -420,19 +422,22 @@ describe("a checkout's line endings in the merge", () => {
 })
 
 describe('the governed git', () => {
+  const LAST = BATCH.at(-1) ?? ''
   const fixtureFor = landingFixturesIn('asCreated')
   const signal = new AbortController().signal
-  const land = async (fixture: LandingFixture) => {
+  const land = async (fixture: LandingFixture, ports?: EngineLandingPorts, stop = signal) => {
     const task = landingTask(fixture)
-    return await productLandingPorts(
-      fixture,
-      undefined,
-      processTeamGit(process.platform),
-    ).merges.merge(
+    return await productLandingPorts(fixture, ports, processTeamGit(process.platform)).merges.merge(
       { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
-      signal,
+      stop,
       { allowProtected: false },
     )
+  }
+  const expectAllBefore = async (fixture: LandingFixture) => {
+    for (const file of BATCH)
+      expect(await readFile(path.join(fixture.root, file), 'utf8')).toBe('before\n')
+    expect(await hasFile(path.join(fixture.root, '.git', 'index.lock'))).toBe(false)
+    expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
   }
 
   it("still reads git's own answer: a ref that is really gone is a moved ref", async () => {
@@ -457,6 +462,100 @@ describe('the governed git', () => {
     expect(await land(fixture)).toMatchObject({ status: 'merged' })
     expect(await batchOf(fixture.root)).toEqual(['after', 'after', 'after', 'after'])
     expect(await landingStatuses(fixture.storage)).toEqual(['landed'])
+  }, 180_000)
+
+  it('rolls a stopped landing back through its launcher, the stop binding nothing', async () => {
+    const fixture = await fixtureFor('task-governed-stop', BATCH)
+    const stop = new AbortController()
+    await expect(
+      land(
+        fixture,
+        {
+          writePorts: {
+            step: (file, step) => {
+              if (file === LAST && step === 'staged') stop.abort(new Error('stopped by the caller'))
+              return Promise.resolve()
+            },
+          },
+        },
+        stop.signal,
+      ),
+    ).rejects.toThrow('stopped by the caller')
+    await expectAllBefore(fixture)
+  }, 180_000)
+
+  it('rolls a moved ref back through its launcher', async () => {
+    const fixture = await fixtureFor('task-governed-ref', BATCH)
+    await expect(
+      land(fixture, {
+        writePorts: {
+          step: async (file, step) => {
+            if (file === LAST && step === 'placed')
+              await fixtureGit(fixture.root, ['update-ref', fixture.agentsRef, fixture.baseCommit])
+          },
+        },
+      }),
+    ).rejects.toThrow(UI_TEXT.teamTrafficDetails.changedSinceOpened)
+    await expectAllBefore(fixture)
+  }, 180_000)
+
+  it('runs no program of the repository, in a probe or anywhere, through its launcher', async () => {
+    const fixture = await fixtureFor('task-governed-programs', BATCH)
+    const { root } = fixture
+    const ran = path.join(fixture.storage, 'a-program-ran').replaceAll('\\', '/')
+    const filter = `sh -c "echo ran >> '${ran}'; cat"`
+    await fixtureGit(root, ['config', 'filter.owned.clean', filter])
+    await fixtureGit(root, ['config', 'filter.owned.smudge', filter])
+    await fixtureGit(root, ['config', 'filter.owned.process', filter])
+    await writeFile(path.join(root, '.git', 'info', 'attributes'), '* filter=owned\n')
+    for (const command of ['rev-parse', 'ls-tree', 'ls-files', 'cat-file', 'hash-object', 'config'])
+      await fixtureGit(root, ['config', `alias.${command}`, `!echo ran >> '${ran}'`])
+    // Stat-dirty: a look at this file's state has to read it, and asks the filter.
+    await writeFile(path.join(root, 'a.txt'), 'before\n')
+    expect(await land(fixture)).toMatchObject({ status: 'merged' })
+    expect(await hasFile(ran)).toBe(false)
+  }, 180_000)
+
+  it('carries bytes that are not text through its launcher, one by one', async () => {
+    const raw = Uint8Array.from([0xef, 0xbb, 0xbf, 0xe9, 0xff, 0x00, 0x0d, 0x0a, 0x80])
+    const bytesOf = (file: string, side: 'before' | 'after') =>
+      Buffer.concat([Buffer.from(`${side} ${file} `), raw])
+    const fixture = await fixtureFor('task-governed-raw', BATCH, bytesOf)
+    expect(await land(fixture)).toMatchObject({ status: 'merged' })
+    for (const file of BATCH)
+      expect(await readFile(path.join(fixture.root, file))).toEqual(bytesOf(file, 'after'))
+  }, 180_000)
+
+  it('reads a blob too big for any part through its launcher, by itself', async () => {
+    const fixture = await fixtureFor('task-governed-parts', ['small.txt'])
+    const { root } = fixture
+    const stored = new Map<string, Buffer>()
+    const oids: string[] = []
+    for (const [at, size] of [3000, 3000, 9000].entries()) {
+      const bytes = Buffer.alloc(size, 65 + at)
+      const out = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: bytes })
+      const oid = out.toString('utf8').trim()
+      oids.push(oid)
+      stored.set(oid, bytes)
+    }
+    const git = processTeamGit(process.platform)
+    const calls: (readonly string[])[] = []
+    const staging = new StagingCopy(
+      async (args, options) => {
+        calls.push(args)
+        return Buffer.from(await git(args, options.cwd, options.input, options.env))
+      },
+      process.env,
+      path.join(fixture.storage, 'parts-scratch'),
+      4000,
+    )
+    const parts = await staging.blobParts(root, oids)
+    for (const part of parts) {
+      const read = await staging.readBlobPart(root, part)
+      for (const oid of part.oids) expect(read.get(oid)).toEqual(stored.get(oid))
+    }
+    expect(calls.filter((args) => args.includes('unpack-file'))).toHaveLength(1)
+    expect(await readdir(path.join(fixture.storage, 'parts-scratch'))).toEqual([])
   }, 180_000)
 
   it("lands over a person's tree with core.autocrlf and their line endings", async () => {

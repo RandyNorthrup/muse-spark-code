@@ -1,7 +1,8 @@
+import type { Stats } from 'node:fs'
 import { lstat, readdir, readFile, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import * as z from 'zod/mini'
-import type { LandingIntent } from '../../core/team/teamMerge'
+import type { BlobBatch, LandingIntent } from '../../core/team/teamMerge'
 import { lstatIdentity } from '../../core/fs/fileIdentity'
 import { isSamePath } from '../../core/paths'
 import {
@@ -16,14 +17,8 @@ import {
 import { UI_TEXT } from '../../shared/constants'
 import { canonicalPath, errnoCode, isMissingPath } from '../canonicalPath'
 import { isOwnedFile } from '../fsAtomic'
-import { besideStem, didLandOneFile, didTakeFreeName, type LandingWritePorts } from './landingWrite'
-import {
-  blobId,
-  guardMode,
-  type BlobPart,
-  type LandingFacts,
-  type StagingCopy,
-} from './stagingCopy'
+import { besideStem, didLandOneFile, didPutBack, type LandingWritePorts } from './landingWrite'
+import { blobId, guardMode, type LandingFacts, type StagingCopy } from './stagingCopy'
 import type { JournalRead, TeamJournal } from './teamJournal'
 
 const blobSchema = z.strictObject({
@@ -241,10 +236,20 @@ export interface LandingJournalStore {
   readonly writePart: (recordId: string, name: string, entries: readonly unknown[]) => Promise<void>
 }
 
+/** What a person put where a landing's file stood: a link on the way there, or a folder. Theirs. */
+class NotALandingFile extends Error {
+  public constructor() {
+    super(UI_TEXT.checkpointFailed)
+  }
+}
+const isNotALandingFile = (error: unknown): boolean => error instanceof NotALandingFile
+
 export interface LandingFileAccess {
   /** What will be asked for: the first blob read fetches them all, in one git process. */
   readonly expect: (blobs: readonly LandingFile['before'][]) => void
   readonly read: (file: string) => Promise<LandingFile['before']>
+  /** As `read`, for what must finish whatever stands there: undefined when no file of ours can. */
+  readonly standing: (file: string) => Promise<LandingFile['before'] | undefined>
   /** Must compare expected bytes/mode immediately before each rename/removal. */
   readonly replace: (
     file: string,
@@ -354,9 +359,10 @@ export class LandingJournal {
     access.expect(parsed.files.map((file) => file.before))
     for (const file of parsed.files.toReversed()) {
       const isClear = await access.removeStages(file.path, [file.before, file.after], canWrite)
-      const current = await access.read(file.path)
+      const current = await access.standing(file.path)
       if (
         !isClear ||
+        current === undefined ||
         (!isSameBlob(current, file.before) &&
           (!isSameBlob(current, file.after) ||
             !(await access.replace(file.path, file.after, file.before, canWrite))))
@@ -383,8 +389,10 @@ export class LandingJournal {
         isWhole = false
       if (taskId !== null && !file.tasks.includes(taskId)) continue
       // A file a stopped batch never reached holds its old bytes: there is nothing to put back.
-      if (isSameBlob(await access.read(file.path), file.before)) continue
+      const current = await access.standing(file.path)
+      if (current !== undefined && isSameBlob(current, file.before)) continue
       if (
+        current === undefined ||
         (taskId !== null && file.tasks.length > 1) ||
         !(await access.replace(file.path, file.after, file.before, canWrite))
       )
@@ -393,6 +401,16 @@ export class LandingJournal {
     // Only a whole landing undone is over: another task's share of a batch stays to be undone.
     if (isWhole) await this.close(parsed, 'recovered', conflicts)
     return conflicts
+  }
+}
+
+/** What stands at `at`, without following it; undefined when nothing does. */
+async function lstatOrMissing(at: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(at)
+  } catch (error: unknown) {
+    if (!isMissingPath(error)) throw error
+    return undefined
   }
 }
 
@@ -411,7 +429,7 @@ export function landingFileAccess(
   // One part of the blobs in memory at a time: what a batch writes can be far more than fits at once.
   const held = new Map<string, Buffer>()
   const wanted = new Set<string>()
-  const partOf = new Map<string, BlobPart>()
+  const partOf = new Map<string, BlobBatch>()
   const blobBytes = async (oid: string): Promise<Buffer> => {
     const kept = held.get(oid)
     if (kept !== undefined) return kept
@@ -430,9 +448,8 @@ export function landingFileAccess(
     if (read === undefined) throw new Error(UI_TEXT.checkpointFailed)
     return read
   }
-  const targetOf = async (file: string): Promise<string> => {
-    fileSchema.shape.path.parse(file)
-    const target = path.resolve(root, file)
+  /** `target` is where its spelling says, under the root: nothing links it away. */
+  const assertReached = async (target: string): Promise<void> => {
     const canonicalRoot = await canonicalPath(root)
     const canonicalTarget = await canonicalPath(target)
     const relative = path.relative(canonicalRoot, canonicalTarget)
@@ -447,7 +464,12 @@ export function landingFileAccess(
       path.isAbsolute(relative) ||
       !isSamePath(canonicalTarget, spelled, process.platform)
     )
-      throw new Error(UI_TEXT.checkpointFailed)
+      throw new NotALandingFile()
+  }
+  const targetOf = async (file: string): Promise<string> => {
+    fileSchema.shape.path.parse(file)
+    const target = path.resolve(root, file)
+    await assertReached(target)
     await options.validateTarget(target)
     return target
   }
@@ -455,7 +477,7 @@ export function landingFileAccess(
   const blobAt = async (at: string, file: string): Promise<LandingFile['before']> => {
     try {
       const info = await lstat(at)
-      if (!info.isFile()) throw new Error(UI_TEXT.checkpointFailed)
+      if (!info.isFile()) throw new NotALandingFile()
       const facts = await options.facts()
       return {
         oid: blobId(await readFile(at), facts.head),
@@ -468,6 +490,16 @@ export function landingFileAccess(
   }
   const read = async (file: string): Promise<LandingFile['before']> =>
     await blobAt(await targetOf(file), file)
+  /** Whether what lies beside `target` can be reached: a link at the name itself does not stop that. */
+  const isFolderReached = async (target: string): Promise<boolean> => {
+    try {
+      await assertReached(path.dirname(target))
+      return true
+    } catch (error: unknown) {
+      if (!isNotALandingFile(error)) throw error
+      return false
+    }
+  }
   /** The whole of one of `blobs`, or its start: a write killed while filling its stage. */
   const isLandingBytes = async (
     stage: string,
@@ -495,14 +527,12 @@ export function landingFileAccess(
     canWrite: () => Promise<boolean>,
   ): Promise<boolean> => {
     const held = await lstatIdentity(aside)
-    if (!held.isFile()) return true
+    if (!held.isFile() && !held.isSymbolicLink()) return true
     if (!(await canWrite())) return false
+    const standingFile = await lstatOrMissing(target)
+    if (standingFile === undefined) return await didPutBack(aside, target, options.ports ?? {})
+    if (held.isSymbolicLink() || !standingFile.isFile()) return false
     const standing = await blobAt(target, file)
-    if (standing === null) {
-      if (!(await didTakeFreeName(aside, target, options.ports ?? {}))) return false
-      await unlink(aside)
-      return true
-    }
     const isLandingBlob = (blob: LandingFile['before']): boolean =>
       blobs.some((landed) => landed !== null && landed.oid === blob?.oid)
     if (
@@ -521,8 +551,19 @@ export function landingFileAccess(
       }
     },
     read,
+    standing: async (file): Promise<LandingFile['before'] | undefined> => {
+      try {
+        return await read(file)
+      } catch (error: unknown) {
+        if (!isNotALandingFile(error)) throw error
+        return undefined
+      }
+    },
     removeStages: async (file, blobs, canWrite) => {
-      const target = await targetOf(file)
+      fileSchema.shape.path.parse(file)
+      const target = path.resolve(root, file)
+      if (!(await isFolderReached(target))) return false
+      await options.validateTarget(target)
       const folder = path.dirname(target)
       // The name `writeFileIfUnchanged` gives a stage, in the target's folder:
       // no process ever finishes a dead lander's stage, and an untracked file
@@ -568,25 +609,31 @@ export function landingFileAccess(
       return isClear
     },
     replace: async (file, expected, replacement, canWrite) => {
-      const target = await targetOf(file)
-      if (!isSameBlob(await read(file), expected)) return false
-      if (replacement === null && expected === null) return true
       if (replacement?.mode === '120000') throw new Error(UI_TEXT.checkpointFailed)
-      return await didLandOneFile(
-        {
-          target,
-          bytes: replacement === null ? undefined : await blobBytes(replacement.oid),
-          isExecutable: replacement?.mode === '100755',
-          expectsFile: expected !== null,
-          holdsExpected: async (at) => isSameBlob(await blobAt(at, file), expected),
-          guard: async () => isSameBlob(await read(file), expected) && (await canWrite()),
-          assertBound: async () => {
-            await targetOf(file)
+      try {
+        const target = await targetOf(file)
+        if (!isSameBlob(await read(file), expected)) return false
+        if (replacement === null && expected === null) return true
+        return await didLandOneFile(
+          {
+            target,
+            bytes: replacement === null ? undefined : await blobBytes(replacement.oid),
+            isExecutable: replacement?.mode === '100755',
+            expectsFile: expected !== null,
+            holdsExpected: async (at) => isSameBlob(await blobAt(at, file), expected),
+            guard: async () => isSameBlob(await read(file), expected) && (await canWrite()),
+            assertBound: async () => {
+              await targetOf(file)
+            },
+            canWrite,
           },
-          canWrite,
-        },
-        options.ports,
-      )
+          options.ports,
+        )
+      } catch (error: unknown) {
+        // A link or a folder of the person's in the file's place: a change like any other, kept.
+        if (!isNotALandingFile(error)) throw error
+        return false
+      }
     },
   }
 }

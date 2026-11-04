@@ -85,11 +85,26 @@ export interface RunningLander {
   stopped(): Promise<void>
   /** Kills it hard (SIGKILL; on Windows Node's kill is TerminateProcess) and waits for the end. */
   kill(): Promise<{ readonly isAliveAtKill: boolean; readonly signal: NodeJS.Signals | null }>
+  /** Lets it go on from the stop point, without waiting for its end. */
+  goOn(): Promise<void>
+  /** Once it stands at its second stop, for good: only a kill ends it there. */
+  stoppedAgain(): Promise<void>
   /** Lets it go on from the stop point and returns what its landing returned. */
   release(): Promise<{ readonly exit: number | null; readonly status: string }>
 }
 
 const resultSchema = z.object({ status: z.string() })
+
+type LanderStep = 'staged' | 'aside' | 'compared' | 'placed'
+
+async function untilFile(file: string, what: string): Promise<void> {
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    if (await hasFile(file)) return
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(what)
+}
 
 /** Starts the checked landing, or its recovery, in a process of its own, as window `owner`. */
 export async function startLander(
@@ -101,7 +116,8 @@ export async function startLander(
     readonly atRename: boolean
     readonly isRecovery?: boolean
     readonly viaEngine?: boolean
-    readonly atStep?: 'staged' | 'aside' | 'compared' | 'placed'
+    readonly atStep?: LanderStep
+    readonly next?: { readonly file: string; readonly step: LanderStep }
   },
 ): Promise<RunningLander> {
   const name = (part: string): string =>
@@ -109,6 +125,7 @@ export async function startLander(
   const readyFile = name('ready')
   const releaseFile = name('release')
   const resultFile = name('result')
+  const againFile = name('again')
   const planFile = name('plan.json')
   await writeFile(
     planFile,
@@ -128,6 +145,7 @@ export async function startLander(
       stopFile: stop.file,
       stopAtRename: stop.atRename,
       ...(stop.atStep !== undefined && { stopAtStep: stop.atStep }),
+      ...(stop.next !== undefined && { next: { ...stop.next, readyFile: againFile } }),
       isRecovery: stop.isRecovery ?? false,
       viaEngine: stop.viaEngine ?? false,
     }),
@@ -141,14 +159,9 @@ export async function startLander(
     })
   })
   return {
-    stopped: async () => {
-      const deadline = Date.now() + 60_000
-      while (Date.now() < deadline) {
-        if (await hasFile(readyFile)) return
-        await new Promise((resolve) => setTimeout(resolve, 25))
-      }
-      throw new Error('the lander never reached its stop point')
-    },
+    stopped: () => untilFile(readyFile, 'the lander never reached its stop point'),
+    goOn: () => writeFile(releaseFile, 'go\n'),
+    stoppedAgain: () => untilFile(againFile, 'the lander never reached its second stop'),
     kill: async () => {
       const isAliveAtKill = child.exitCode === null && child.signalCode === null
       child.kill('SIGKILL')

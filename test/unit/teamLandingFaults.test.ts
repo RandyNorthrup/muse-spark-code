@@ -1,23 +1,34 @@
 // What an independent review of the flat-cost landing found (CC-LANDFIX, findings 3 to 6 and 8 to 11).
 // Real repositories, real git, the real lifetime and helper; nothing here stands in for a program.
 import { execFileSync } from 'node:child_process'
-import { readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { checkProcessOver } from '../../src/host/team/checkProcess'
 import { CheckSlots } from '../../src/host/team/checkSlots'
 import { startNativeTeamLifetime } from '../../src/host/team/processLifetime'
 import { StagingCopy } from '../../src/host/team/stagingCopy'
 import { createTeamJournal } from '../../src/host/team/teamJournal'
 import type { EngineLandingPorts } from '../../src/host/team/teamLandingEntry'
+import { recoverOpenLandings } from '../../src/host/team/teamLandingEntry'
 import { createWindowAuthority, createWindowIdentity } from '../../src/host/team/windowIdentity'
 import { runProgram } from '../../src/host/processTree'
 import { HOOK_CONFIG_MAX_BYTES, TEAM_WRITE_SET_MAX, UI_TEXT } from '../../src/shared/constants'
+import { EN } from '../../src/shared/l10n/en'
 import { fixtureGitEnvironment } from './helpers/fixtureGit'
 import { readJobSource } from './helpers/jobSource'
-import { hasFile, landingFixturesIn, stagesIn } from './helpers/teamLander'
+import {
+  buildLander,
+  hasFile,
+  landingFixturesIn,
+  stagesIn,
+  startLander,
+  type LanderBuild,
+} from './helpers/teamLander'
 import {
   fixtureGit,
+  landingDeps,
+  landingPolicy,
   landingRecords,
   landingRunGit,
   landingStatuses,
@@ -229,6 +240,58 @@ describe('a batch of blobs, however large together', () => {
       expect(calls.filter((args) => args.includes('--batch'))).toHaveLength(3)
       expect(calls.filter((args) => args.includes('unpack-file'))).toHaveLength(1)
       expect(await readdir(path.join(fixture.storage, 'parts-scratch'))).toEqual([])
+    },
+    LONG_MS,
+  )
+})
+
+describe('a landing past what one git process may hand back', () => {
+  const BIG = ['one.bin', 'two.bin']
+  const BIG_BYTES = 130 * 1024 * 1024
+  const bigBytes: FixtureBytes = (file, side) => Buffer.alloc(BIG_BYTES, `${side} ${file} `)
+  const expectSide = async (fixture: LandingFixture, side: 'before' | 'after') => {
+    for (const file of BIG) {
+      const held = await bytesOf(fixture, file)
+      expect(held.equals(Buffer.from(bigBytes(file, side)))).toBe(true)
+    }
+  }
+  const shared: { lander?: LanderBuild } = {}
+  beforeAll(async () => {
+    shared.lander = await buildLander()
+  }, 120_000)
+  afterAll(async () => {
+    await shared.lander?.dispose()
+  })
+
+  it(
+    'lands, and a kill at its end recovers: the record never sticks',
+    async () => {
+      const lander = shared.lander
+      if (lander === undefined) throw new Error('the lander did not build')
+      const fixture = await fixtureFor('task-big', BIG, bigBytes)
+      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
+        file: 'two.bin',
+        atRename: false,
+        atStep: 'placed',
+      })
+      await running.stopped()
+      await expectSide(fixture, 'after')
+      await running.kill()
+      await rm(path.join(fixture.root, '.git', 'index.lock'))
+      const deps = landingDeps(
+        fixture,
+        landingPolicy(createWindowIdentity(2000), {
+          confirmTakeover: () => Promise.resolve(true),
+        }),
+      )
+      expect(await recoverOpenLandings(EN, 'en', deps, quiet)).toBe(1)
+      await expectSide(fixture, 'before')
+      expect(await isLocked(fixture)).toBe(false)
+      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
+
+      const { outcome } = await land(fixture)
+      expect(outcome.status).toBe('merged')
+      await expectSide(fixture, 'after')
     },
     LONG_MS,
   )

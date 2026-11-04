@@ -173,6 +173,27 @@ describe('a save while a landing writes', () => {
       await expectKept(fixture, outcome, `a held handle at ${at}`)
     }
   }, 120_000)
+
+  it('keeps both when what went aside changed and a save took the name meanwhile', async () => {
+    const fixture = await fixtureFor('task-handle-both', BATCH)
+    const held: { handle?: FileHandle } = {}
+    const outcome = await land(fixture, {
+      writePorts: {
+        step: async (file, step) => {
+          if (file !== 'b.txt') return
+          if (step === 'staged') held.handle = await open(path.join(fixture.root, 'b.txt'), 'r+')
+          if (step !== 'aside') return
+          await held.handle?.write('a program\n', 0)
+          await writeFile(path.join(fixture.root, 'b.txt'), SAVED)
+        },
+      },
+    })
+    await held.handle?.close()
+    await expectKept(fixture, outcome, 'both')
+    expect(await bytesIn(fixture, 'b.txt')).toBe(SAVED)
+    const asides = await asidesIn(fixture)
+    expect(await bytesIn(fixture, asides.join(''))).toContain('a program\n')
+  }, 120_000)
 })
 
 /** A worker that removes `b.txt` and adds `new.txt`, beside a change to `a.txt`. */

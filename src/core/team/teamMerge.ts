@@ -12,6 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { TEAM_BLOB_PART_MAX_BYTES } from '../../shared/constants'
 import { isGlobMatch } from '../backends/modelapi/globLimits'
 import { isProtectedPath } from '../protectedPaths'
 import { isBelow, resolveWorkspacePath } from '../workspacePath'
@@ -353,15 +354,59 @@ export function parseBlobBatch(
   return blobs
 }
 
-/** One binary-safe batch of the exact immutable blobs needed by this operation. */
+/** Blobs one git process is asked for, within what a runner hands back; one too big stands alone. */
+export interface BlobBatch {
+  readonly oids: readonly string[]
+  readonly isAlone: boolean
+}
+
+/** `oids` in batches of at most `maxBytes`, by what `git cat-file --batch-check` answered for them. */
+export function blobBatches(
+  answer: Uint8Array,
+  oids: readonly string[],
+  maxBytes: number,
+): readonly BlobBatch[] {
+  const lines = Buffer.from(answer).toString('utf8').trim().split('\n')
+  const batches: BlobBatch[] = []
+  let batch: string[] = []
+  let bytes = 0
+  for (const [at, oid] of oids.entries()) {
+    const size = Number(/^[a-f0-9]+ blob (\d+)$/u.exec(lines[at] ?? '')?.[1])
+    if (!Number.isSafeInteger(size)) {
+      throw new TeamMergeError('mergeFailed', 'The team merge could not read its blob sizes')
+    }
+    if (size > maxBytes) {
+      batches.push({ oids: [oid], isAlone: true })
+      continue
+    }
+    if (bytes + size > maxBytes && batch.length > 0) {
+      batches.push({ oids: batch, isAlone: false })
+      batch = []
+      bytes = 0
+    }
+    batch.push(oid)
+    bytes += size
+  }
+  if (batch.length > 0) batches.push({ oids: batch, isAlone: false })
+  return batches
+}
+
+/** The exact immutable blobs needed by this operation, binary-safe, however large together. */
 async function readBlobs(
   runGit: TeamGit,
   root: string,
   names: readonly string[],
 ): Promise<ReadonlyMap<string, Uint8Array>> {
   if (names.length === 0) return new Map()
-  const output = Buffer.from(await runGit(['cat-file', '--batch'], root, names.join('\n') + '\n'))
-  return parseBlobBatch(output, names)
+  const sizes = await runGit(['cat-file', '--batch-check'], root, names.join('\n') + '\n')
+  const blobs = new Map<string, Uint8Array>()
+  for (const batch of blobBatches(sizes, names, TEAM_BLOB_PART_MAX_BYTES)) {
+    const output = Buffer.from(
+      await runGit(['cat-file', '--batch'], root, batch.oids.join('\n') + '\n'),
+    )
+    for (const [name, bytes] of parseBlobBatch(output, batch.oids)) blobs.set(name, bytes)
+  }
+  return blobs
 }
 
 function areBytesEqual(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
