@@ -335,3 +335,19 @@ export function landingTask(fixture: LandingFixture): Parameters<TeamMergePort['
     },
   }
 }
+
+/** Runs the product's `merges.merge` over `fixture`'s real worker copy and returns both outcome and port. */
+export async function landFixture(
+  fixture: LandingFixture,
+  signal: AbortSignal,
+  ports: EngineLandingPorts = {},
+) {
+  const task = landingTask(fixture)
+  const { merges } = productLandingPorts(fixture, ports)
+  const outcome = await merges.merge(
+    { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
+    signal,
+    { allowProtected: false },
+  )
+  return { outcome, merges }
+}

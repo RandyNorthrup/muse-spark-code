@@ -1,42 +1,33 @@
 // What an independent review of the flat-cost landing found (CC-LANDFIX, findings 3 to 6 and 8 to 11).
 // Real repositories, real git, the real lifetime and helper; nothing here stands in for a program.
 import { execFileSync } from 'node:child_process'
-import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { checkProcessOver } from '../../src/host/team/checkProcess'
 import { CheckSlots } from '../../src/host/team/checkSlots'
-import { startNativeTeamLifetime } from '../../src/host/team/processLifetime'
 import { StagingCopy } from '../../src/host/team/stagingCopy'
-import { createTeamJournal } from '../../src/host/team/teamJournal'
 import type { EngineLandingPorts } from '../../src/host/team/teamLandingEntry'
-import { recoverOpenLandings } from '../../src/host/team/teamLandingEntry'
-import { createWindowAuthority, createWindowIdentity } from '../../src/host/team/windowIdentity'
-import { runProgram } from '../../src/host/processTree'
-import { HOOK_CONFIG_MAX_BYTES, TEAM_WRITE_SET_MAX, UI_TEXT } from '../../src/shared/constants'
-import { EN } from '../../src/shared/l10n/en'
+import { TEAM_WRITE_SET_MAX, UI_TEXT } from '../../src/shared/constants'
 import { fixtureGitEnvironment } from './helpers/fixtureGit'
-import { readJobSource } from './helpers/jobSource'
 import {
-  buildLander,
   hasFile,
   landingFixturesIn,
+  recoverAfterKill,
   stagesIn,
-  startLander,
-  type LanderBuild,
+  startStoppedAt,
+  useSharedLander,
 } from './helpers/teamLander'
 import {
   fixtureGit,
-  landingDeps,
-  landingPolicy,
+  landFixture,
   landingRecords,
   landingRunGit,
   landingStatuses,
-  landingTask,
-  productLandingPorts,
   type FixtureBytes,
   type LandingFixture,
 } from './helpers/teamLandingFixture'
+import { startTestTeamLifetime } from './helpers/teamLifetime'
 
 const fixtureFor = landingFixturesIn('asCreated')
 const BATCH = ['a.txt', 'b.txt', 'c.txt']
@@ -56,25 +47,32 @@ async function textOf(fixture: LandingFixture, file: string): Promise<string> {
   return bytes.toString('utf8')
 }
 
-async function land(
+const land = (
   fixture: LandingFixture,
   ports: EngineLandingPorts = {},
   signal: AbortSignal = quiet,
-) {
-  const task = landingTask(fixture)
-  const { merges } = productLandingPorts(fixture, ports)
-  const outcome = await merges.merge(
-    { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
-    signal,
-    { allowProtected: false },
-  )
-  return { outcome, merges }
-}
+) => landFixture(fixture, signal, ports)
 
 const isLocked = (fixture: LandingFixture) => hasFile(path.join(fixture.root, '.git', 'index.lock'))
 
+async function expectAbortedRollback(fixture: LandingFixture): Promise<void> {
+  expect(await isLocked(fixture)).toBe(false)
+  expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
+  expect(await stagesIn(fixture.root)).toEqual([])
+}
+
 async function moveRef(fixture: LandingFixture): Promise<void> {
   await fixtureGit(fixture.root, ['update-ref', fixture.agentsRef, fixture.baseCommit])
+}
+
+async function configureTrapPrograms(root: string, markerFile: string): Promise<void> {
+  const filterCommand = `sh -c "echo ran >> '${markerFile}'; cat"`
+  for (const kind of ['clean', 'smudge', 'process'])
+    await fixtureGit(root, ['config', `filter.owned.${kind}`, filterCommand])
+  await writeFile(path.join(root, '.git', 'info', 'attributes'), '* filter=owned\n')
+  const aliasCommand = `!echo ran >> '${markerFile}'`
+  for (const name of ['rev-parse', 'ls-tree', 'ls-files', 'cat-file', 'hash-object', 'config'])
+    await fixtureGit(root, ['config', `alias.${name}`, aliasCommand])
 }
 
 describe("the repository's own programs", () => {
@@ -84,21 +82,7 @@ describe("the repository's own programs", () => {
       const fixture = await fixtureFor('task-programs', BATCH)
       const { root } = fixture
       const ran = path.join(fixture.storage, 'a-program-ran').replaceAll('\\', '/')
-      const program = `!echo ran >> '${ran}'`
-      const filter = `sh -c "echo ran >> '${ran}'; cat"`
-      await fixtureGit(root, ['config', 'filter.owned.clean', filter])
-      await fixtureGit(root, ['config', 'filter.owned.smudge', filter])
-      await fixtureGit(root, ['config', 'filter.owned.process', filter])
-      await writeFile(path.join(root, '.git', 'info', 'attributes'), '* filter=owned\n')
-      for (const command of [
-        'rev-parse',
-        'ls-tree',
-        'ls-files',
-        'cat-file',
-        'hash-object',
-        'config',
-      ])
-        await fixtureGit(root, ['config', `alias.${command}`, program])
+      await configureTrapPrograms(root, ran)
       // Stat-dirty: a look at this file's state has to read it, and asks the filter.
       await writeFile(path.join(root, 'a.txt'), 'before\n')
       const { outcome } = await land(fixture)
@@ -128,9 +112,7 @@ describe('stopping a landing in the middle of its batch', () => {
       await expect(land(fixture, ports, stop.signal)).rejects.toThrow('stopped by the caller')
       const left = await Promise.all(files.map((file) => textOf(fixture, file)))
       expect(new Set(left)).toEqual(new Set(['before\n']))
-      expect(await isLocked(fixture)).toBe(false)
-      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
-      expect(await stagesIn(fixture.root)).toEqual([])
+      await expectAbortedRollback(fixture)
     },
     LONG_MS,
   )
@@ -150,9 +132,7 @@ describe('stopping a landing in the middle of its batch', () => {
       }
       await expect(land(fixture, ports, stop.signal)).rejects.toThrow('stopped by the caller')
       for (const file of BATCH) expect(await textOf(fixture, file)).toBe('before\n')
-      expect(await isLocked(fixture)).toBe(false)
-      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
-      expect(await stagesIn(fixture.root)).toEqual([])
+      await expectAbortedRollback(fixture)
     },
     LONG_MS,
   )
@@ -243,25 +223,29 @@ describe('a batch of blobs, however large together', () => {
         stored.set(oid, bytes)
       }
       const calls: (readonly string[])[] = []
+      const scratchDir = path.join(fixture.storage, 'parts-scratch')
       const staging = new StagingCopy(
         async (args, options) => {
           calls.push(args)
-          return Buffer.from(await landingRunGit(args, options.cwd, options.input, options.env))
+          const raw = await landingRunGit(args, options.cwd, options.input, options.env)
+          return Buffer.from(raw)
         },
         process.env,
-        path.join(fixture.storage, 'parts-scratch'),
+        scratchDir,
         4000,
       )
-      const parts = await staging.blobParts(root, oids)
-      for (const part of parts) {
-        const read = await staging.readBlobPart(root, part)
-        for (const oid of part.oids) expect(read.get(oid)).toEqual(stored.get(oid))
+      const recovered = new Map<string, Uint8Array>()
+      const partsList = await staging.blobParts(root, oids)
+      for (const part of partsList) {
+        const entries = await staging.readBlobPart(root, part)
+        for (const [oid, content] of entries) recovered.set(oid, content)
       }
-      expect(new Set(parts.flatMap((part) => part.oids))).toEqual(new Set(oids))
+      expect(recovered.size).toBe(oids.length)
+      for (const oid of oids) expect(recovered.get(oid)).toEqual(stored.get(oid))
       // Three that fit one at a time, and the one that fits in none by itself.
       expect(calls.filter((args) => args.includes('--batch'))).toHaveLength(3)
       expect(calls.filter((args) => args.includes('unpack-file'))).toHaveLength(1)
-      expect(await readdir(path.join(fixture.storage, 'parts-scratch'))).toEqual([])
+      expect(await readdir(scratchDir)).toEqual([])
     },
     LONG_MS,
   )
@@ -277,36 +261,16 @@ describe('a landing past what one git process may hand back', () => {
       expect(held.equals(Buffer.from(bigBytes(file, side)))).toBe(true)
     }
   }
-  const shared: { lander?: LanderBuild } = {}
-  beforeAll(async () => {
-    shared.lander = await buildLander()
-  }, 120_000)
-  afterAll(async () => {
-    await shared.lander?.dispose()
-  })
+  const getLander = useSharedLander()
 
   it(
     'lands, and a kill at its end recovers: the record never sticks',
     async () => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await fixtureFor('task-big', BIG, bigBytes)
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'two.bin',
-        atRename: false,
-        atStep: 'placed',
-      })
-      await running.stopped()
+      const running = await startStoppedAt(getLander(), fixture, 'two.bin', 'placed')
       await expectSide(fixture, 'after')
       await running.kill()
-      await rm(path.join(fixture.root, '.git', 'index.lock'))
-      const deps = landingDeps(
-        fixture,
-        landingPolicy(createWindowIdentity(2000), {
-          confirmTakeover: () => Promise.resolve(true),
-        }),
-      )
-      expect(await recoverOpenLandings(EN, 'en', deps, quiet)).toBe(1)
+      await recoverAfterKill(fixture, quiet)
       await expectSide(fixture, 'before')
       expect(await isLocked(fixture)).toBe(false)
       expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
@@ -320,32 +284,8 @@ describe('a landing past what one git process may hand back', () => {
 })
 
 /** The real lifetime, with this host's load guard at the case's say. */
-async function lifetimeUnder(root: string, isHostBusy: () => boolean) {
-  const owner = createWindowIdentity(Date.now())
-  const systemRoot = process.env['SystemRoot']
-  const started = await startNativeTeamLifetime({
-    journal: createTeamJournal({
-      storageDirectory: path.join(root, 'lifetime'),
-      authority: createWindowAuthority(owner, () => Promise.resolve()),
-      owner,
-      maxRecordBytes: HOOK_CONFIG_MAX_BYTES,
-      platform: process.platform,
-    }),
-    isHostBusy,
-    killGraceMs: 1000,
-    ...(process.platform === 'win32' &&
-      systemRoot !== undefined && {
-        windows: {
-          storageDir: path.join(root, 'job'),
-          systemRoot,
-          readJobSource,
-          run: runProgram,
-          log: () => undefined,
-        },
-      }),
-  })
-  return started.lifetime
-}
+const lifetimeUnder = (root: string, isHostBusy: () => boolean) =>
+  startTestTeamLifetime(root, 'lifetime', isHostBusy)
 
 /** Blocks this thread, as a machine under load does: timers and pipes wait together. */
 function stall(ms: number): void {

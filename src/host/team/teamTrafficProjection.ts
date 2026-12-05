@@ -212,15 +212,15 @@ const rowPaths = (names: readonly string[]): readonly string[] =>
 A row that fits, repaired if it must be: one bad row is never all of Traffic, and a Recover or an Undo
 stays where a person can reach it. One that cannot be repaired is left out, and the rest stand.
 */
-function fittingRows<Row>(
-  rows: readonly unknown[],
+function fittingRows<Input, Row>(
+  rows: readonly Input[],
   schema: z.ZodMiniType<Row>,
-  repair: (row: never) => unknown,
+  repair: (row: Input) => unknown,
 ): Row[] {
   const fit: Row[] = []
   for (const row of rows.slice(0, TEAM_SCHED_HISTORY_MAX)) {
     const parsed = schema.safeParse(row)
-    const repaired = parsed.success ? parsed : schema.safeParse(repair(row as never))
+    const repaired = parsed.success ? parsed : schema.safeParse(repair(row))
     if (repaired.success) fit.push(repaired.data)
   }
   return fit
@@ -377,7 +377,7 @@ export function projectTeamTraffic(
         heavyCommands: hint.heavyCommands,
       })),
       trafficSliceSchema.shape.windows.def.element,
-      (row: TrafficSlice['windows'][number]) => ({ ...row, paths: [] }),
+      (row) => ({ ...row, paths: [] }),
     ),
     localWorkers: active.length,
     workerCap: cap,
@@ -400,17 +400,17 @@ export function projectTeamTraffic(
         })),
       ],
       trafficSliceSchema.shape.recovery.def.element,
-      (row: TrafficSlice['recovery'][number]) => ({ ...row, paths: [], detail: '' }),
+      (row) => ({ ...row, paths: [], detail: '' }),
     ),
     conflicts: fittingRows(
       predictConflicts(board, sharedFiles),
       trafficSliceSchema.shape.conflicts.def.element,
-      (row: TrafficSlice['conflicts'][number]) => ({ ...row, paths: rowPaths(row.paths) }),
+      (row) => ({ ...row, paths: rowPaths(row.paths) }),
     ),
     mergeQueue: fittingRows(
       mergeQueueRows(board, service),
       trafficSliceSchema.shape.mergeQueue.def.element,
-      (row: TrafficSlice['mergeQueue'][number]) => ({ ...row, reason: '' }),
+      (row) => ({ ...row, reason: '' }),
     ),
     mergePaused: service.landingPaused(),
     copies: [],

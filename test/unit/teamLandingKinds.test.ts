@@ -7,36 +7,30 @@ import {
   mkdir,
   readdir,
   readFile,
-  realpath,
   rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { LandingWriteStep } from '../../src/host/team/landingWrite'
 import type { EngineLandingPorts } from '../../src/host/team/teamLandingEntry'
-import { recoverOpenLandings } from '../../src/host/team/teamLandingEntry'
-import { createWindowIdentity } from '../../src/host/team/windowIdentity'
 import { LANDING_ASIDE_SUFFIX, UI_TEXT } from '../../src/shared/constants'
-import { EN } from '../../src/shared/l10n/en'
 import {
-  buildLander,
+  expectRecoveredClean,
   hasFile,
   landingFixturesIn,
-  stagesIn,
-  startLander,
-  type LanderBuild,
+  recoverAfterKill,
+  startStoppedAt,
+  useSharedLander,
+  type RunningLander,
 } from './helpers/teamLander'
 import {
   fixtureGit,
-  landingDeps,
-  landingPolicy,
+  landFixture,
   landingRecords,
   landingStatuses,
-  landingTask,
-  productLandingPorts,
   type FixtureBytes,
   type LandingFixture,
 } from './helpers/teamLandingFixture'
@@ -45,25 +39,9 @@ const LONG_MS = 300_000
 const signal = new AbortController().signal
 const fixtureFor = landingFixturesIn('asCreated')
 const isPosix = process.platform !== 'win32'
-const shared: { lander?: LanderBuild } = {}
-
-beforeAll(async () => {
-  shared.lander = await buildLander()
-}, 120_000)
-afterAll(async () => {
-  await shared.lander?.dispose()
-})
-
-async function land(fixture: LandingFixture, ports: EngineLandingPorts = {}) {
-  const task = landingTask(fixture)
-  const { merges } = productLandingPorts(fixture, ports)
-  const outcome = await merges.merge(
-    { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
-    signal,
-    { allowProtected: false },
-  )
-  return { outcome, merges }
-}
+const getLander = useSharedLander()
+const land = (fixture: LandingFixture, ports: EngineLandingPorts = {}) =>
+  landFixture(fixture, signal, ports)
 
 const textOf = (fixture: LandingFixture, file: string): Promise<string> =>
   readFile(path.join(fixture.root, file), 'utf8')
@@ -100,9 +78,12 @@ async function isExecutableIn(fixture: LandingFixture, file: string): Promise<bo
   return (info.mode & 0o111) !== 0
 }
 
-/** Every file as it was, by bytes and, where the system keeps it, by mode. */
-async function expectBefore(fixture: LandingFixture): Promise<void> {
-  for (const file of MODES_BATCH) {
+/** Every file in `files` as it was, by bytes and, where the system keeps it, by mode. */
+async function expectBefore(
+  fixture: LandingFixture,
+  files: readonly string[] = MODES_BATCH,
+): Promise<void> {
+  for (const file of files) {
     expect({ file, bytes: await textOf(fixture, file) }).toEqual({
       file,
       bytes: modeBytes(file, 'before'),
@@ -166,14 +147,7 @@ describe("a file's mode through a landing", () => {
       const undone = await merges.undo?.(fixture.taskId, outcome.refusal.landingId ?? '', signal)
       expect(undone?.status).toBe('undone')
       expect(await textOf(fixture, 'z-last.txt')).toBe('the person\n')
-      for (const file of [...FLIPPED, 'plain.txt']) {
-        expect({ file, bytes: await textOf(fixture, file) }).toEqual({
-          file,
-          bytes: modeBytes(file, 'before'),
-        })
-        if (isPosix)
-          expect({ file, on: await isExecutableIn(fixture, file) }).toEqual({ file, on: false })
-      }
+      await expectBefore(fixture, [...FLIPPED, 'plain.txt'])
     },
     LONG_MS,
   )
@@ -181,18 +155,11 @@ describe("a file's mode through a landing", () => {
   it(
     'goes back when a real kill stops the batch',
     async () => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await flippingWorker('task-mode-kill')
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'z-last.txt',
-        atRename: false,
-        atStep: 'placed',
-      })
-      await running.stopped()
+      const running = await startStoppedAt(getLander(), fixture, 'z-last.txt', 'placed')
       if (isPosix) expect(await isExecutableIn(fixture, 'script.sh')).toBe(true)
       expect(await running.kill()).toEqual({ isAliveAtKill: true, signal: 'SIGKILL' })
-      await recoverAfter(fixture)
+      await recoverAfterKill(fixture, signal)
       await expectBefore(fixture)
       expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
       expect(await fixtureGit(fixture.root, ['status', '--porcelain'])).toBe('')
@@ -201,14 +168,60 @@ describe("a file's mode through a landing", () => {
   )
 })
 
-/** The next window: the person has removed the dead lander's lock and given their Take over. */
-async function recoverAfter(fixture: LandingFixture): Promise<void> {
-  await rm(path.join(fixture.root, '.git', 'index.lock'))
-  const deps = landingDeps(
-    fixture,
-    landingPolicy(createWindowIdentity(2000), { confirmTakeover: () => Promise.resolve(true) }),
-  )
-  expect(await recoverOpenLandings(EN, 'en', deps, signal)).toBe(1)
+async function expectSettledNotLanded(fixture: LandingFixture, at: string): Promise<void> {
+  expect({ at, isLocked: await hasFile(path.join(fixture.root, '.git', 'index.lock')) }).toEqual({
+    at,
+    isLocked: false,
+  })
+  const statuses = await landingStatuses(fixture.storage)
+  expect({ at, statuses }).not.toEqual({ at, statuses: expect.arrayContaining(['open']) })
+  expect(statuses).not.toContain('landed')
+}
+
+async function recoverAfterReplacingB(
+  fixture: LandingFixture,
+  replaceB: (fixture: LandingFixture) => Promise<void>,
+): Promise<void> {
+  const running = await startStoppedAt(getLander(), fixture, 'c.txt', 'placed')
+  await running.kill()
+  await replaceB(fixture)
+  await recoverAfterKill(fixture, signal)
+  expect(await textOf(fixture, 'a.txt')).toBe('before\n')
+  expect(await textOf(fixture, 'c.txt')).toBe('before\n')
+  const [record] = await landingRecords(fixture.storage)
+  expect(record).toMatchObject({ status: 'recovered', conflicts: ['b.txt'] })
+}
+
+async function undoAfterReplacingB(
+  fixture: LandingFixture,
+  replaceB: (fixture: LandingFixture) => Promise<void>,
+): Promise<void> {
+  const { outcome, merges } = await land(fixture, {
+    writePorts: {
+      step: async (file, step) => {
+        if (file === 'c.txt' && step === 'staged')
+          await writeFile(path.join(fixture.root, 'c.txt'), 'the person\n')
+      },
+    },
+  })
+  if (outcome.refusal?.kind !== 'changed') throw new Error('the batch did not stop')
+  await replaceB(fixture)
+  const undone = await merges.undo?.(fixture.taskId, outcome.refusal.landingId ?? '', signal)
+  expect(undone?.status).toBe('undone')
+  expect(undone?.kept).toContain('b.txt')
+  expect(await textOf(fixture, 'a.txt')).toBe('before\n')
+}
+
+async function killOpenAndRecoverBatch(
+  fixture: LandingFixture,
+  running: RunningLander,
+  files: readonly string[],
+): Promise<void> {
+  expect(await running.kill()).toEqual({ isAliveAtKill: true, signal: 'SIGKILL' })
+  expect(await landingStatuses(fixture.storage)).toEqual(['open'])
+  await recoverAfterKill(fixture, signal)
+  for (const file of files) expect(await textOf(fixture, file)).toBe('before\n')
+  await expectRecoveredClean(fixture)
 }
 
 /** What the person does: `b.txt` is a link now, to a file of theirs. */
@@ -263,13 +276,13 @@ describe.runIf(isPosix)('a link the person puts in a file’s place', () => {
     expect({ at, isLink: info.isSymbolicLink() }).toEqual({ at, isLink: true })
     expect(await textOf(fixture, 'keep.me')).toBe(KEPT)
     // Nothing stays stuck behind it: the lock is free and the record settled.
-    expect({ at, isLocked: await hasFile(path.join(fixture.root, '.git', 'index.lock')) }).toEqual({
-      at,
-      isLocked: false,
-    })
-    const statuses = await landingStatuses(fixture.storage)
-    expect({ at, statuses }).not.toEqual({ at, statuses: expect.arrayContaining(['open']) })
-    expect(statuses).not.toContain('landed')
+    await expectSettledNotLanded(fixture, at)
+  }
+
+  async function expectLinkIntact(fixture: LandingFixture): Promise<void> {
+    const info = await lstat(path.join(fixture.root, 'b.txt'))
+    expect(info.isSymbolicLink()).toBe(true)
+    expect(await textOf(fixture, 'keep.me')).toBe(KEPT)
   }
 
   it.each(['staged', 'aside', 'compared', 'placed'] as const)(
@@ -314,25 +327,16 @@ describe.runIf(isPosix)('a link the person puts in a file’s place', () => {
   it(
     'stays a link, named, when a kill leaves it aside',
     async () => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await linkFixture('task-link-kill')
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'b.txt',
-        atRename: false,
-        atStep: 'aside',
-      })
-      await running.stopped()
+      const running = await startStoppedAt(getLander(), fixture, 'b.txt', 'aside')
       const names = await readdir(fixture.root)
       const aside = names.find((name) => name.endsWith(LANDING_ASIDE_SUFFIX))
       if (aside === undefined) throw new Error('nothing went aside')
       await rm(path.join(fixture.root, aside))
       await symlink('keep.me', path.join(fixture.root, aside))
       await running.kill()
-      await recoverAfter(fixture)
-      const info = await lstat(path.join(fixture.root, 'b.txt'))
-      expect(info.isSymbolicLink()).toBe(true)
-      expect(await textOf(fixture, 'keep.me')).toBe(KEPT)
+      await recoverAfterKill(fixture, signal)
+      await expectLinkIntact(fixture)
       const [record] = await landingRecords(fixture.storage)
       expect(record?.conflicts).toContain('b.txt')
       expect(await textOf(fixture, 'a.txt')).toBe('before\n')
@@ -343,25 +347,9 @@ describe.runIf(isPosix)('a link the person puts in a file’s place', () => {
   it(
     'does not stop Recover, and is named, when it comes after a kill',
     async () => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await linkFixture('task-link-recover')
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'c.txt',
-        atRename: false,
-        atStep: 'placed',
-      })
-      await running.stopped()
-      await running.kill()
-      await makeLink(fixture)
-      await recoverAfter(fixture)
-      const info = await lstat(path.join(fixture.root, 'b.txt'))
-      expect(info.isSymbolicLink()).toBe(true)
-      expect(await textOf(fixture, 'keep.me')).toBe(KEPT)
-      expect(await textOf(fixture, 'a.txt')).toBe('before\n')
-      expect(await textOf(fixture, 'c.txt')).toBe('before\n')
-      const [record] = await landingRecords(fixture.storage)
-      expect(record).toMatchObject({ status: 'recovered', conflicts: ['b.txt'] })
+      await recoverAfterReplacingB(fixture, makeLink)
+      await expectLinkIntact(fixture)
     },
     LONG_MS,
   )
@@ -370,22 +358,8 @@ describe.runIf(isPosix)('a link the person puts in a file’s place', () => {
     'does not stop Undo Merge, and is named',
     async () => {
       const fixture = await linkFixture('task-link-undo')
-      const { outcome, merges } = await land(fixture, {
-        writePorts: {
-          step: async (file, step) => {
-            if (file === 'c.txt' && step === 'staged')
-              await writeFile(path.join(fixture.root, 'c.txt'), 'the person\n')
-          },
-        },
-      })
-      if (outcome.refusal?.kind !== 'changed') throw new Error('the batch did not stop')
-      await makeLink(fixture)
-      const undone = await merges.undo?.(fixture.taskId, outcome.refusal.landingId ?? '', signal)
-      expect(undone?.status).toBe('undone')
-      expect(undone?.kept).toContain('b.txt')
-      const info = await lstat(path.join(fixture.root, 'b.txt'))
-      expect(info.isSymbolicLink()).toBe(true)
-      expect(await textOf(fixture, 'a.txt')).toBe('before\n')
+      await undoAfterReplacingB(fixture, makeLink)
+      await expectLinkIntact(fixture)
     },
     LONG_MS,
   )
@@ -413,23 +387,9 @@ describe('a folder the person puts in a file’s place', () => {
   it(
     'does not stop Recover, and is named, when it comes after a kill',
     async () => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await fixtureFor('task-folder-recover', BATCH)
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'c.txt',
-        atRename: false,
-        atStep: 'placed',
-      })
-      await running.stopped()
-      await running.kill()
-      await makeFolder(fixture)
-      await recoverAfter(fixture)
+      await recoverAfterReplacingB(fixture, makeFolder)
       expect(await textOf(fixture, 'b.txt/inside.txt')).toBe('the person\n')
-      expect(await textOf(fixture, 'a.txt')).toBe('before\n')
-      expect(await textOf(fixture, 'c.txt')).toBe('before\n')
-      const [record] = await landingRecords(fixture.storage)
-      expect(record).toMatchObject({ status: 'recovered', conflicts: ['b.txt'] })
     },
     LONG_MS,
   )
@@ -438,21 +398,8 @@ describe('a folder the person puts in a file’s place', () => {
     'does not stop Undo Merge, and is named',
     async () => {
       const fixture = await fixtureFor('task-folder-undo', BATCH)
-      const { outcome, merges } = await land(fixture, {
-        writePorts: {
-          step: async (file, step) => {
-            if (file === 'c.txt' && step === 'staged')
-              await writeFile(path.join(fixture.root, 'c.txt'), 'the person\n')
-          },
-        },
-      })
-      if (outcome.refusal?.kind !== 'changed') throw new Error('the batch did not stop')
-      await makeFolder(fixture)
-      const undone = await merges.undo?.(fixture.taskId, outcome.refusal.landingId ?? '', signal)
-      expect(undone?.status).toBe('undone')
-      expect(undone?.kept).toContain('b.txt')
+      await undoAfterReplacingB(fixture, makeFolder)
       expect(await textOf(fixture, 'b.txt/inside.txt')).toBe('the person\n')
-      expect(await textOf(fixture, 'a.txt')).toBe('before\n')
     },
     LONG_MS,
   )
@@ -498,10 +445,7 @@ describe('a folder the person puts in a file’s place', () => {
       )
       expect({ at, settled }).not.toEqual({ at, settled: 'merged' })
       expect(await textOf(fixture, 'b.txt/inside.txt')).toBe('the person\n')
-      expect(await hasFile(path.join(fixture.root, '.git', 'index.lock'))).toBe(false)
-      const statuses = await landingStatuses(fixture.storage)
-      expect({ at, statuses }).not.toEqual({ at, statuses: expect.arrayContaining(['open']) })
-      expect(statuses).not.toContain('landed')
+      await expectSettledNotLanded(fixture, at)
     },
     LONG_MS,
   )
@@ -513,23 +457,11 @@ describe('a real kill while a moved ref is being answered', () => {
   it(
     'after the last write, before anything looked: Recover puts it all back',
     async () => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await fixtureFor('task-ref-kill-end', BATCH)
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'c.txt',
-        atRename: false,
-        atStep: 'placed',
-      })
-      await running.stopped()
+      const running = await startStoppedAt(getLander(), fixture, 'c.txt', 'placed')
       for (const file of BATCH) expect(await textOf(fixture, file)).toBe('after\n')
       await moveRef(fixture)
-      expect(await running.kill()).toEqual({ isAliveAtKill: true, signal: 'SIGKILL' })
-      expect(await landingStatuses(fixture.storage)).toEqual(['open'])
-      await recoverAfter(fixture)
-      for (const file of BATCH) expect(await textOf(fixture, file)).toBe('before\n')
-      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
-      expect(await fixtureGit(fixture.root, ['status', '--porcelain'])).toBe('')
+      await killOpenAndRecoverBatch(fixture, running, BATCH)
     },
     LONG_MS,
   )
@@ -537,27 +469,16 @@ describe('a real kill while a moved ref is being answered', () => {
   it.each(['staged', 'aside', 'compared', 'placed'] as const)(
     'in the roll-back it started, at the step %s: Recover finishes it',
     async (step: LandingWriteStep) => {
-      const lander = shared.lander
-      if (lander === undefined) throw new Error('the lander did not build')
       const fixture = await fixtureFor(`task-ref-kill-${step}`, BATCH)
-      const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-        file: 'c.txt',
-        atRename: false,
-        atStep: 'placed',
-        next: { file: 'b.txt', step },
+      const running = await startStoppedAt(getLander(), fixture, 'c.txt', 'placed', {
+        file: 'b.txt',
+        step,
       })
-      await running.stopped()
       await moveRef(fixture)
       await running.goOn()
       await running.stoppedAgain()
       expect(await hasFile(path.join(fixture.root, '.git', 'index.lock'))).toBe(true)
-      expect(await running.kill()).toEqual({ isAliveAtKill: true, signal: 'SIGKILL' })
-      expect(await landingStatuses(fixture.storage)).toEqual(['open'])
-      await recoverAfter(fixture)
-      for (const file of BATCH) expect(await textOf(fixture, file)).toBe('before\n')
-      expect(await stagesIn(fixture.root)).toEqual([])
-      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
-      expect(await fixtureGit(fixture.root, ['status', '--porcelain'])).toBe('')
+      await killOpenAndRecoverBatch(fixture, running, BATCH)
     },
     LONG_MS,
   )

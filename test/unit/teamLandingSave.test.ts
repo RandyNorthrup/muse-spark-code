@@ -8,36 +8,29 @@ import {
   open,
   readdir,
   readFile,
-  realpath,
   rename,
   rm,
   writeFile,
   type FileHandle,
 } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { LandingWriteStep } from '../../src/host/team/landingWrite'
 import type { EngineLandingPorts } from '../../src/host/team/teamLandingEntry'
-import { recoverOpenLandings } from '../../src/host/team/teamLandingEntry'
-import { createWindowIdentity } from '../../src/host/team/windowIdentity'
 import { LANDING_ASIDE_SUFFIX } from '../../src/shared/constants'
-import { EN } from '../../src/shared/l10n/en'
 import {
-  buildLander,
+  expectRecoveredClean,
   hasFile,
   landingFixturesIn,
+  recoverAfterKill,
   stagesIn,
-  startLander,
-  type LanderBuild,
+  startStoppedAt,
+  useSharedLander,
 } from './helpers/teamLander'
 import {
   fixtureGit,
-  landingDeps,
-  landingPolicy,
+  landFixture,
   landingRecords,
-  landingStatuses,
-  landingTask,
-  productLandingPorts,
   type LandingFixture,
 } from './helpers/teamLandingFixture'
 
@@ -47,12 +40,8 @@ const BATCH = ['a.txt', 'b.txt', 'c.txt']
 const SAVED = 'the person\n'
 
 async function land(fixture: LandingFixture, ports: EngineLandingPorts) {
-  const task = landingTask(fixture)
-  return await productLandingPorts(fixture, ports).merges.merge(
-    { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
-    signal,
-    { allowProtected: false },
-  )
+  const { outcome } = await landFixture(fixture, signal, ports)
+  return outcome
 }
 
 async function bytesIn(fixture: LandingFixture, file: string): Promise<string> {
@@ -156,39 +145,50 @@ describe('a save while a landing writes', () => {
     await expectKept(fixture, outcome, 'before the link')
   }, 120_000)
 
-  it('keeps what a program still holding the old file writes, while it can be seen', async () => {
-    for (const at of ['aside', 'compared'] as const) {
-      const fixture = await fixtureFor(`task-handle-${at}`, BATCH)
-      const held: { handle?: FileHandle } = {}
-      const outcome = await land(fixture, {
-        writePorts: {
-          step: async (file, step) => {
-            if (file !== 'b.txt') return
-            if (step === 'staged') held.handle = await open(path.join(fixture.root, 'b.txt'), 'r+')
-            if (step === at) await held.handle?.write(SAVED, 0)
-          },
-        },
-      })
-      await held.handle?.close()
-      await expectKept(fixture, outcome, `a held handle at ${at}`)
-    }
-  }, 120_000)
-
-  it('keeps both when what went aside changed and a save took the name meanwhile', async () => {
-    const fixture = await fixtureFor('task-handle-both', BATCH)
+  async function landWithOpenB(
+    taskId: string,
+    onStep: (
+      step: LandingWriteStep,
+      handle: FileHandle | undefined,
+      fixture: LandingFixture,
+    ) => Promise<void>,
+  ) {
+    const fixture = await fixtureFor(taskId, BATCH)
     const held: { handle?: FileHandle } = {}
     const outcome = await land(fixture, {
       writePorts: {
         step: async (file, step) => {
           if (file !== 'b.txt') return
           if (step === 'staged') held.handle = await open(path.join(fixture.root, 'b.txt'), 'r+')
-          if (step !== 'aside') return
-          await held.handle?.write('a program\n', 0)
-          await writeFile(path.join(fixture.root, 'b.txt'), SAVED)
+          await onStep(step, held.handle, fixture)
         },
       },
     })
     await held.handle?.close()
+    return { fixture, outcome }
+  }
+
+  it('keeps what a program still holding the old file writes, while it can be seen', async () => {
+    for (const at of ['aside', 'compared'] as const) {
+      const { fixture, outcome } = await landWithOpenB(
+        `task-handle-${at}`,
+        async (step, handle) => {
+          if (step === at) await handle?.write(SAVED, 0)
+        },
+      )
+      await expectKept(fixture, outcome, `a held handle at ${at}`)
+    }
+  }, 120_000)
+
+  it('keeps both when what went aside changed and a save took the name meanwhile', async () => {
+    const { fixture, outcome } = await landWithOpenB(
+      'task-handle-both',
+      async (step, handle, current) => {
+        if (step !== 'aside') return
+        await handle?.write('a program\n', 0)
+        await writeFile(path.join(current.root, 'b.txt'), SAVED)
+      },
+    )
     await expectKept(fixture, outcome, 'both')
     expect(await bytesIn(fixture, 'b.txt')).toBe(SAVED)
     const asides = await asidesIn(fixture)
@@ -299,13 +299,7 @@ describe('Undo Merge while the person saves', () => {
           },
         },
       }
-      const task = landingTask(fixture)
-      const { merges } = productLandingPorts(fixture, stopper)
-      const outcome = await merges.merge(
-        { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
-        signal,
-        { allowProtected: false },
-      )
+      const { outcome, merges } = await landFixture(fixture, signal, stopper)
       if (outcome.refusal?.kind !== 'changed') throw new Error('the batch did not stop')
       armed.isOn = true
       const undone = await merges.undo?.(fixture.taskId, outcome.refusal.landingId ?? '', signal)
@@ -316,36 +310,24 @@ describe('Undo Merge while the person saves', () => {
   }, 300_000)
 })
 
-const shared: { lander?: LanderBuild } = {}
-beforeAll(async () => {
-  shared.lander = await buildLander()
-}, 120_000)
-afterAll(async () => {
-  await shared.lander?.dispose()
-})
+const getLander = useSharedLander()
 
 /** A real lander stopped at one step of writing `b.txt`, alive, with its lock held. */
 async function stoppedAt(taskId: string, step: LandingWriteStep) {
-  const lander = shared.lander
-  if (lander === undefined) throw new Error('the lander did not build')
   const fixture = await fixtureFor(taskId, BATCH)
-  const running = await startLander(lander, fixture, createWindowIdentity(1000), {
-    file: 'b.txt',
-    atRename: false,
-    atStep: step,
-  })
-  await running.stopped()
+  const running = await startStoppedAt(getLander(), fixture, 'b.txt', step)
   return { fixture, running }
 }
 
-/** The next window: the person has removed the dead lander's lock and given their Take over. */
-async function recoverAfter(fixture: LandingFixture): Promise<void> {
-  await rm(path.join(fixture.root, '.git', 'index.lock'))
-  const deps = landingDeps(
-    fixture,
-    landingPolicy(createWindowIdentity(2000), { confirmTakeover: () => Promise.resolve(true) }),
-  )
-  expect(await recoverOpenLandings(EN, 'en', deps, signal)).toBe(1)
+/** Rewrites the single aside file at `step`, kills the lander, and runs Take over recovery. */
+async function overwriteAsideAndRecover(taskId: string, step: LandingWriteStep) {
+  const { fixture, running } = await stoppedAt(taskId, step)
+  const asides = await asidesIn(fixture)
+  expect(asides).toHaveLength(1)
+  await writeFile(path.join(fixture.root, asides.join('')), SAVED)
+  await running.kill()
+  await recoverAfterKill(fixture, signal)
+  return fixture
 }
 
 describe('a landing killed between the steps of one write', () => {
@@ -354,23 +336,16 @@ describe('a landing killed between the steps of one write', () => {
     async (step) => {
       const { fixture, running } = await stoppedAt(`task-kill-${step}`, step)
       expect(await running.kill()).toEqual({ isAliveAtKill: true, signal: 'SIGKILL' })
-      await recoverAfter(fixture)
+      await recoverAfterKill(fixture, signal)
       for (const file of BATCH) expect(await bytesIn(fixture, file)).toBe('before\n')
       expect(await asidesIn(fixture)).toEqual([])
-      expect(await stagesIn(fixture.root)).toEqual([])
-      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
-      expect(await fixtureGit(fixture.root, ['status', '--porcelain'])).toBe('')
+      await expectRecoveredClean(fixture)
     },
     120_000,
   )
 
   it('keeps a save that went aside with the file, and names it', async () => {
-    const { fixture, running } = await stoppedAt('task-kill-aside-save', 'aside')
-    const asides = await asidesIn(fixture)
-    expect(asides).toHaveLength(1)
-    await writeFile(path.join(fixture.root, asides.join('')), SAVED)
-    await running.kill()
-    await recoverAfter(fixture)
+    const fixture = await overwriteAsideAndRecover('task-kill-aside-save', 'aside')
     expect(await bytesIn(fixture, 'b.txt')).toBe(SAVED)
     expect(await asidesIn(fixture)).toEqual([])
     const [record] = await landingRecords(fixture.storage)
@@ -378,12 +353,7 @@ describe('a landing killed between the steps of one write', () => {
   }, 120_000)
 
   it('keeps a change to what went aside when the new file already stands, and names it', async () => {
-    const { fixture, running } = await stoppedAt('task-kill-aside-after', 'placed')
-    const asides = await asidesIn(fixture)
-    expect(asides).toHaveLength(1)
-    await writeFile(path.join(fixture.root, asides.join('')), SAVED)
-    await running.kill()
-    await recoverAfter(fixture)
+    const fixture = await overwriteAsideAndRecover('task-kill-aside-after', 'placed')
     const [record] = await landingRecords(fixture.storage)
     expect(record?.conflicts).toEqual(['b.txt'])
     const held = await asidesIn(fixture)
@@ -394,7 +364,7 @@ describe('a landing killed between the steps of one write', () => {
     const { fixture, running } = await stoppedAt('task-kill-free-name', 'aside')
     await writeFile(path.join(fixture.root, 'b.txt'), SAVED)
     await running.kill()
-    await recoverAfter(fixture)
+    await recoverAfterKill(fixture, signal)
     expect(await bytesIn(fixture, 'b.txt')).toBe(SAVED)
     const [record] = await landingRecords(fixture.storage)
     expect(record?.conflicts).toEqual(['b.txt'])

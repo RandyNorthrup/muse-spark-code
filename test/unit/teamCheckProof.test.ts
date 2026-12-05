@@ -9,20 +9,15 @@ import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { WorkerRolePolicy } from '../../src/core/team/workers/workerTypes'
-import { runProgram } from '../../src/host/processTree'
 import { checkProcessOver } from '../../src/host/team/checkProcess'
 import { CheckSlots } from '../../src/host/team/checkSlots'
 import {
   isSeenScopeGone,
   scopeGroupOf,
   seenScopeEvents,
-  startNativeTeamLifetime,
   type TeamProcessLifetime,
 } from '../../src/host/team/processLifetime'
-import { createTeamJournal } from '../../src/host/team/teamJournal'
-import { createWindowAuthority, createWindowIdentity } from '../../src/host/team/windowIdentity'
 import {
-  HOOK_CONFIG_MAX_BYTES,
   TEAM_CHECK_HOST_BUSY,
   TEAM_PROCESS_MODEL_TEXT,
   UI_TEXT,
@@ -33,7 +28,7 @@ import { fill, setUiText } from '../../src/shared/l10n/text'
 import { checkProcessProvedByExit } from './helpers/checkProcessProvedByExit'
 import { fixtureGitEnvironment } from './helpers/fixtureGit'
 import { governorWindow } from './helpers/governorWindow'
-import { readJobSource } from './helpers/jobSource'
+import { startTestTeamLifetime } from './helpers/teamLifetime'
 import { realCheckPorts, doesSystemProveEnds } from './helpers/teamCheckPorts'
 import { fixtureGit } from './helpers/teamLandingFixture'
 import { isProcessAlive } from './helpers/teamRealRig'
@@ -99,33 +94,11 @@ async function realLifetime(
   root: string,
   isHostBusy: () => boolean = () => false,
 ): Promise<TeamProcessLifetime> {
-  const owner = createWindowIdentity(Date.now())
-  const systemRoot = process.env['SystemRoot']
-  const started = await startNativeTeamLifetime({
-    journal: createTeamJournal({
-      storageDirectory: path.join(root, 'storage'),
-      authority: createWindowAuthority(owner, () => Promise.resolve()),
-      owner,
-      maxRecordBytes: HOOK_CONFIG_MAX_BYTES,
-      platform: process.platform,
-    }),
-    isHostBusy,
-    killGraceMs: 1000,
-    ...(process.platform === 'win32' &&
-      systemRoot !== undefined && {
-        windows: {
-          storageDir: path.join(root, 'job'),
-          systemRoot,
-          readJobSource,
-          run: runProgram,
-          log: () => undefined,
-        },
-      }),
-  })
+  const lifetime = await startTestTeamLifetime(root, 'storage', isHostBusy)
   cleanups.push(async () => {
-    await started.lifetime.dispose()
+    await lifetime.dispose()
   })
-  return started.lifetime
+  return lifetime
 }
 
 /** Ends a child this suite left, by a pid it read: never 0, which is this process's own group. */
