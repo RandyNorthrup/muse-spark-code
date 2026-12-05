@@ -35,6 +35,16 @@ const planSchema = z.strictObject({
   resultFile: z.string(),
   stopFile: z.string(),
   stopAtRename: z.boolean(),
+  // Inside the write of `stopFile`, at this step, for a kill between its steps.
+  stopAtStep: z.optional(z.enum(['staged', 'aside', 'compared', 'placed'])),
+  // Once let go from there, a second stand for good, for a kill in what it did next.
+  next: z.optional(
+    z.strictObject({
+      file: z.string(),
+      step: z.enum(['staged', 'aside', 'compared', 'placed']),
+      readyFile: z.string(),
+    }),
+  ),
   isRecovery: z.boolean(),
   // Through the engine's merges port and the governed git, as the product lands a task.
   viaEngine: z.boolean(),
@@ -73,8 +83,7 @@ async function isReleased(): Promise<boolean> {
 }
 
 const reached = { isStopped: false }
-const validateTarget = async (target: string): Promise<void> => {
-  if (reached.isStopped || !(await isStopPoint(target))) return
+const standThere = async (): Promise<void> => {
   reached.isStopped = true
   await writeFile(plan.readyFile, 'ready\n')
   // The timer keeps this process alive through the pause: with nothing
@@ -83,17 +92,33 @@ const validateTarget = async (target: string): Promise<void> => {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS))
   }
 }
+const validateTarget = async (target: string): Promise<void> => {
+  if (plan.stopAtStep !== undefined || reached.isStopped || !(await isStopPoint(target))) return
+  await standThere()
+}
+const writePorts = {
+  step: async (file: string, step: string): Promise<void> => {
+    if (!reached.isStopped && file === plan.stopFile && step === plan.stopAtStep) {
+      await standThere()
+      return
+    }
+    if (!reached.isStopped || file !== plan.next?.file || step !== plan.next.step) return
+    await writeFile(plan.next.readyFile, 'ready\n')
+    await new Promise(() => setInterval(() => undefined, POLL_MS))
+  },
+}
 const deps = landingDeps(
   plan,
   landingPolicy(plan.owner, {
     confirmTakeover: () => Promise.resolve(true),
     validateTarget,
+    writePorts,
   }),
 )
 const signal = new AbortController().signal
 const land = async () => {
   if (plan.viaEngine)
-    return await productLandingPorts(plan, { validateTarget }).merges.merge(
+    return await productLandingPorts(plan, { validateTarget, writePorts }).merges.merge(
       landingTask(fixture),
       signal,
       { allowProtected: false },

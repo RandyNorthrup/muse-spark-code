@@ -201,7 +201,6 @@ describe('how a git command launches', () => {
       ['rev-parse', '--verify', 'HEAD'],
       ['ls-tree', '-r', '-z', 'HEAD'],
       ['ls-files', '--stage', '-z'],
-      ['diff-files', '--raw', '-z'],
       ['cat-file', '--batch'],
       ['hash-object', '--no-filters', '--stdin-paths'],
       ['config', '--type=bool', '--default=false', '--get', 'core.filemode'],
@@ -216,6 +215,7 @@ describe('how a git command launches', () => {
       ['fetch', '--no-tags', '--', 'there'],
       ['checkout', '--detach', 'HEAD'],
       ['commit-tree', 'HEAD^{tree}'],
+      ['diff-files', '--raw', '-z'],
       ['write-tree'],
       ['merge-file', 'a', 'b', 'c'],
       ['status'],
@@ -244,8 +244,9 @@ describe('a file changed between two guards of one landing', () => {
 
   it('is refused and named at every guard, and keeps what the person wrote', async () => {
     const guards = await guardsPerFile()
-    // One before anything is written, three compares, and each compare's own read.
-    expect(guards).toBeGreaterThanOrEqual(6)
+    // One before anything is written, one each for the first look, its read, the look just before
+    // the file goes aside, and the path before the new one takes the name.
+    expect(guards).toBeGreaterThanOrEqual(5)
     for (let at = 2; at <= guards; at += 1) {
       const fixture = await fixtureFor(`task-bytes-${String(at)}`, BATCH)
       const { ports, seen } = atGuard('b.txt', at, async () => {

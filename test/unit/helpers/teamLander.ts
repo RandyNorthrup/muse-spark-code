@@ -6,11 +6,21 @@ import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { afterAll } from 'vitest'
+import { afterAll, beforeAll, expect } from 'vitest'
 import * as z from 'zod/mini'
-import type { WindowIdentity } from '../../../src/host/team/windowIdentity'
+import { recoverOpenLandings } from '../../../src/host/team/teamLandingEntry'
+import { createWindowIdentity, type WindowIdentity } from '../../../src/host/team/windowIdentity'
 import { ATOMIC_TEMPORARY_SUFFIX } from '../../../src/shared/constants'
-import { makeLandingFixture, type FixtureBytes, type LandingFixture } from './teamLandingFixture'
+import { EN } from '../../../src/shared/l10n/en'
+import {
+  fixtureGit,
+  landingDeps,
+  landingPolicy,
+  landingStatuses,
+  makeLandingFixture,
+  type FixtureBytes,
+  type LandingFixture,
+} from './teamLandingFixture'
 
 export async function hasFile(file: string): Promise<boolean> {
   try {
@@ -85,11 +95,26 @@ export interface RunningLander {
   stopped(): Promise<void>
   /** Kills it hard (SIGKILL; on Windows Node's kill is TerminateProcess) and waits for the end. */
   kill(): Promise<{ readonly isAliveAtKill: boolean; readonly signal: NodeJS.Signals | null }>
+  /** Lets it go on from the stop point, without waiting for its end. */
+  goOn(): Promise<void>
+  /** Once it stands at its second stop, for good: only a kill ends it there. */
+  stoppedAgain(): Promise<void>
   /** Lets it go on from the stop point and returns what its landing returned. */
   release(): Promise<{ readonly exit: number | null; readonly status: string }>
 }
 
 const resultSchema = z.object({ status: z.string() })
+
+type LanderStep = 'staged' | 'aside' | 'compared' | 'placed'
+
+async function untilFile(file: string, what: string): Promise<void> {
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    if (await hasFile(file)) return
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(what)
+}
 
 /** Starts the checked landing, or its recovery, in a process of its own, as window `owner`. */
 export async function startLander(
@@ -101,6 +126,8 @@ export async function startLander(
     readonly atRename: boolean
     readonly isRecovery?: boolean
     readonly viaEngine?: boolean
+    readonly atStep?: LanderStep
+    readonly next?: { readonly file: string; readonly step: LanderStep }
   },
 ): Promise<RunningLander> {
   const name = (part: string): string =>
@@ -108,6 +135,7 @@ export async function startLander(
   const readyFile = name('ready')
   const releaseFile = name('release')
   const resultFile = name('result')
+  const againFile = name('again')
   const planFile = name('plan.json')
   await writeFile(
     planFile,
@@ -126,6 +154,8 @@ export async function startLander(
       resultFile,
       stopFile: stop.file,
       stopAtRename: stop.atRename,
+      ...(stop.atStep !== undefined && { stopAtStep: stop.atStep }),
+      ...(stop.next !== undefined && { next: { ...stop.next, readyFile: againFile } }),
       isRecovery: stop.isRecovery ?? false,
       viaEngine: stop.viaEngine ?? false,
     }),
@@ -139,14 +169,9 @@ export async function startLander(
     })
   })
   return {
-    stopped: async () => {
-      const deadline = Date.now() + 60_000
-      while (Date.now() < deadline) {
-        if (await hasFile(readyFile)) return
-        await new Promise((resolve) => setTimeout(resolve, 25))
-      }
-      throw new Error('the lander never reached its stop point')
-    },
+    stopped: () => untilFile(readyFile, 'the lander never reached its stop point'),
+    goOn: () => writeFile(releaseFile, 'go\n'),
+    stoppedAgain: () => untilFile(againFile, 'the lander never reached its second stop'),
     kill: async () => {
       const isAliveAtKill = child.exitCode === null && child.signalCode === null
       child.kill('SIGKILL')
@@ -160,4 +185,57 @@ export async function startLander(
       return { exit: child.exitCode, status: result.status }
     },
   }
+}
+
+/** Builds one real lander bundle for a suite and disposes it when the suite ends. */
+export function useSharedLander(): () => LanderBuild {
+  const shared: { lander?: LanderBuild } = {}
+  beforeAll(async () => {
+    shared.lander = await buildLander()
+  }, 120_000)
+  afterAll(async () => {
+    await shared.lander?.dispose()
+  })
+  return () => {
+    if (shared.lander === undefined) throw new Error('the lander did not build')
+    return shared.lander
+  }
+}
+
+/** Starts a real lander at `file` / `atStep` and waits until it stops alive with its lock held. */
+export async function startStoppedAt(
+  lander: LanderBuild,
+  fixture: LandingFixture,
+  file: string,
+  atStep: LanderStep,
+  next?: { readonly file: string; readonly step: LanderStep },
+): Promise<RunningLander> {
+  const running = await startLander(lander, fixture, createWindowIdentity(1000), {
+    file,
+    atRename: false,
+    atStep,
+    ...(next !== undefined && { next }),
+  })
+  await running.stopped()
+  return running
+}
+
+/** Simulates the next window removing the dead lander's lock and recovering with Take over. */
+export async function recoverAfterKill(
+  fixture: LandingFixture,
+  signal: AbortSignal,
+): Promise<void> {
+  await rm(path.join(fixture.root, '.git', 'index.lock'))
+  const deps = landingDeps(
+    fixture,
+    landingPolicy(createWindowIdentity(2000), { confirmTakeover: () => Promise.resolve(true) }),
+  )
+  expect(await recoverOpenLandings(EN, 'en', deps, signal)).toBe(1)
+}
+
+/** Asserts no leftover stages, a single `recovered` record, and a clean git status. */
+export async function expectRecoveredClean(fixture: LandingFixture): Promise<void> {
+  expect(await stagesIn(fixture.root)).toEqual([])
+  expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
+  expect(await fixtureGit(fixture.root, ['status', '--porcelain'])).toBe('')
 }

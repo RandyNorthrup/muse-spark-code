@@ -1,13 +1,20 @@
+import type * as z from 'zod/mini'
 import { trafficSliceSchema, type TrafficSlice } from '../../shared/modelsPanel'
+import { TEAM_SCHED_HISTORY_MAX, TEAM_WRITE_SET_MAX } from '../../shared/constants'
 import { fill, UI_TEXT } from '../../shared/l10n/text'
-import type { TeamBoard, TeamBoardTask, TeamSharedFile } from '../../shared/team'
+import {
+  runnerSchema,
+  type TeamBoard,
+  type TeamBoardTask,
+  type TeamSharedFile,
+} from '../../shared/team'
 import type {
   TeamHostService,
   TeamMergeQueueEvent,
   TeamMergeRefusal,
   TeamOpenLanding,
 } from '../../core/team/teamHostService'
-import { mergeRefusalSentence } from '../../core/team/teamMergeRefusalWords'
+import { mergeRefusalSentence, namesInWords } from '../../core/team/teamMergeRefusalWords'
 import { mergeQueueMetricEvents } from '../../core/team/trafficMetrics'
 import type { TeamTreeData } from '../../shared/teamView'
 import { plannedConflicts } from '../../core/team/conflictPredict'
@@ -195,6 +202,30 @@ function summarizeMetrics(
   )
 }
 
+/** As much of a list as a row may carry: the rest are said in its words. */
+const rowPaths = (names: readonly string[]): readonly string[] =>
+  names
+    .filter((name) => runnerSchema.shape.workFolder.safeParse(name).success)
+    .slice(0, TEAM_WRITE_SET_MAX)
+
+/**
+A row that fits, repaired if it must be: one bad row is never all of Traffic, and a Recover or an Undo
+stays where a person can reach it. One that cannot be repaired is left out, and the rest stand.
+*/
+function fittingRows<Input, Row>(
+  rows: readonly Input[],
+  schema: z.ZodMiniType<Row>,
+  repair: (row: Input) => unknown,
+): Row[] {
+  const fit: Row[] = []
+  for (const row of rows.slice(0, TEAM_SCHED_HISTORY_MAX)) {
+    const parsed = schema.safeParse(row)
+    const repaired = parsed.success ? parsed : schema.safeParse(repair(row))
+    if (repaired.success) fit.push(repaired.data)
+  }
+  return fit
+}
+
 /** Projection contains only actions this window can actually honor. */
 /** One returned row: a recorded refusal with its reason and its action. */
 function returnedRow(
@@ -333,36 +364,54 @@ export function projectTeamTraffic(
     hostBusy: false,
     writeLeases: service.scheduler?.writeLeases() ?? [],
     resources: [],
-    windows: hints.map((hint) => ({
-      windowInstanceId: hint.instanceId,
-      workspace: hint.workspaceName,
-      branches: hint.trees.map((tree) => tree.branch),
-      paths: hint.trees.flatMap((tree) => tree.paths),
-      servers: hint.exclusiveServers,
-      fresh: true,
-      workers: hint.workers,
-      processWorkers: hint.processWorkers,
-      heavyCommands: hint.heavyCommands,
-    })),
+    windows: fittingRows(
+      hints.map((hint) => ({
+        windowInstanceId: hint.instanceId,
+        workspace: hint.workspaceName,
+        branches: hint.trees.map((tree) => tree.branch),
+        paths: rowPaths(hint.trees.flatMap((tree) => tree.paths)),
+        servers: hint.exclusiveServers,
+        fresh: true,
+        workers: hint.workers,
+        processWorkers: hint.processWorkers,
+        heavyCommands: hint.heavyCommands,
+      })),
+      trafficSliceSchema.shape.windows.def.element,
+      (row) => ({ ...row, paths: [] }),
+    ),
     localWorkers: active.length,
     workerCap: cap,
-    recovery: [
-      ...recoverInterrupted(board, tree, windowInstanceId),
-      // What a window left open: Recover shows only once the person has removed git's lock.
-      ...openLandings.map((landing) => ({
-        id: landing.id,
-        kind: 'landing' as const,
-        generation: 0,
-        ownerMayBeLive: false,
-        windowInstanceId: landing.windowInstanceId,
-        ...(landing.lockPath !== undefined && { lockPath: landing.lockPath }),
-        paths: landing.paths,
-        detail: fill(UI_TEXT.teamTrafficNotices.landingOpen, { path: landing.paths.join(', ') }),
-        actions: ['recover', 'keep'],
-      })),
-    ],
-    conflicts: predictConflicts(board, sharedFiles),
-    mergeQueue: mergeQueueRows(board, service),
+    recovery: fittingRows(
+      [
+        ...recoverInterrupted(board, tree, windowInstanceId),
+        // What a window left open: Recover shows only once the person has removed git's lock.
+        ...openLandings.map((landing) => ({
+          id: landing.id,
+          kind: 'landing' as const,
+          generation: 0,
+          ownerMayBeLive: false,
+          windowInstanceId: landing.windowInstanceId,
+          ...(landing.lockPath !== undefined && { lockPath: landing.lockPath }),
+          paths: rowPaths(landing.paths),
+          detail: fill(UI_TEXT.teamTrafficNotices.landingOpen, {
+            path: namesInWords(landing.paths),
+          }),
+          actions: ['recover', 'keep'],
+        })),
+      ],
+      trafficSliceSchema.shape.recovery.def.element,
+      (row) => ({ ...row, paths: [], detail: '' }),
+    ),
+    conflicts: fittingRows(
+      predictConflicts(board, sharedFiles),
+      trafficSliceSchema.shape.conflicts.def.element,
+      (row) => ({ ...row, paths: rowPaths(row.paths) }),
+    ),
+    mergeQueue: fittingRows(
+      mergeQueueRows(board, service),
+      trafficSliceSchema.shape.mergeQueue.def.element,
+      (row) => ({ ...row, reason: '' }),
+    ),
     mergePaused: service.landingPaused(),
     copies: [],
     metrics: [summarizeMetrics(board, service.mergeEvents?.() ?? [])],

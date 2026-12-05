@@ -19,8 +19,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createTeamHostService } from '../../src/core/team/teamHost'
-import { mergeRefusalSentence } from '../../src/core/team/teamMergeRefusalWords'
+import { mergeRefusalSentence, NAMES_SHOWN } from '../../src/core/team/teamMergeRefusalWords'
+import { dispatchTeamTraffic, readTeamTraffic } from '../../src/host/team/teamTrafficDispatch'
 import { projectTeamTraffic } from '../../src/host/team/teamTrafficProjection'
+import { handleTrafficMessage } from '../../src/host/modelsPanelTraffic'
+import { trafficSliceSchema, type TrafficMessage } from '../../src/shared/modelsPanel'
 import type {
   TeamCardItem,
   TeamHostService,
@@ -30,7 +33,8 @@ import type {
   TeamWorkerPort,
 } from '../../src/core/team/teamHostService'
 import { TEAM_TASKS_STATE_KEY } from '../../src/core/team/teamTaskState'
-import { TEAM_HANDOFF_MODEL_TEXT, UI_TEXT } from '../../src/shared/constants'
+import { TEAM_HANDOFF_MODEL_TEXT, TEAM_WRITE_SET_MAX, UI_TEXT } from '../../src/shared/constants'
+import { plural } from '../../src/shared/l10n/text'
 import { fill } from '../../src/shared/l10n/text'
 import {
   commitTaskBranch,
@@ -594,6 +598,158 @@ async function taskAtItsCard(
   await expect.poll(() => openMergeCards(rig).length, { timeout: 30_000 }).toBe(1)
   return task
 }
+
+/** Traffic as the panel has it: the real slice, the real schema, the real dispatch. */
+function trafficPanel(rig: RealRig) {
+  const deps = {
+    service: rig.service,
+    windowInstanceId: 'this-window',
+    maxWorkers: () => 2,
+    isHostBusy: () => false,
+    hints: () => Promise.resolve([]),
+    sharedFiles: () => [],
+    openWindow: () => Promise.resolve(),
+  }
+  return {
+    read: () => readTeamTraffic(deps),
+    panel: {
+      traffic: () => readTeamTraffic(deps),
+      runners: () => Promise.reject(new Error('no runners here')),
+      confirm: () => Promise.resolve(true),
+      notify: () => Promise.resolve(),
+      dispatchTraffic: (message: TrafficMessage) => dispatchTeamTraffic(deps, message),
+      dispatchRunners: () => Promise.reject(new Error('no runners here')),
+    },
+  }
+}
+
+const openRow = (id: string) => ({
+  id,
+  windowInstanceId: 'another-window',
+  paths: ['a.txt'],
+})
+
+const MANY = TEAM_WRITE_SET_MAX + 1
+const manyFiles = (): Record<string, string> =>
+  Object.fromEntries(
+    Array.from({ length: MANY }, (_, at) => [`file-${String(at)}.txt`, `${String(at)}\n`]),
+  )
+
+describe('a landing of more files than a Traffic row can list (real host, real git)', () => {
+  it('stays in Traffic when it is left open, and Recover settles it', async () => {
+    const failing = { isOn: true, hasStarted: false }
+    // A write that fails, and a roll-back that fails too: the record stays open with its lock.
+    const rig = await makeRig({
+      landing: () => ({
+        writePorts: {
+          step: (file) => {
+            failing.hasStarted ||= file === 'file-200.txt'
+            return failing.isOn && failing.hasStarted
+              ? Promise.reject(new Error('the disk said no'))
+              : Promise.resolve()
+          },
+        },
+      }),
+    })
+    const task = await taskAtItsCard(rig, 'many files', manyFiles())
+    await Promise.allSettled([rig.service.decideMerge(task, 'merge')])
+    failing.isOn = false
+    const open = await rig.service.openLandings?.()
+    expect(open?.map((row) => row.paths.length)).toEqual([MANY])
+    const lock = path.join(rig.repo, '.git', 'index.lock')
+    await rm(lock)
+
+    const { read, panel } = trafficPanel(rig)
+    const slice = trafficSliceSchema.parse(await read())
+    const row = slice.recovery.find((candidate) => candidate.kind === 'landing')
+    if (row === undefined) throw new Error('Traffic hides the open landing')
+    expect(row.actions).toContain('recover')
+    expect(row.paths.length).toBeLessThanOrEqual(TEAM_WRITE_SET_MAX)
+    expect(row.detail).toContain(plural(UI_TEXT.teamMergeMorePaths, MANY - NAMES_SHOWN))
+
+    expect(
+      await handleTrafficMessage(
+        {
+          type: 'traffic/recovery',
+          workspaceId: slice.board.workspaceId,
+          windowInstanceId: slice.board.windowInstanceId,
+          action: 'recover',
+          recoveryId: row.id,
+          expected: row,
+        },
+        panel,
+      ),
+    ).toEqual({ handled: true })
+    expect(await rig.service.openLandings?.()).toEqual([])
+    expect(existsSync(path.join(rig.repo, 'file-0.txt'))).toBe(false)
+    expect(existsSync(lock)).toBe(false)
+  }, 300_000)
+
+  it('keeps every other row when one cannot be shown at all', async () => {
+    const rig = await makeRig()
+    const slice = projectTeamTraffic(rig.service, 2, [], [], 'this-window', [
+      openRow('not an id: it has spaces'),
+      openRow('landing-good'),
+    ])
+    expect(slice.recovery.map((candidate) => candidate.id)).toEqual(['landing-good'])
+    // A name no row may carry goes unlisted; the row and its Recover stay.
+    const named = projectTeamTraffic(rig.service, 2, [], [], 'this-window', [
+      { ...openRow('landing-long'), paths: ['n'.repeat(5000), 'a.txt'] },
+    ])
+    expect(named.recovery[0]?.paths).toEqual(['a.txt'])
+    expect(named.recovery[0]?.actions).toContain('recover')
+  }, 120_000)
+
+  it('keeps Recover for an open landing of more files than a row may list', async () => {
+    const rig = await makeRig()
+    const names = Object.keys(manyFiles())
+    // The slice as the panel parses it: one row past its bound once failed the whole of Traffic.
+    const slice = trafficSliceSchema.parse(
+      projectTeamTraffic(rig.service, 2, [], [], 'this-window', [
+        { ...openRow('landing-many'), paths: names },
+      ]),
+    )
+    const [row] = slice.recovery
+    expect(row?.id).toBe('landing-many')
+    expect(row?.actions).toContain('recover')
+    expect(row?.paths).toEqual(names.slice(0, TEAM_WRITE_SET_MAX))
+    expect(row?.detail).toContain(plural(UI_TEXT.teamMergeMorePaths, MANY - NAMES_SHOWN))
+  }, 120_000)
+
+  it('stays in Traffic when a save stops the batch, and its reason fits', async () => {
+    const rig = await makeRig({
+      landing: (repo) => ({
+        writePorts: {
+          step: async (file, step) => {
+            if (file === 'file-0.txt' && step === 'staged')
+              await writeFile(path.join(repo, file), 'the person\n')
+          },
+        },
+      }),
+    })
+    // Long names, so one row's words would pass what a row may carry.
+    const long = 'n'.repeat(120)
+    const task = await taskAtItsCard(
+      rig,
+      'long names',
+      Object.fromEntries(
+        Array.from({ length: 80 }, (_, at) => [
+          at === 0 ? 'file-0.txt' : `${long}-${String(at)}.txt`,
+          `${String(at)}\n`,
+        ]),
+      ),
+    )
+    await rig.service.decideMerge(task, 'merge')
+    await expect
+      .poll(() => rig.service.mergeRefusal?.(task)?.kind, { timeout: 120_000 })
+      .toBe('changed')
+    const { read } = trafficPanel(rig)
+    const slice = trafficSliceSchema.parse(await read())
+    const row = slice.mergeQueue.find((candidate) => candidate.taskId === task)
+    expect(row?.actions).toContain('undoBatch')
+    expect(row?.reason).toContain('file-0.txt')
+  }, 300_000)
+})
 
 describe('a file saved while a task lands (real host, real git)', () => {
   it('the card names it, Traffic offers Undo Merge, and Undo puts back only the landing', async () => {

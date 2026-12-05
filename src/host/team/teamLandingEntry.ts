@@ -2,11 +2,7 @@ import * as z from 'zod/mini'
 import path from 'node:path'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import {
-  UI_TEXT,
-  GIT_METADATA_OPTIONS,
-  TEAM_LANDING_RECORD_MAX_BYTES,
-} from '../../shared/constants'
+import { UI_TEXT, GIT_METADATA_OPTIONS, HOOK_CONFIG_MAX_BYTES } from '../../shared/constants'
 import { setUiText } from '../../shared/l10n/text'
 import type { UiText } from '../../shared/l10n/en'
 import { applyTeamMerge, TeamLanding, type LandingIntent } from '../../core/team/teamMerge'
@@ -21,6 +17,7 @@ import type { TeamGit } from '../../core/team/teamGit'
 import type { GitProcess } from '../git'
 import { samePathKey } from '../../core/paths'
 import { canonicalPath, errnoCode } from '../canonicalPath'
+import type { LandingWritePorts } from './landingWrite'
 import {
   StagingCopy,
   checkIdentity,
@@ -33,7 +30,9 @@ import {
   hasOpenLanding as journalHasOpenLanding,
   landingFileAccess,
   parseLandingEntry,
+  pruneFinishedLandings,
   scanLandingEntries,
+  wholeLanding,
   type LandingRecord,
 } from './landingJournal'
 import {
@@ -67,6 +66,8 @@ export interface TeamLandingPolicy {
   /** Confirmed takeover (K/I/X2): the person accepts recovering another
   window's open landing. Absent, foreign recovery is always denied. */
   readonly confirmTakeover?: ((record: LandingRecord) => Promise<boolean>) | undefined
+  /** Suites only: what stands between the steps of writing one file. */
+  readonly writePorts?: LandingWritePorts | undefined
 }
 
 const takeoverReceiptSchema = z.strictObject({
@@ -101,7 +102,7 @@ function createLandingStore(
       storageDirectory: storage,
       owner: recordOwner,
       authority,
-      maxRecordBytes: TEAM_LANDING_RECORD_MAX_BYTES,
+      maxRecordBytes: HOOK_CONFIG_MAX_BYTES,
       platform,
     })
   holder.store = storeFor(owner)
@@ -131,11 +132,8 @@ function landingAdmit(deps: Pick<LandingDeps, 'isTrusted'>, signal: AbortSignal)
 function landingGit(admit: () => void, runGit: TeamGit): GitProcess {
   return async (args, input) => {
     admit()
-    const stdin =
-      typeof input.input === 'string' || input.input === undefined
-        ? input.input
-        : new TextDecoder().decode(input.input)
-    return Buffer.from(await runGit(args, input.cwd, stdin, input.env))
+    // As they are: what goes in may be a file's bytes, which no decoding leaves alone.
+    return Buffer.from(await runGit(args, input.cwd, input.input, input.env))
   }
 }
 
@@ -148,6 +146,8 @@ function storeLandingJournal(storeOf: (id: string) => TeamJournal): LandingJourn
       return read.value
     },
     write: (record) => storeOf(record.id).write(`landing-${record.id}`, record, z.unknown()),
+    writePart: (recordId, name, entries) =>
+      storeOf(recordId).write(name, entries, z.array(z.unknown())),
   })
 }
 
@@ -196,7 +196,10 @@ recovery asks.
 function landingJournalPorts(
   journal: LandingJournal,
   access: { readonly forward: LandingFiles; readonly back: LandingFiles },
-  around: Pick<ConstructorParameters<typeof TeamLanding>[0], 'prepare' | 'close' | 'checkBatch'>,
+  around: Pick<ConstructorParameters<typeof TeamLanding>[0], 'prepare' | 'close' | 'checkBatch'> & {
+    /** The record is settled through a roll-back, which closes it itself. */
+    readonly settled?: () => void
+  },
 ): Pick<
   ConstructorParameters<typeof TeamLanding>[0],
   'prepare' | 'close' | 'checkBatch' | 'replace' | 'recover' | 'undo'
@@ -205,7 +208,11 @@ function landingJournalPorts(
     ...around,
     replace: (_folder, file, canWrite) =>
       access.forward.replace(file.path, file.before, file.after, canWrite),
-    recover: (intent, canWrite) => journal.recover(intent, access.back, canWrite),
+    recover: async (intent, canWrite) => {
+      const kept = await journal.recover(intent, access.back, canWrite)
+      around.settled?.()
+      return kept
+    },
     undo: (intent, id, canWrite) => journal.undo(intent, id, access.back, canWrite),
   }
 }
@@ -321,14 +328,24 @@ export async function landTeamTask(
     if (actual !== branchHead) throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
   }
   const facts = landingFacts(staging, root)
-  const access = landingFileAccess(root, staging, { validateTarget, facts: facts.read })
-  // Trust still binds a roll-back; the abort that stopped the landing does not.
-  const back = landingFileAccess(root, staging, {
+  const access = landingFileAccess(root, staging, {
+    validateTarget,
+    facts: facts.read,
+    ports: policy.writePorts,
+  })
+  // Trust still binds a roll-back; the abort that stopped the landing does not, its git included.
+  const admitTrusted = () => {
+    if (!deps.isTrusted()) throw new Error(UI_TEXT.teamRunners.trustNotice)
+  }
+  const backStaging = new StagingCopy(landingGit(admitTrusted, runGit), process.env, scratch)
+  const back = landingFileAccess(root, backStaging, {
     validateTarget: async (file) => {
-      if (!deps.isTrusted()) throw new Error(UI_TEXT.teamRunners.trustNotice)
+      admitTrusted()
       await policy.validateTarget(file)
     },
+    // Read under the lock before the first write, so a roll-back never asks git for them.
     facts: facts.read,
+    ports: policy.writePorts,
   })
   const retention = { copy: false }
   try {
@@ -454,6 +471,9 @@ export async function landTeamTask(
             retention.copy = false
           },
           checkBatch: checkRef,
+          settled: () => {
+            retention.copy = false
+          },
         },
       ),
       // Owner-store recovery: this window's own open landing recovers at
@@ -468,7 +488,10 @@ export async function landTeamTask(
         const entry = scanned.entries.find((item) => item.name === `landing-${intent.id}`)
         if (entry?.raw.kind !== 'record' || entry.owner.instanceId !== intent.windowInstanceId)
           return false
-        const record = parseLandingEntry(entry.name, entry.raw.value)
+        const record = await wholeLanding(
+          entry.store,
+          parseLandingEntry(entry.name, entry.raw.value),
+        )
         return await hasConfirmedTakeover({
           admit,
           policy,
@@ -498,9 +521,20 @@ export async function landTeamTask(
         break
       }
       case 'held': {
+        if (HELD_CODES.has(errnoCode(landed.cause) ?? '')) {
+          refusal = { kind: 'held', action: 'recheck', paths: landed.paths }
+          break
+        }
         // A failure that is no file being held keeps its own words, with the tree already back.
-        if (!HELD_CODES.has(errnoCode(landed.cause) ?? '')) throw landed.cause
-        refusal = { kind: 'held', action: 'recheck', paths: landed.paths }
+        if (landed.kept.length === 0) throw landed.cause
+        // Not all of it could go back: what stayed is named, and Undo Merge can still do it.
+        written = landed.kept
+        refusal = {
+          kind: 'changed',
+          action: 'recheck',
+          paths: landed.kept,
+          landingId: landed.intent.id,
+        }
         break
       }
       case 'branched': {
@@ -558,6 +592,7 @@ function rollbackLanding(input: {
   const access = landingFileAccess(root, staging, {
     validateTarget: policy.validateTarget,
     facts: facts.read,
+    ports: policy.writePorts,
   })
   return new TeamLanding({
     windowInstanceId: policy.owner.instanceId,
@@ -618,12 +653,18 @@ export async function recoverOpenLandings(
   } = createLandingStore(storage, owner, deps.platform)
   const scanned = await scanLandingEntries(journalStore)
   if (scanned.blocked) return 0
+  const hints = await policy.hints()
+  await pruneFinishedLandings(
+    scanned,
+    new Set(hints.filter((hint) => hint.fresh).map((hint) => hint.windowInstanceId)),
+    journalStore,
+  )
   const open: { record: LandingRecord; storeOwner: WindowIdentity }[] = []
   for (const entry of scanned.entries) {
     if (entry.raw.kind !== 'record') return 0
     const record = parseLandingEntry(entry.name, entry.raw.value)
     if (record.status === 'open' && (await canonicalPath(record.root)) === root)
-      open.push({ record, storeOwner: entry.owner })
+      open.push({ record: await wholeLanding(entry.store, record), storeOwner: entry.owner })
   }
   if (open.length === 0) return 0
   const git = landingGit(admit, runGit)
@@ -687,7 +728,7 @@ export async function undoTeamLanding(
   const { store } = createLandingStore(storage, policy.owner, deps.platform)
   const read = await store.read(`landing-${landingId}`, z.unknown())
   if (read.kind !== 'record') throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
-  const record = parseLandingEntry(`landing-${landingId}`, read.value)
+  const record = await wholeLanding(store, parseLandingEntry(`landing-${landingId}`, read.value))
   if (record.status !== 'changed') throw new Error(UI_TEXT.teamTrafficDetails.changedSinceOpened)
   const staging = new StagingCopy(
     landingGit(admit, runGit),
@@ -720,8 +761,9 @@ export async function openTeamLandings(
   let isLockRead = false
   for (const entry of scanned.entries) {
     if (entry.raw.kind !== 'record') continue
-    const record = parseLandingEntry(entry.name, entry.raw.value)
-    if (record.status !== 'open' || (await canonicalPath(record.root)) !== root) continue
+    const header = parseLandingEntry(entry.name, entry.raw.value)
+    if (header.status !== 'open' || (await canonicalPath(header.root)) !== root) continue
+    const record = await wholeLanding(entry.store, header)
     if (!isLockRead) {
       isLockRead = true
       const git = landingGit(landingAdmit(deps, new AbortController().signal), deps.runGit)
@@ -748,6 +790,7 @@ export interface EngineLandingPorts {
   readonly validateTarget?: TeamLandingPolicy['validateTarget']
   readonly hints?: TeamLandingPolicy['hints']
   readonly confirmTakeover?: TeamLandingPolicy['confirmTakeover']
+  readonly writePorts?: TeamLandingPolicy['writePorts']
 }
 
 /**
@@ -779,6 +822,7 @@ export function createEngineLanding(
     validateTarget: ports?.validateTarget ?? (() => Promise.resolve()),
     hints: ports?.hints ?? (() => Promise.resolve([])),
     confirmTakeover,
+    writePorts: ports?.writePorts,
   })
   const depsFor = async (confirmTakeover: TeamLandingPolicy['confirmTakeover']) => ({
     root: await input.root(),

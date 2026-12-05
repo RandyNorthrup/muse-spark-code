@@ -10,6 +10,7 @@ import type { TeamMergePort } from '../../../src/core/team/teamHostService'
 import {
   parseLandingEntry,
   scanLandingEntries,
+  wholeLanding,
   type LandingRecord,
 } from '../../../src/host/team/landingJournal'
 import { createTeamJournal } from '../../../src/host/team/teamJournal'
@@ -52,7 +53,7 @@ export function fixtureGit(cwd: string, args: readonly string[], input?: string)
 /** The real git binary behind the `TeamGit` contract, honouring the
 explicit environment (staging supplies a temporary GIT_INDEX_FILE). */
 export const landingRunGit: TeamGit = (args, cwd, input, env) =>
-  new Promise((resolve, reject) => {
+  new Promise<Uint8Array>((resolve, reject) => {
     const child = execFile(
       'git',
       [
@@ -64,12 +65,18 @@ export const landingRunGit: TeamGit = (args, cwd, input, env) =>
         'core.autocrlf=false',
         ...args,
       ],
-      { cwd, maxBuffer: FIXTURE_GIT_MAX_BYTES, ...(env !== undefined && { env }) },
+      // As bytes: a blob is not text, and decoding one would change it.
+      {
+        cwd,
+        encoding: 'buffer',
+        maxBuffer: FIXTURE_GIT_MAX_BYTES,
+        ...(env !== undefined && { env }),
+      },
       (error, stdout, stderr) => {
-        if (error === null) resolve(Buffer.from(stdout))
+        if (error === null) resolve(stdout)
         else {
           const code = typeof error.code === 'number' ? error.code : 128
-          reject(new TeamGitError(code, stderr, args.join(' ')))
+          reject(new TeamGitError(code, stderr.toString('utf8'), args.join(' ')))
         }
       },
     )
@@ -144,7 +151,7 @@ async function spelled(
 }
 
 /** What a fixture's file holds on each side; every file the same, unless a suite needs otherwise. */
-export type FixtureBytes = (file: string, side: 'before' | 'after') => string
+export type FixtureBytes = (file: string, side: 'before' | 'after') => string | Uint8Array
 const SAME_BYTES: FixtureBytes = (_file, side) => `${side}\n`
 
 /** One worker's clone of `root` at its HEAD, its files at "after", published as its agents ref. */
@@ -231,10 +238,12 @@ export async function landingRecords(storage: string): Promise<readonly LandingR
     }),
   )
   if (scanned.blocked) throw new Error('a landing journal is unreadable')
-  return scanned.entries.map((entry) => {
+  const records: LandingRecord[] = []
+  for (const entry of scanned.entries) {
     if (entry.raw.kind !== 'record') throw new Error('a landing record is broken')
-    return parseLandingEntry(entry.name, entry.raw.value)
-  })
+    records.push(await wholeLanding(entry.store, parseLandingEntry(entry.name, entry.raw.value)))
+  }
+  return records
 }
 
 /** Each landing record's status, as `landingRecords` reads it. */
@@ -325,4 +334,20 @@ export function landingTask(fixture: LandingFixture): Parameters<TeamMergePort['
       changedFiles: [...fixture.changedFiles],
     },
   }
+}
+
+/** Runs the product's `merges.merge` over `fixture`'s real worker copy and returns both outcome and port. */
+export async function landFixture(
+  fixture: LandingFixture,
+  signal: AbortSignal,
+  ports: EngineLandingPorts = {},
+) {
+  const task = landingTask(fixture)
+  const { merges } = productLandingPorts(fixture, ports)
+  const outcome = await merges.merge(
+    { ...task, outcome: { ...task.outcome, folder: await realpath(fixture.workerCopy) } },
+    signal,
+    { allowProtected: false },
+  )
+  return { outcome, merges }
 }

@@ -891,3 +891,90 @@ this fix does, and **its new hosted time comes when this runs there.** Its landi
 processes together. That is against the letter of the lane's "no `&`". It ran in throwaway scratch inside the distro, nothing was
 left running, and the tables came from it. The other many-at-once numbers came from Node. I did not repeat them that way, and
 am naming it instead.
+
+## 13. CC-LANDFIX2 — Eleven review faults ported onto `origin/int/cifix-check` (`2026-12-05`)
+
+Branch `fix/landfix` on `origin/int/cifix-check` (`1d76c83e4d`), worktree `mx-landfix`, Windows 11 Pro, Node `v24.20.0`, `MUSE_TEST_REAL_CLI` unset, no real `muse` binary started, and no vault or OS credential-store suite run or imported (checked with `temp/landfix/importGuard.mjs`; `store machinery: none` on every executed file).
+
+### 13.1 Commits and fixes
+
+- Six ported landing fixes (`7fcf1f58b7`, `3fcf5a29d1`, `add4e80033`, `5357d59795`, `1487e64185`, `1383916fea`) covering the 11 review faults, including both HIGH faults (a save during the last guard lost while reporting `merged`, and an open landing past 256 files breaking Traffic and hiding Recover), plus bounded single-source refusal wording (`mergeRefusalSentence` in `src/core/team/teamMergeRefusalWords.ts`: `NAMES_SHOWN = 20`, `NAMES_MAX_CHARS = 2000`).
+- `f781ffb983`: seam-free cases the old landing fails on its own ports (257-file open landing in `teamHostRealParts`, stop at last-file `validateTarget` guard in `teamLandingFaults`, bounded `mergeRefusalSentence` in `teamMergeRefusalWords`).
+- `15d9e66279`:
+  - Removed the `row as never` escape hatch in `fittingRows` (`src/host/team/teamTrafficProjection.ts`) by adding an `Input` type parameter (`fittingRows<Input, Row>`), leaving zero new escape hatches in `src/` (no `PLAN.md` §8 row needed).
+  - Regenerated `docs/ide-compatibility/host-api.md` via `npm run check:host-api -- --write` (`+1` each for `node:crypto`, `node:fs`, `node:fs/promises`, `node:path` from `src/host/team/landingWrite.ts`).
+  - Added the `CHANGELOG.md` `[Unreleased]` bullet for the check-slot release and 256 MiB chunked-blob fixes.
+  - Extracted shared test helpers (`test/unit/helpers/teamLifetime.ts`, `landFixture` in `teamLandingFixture.ts`, `useSharedLander`/`startStoppedAt`/`recoverAfterKill`/`expectRecoveredClean` in `teamLander.ts`) to clear all 19 `jscpd` clones down to `0`, leaving `teamLandingSurfaces.test.ts` untouched.
+
+### 13.2 Old-code reds against `1d76c83e4d`
+
+`temp/landfix/old-code-reds.mjs` checked out `1d76c83e4d -- src`, applied experiment-only import fallbacks in the four test files for exports absent on `1d76c83e4d` (`wholeLanding`, `NAMES_SHOWN`, `LANDING_ASIDE_SUFFIX`), ran the 7 seam-free cases, and restored `src` and the four test files with `git checkout HEAD --` (`POST-RESTORE STATUS: CLEAN`). All **7 of 7** failed on the old code:
+
+| ID     | Suite                   | Filter                                                            | Exit | Counts                 | Time | Failure on `1d76c83e4d`                                               |
+| ------ | ----------------------- | ----------------------------------------------------------------- | ---- | ---------------------- | ---- | --------------------------------------------------------------------- |
+| OLD-H1 | `teamLandingSave`       | `whichever check of the holder it falls in`                       | 1    | 1 failed \| 23 skipped | 31 s | `AssertionError`: save overwritten while landing reported `merged`    |
+| OLD-H2 | `teamHostRealParts`     | `keeps Recover for an open landing of more files than a row may…` | 1    | 1 failed \| 13 skipped | 13 s | `$ZodError`: 257-file open landing failed the whole Traffic slice     |
+| OLD-T3 | `teamMergeRefusalWords` | `names so many of a batch`                                        | 1    | 1 failed \| 6 skipped  | 13 s | `AssertionError`: listed every file instead of 20 plus count          |
+| OLD-P1 | `teamLandingFaults`     | `none runs in a landing`                                          | 1    | 1 failed \| 11 skipped | 16 s | `AssertionError: expected true to be false` (repo filter executed)    |
+| OLD-P2 | `teamLandingCost`       | `is a probe only when it cannot write`                            | 1    | 12 skipped, 1 failed   | 13 s | `AssertionError: expected 'probe' to be 'contained'` (`diff-files`)   |
+| OLD-A1 | `teamLandingFaults`     | `puts back what went in when the stop comes at a guard of its…`   | 1    | 1 failed \| 11 skipped | 17 s | `AssertionError: expected 'after\n' to be 'before\n'` (half-landed)   |
+| OLD-R2 | `teamLandingRecords`    | `is named without being read, and left where it is`               | 1    | 1 failed \| 6 skipped  | 15 s | `AssertionError`: oversized journal record mismatch (`wasMovedAside`) |
+
+### 13.3 Red/green drills on `15d9e66279` (26 of 26 red, all restored)
+
+Run with `node temp/landfix/drill.mjs temp/landfix/drills.json` (`0` bad edit matches; SHA-256 verified `restored true` on every file; `git status --short` clean). Initial run (9 m 06 s) yielded **24/26 red**; `S2` and `N1` exited `0` under overly narrow filters because a second guard caught those cases (`S3` line 228 for `S2`, and `statusOf` catching thrown errors for `N1`). Re-running `S2` and `N1` against sharper existing cases in the same files turned both red (59 s):
+
+| ID  | File                       | Exit | Time | Restored | Failure when broken                                                                           |
+| --- | -------------------------- | ---- | ---- | -------- | --------------------------------------------------------------------------------------------- |
+| S1  | `landingWrite.ts`          | 1    | 14 s | true     | `AssertionError: expected { at: 'compared', status: 'merged' } to equal … 'rework'`           |
+| S2  | `landingWrite.ts`          | 1    | 25 s | true     | `Error: EISDIR` (`keeps both…`: aside holding `a program\n` deleted when save took name)      |
+| S3  | `landingWrite.ts`          | 1    | 17 s | true     | `AssertionError` (save written via held handle lost)                                          |
+| S4  | `landingJournal.ts`        | 1    | 16 s | true     | `AssertionError: expected [] to deeply equal [ 'b.txt' ]`                                     |
+| S5  | `landingJournal.ts`        | 1    | 17 s | true     | `Error: ENOENT` opening `b.txt` after kill at `aside`                                         |
+| T1  | `teamTrafficProjection.ts` | 1    | 12 s | true     | `AssertionError: expected undefined to be 'landing-many'`                                     |
+| T2  | `teamTrafficProjection.ts` | 1    | 12 s | true     | `$ZodError` (unrepaired row failed Traffic slice; drill edited for cast-free `repair(row)`)   |
+| T3  | `teamMergeRefusalWords.ts` | 1    | 12 s | true     | `AssertionError`: unbounded file list in refusal sentence                                     |
+| P1  | `stagingCopy.ts`           | 1    | 16 s | true     | `AssertionError: expected true to be false` (filter ran via `diff-files`)                     |
+| P2  | `workerOps.ts`             | 1    | 15 s | true     | `AssertionError: expected 'probe' to be 'contained'`                                          |
+| A1  | `teamLandingEntry.ts`      | 1    | 19 s | true     | `AssertionError: expected Set{ 'after\n', 'before\n' } to equal Set{ 'before\n' }`            |
+| C1  | `stagingCopy.ts`           | 1    | 18 s | true     | `AssertionError: expected … length of 3 but got 1`                                            |
+| C2  | `teamMerge.ts`             | 1    | 89 s | true     | `Error: the lander never reached its stop point` (260 MiB fixture)                            |
+| R1  | `landingJournal.ts`        | 1    | 17 s | true     | `Error: TEAM_JOURNAL_RECORD_TOO_LARGE`                                                        |
+| R2  | `teamJournal.ts`           | 1    | 19 s | true     | `AssertionError` (`broken` record mismatch)                                                   |
+| R3  | `landingJournal.ts`        | 1    | 26 s | true     | `AssertionError: expected [ 'landed', 'landed' ] to deeply equal [ 'landed' ]`                |
+| L1  | `checkProcess.ts`          | 1    | 34 s | true     | `Error: … (TEAM_CONFIRMATION_TIMEOUT)` (`isCheckNotStarted: true`)                            |
+| L2  | `checkSlots.ts`            | 1    | 17 s | true     | `AssertionError: expected { busy: true, uncertain: true } to match { false, false }`          |
+| L3  | `checkProcess.ts`          | 1    | 18 s | true     | `AssertionError: expected { busy: true, uncertain: true } to match { false, false }`          |
+| K1  | `teamMerge.ts`             | 1    | 19 s | true     | `AssertionError: expected 'recovered' to be 'changed'`                                        |
+| K2  | `teamLandingEntry.ts`      | 1    | 19 s | true     | `Error: This work changed since you opened it…` (dropped `kept` list)                         |
+| G1  | `teamLandingEntry.ts`      | 1    | 19 s | true     | `AssertionError: expected [ 'staging-d7rV7M' ] to deeply equal []`                            |
+| N1  | `landingJournal.ts`        | 1    | 34 s | true     | `Error: the checkpoint failed` (`a folder the person puts`: rollback threw `NotALandingFile`) |
+| N2  | `stagingCopy.ts`           | 1    | 22 s | true     | `AssertionError: expected { at: 'compared', isLocked: true } to equal … false`                |
+| N3  | `landingJournal.ts`        | 1    | 22 s | true     | `Error: the checkpoint failed` (folder stopped Recover)                                       |
+| N4  | `landingJournal.ts`        | 1    | 19 s | true     | `Error: the checkpoint failed` (folder stopped Undo Merge)                                    |
+
+### 13.4 Suites and gates (Windows, this PC)
+
+- **12 remaining suites** (`teamLandingKilled`, `teamLandingPause`, `teamLandingProduct`, `teamLandingChecks`, `teamCheckProof`, `teamCheckSlotsGoverned`, `teamGitLauncher`, `teamEnginePorts`, `teamMergePlan`, `teamMergeCardLanding`, `teamWorkerChecks`, `fsAtomic`): **exit 0** — `11 passed | 1 skipped (12)`, `84 passed | 18 skipped (102)` (258.34 s). `teamWorkerChecks` skipped all 6 cases on Windows without `muse`.
+- **5 suites re-run after `15d9e66279` (`fittingRows` & test helper dedup)** (`teamHostRealParts`, `teamCheckProof`, `teamLandingFaults`, `teamLandingKinds`, `teamLandingSave`): **exit 0** — `5 passed (5)`, `79 passed | 21 skipped (100)` (473.36 s).
+- Earlier green suites unchanged by `15d9e66279` (recorded at `f781ffb983`): `teamLandingRecords` (7), `teamLandingCost` (10), `teamLandingSnapshot` (5), `teamMergeRefusalWords` (7).
+- **Static gates (exit codes):**
+  - `format:check`: `0`
+  - `typecheck` (all 7 projects): `0` (plus `typecheck:host` `0` and `typecheck:unit` `0` re-run after `15d9e66279`)
+  - `eslint --max-warnings=0` on all 8 touched `.ts` files: `0` (plus pre-commit hook on `15d9e66279`: `eslint --max-warnings=0 --fix`, `prettier --write`, `gitleaks` 0 leaks)
+  - `check:host-api`: `0` (after `--write`; was `1` prior to `15d9e66279`)
+  - `duplication` (`jscpd`): `0` — `0` clones across `4,610` files (was `1` with 19 clones prior to `15d9e66279`)
+  - `cycles` (`dpdm`): `0` (`4,919` files, 0 circular dependencies)
+  - `deadcode` (`knip`): `0`
+  - `check:catches`: `0`
+  - `check:l10n`: `0`
+  - `check:plan`: `0` (`265` milestones, `0` drift)
+  - `check:roadmap`: `0` (`265` entries)
+  - `check:badges`: `0`, `check:tokens`: `0`, `check:art`: `0`, `check:reference`: `0`, `check:mhp`: `0`, `check:editor-matrix`: `0`, `check:usable-reply`: `0`, `check:wrap-up-request`: `0`, `check:no-output-cap`: `0`, `check:no-round-cap`: `0`, `check:workflow-scripts`: `0`
+  - `build`: every bundle-size budget **ok** (`dist/extension.js` `528.2 / 600 KiB`, `dist/teamLanding.js` `66.1 / 75 KiB`, `dist/teamProcess.js` `372.1 / 375 KiB`, `dist/teamHost.js` `126.5 / 130 KiB`, `dist/teamTraffic.js` `49.7 / 75 KiB`, `dist/team.js` `58.0 / 75 KiB`, `dist/teamRunners.js` `35.0 / 75 KiB`, `dist/teamWorkerOps.js` `14.7 / 17 KiB`, `dist/teamMerge.js` `8.4 / 12 KiB`, `dist/resourceGovernor.js` `124.8 / 125 KiB`). Overall `build` exited `1` in this worktree solely on 8 `bundle split` `node_modules/` path assertions because `mx-landfix/node_modules` is a directory junction to `../mx-sec/node_modules`; re-verify `npm run build` in a non-junctioned checkout and on hosted CI.
+
+### 13.5 Not proven on this PC (pending hosted CI)
+
+- **`teamLandingSurfaces.test.ts`** (5 lane cases): skipped locally because `importGuard.mjs` showed it imports `src/host/auth/credentialStore.ts` and vault runtime modules (`src/runtime/vault/vaultApproval.ts`, `vaultCommand.ts`, `manageClient.ts`), which the owner's Windows rule forbids running or importing on this PC.
+- **POSIX-only cases** (line-break file names in `teamLandingFaults`, symlink cases in `teamLandingKinds`, long-name/oversized-record POSIX cases in `teamLandingCost` and `teamLandingSnapshot`): WSL `archlinux` had no installed Linux `node_modules`, so these run on hosted Linux and macOS CI.
+- **`npm run build` bundle-split check** in a non-junctioned checkout (plus full `lint` and `security:audit` after `cross-spawn` is pinned).

@@ -8,6 +8,7 @@
 // a folder whose processes are not proved ended is never reused).
 
 import { setTimeout as delay } from 'node:timers/promises'
+import { checkNotStarted, isCheckNotStarted } from '../../core/runners/routing'
 import type { TeamAttempt } from '../../shared/team'
 import { fill } from '../../shared/l10n/text'
 import {
@@ -44,19 +45,19 @@ async function launchUnderLoad(
   signal: AbortSignal | undefined,
 ) {
   const deadline = performance.now() + timeoutMs
-  let attempts = 0
+  let misses = 0
   for (;;) {
     signal?.throwIfAborted()
     let failure: unknown
     try {
-      attempts += 1
       return await lifetime.launch(launch)
     } catch (error: unknown) {
       if (!isLoadFailure(error)) throw error
       failure = error
     }
     if (isUnconfirmed(failure)) {
-      if (attempts >= CHECK_LAUNCH_ATTEMPTS) throw failure
+      misses += 1
+      if (misses >= CHECK_LAUNCH_ATTEMPTS) throw failure
       continue
     }
     const left = deadline - performance.now()
@@ -65,12 +66,31 @@ async function launchUnderLoad(
   }
 }
 
+/** Whether a failure of `launchUnderLoad` left nothing behind: its command was held throughout. */
+const isUnlaunched = (error: unknown, signal: AbortSignal | undefined): boolean =>
+  isLoadFailure(error) || signal?.aborted === true || hasCode(error, TEAM_CHECK_HOST_BUSY)
+
+/** As `launchUnderLoad`, saying so of a failure that never started anything. */
+async function launchOrNothing(
+  lifetime: TeamProcessLifetime,
+  launch: TeamLaunchRequest,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+) {
+  try {
+    return await launchUnderLoad(lifetime, launch, timeoutMs, signal)
+  } catch (error: unknown) {
+    throw isUnlaunched(error, signal) ? checkNotStarted(error) : error
+  }
+}
+
 /** The lifetime's own failures are bare codes; a worker and a person read sentences. */
 function checkFailureInWords(error: unknown): unknown {
   if (!(error instanceof Error) || !/^TEAM_[A-Z_]+$/u.test(error.message)) return error
-  return new Error(fill(TEAM_PROCESS_MODEL_TEXT.hostCheckFailed, { code: error.message }), {
+  const told = new Error(fill(TEAM_PROCESS_MODEL_TEXT.hostCheckFailed, { code: error.message }), {
     cause: error,
   })
+  return isCheckNotStarted(error) ? checkNotStarted(told) : told
 }
 
 /** The proof a contained child's retirement gives the board: only a real OS container proves it. */
@@ -95,7 +115,7 @@ export function checkProcessOver(lifetime: TeamProcessLifetime): CheckProcess {
       pieces.push(text)
       request.onOutput?.(text)
     }
-    const contained = await launchUnderLoad(
+    const contained = await launchOrNothing(
       lifetime,
       {
         command: request.file,

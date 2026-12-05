@@ -116,6 +116,27 @@ happened, not what was planned; superseded entries are kept.
 - **A file you save while a team task lands is named, and Undo Merge is offered.** The
   batch stops and does not count as merged. Undo Merge puts back what still holds the
   landed bytes and keeps your file as it is.
+- **A save during a team landing is never overwritten, at any moment.** A save in the last instant
+  before a file was replaced could be lost with the landing still saying merged. Now the file goes
+  aside first, is compared there, and the new one takes the name only if it is still free. Your
+  save is kept, and named if the batch stops. For that moment a program reading the file finds
+  none.
+- **A link or a folder you put in place of a file no longer stops a team landing's recovery.** It
+  left git's lock and the unfinished landing behind, and Recover and Undo Merge failed each time
+  until you removed it. Now it stays as you made it and is named, and the rest goes back.
+- **A very large team landing keeps Recover within reach.** Past 256 files an unfinished landing
+  broke the whole Traffic panel, so Recover could not be reached in VS Code. Traffic now shows a
+  list of files and how many more, and one bad row no longer hides the others.
+- **Stopping a team landing mid-batch puts it back.** It kept the files written so far, git's lock
+  and the unfinished landing.
+- **A team landing no longer changes a file's bytes on the way in.** A binary file whose name holds
+  a line break landed corrupted, and a repository already holding one could not land at all.
+- **Team landing records no longer pile up or slow the window.** A finished landing's record goes
+  at the next landing, and a large one no longer stops the window while it is read.
+- **Large team landings past 256 MiB and canceled checks no longer get stuck.** Blobs are read in
+  parts (with any single file past a part routed through disk) so neither landing nor recovery hits
+  git's buffer ceiling; check launch retries count only missed confirmations rather than waits on a
+  busy host, and a check canceled before launch releases its slot instead of holding it.
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.

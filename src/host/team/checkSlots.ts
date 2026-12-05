@@ -35,7 +35,12 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RunnerTestFailedError, type CheckJob, type CheckResult } from '../../core/runners/routing'
+import {
+  isCheckNotStarted,
+  RunnerTestFailedError,
+  type CheckJob,
+  type CheckResult,
+} from '../../core/runners/routing'
 import { runnerEnvironment } from '../../core/runners/runnerConfig'
 import { isSamePath } from '../../core/paths'
 import {
@@ -265,6 +270,16 @@ export class CheckSlots {
     job.signal.throwIfAborted()
     if (!this.deps.isTrusted()) throw new Error(UI_TEXT.teamRunners.trustNotice)
   }
+  /** One process in this slot, which is unsure until it is proved ended, unless none ever began. */
+  private async runIn(slot: Slot, request: Parameters<CheckProcess>[0]): ReturnType<CheckProcess> {
+    slot.uncertain = true
+    try {
+      return await this.deps.run(request)
+    } catch (error: unknown) {
+      if (isCheckNotStarted(error)) slot.uncertain = false
+      throw error
+    }
+  }
   private async copyGuard(cwd: string): Promise<void> {
     const [copy, user, storage] = await Promise.all([
       realpath(cwd),
@@ -287,8 +302,7 @@ export class CheckSlots {
     slot: Slot,
   ): Promise<string> {
     this.admit(job)
-    slot.uncertain = true
-    const result = await this.deps.run({
+    const result = await this.runIn(slot, {
       file: this.deps.file,
       args: [...GIT_METADATA_OPTIONS, '-c', 'core.hooksPath=/dev/null', ...args],
       cwd,
@@ -315,8 +329,7 @@ export class CheckSlots {
     this.admit(job)
     await this.copyGuard(cwd)
     this.admit(job)
-    slot.uncertain = true
-    const result = await this.deps.run({
+    const result = await this.runIn(slot, {
       file: this.deps.shell,
       args: this.deps.shellArgs(command),
       cwd,
@@ -367,8 +380,7 @@ export class CheckSlots {
       {
         ...this.deps,
         run: async (request) => {
-          slot.uncertain = true
-          const result = await this.deps.run(request)
+          const result = await this.runIn(slot, request)
           slot.uncertain = !result.descendantsEnded
           return result
         },

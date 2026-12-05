@@ -4772,11 +4772,10 @@ export const TEAM_SCHED_TEXT_MAX_CHARS = 8000
 export const TEAM_CHECK_HOST_BUSY =
   'this computer stayed short of memory or processor time for as long as the check may run, so it was not run: run it again when it has eased'
 export const TEAM_WRITE_SET_MAX = 256
-/**
-A landing's record holds one entry per changed file (D121: no bound of ours on how many). This bounds
-only reading a broken file into memory, at the most git's runner would hand back for the same tree.
-*/
-export const TEAM_LANDING_RECORD_MAX_BYTES = 256 * 1024 * 1024
+/** One journal file of a long landing's lists, well inside what a journal reads back. */
+export const TEAM_LANDING_PART_MAX_BYTES = 512 * 1024
+/** How many bytes of blobs a landing asks one git process for, well inside what a runner hands back. */
+export const TEAM_BLOB_PART_MAX_BYTES = 128 * 1024 * 1024
 export const TEAM_SCHED_HISTORY_MAX = 256
 export const RUNNER_CONFIG_MAX = 32
 export const RUNNER_MAX_JOBS = 64
@@ -6832,6 +6831,8 @@ export const SESSION_FILE_STALE_TEMPORARY_MS = 60_000
 // suffix is renamed over the target; a rename Windows refuses while a scanner
 // holds the file is tried this often, the wait doubling from the delay.
 export const ATOMIC_TEMPORARY_SUFFIX = '.tmp'
+/** A landing's file while it is compared: never a temporary to sweep, since it may be the person's. */
+export const LANDING_ASIDE_SUFFIX = '.muse-aside'
 export const ATOMIC_RENAME_ATTEMPTS = 5
 export const ATOMIC_RENAME_DELAY_MS = 25
 export const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000

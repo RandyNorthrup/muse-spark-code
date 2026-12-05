@@ -5,14 +5,19 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
-import { mergeRefusalForLog, mergeRefusalSentence } from '../../src/core/team/teamMergeRefusalWords'
+import {
+  mergeRefusalForLog,
+  mergeRefusalSentence,
+  NAMES_SHOWN,
+} from '../../src/core/team/teamMergeRefusalWords'
 import {
   indexLockHolder,
   knownRepositoryHolder,
   takeIndexLock,
 } from '../../src/host/team/gitIndexLock'
-import { UI_TEXT } from '../../src/shared/constants'
-import { fill } from '../../src/shared/l10n/text'
+import { TEAM_WRITE_SET_MAX, UI_TEXT } from '../../src/shared/constants'
+import { fill, plural } from '../../src/shared/l10n/text'
+import { runnerSchema } from '../../src/shared/team'
 import { collectingLogger } from './helpers/collectingLogger'
 import { installGerman, restoreEnglish } from './helpers/kindGermanTable'
 
@@ -96,6 +101,30 @@ describe('a refused landing in the person’s words', () => {
     expect(mergeRefusalSentence({ kind: 'branched', branch: REF })).toBe(
       fill(notices.landingBranchedThen, { branch: BRANCH }),
     )
+  })
+
+  it('names so many of a batch and counts the rest, within what a Traffic row carries', () => {
+    const notices = UI_TEXT.teamTrafficNotices
+    const many = Array.from({ length: TEAM_WRITE_SET_MAX + 1 }, (_, at) => `file-${String(at)}.txt`)
+    const listed = [
+      ...many.slice(0, NAMES_SHOWN),
+      plural(UI_TEXT.teamMergeMorePaths, many.length - NAMES_SHOWN),
+    ].join(', ')
+    expect(mergeRefusalSentence({ kind: 'changed', action: 'recheck', paths: many })).toBe(
+      fill(notices.changedDuringLanding, { path: listed }),
+    )
+    expect(mergeRefusalSentence({ kind: 'held', action: 'recheck', paths: many })).toBe(
+      fill(notices.fileHeld, { path: listed }),
+    )
+    // Long names give fewer, and never a sentence past what a row's text may hold.
+    const long = Array.from({ length: 40 }, (_, at) => `${'n'.repeat(200)}-${String(at)}.txt`)
+    const sentence = mergeRefusalSentence({ kind: 'changed', action: 'recheck', paths: long })
+    expect(sentence).toContain(plural(UI_TEXT.teamMergeMorePaths, 31))
+    expect(runnerSchema.shape.setupCommand.safeParse(sentence).success).toBe(true)
+    // A short batch is named whole, as it always was.
+    expect(
+      mergeRefusalSentence({ kind: 'changed', action: 'recheck', paths: ['a.txt', 'b.txt'] }),
+    ).toBe(fill(notices.changedDuringLanding, { path: 'a.txt, b.txt' }))
   })
 
   it('reads the installed language, never English baked in', async () => {

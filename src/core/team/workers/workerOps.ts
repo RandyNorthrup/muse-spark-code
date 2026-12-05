@@ -610,18 +610,14 @@ function isOwnGitExit(error: unknown): error is Error & { readonly code: number 
 }
 
 /** Git commands that only read, whatever follows them. */
-const READING_GIT: ReadonlySet<string> = new Set([
-  'cat-file',
-  'diff-files',
-  'ls-files',
-  'ls-tree',
-  'rev-parse',
-])
+const READING_GIT: ReadonlySet<string> = new Set(['cat-file', 'ls-files', 'ls-tree', 'rev-parse'])
 
 /**
 How a git command launches. One that only reads is a probe, as the runtime's own git runner has it:
 the same admission and the same containment, with no temp root of its own (D87.14). That root is two
-thirds of a launch on Windows, and git never uses it. Anything not known to only read runs contained.
+thirds of a launch on Windows, and git never uses it. None of these runs a program of the repository's:
+no filter, hook or driver, and an alias cannot hide a command of git's own. So not `diff-files`, which
+asks the clean filter about a file whose stat is unsure. Anything else runs contained.
 */
 export function gitLaunchProfile(args: readonly string[]): 'contained' | 'probe' {
   let at = 0
