@@ -1579,6 +1579,12 @@
       "area": "platform"
     },
     {
+      "id": "M129",
+      "title": "Security posture: scanning, OpenSSF silver and post-quantum readiness",
+      "summary": "Every code scanner GitHub offers runs on the project, the project works toward the OpenSSF Best Practices silver badge, and a published cryptography inventory and readiness statement show where it stands against NSA's CNSA 2.0 post-quantum suite.",
+      "area": "security"
+    },
+    {
       "id": "M128",
       "title": "Deferred MCP loading and prefix meters",
       "summary": "MCP tools are always offered in one sorted, cache-stable order, and past a threshold you set their schemas load on demand through tool search instead of riding every request; Account & usage shows what tool definitions and rules files cost per request.",
