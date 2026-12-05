@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "version": "156.0.8078.47",
-  "revision": "1706539",
+  "version": "158.0.8127.107",
+  "revision": "1727472",
   "publication": {
-    "version": "156.0.8078.47",
+    "version": "158.0.8127.107",
     "channel": "Stable",
     "sources": [
       "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Windows&num=200",
@@ -11,12 +11,12 @@
       "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Mac&num=200"
     ],
     "platformTimes": {
-      "Windows": 1792526214652,
-      "Linux": 1792526230889,
-      "Mac": 1792526229680
+      "Windows": 1796154171988,
+      "Linux": 1796154166722,
+      "Mac": 1796154235205
     },
-    "publishedAtMs": 1792526214652,
-    "publishedAt": "2026-10-20T19:56:54.652Z"
+    "publishedAtMs": 1796154166722,
+    "publishedAt": "2026-12-01T19:42:46.722Z"
   },
   "storage": {
     "origin": "https://storage.googleapis.com",
@@ -24,25 +24,25 @@
   },
   "platforms": {
     "win64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/win64/chrome-headless-shell-win64.zip",
-      "archiveBytes": 126051683,
-      "archiveSha256": "e0af9b23f8051cca4f37ca49cd425e8055701bfc0383c198d67f8d5cc5884249",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/win64/chrome-headless-shell-win64.zip",
+      "archiveBytes": 129064493,
+      "archiveSha256": "8d16d67cab7cd6a45a90af8cb56446c02afad7e5d6f2e3741f026054607b7de8",
       "entryCount": 288,
-      "extractedBytes": 295783584,
+      "extractedBytes": 299925997,
       "executable": "chrome-headless-shell-win64/chrome-headless-shell.exe",
-      "executableBytes": 221381632,
-      "executableSha256": "bcfdfad160ceb75478dddf8126449665dea82019d736340fe049ee46037cf179",
+      "executableBytes": 224891392,
+      "executableSha256": "aee9722746aeb07693b43bde860e393ef4f1507bc39508676ab24cbdc8b88f9c",
       "executableEntries": ["chrome-headless-shell-win64/chrome-headless-shell.exe"]
     },
     "linux64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/linux64/chrome-headless-shell-linux64.zip",
-      "archiveBytes": 125799226,
-      "archiveSha256": "0d5acc62c3e213f8c87d3c298d66ffcf9a236d12ea4b9f85318bf85dbc279daa",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux64/chrome-headless-shell-linux64.zip",
+      "archiveBytes": 132004236,
+      "archiveSha256": "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af",
       "entryCount": 287,
-      "extractedBytes": 285498632,
+      "extractedBytes": 295396797,
       "executable": "chrome-headless-shell-linux64/chrome-headless-shell",
-      "executableBytes": 207433040,
-      "executableSha256": "201ce52b0e6e571702a9bd747f2552e3d17818f1789e0967e6392d5e1a6167da",
+      "executableBytes": 216558928,
+      "executableSha256": "b47c4d3973e01c41a2cd72b36e44c9140c364fa44739e6cc59faea3c3e769614",
       "executableEntries": [
         "chrome-headless-shell-linux64/chrome-headless-shell",
         "chrome-headless-shell-linux64/libEGL.so",
@@ -52,14 +52,14 @@
       ]
     },
     "mac-x64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/mac-x64/chrome-headless-shell-mac-x64.zip",
-      "archiveBytes": 109256749,
-      "archiveSha256": "5e230044c6ac989597f4a4e301a0a710d257e07d6f7754754da2bf62ea3d272c",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-x64/chrome-headless-shell-mac-x64.zip",
+      "archiveBytes": 111826542,
+      "archiveSha256": "342b6f94805bc36cfd19118e34991d8416956d79189cf027c6c1fd74d75b91b7",
       "entryCount": 16,
-      "extractedBytes": 217110898,
+      "extractedBytes": 219947764,
       "executable": "chrome-headless-shell-mac-x64/chrome-headless-shell",
-      "executableBytes": 192726600,
-      "executableSha256": "8c699a98f77145cbdb4ee32ba4a743f9d4eb8c22eba18ab7b273613073e4b587",
+      "executableBytes": 195585216,
+      "executableSha256": "2e9bd467bc59c3444fe5256cb729ffbedd5fe3eccd85e42642808a62b17b365c",
       "executableEntries": [
         "chrome-headless-shell-mac-x64/chrome-headless-shell",
         "chrome-headless-shell-mac-x64/libEGL.dylib",
@@ -69,14 +69,14 @@
       ]
     },
     "mac-arm64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/mac-arm64/chrome-headless-shell-mac-arm64.zip",
-      "archiveBytes": 103927850,
-      "archiveSha256": "2fd1c09a3e1ebde9e69e6aba92f1dd3f21ad247b55d9bf66e39213ff4205436d",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+      "archiveBytes": 105065585,
+      "archiveSha256": "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
       "entryCount": 16,
-      "extractedBytes": 213343906,
+      "extractedBytes": 215264180,
       "executable": "chrome-headless-shell-mac-arm64/chrome-headless-shell",
-      "executableBytes": 177028368,
-      "executableSha256": "3c3950c515a97109e1220670ecc31c1f73605ed8379e36a45d1bee064a991162",
+      "executableBytes": 178998816,
+      "executableSha256": "6eb299c93fa56dadeb201176422b8acd3c48e26e68a42e123cec2ba8bf320285",
       "executableEntries": [
         "chrome-headless-shell-mac-arm64/chrome-headless-shell",
         "chrome-headless-shell-mac-arm64/libEGL.dylib",
@@ -86,14 +86,14 @@
       ]
     },
     "linux-arm64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/linux-arm64/chrome-headless-shell-linux-arm64.zip",
-      "archiveBytes": 125696256,
-      "archiveSha256": "955059fa7020d7be85eb503e21339fd4d718f51f5996d3b60633fbf908bda132",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+      "archiveBytes": 129988285,
+      "archiveSha256": "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd",
       "entryCount": 287,
-      "extractedBytes": 288825051,
+      "extractedBytes": 296637944,
       "executable": "chrome-headless-shell-linux-arm64/chrome-headless-shell",
-      "executableBytes": 197791120,
-      "executableSha256": "4f0c3aca5db8a0fb2ca5f4e04a03926c28cccda43b00034becff9e780b9f422a",
+      "executableBytes": 204803472,
+      "executableSha256": "3b685ec037ef426c9ac14071cff608c9471a7323e6ba1baf0014989706088c08",
       "executableEntries": [
         "chrome-headless-shell-linux-arm64/chrome-headless-shell",
         "chrome-headless-shell-linux-arm64/libEGL.so",

@@ -74,6 +74,7 @@ happened, not what was planned; superseded entries are kept.
 
 ### Fixed
 
+- **Refreshed the browser check's Chrome for Testing pin to `158.0.8127.107` (r1727472, published `2026-12-01`)**, updated `.gitleaksignore` for the three rewritten historical test-fixture commit hashes after the `2026-11-19` history push, and pinned `cargo-deny@0.21.0` and `cargo-audit@0.23.0` in `.github/workflows/desktop.yml` for Rust `1.94.1` compatibility.
 - **A supervised run ends with its supervisor, whatever ended it.** On Linux and macOS, an
   editor's hard kill or a closed terminal could leave a `supervise panel --companion`
   page serving with nothing left to stop it. The run now notices within a second and ends

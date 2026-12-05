@@ -165,11 +165,11 @@ jobs:
             ~/.cargo/bin/cargo-audit
             ~/.cargo/registry
             ~/.cargo/advisory-db
-          key: cargo-deny-audit-${{ runner.os }}-${{ hashFiles('test/desktop/harness/virtual-input/Cargo.lock') }}
+          key: cargo-deny-0.21.0-audit-0.23.0-${{ runner.os }}-${{ hashFiles('test/desktop/harness/virtual-input/Cargo.lock') }}
       - name: install the auditors when uncached
         run: |
           if [ ! -x ~/.cargo/bin/cargo-deny ] || [ ! -x ~/.cargo/bin/cargo-audit ]; then
-            cargo install cargo-deny cargo-audit --locked
+            cargo install cargo-deny@0.21.0 cargo-audit@0.23.0 --locked
           fi
       - run: cargo deny check
       - run: cargo audit
