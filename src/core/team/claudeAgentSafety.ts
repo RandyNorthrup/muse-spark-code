@@ -20,8 +20,8 @@ commit da9f7e5 (2026-09-04, #1079) is first contained in tag v0.74.0,
 published to npm the same day. Before it the flag only hid the sign-in.
 */
 export const CLAUDE_AGENT_ACP_MIN_VERSION = '0.74.0'
-/** The install pin: the newest release, read 2026-11-02 (agent SDKs wait for no release age). */
-export const CLAUDE_AGENT_ACP_VERSION = '0.100.0'
+/** The install pin: the newest release, read 2026-12-05 (agent SDKs wait for no release age, D260). */
+export const CLAUDE_AGENT_ACP_VERSION = '0.115.0'
 /** The command that updates the adapter to the pin. */
 export const CLAUDE_AGENT_ACP_UPDATE_COMMAND = `npm install -g ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION}`
 /** The switch that makes the adapter refuse a Claude plan. */

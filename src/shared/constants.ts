@@ -7640,15 +7640,20 @@ export const MSP_ATTACHMENT_FRAME_BUDGET_BYTES =
   MSP_FRAME_LIMIT_BYTES - MSP_ATTACHMENT_FRAME_HEADROOM_BYTES
 // `session/list` refuses a larger page (msp.d.ts SessionListParams.limit).
 export const MSP_SESSION_LIST_MAX_LIMIT = 200
+// Muse Code 1.4.21+ env flag keeping any user-supplied META_API_KEY out of
+// shell, `!`, and Monitor child commands spawned by `muse serve` (AGENTS rule 8, RLF-UPSDK2).
+export const MUSE_SHELL_DROP_META_API_KEY_VARIABLE = 'MUSE_SHELL_DROP_META_API_KEY'
 // Schemas this SDK interoperates with, by the build that served each in a
 // capture: 1.4.4-R5419.1 (2026-10-09, the SDK 1.4.4 pin),
 // 1.4.7-R6101.1 (2026-10-30, test/fixtures/m127/initialize-1.4.7.json over
 // the echo provider; the same served fingerprint fills the harvest lanes'
 // mismatch warnings, RLF-HARVEST), 1.4.9-R6297.1 (2026-10-17,
 // `muse schema generate-json-schema`, the SDK 1.4.10 pin
-// `EXPECTED_SCHEMA_FINGERPRINT`, so 1.4.10 serves it too) and
+// `EXPECTED_SCHEMA_FINGERPRINT`, so 1.4.10 serves it too),
 // 1.4.11-R6667.1 (2026-10-21, test/fixtures/session-titles/
-// msp-1.4.11-echo-titles.json, the SDK 1.4.11 pin). A host serving one
+// msp-1.4.11-echo-titles.json, the SDK 1.4.11 pin), and 1.4.14-R7309.1
+// (2026-11-02, test/fixtures/m127/initialize-1.4.14.json over the echo
+// provider, the prior SDK 1.4.14 pin). A host serving one
 // logs an info line naming it; any other difference stays a mismatch
 // warning (1.4.2-R4684.1 included). Future builds need a served capture
 // before they enter this map.
@@ -7657,6 +7662,7 @@ export const MSP_KNOWN_SCHEMA_FINGERPRINTS: Readonly<Record<string, string>> = {
   'sha256:6de32db08bbbe0deb478d2bfcaba001e9fb490986bc80db3aceb4d996abf7df9': '1.4.7-R6101.1',
   'sha256:5d3b43e5ccdb7dc4f5a32c380f5f2cde0f10e3059b93610afb2e73f73b1d914c': '1.4.9-R6297.1',
   'sha256:f282ad16e21520d0cda68cb190149b86e2b062eef1dd282749360c05aa3d1082': '1.4.11-R6667.1',
+  'sha256:c94c3d1f2f51e6424074b9ec43eac3eedcf532d3dcd77351ec1383a87d3049c6': '1.4.14-R7309.1',
 }
 // Muse Code's documented exit codes (SDK `classifyExit`) after which a
 // restart cannot help; what each code means is `UI_TEXT.museExitMeanings`.

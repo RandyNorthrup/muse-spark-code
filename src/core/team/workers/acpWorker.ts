@@ -103,7 +103,8 @@ export const ACP_PRESETS: Readonly<Record<AcpPresetId, AcpPreset>> = {
     defaultArgs: EXTERNAL_PRESET_LAUNCH.claude.defaultArgs,
     // claude-agent-acp spreads `_meta.claudeCode.options` into the Claude
     // Agent SDK's options; `strictMcpConfig` is the SDK's `--strict-mcp-config`
-    // (re-verified in 0.100.0's dist, 2026-11-02, RLF-UPSDK).
+    // (re-verified in 0.115.0's dist/v1/acp-agent.js:8097,8236 &
+    // dist/hide-claude-auth.js:37,48,160, 2026-12-05, RLF-UPSDK2).
     withoutUserServersMeta: { claudeCode: { options: { strictMcpConfig: true } } },
     modes: { readOnly: 'plan', writePaths: 'default', engineering: 'default' },
     forbiddenModes: ['bypassPermissions', 'dontAsk', 'auto'],

@@ -244,6 +244,7 @@ export async function connectAccountSession(
       args: resolution.launch.args,
       ...(workspaceRoot !== undefined && { cwd: workspaceRoot }),
       env,
+      refuseDeclaredBreakingSchema: true,
       onStderr: () => {
         if (isStderrReported) return
         log.warn('The Muse Code account host wrote to stderr')

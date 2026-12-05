@@ -49,7 +49,7 @@ import {
   paidExtraAdmission,
   passthroughSpendClaim,
 } from '../core/paid/spendClaim'
-import { withLoopbackBypass } from '../core/backends/musecode/launch'
+import { withLoopbackBypass, withMuseShellKeyDrop } from '../core/backends/musecode/launch'
 import { personalSkillsRoot } from '../core/context/skills'
 import { personalAgentsRoot } from '../core/context/customAgents'
 import { memoryDataRoot } from '../core/memory/memoryLocation'
@@ -336,18 +336,21 @@ function museCodeManager(
   const Manager = class extends MuseCodeBackendManager {
     public override childEnvironment(): GuardedChildEnv {
       const env = museCodeEnvironment(deps.env)
-      return withLoopbackBypass(
-        buildChildEnvironment({
-          platform: deps.platform,
-          baseEnv: env,
-          extraVariables: [],
-          systemRoot: environmentValue(env, deps.platform, 'SystemRoot'),
-          programFiles: environmentValue(env, deps.platform, 'ProgramFiles'),
-          scope:
-            workspaceRoot === undefined
-              ? { noWorkspace: NO_WORKSPACE, realpath: realpathSync }
-              : { workspaceRoot, realpath: realpathSync },
-        }),
+      return withMuseShellKeyDrop(
+        withLoopbackBypass(
+          buildChildEnvironment({
+            platform: deps.platform,
+            baseEnv: env,
+            extraVariables: [],
+            systemRoot: environmentValue(env, deps.platform, 'SystemRoot'),
+            programFiles: environmentValue(env, deps.platform, 'ProgramFiles'),
+            scope:
+              workspaceRoot === undefined
+                ? { noWorkspace: NO_WORKSPACE, realpath: realpathSync }
+                : { workspaceRoot, realpath: realpathSync },
+          }),
+          deps.platform,
+        ),
         deps.platform,
       )
     }

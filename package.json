@@ -2229,7 +2229,7 @@
     "{*.{json,jsonc,md,yml,yaml},!(vendor)/**/*.{json,jsonc,md,yml,yaml}}": "prettier --write"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "2.4.0",
+    "@agentclientprotocol/sdk": "2.12.1",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-javascript": "6.2.5",
@@ -2244,7 +2244,7 @@
     "@eslint/js": "10.0.1",
     "@lezer/highlight": "1.2.5",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@muse-code/sdk": "1.4.14",
+    "@muse-code/sdk": "1.4.25",
     "@resvg/resvg-js": "2.6.2",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.0.3",

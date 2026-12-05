@@ -142,6 +142,14 @@ happened, not what was planned; superseded entries are kept.
   parts (with any single file past a part routed through disk) so neither landing nor recovery hits
   git's buffer ceiling; check launch retries count only missed confirmations rather than waits on a
   busy host, and a check canceled before launch releases its slot instead of holding it.
+- **Upgraded agent SDKs and hardened `muse serve` shell spawns (`RLF-UPSDK2`, D260).** Bumped
+  `@muse-code/sdk` `1.4.14 → 1.4.25` (new schema fingerprint `sha256:6bf51806…2aa`, compatibility
+  epoch `0`, captured `1.4.14-R7309.1` kept in `MSP_KNOWN_SCHEMA_FINGERPRINTS`,
+  `refuseDeclaredBreakingSchema: true` enabled), `@agentclientprotocol/sdk` `2.4.0 → 2.12.1`, and
+  `CLAUDE_AGENT_ACP_VERSION` `0.100.0 → 0.115.0` (re-verified `--hide-claude-auth` and
+  `strictMcpConfig` forwarding in the published tarball), and passed
+  `MUSE_SHELL_DROP_META_API_KEY=1` to `muse serve` so any ambient user `META_API_KEY` stays out of
+  shell child commands.
 - **Provider catalog refreshed to 2026-12-05, `gemini-4-argon` reroute added, and `muse-ember-1.0`
   listed with two-tier pricing.** Re-synced the vendored `models.dev` snapshot across all 15
   providers (`338,523` bytes, covering new model families and December pricing updates), added
