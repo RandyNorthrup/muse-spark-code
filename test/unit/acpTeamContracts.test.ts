@@ -48,6 +48,8 @@ const SDK_TOOL_CONTENT: Record<string, ToolCallContent> = {
   content: { type: 'content', content: { type: 'text', text: 'report' } },
   diff: DIFF,
   terminal: { type: 'terminal', terminalId: 'term' },
+  // Added in @agentclientprotocol/sdk 2.12.1 (SessionReference); refused as non-frozen.
+  session: { type: 'session', sessionId: 'sess-1' },
 }
 
 function atRuntime<T>(input: NoInfer<T> | object | null | number): T {

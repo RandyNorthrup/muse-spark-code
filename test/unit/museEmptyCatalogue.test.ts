@@ -118,8 +118,8 @@ describe(`the empty served catalogue, live${SKIPPED_WITHOUT_CLI}`, () => {
           const account = await connection.connection.command('account/read', {})
           expect(account['state']).toBe('loggedOut')
           const served = await connection.connection.command('model/list', {})
-          expect(served['models']).toEqual([])
-          expect(served['source']).toBe('bundledCatalog')
+          expect(served.models).toEqual([])
+          expect(served.source).toBe('bundledCatalog')
           // The product's own reader takes the served shape whole.
           const parsed = modelListResultSchema.parse(served)
           expect(parsed.models.map((row) => toModelSummary(row))).toEqual([])

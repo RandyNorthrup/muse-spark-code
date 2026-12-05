@@ -34,6 +34,7 @@ describe('M96b production team contracts', () => {
       nodeSplits.sharedStructuredSchema,
       deferredTeamView,
       nodeSplits.sharedModelApiBoundaries,
+      nodeSplits.sharedExecGuard,
       nodeSplits.englishZodLocales,
     ]
     await build({
