@@ -1,0 +1,33 @@
+[
+  {
+    "provider": "meta",
+    "nearWindowTokens": 900000,
+    "referenceWindowTokens": 1048576,
+    "docUrl": "https://dev.meta.ai/docs/coding-agents",
+    "readOn": "2026-12-05",
+    "note": "Recommended Codex config for Meta 1M window: model_auto_compact_token_limit = 900000 on model_context_window = 1048576."
+  },
+  {
+    "provider": "anthropic",
+    "nearWindowTokens": 150000,
+    "minOccupancyTokens": 50000,
+    "docUrl": "https://platform.claude.com/docs/en/build-with-claude/compaction-threshold",
+    "readOn": "2026-12-05",
+    "note": "Threshold compaction default trigger is 150,000 input tokens (documented minimum 50,000)."
+  },
+  {
+    "provider": "openai",
+    "nearWindowFraction": 0.855,
+    "docUrl": "https://github.com/openai/codex/blob/main/codex-rs/protocol/src/openai_models.rs",
+    "readOn": "2026-12-05",
+    "note": "Codex auto_compact_token_limit(): (context_window * 95 / 100) * 9 / 10 = 85.5% of context window."
+  },
+  {
+    "provider": "gemini",
+    "minOccupancyFraction": 0.5,
+    "preserveTailFraction": 0.3,
+    "docUrl": "https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/context/chatCompressionService.ts",
+    "readOn": "2026-12-05",
+    "note": "Gemini CLI DEFAULT_COMPRESSION_TOKEN_THRESHOLD = 0.5 and COMPRESSION_PRESERVE_THRESHOLD = 0.3."
+  }
+]

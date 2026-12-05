@@ -621,7 +621,11 @@
         ]
       },
       "commands": [],
-      "settings": ["museSpark.modelApiAutoCompaction"],
+      "settings": [
+        "museSpark.modelApiAutoCompaction",
+        "museSpark.modelApiAutoCompactThresholdTokens",
+        "museSpark.modelApiAutoCompactTailTokens"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees",
       "backends": ["modelApi"],
       "paid": true,
@@ -633,6 +637,16 @@
               "when": "conversationStart&modelPricing",
               "text": { "setting": "modelApiAutoCompaction" }
             }
+          ]
+        },
+        {
+          "conditions": [
+            { "when": "immediate", "text": { "setting": "modelApiAutoCompactThresholdTokens" } }
+          ]
+        },
+        {
+          "conditions": [
+            { "when": "immediate", "text": { "setting": "modelApiAutoCompactTailTokens" } }
           ]
         }
       ],
@@ -4811,6 +4825,38 @@
       "scope": "machine",
       "refinements": [],
       "schema": { "type": "boolean", "default": true }
+    },
+    {
+      "text": {
+        "conditions": [
+          { "when": "immediate", "text": { "setting": "modelApiAutoCompactThresholdTokens" } }
+        ]
+      },
+      "id": "museSpark.modelApiAutoCompactThresholdTokens",
+      "name": "museSpark.modelApiAutoCompactThresholdTokens",
+      "description": "Token count at which automatic compaction triggers on the Model API backend. 0 uses the selected provider’s recommended default (for example, 900,000 for Meta 1M, 150,000 for Anthropic, 85.5% of context for OpenAI, or 90% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.",
+      "descriptionKey": "config.modelApiAutoCompactThresholdTokens.description",
+      "type": "integer",
+      "default": 0,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "integer", "default": 0, "minimum": 0 }
+    },
+    {
+      "text": {
+        "conditions": [
+          { "when": "immediate", "text": { "setting": "modelApiAutoCompactTailTokens" } }
+        ]
+      },
+      "id": "museSpark.modelApiAutoCompactTailTokens",
+      "name": "museSpark.modelApiAutoCompactTailTokens",
+      "description": "Maximum trailing tokens kept verbatim when compacting on the Model API backend. 0 uses the selected provider’s recommended default (for example, 30% of context for Gemini, or up to 20,000 / 8% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.",
+      "descriptionKey": "config.modelApiAutoCompactTailTokens.description",
+      "type": "integer",
+      "default": 0,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "integer", "default": 0, "minimum": 0 }
     },
     {
       "text": {

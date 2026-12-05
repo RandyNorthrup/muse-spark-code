@@ -185,6 +185,10 @@ export interface ExtensionSettings extends SettingsSnapshot {
   readonly modelApiMcpDeferTokens: number
   readonly modelApiMcpAlwaysLoad: readonly string[]
   readonly modelApiAutoCompaction: boolean
+  /** 0 uses the provider-recommended compaction trigger; positive overrides with no upper cap. */
+  readonly modelApiAutoCompactThresholdTokens: number
+  /** 0 uses the provider-recommended compaction preserved tail; positive overrides with no upper cap. */
+  readonly modelApiAutoCompactTailTokens: number
   readonly modelApiStrictTools: boolean
   readonly modelApiParallelReads: boolean
   readonly webSearchMaxPerRequest: number
@@ -368,6 +372,8 @@ const settingSchemas = {
   modelApiMcpDeferTokens: z.number().check(z.int(), z.gte(0)),
   modelApiMcpAlwaysLoad: z.array(z.string().check(z.minLength(1))),
   modelApiAutoCompaction: z.boolean(),
+  modelApiAutoCompactThresholdTokens: z.number().check(z.int(), z.gte(0)),
+  modelApiAutoCompactTailTokens: z.number().check(z.int(), z.gte(0)),
   modelApiStrictTools: z.boolean(),
   modelApiParallelReads: z.boolean(),
   // D121: 0 is no search bound of ours (the default); a set whole count of
@@ -572,6 +578,12 @@ export function readSettings(config: SettingsSource, log: Logger): ExtensionSett
     modelApiMcpDeferTokens: readSetting(config, 'modelApiMcpDeferTokens', log),
     modelApiMcpAlwaysLoad: readSetting(config, 'modelApiMcpAlwaysLoad', log),
     modelApiAutoCompaction: readSetting(config, 'modelApiAutoCompaction', log),
+    modelApiAutoCompactThresholdTokens: readSetting(
+      config,
+      'modelApiAutoCompactThresholdTokens',
+      log,
+    ),
+    modelApiAutoCompactTailTokens: readSetting(config, 'modelApiAutoCompactTailTokens', log),
     modelApiStrictTools: readSetting(config, 'modelApiStrictTools', log),
     modelApiParallelReads: readSetting(config, 'modelApiParallelReads', log),
     webSearchMaxPerRequest: readSetting(config, 'webSearchMaxPerRequest', log),

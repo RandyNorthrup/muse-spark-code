@@ -4218,6 +4218,13 @@ async function activateWindow(
     mcpAlwaysLoadServers: () => currentSettings().modelApiMcpAlwaysLoad,
     pacingOwner: requestPacingOwner,
     isAutoCompactionOn: () => currentSettings().modelApiAutoCompaction,
+    compactionOverrides: () => {
+      const settings = currentSettings()
+      return {
+        thresholdTokens: settings.modelApiAutoCompactThresholdTokens,
+        tailTokens: settings.modelApiAutoCompactTailTokens,
+      }
+    },
     autoCompactionEvaluated: () => IS_AUTO_COMPACTION_EVALUATED,
     strictTools: () => currentSettings().modelApiStrictTools,
     parallelReads: () => currentSettings().modelApiParallelReads,

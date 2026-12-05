@@ -1559,6 +1559,12 @@ export const SETTING_DEFAULTS = {
   // one run with the exec flag. Validated where used.
   modelApiMaxToolOutputBytes: 0,
   modelApiAutoCompaction: true,
+  // 0 follows the selected provider's recommended compaction threshold; any
+  // positive whole token count overrides it with no hardcoded upper cap (D121).
+  modelApiAutoCompactThresholdTokens: 0,
+  // 0 follows the selected provider's recommended compaction preserved tail;
+  // any positive whole token count overrides it with no hardcoded upper cap (D121).
+  modelApiAutoCompactTailTokens: 0,
   modelApiStrictTools: true,
   modelApiParallelReads: true,
   // D121: no search bound of ours — 0 sends no max of ours and the provider
@@ -1842,6 +1848,8 @@ export const MACHINE_SCOPED_SETTINGS = [
   'museCodeMaxRetries',
   'museCodeQuotaContinue',
   'modelApiAutoCompaction',
+  'modelApiAutoCompactThresholdTokens',
+  'modelApiAutoCompactTailTokens',
   'modelApiStrictTools',
   'modelApiParallelReads',
   // The per-provider retry cap decides how much is attempted and spent.
@@ -4010,6 +4018,13 @@ export const OPENAI_CACHE_TTL_MIN_MINOR = 6
 export const OPENAI_CACHE_WRITE_12H_MULTIPLE = 2.5
 // The 12-hour tier's hours, for the usage display's duration label.
 export const CACHE_WRITE_12H_HOURS = 12
+// Prefix-cache TTL durations used by ObservationPack's cold-cache boundary check
+// (RLF-PACKCACHE): mid-prefix packing waits until a boundary where cache has
+// expired or model/compaction changed unless warm break-even math clears.
+export const CACHE_TTL_MS_5M = 5 * 60_000
+export const CACHE_TTL_MS_1H = 60 * 60_000
+export const CACHE_TTL_MS_12H = 12 * 60 * 60_000
+export const CACHE_TTL_MS_24H = 24 * 60 * 60_000
 // dev.meta.ai/docs/error-handling: 429 and the server errors are retryable
 // with exponential backoff and jitter, honouring Retry-After; 3–5 attempts.
 // A 504 is not: the guide says to stream instead, which every long request

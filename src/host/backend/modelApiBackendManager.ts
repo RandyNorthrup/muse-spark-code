@@ -227,6 +227,9 @@ export interface ModelApiBackendManagerDeps extends ModelApiPaidHooks {
   readonly isRepoMapInPrompt?: (() => boolean) | undefined
   /** `museSpark.modelApiAutoCompaction`, read at each in-turn decision (M101 C2). */
   readonly isAutoCompactionOn?: (() => boolean) | undefined
+  /** User compaction threshold/tail overrides (0 = provider-recommended default, no cap). */
+  readonly compactionOverrides?:
+    (() => { readonly thresholdTokens?: number; readonly tailTokens?: number }) | undefined
   readonly autoCompactionEvaluated?: (() => boolean) | undefined
   readonly paidUseFence?: (feature: PaidFeature, sessionId: string) => () => boolean
   /** `museSpark.modelApiObservationPacking`, read when a conversation starts or resumes (M73). */
@@ -648,6 +651,7 @@ export class ModelApiBackendManager {
         mcpDeferThresholdTokens: this.deps.mcpDeferThresholdTokens,
         mcpAlwaysLoadServers: this.deps.mcpAlwaysLoadServers,
         autoCompaction: this.deps.isAutoCompactionOn,
+        compactionOverrides: this.deps.compactionOverrides,
         autoCompactionEvaluated: this.deps.autoCompactionEvaluated,
         shellKeepsDirectory: this.deps.isShellKeepsDirectoryOn,
         allowsPaidUse: variant.allowsPaidUse,

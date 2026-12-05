@@ -130,6 +130,10 @@ import {
   AUTO_REVIEWER_RECENT_CALLS,
   BACKGROUND_INITIATOR_USER,
   type CheckCommandSetting,
+  CACHE_TTL_MS_12H,
+  CACHE_TTL_MS_1H,
+  CACHE_TTL_MS_24H,
+  CACHE_TTL_MS_5M,
   type CheckSkip,
   CLARIFICATION_MAX_CHARS,
   CODE_INTEL_MODEL_TEXT,
@@ -138,9 +142,8 @@ import {
   COMPACTION_SUMMARY_MAX_TOKENS,
   COMPACTION_SUMMARY_WINDOW_FRACTION,
   isConstraintPinningEvaluated,
-  COMPACTION_TAIL_MAX_TOKENS,
   NO_COMPACTABLE_HISTORY,
-  COMPACTION_TAIL_WINDOW_FRACTION,
+  OPENAI_CACHE_WRITE_12H_MULTIPLE,
   type CodeIntelTool,
   CONTEXT_PRESSURE_HIGH,
   CONTEXT_PRESSURE_MEDIUM,
@@ -406,6 +409,7 @@ import {
 } from './modelPolicy'
 import type { HookMcpOutcome, HookModelTurn, HookModelDailyBudget } from './hookHandlers'
 import { backgroundNoteId, estimatePackTokens } from './observationPack'
+import { resolveCompactionDefaults, type CompactionUserOverrides } from './compactionDefaults'
 import {
   boundToolResultText,
   callOutputItem,
@@ -757,6 +761,8 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   /** Resolve a frozen Meta route; paid extras use the pasted-key lane. */
   readonly getBillingRoute?: ((isPaid?: boolean) => Promise<BillingRoute | undefined>) | undefined
   readonly autoCompaction?: (() => boolean) | undefined
+  /** User-configured compaction overrides (0/undefined = provider-recommended default, no cap). */
+  readonly compactionOverrides?: (() => CompactionUserOverrides) | undefined
   /** Lane E's bounded evaluation override; production uses the certified latch. */
   readonly autoCompactionEvaluated?: (() => boolean) | undefined
   /** RLF-PINNED's bounded evaluation override; production uses the certified latch. */
@@ -3203,8 +3209,16 @@ export class ModelApiSession implements ScheduledAgentSession {
         readonly body: CreateResponseBody
         readonly turnIds: readonly string[]
         contextTokens?: number
+        cachedTokens?: number
       }
     | undefined
+  /** Last ordinary request send timestamp and model, for cold-cache boundary checks. */
+  private lastCacheActivity: { readonly modelId: string; readonly atMs: number } | undefined
+  /** Per-projected-input cache policy handed to `packing.noteSent` at the send boundary. */
+  private readonly projectedPackPolicy = new WeakMap<
+    readonly InputItem[],
+    ModelApiTools.PackCachePolicy
+  >()
   private readonly autoCompact = new AutoCompact()
   private readonly interruptedWork = new WeakSet<AbortController>()
   private modelHooksRuntime: typeof ModelHooksRuntime | undefined
@@ -5955,6 +5969,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     // nothing to close.
     this.fastLoaded?.start(this.active?.turnId)
     const original = this.requestReplay().map((entry) => entry.item)
+    let activePackPolicy: ModelApiTools.PackCachePolicy | undefined
     const recorded = RecordingScope.build(recordProjection, {
       inputs: original.map((item) => ({
         bytes: JSON.stringify(item),
@@ -5982,9 +5997,9 @@ export class ModelApiSession implements ScheduledAgentSession {
         // a later request (or a restore) packs from the full outputs again.
         // Reviewer tools cannot recall packed output, and a playback reports
         // it: retain the full observations.
-        return this.isReviewing() || this.isPlaybackTurn() || !this.canPack()
-          ? fitted
-          : (this.packing?.project(fitted) ?? fitted)
+        if (this.isReviewing() || this.isPlaybackTurn() || !this.canPack()) return fitted
+        activePackPolicy = this.packCachePolicy(resolved)
+        return this.packing?.project(fitted, activePackPolicy) ?? fitted
       },
     })
     this.mediaScope = recorded.scope
@@ -6028,19 +6043,23 @@ export class ModelApiSession implements ScheduledAgentSession {
     // client, the Responses codec for configured providers, while the
     // chat, Anthropic, Gemini and Ollama codecs omit what their
     // long-standing shapes omit. Golden 10-turn-limit-wrap-up.
+    const finalInput: InputItem[] =
+      wrapUpLimit === undefined
+        ? input
+        : [
+            ...input,
+            {
+              type: 'message',
+              role: 'developer',
+              content: [{ type: 'input_text', text: this.wrapUpNote(wrapUpLimit) }],
+            } satisfies InputItem,
+          ]
+    if (activePackPolicy !== undefined) {
+      this.projectedPackPolicy.set(finalInput, activePackPolicy)
+    }
     const body = this.keyed({
       model: resolved.ref,
-      input:
-        wrapUpLimit === undefined
-          ? input
-          : [
-              ...input,
-              {
-                type: 'message',
-                role: 'developer',
-                content: [{ type: 'input_text', text: this.wrapUpNote(wrapUpLimit) }],
-              } satisfies InputItem,
-            ],
+      input: finalInput,
       ...prompt,
       ...(wrapUpLimit !== undefined && { tools: [] }),
       tool_choice: 'auto',
@@ -6897,7 +6916,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         if (directBudget === undefined) {
           // Packing counts the conversation's request only once it is really
           // sent (M73); a direct review's body is not the conversation's.
-          this.packing?.noteSent(body.input)
+          this.packing?.noteSent(body.input, this.projectedPackPolicy.get(body.input))
           if (token.turnId !== undefined) this.providerTurns.add(token.turnId)
           for (const item of body.input) this.noteSent(JSON.stringify(item))
           this.noteSent(body.instructions)
@@ -7218,6 +7237,8 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.compactionPrefix?.body.model === sentModelId
     ) {
       this.compactionPrefix.contextTokens = usage.input_tokens + usage.output_tokens
+      this.compactionPrefix.cachedTokens = billable.cachedTokens ?? 0
+      this.lastCacheActivity = { modelId: sentModelId, atMs: Date.now() }
     }
     const fields =
       this.deps.modelFacts?.(sentModelId)?.quirks.cachedUsageFields ??
@@ -18501,12 +18522,77 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
   }
 
+  /** Cache-aware policy for ObservationPack (RLF-PACKCACHE, arXiv:2611.22238). */
+  private packCachePolicy(resolved: ResolvedModel): ModelApiTools.PackCachePolicy {
+    const fields =
+      this.deps.modelFacts?.(this.modelId)?.quirks.cachedUsageFields ??
+      (modelApiPaidTier(this.modelId) === undefined ? [] : ['input_tokens_details.cached_tokens'])
+    const pricing = resolved.policy.pricing
+    const hasDiscount =
+      pricing.kind === 'priced' &&
+      pricing.card.cachedInput !== undefined &&
+      pricing.card.cachedInput < pricing.card.input
+    const isPrefixCached = fields.length > 0 || hasDiscount
+    if (!isPrefixCached) return { prefixCached: false }
+    const model = this.autoCompactModel()
+    let ttlMs = CACHE_TTL_MS_5M
+    if (model.cacheDuration === '12h') {
+      ttlMs = CACHE_TTL_MS_12H
+    } else if (model.cacheDuration === '1h') {
+      ttlMs = CACHE_TTL_MS_1H
+    } else if (
+      resolved.policy.identity.provider === 'meta' &&
+      this.deps.promptCacheRetention() === '24h'
+    ) {
+      ttlMs = CACHE_TTL_MS_24H
+    }
+    const previous = this.lastCacheActivity
+    const isCacheCold = previous?.modelId !== this.modelId || Date.now() - previous.atMs > ttlMs
+    let writeRate: number | undefined
+    let readRate: number | undefined
+    if (pricing.kind === 'priced') {
+      const { card } = pricing
+      const lastTokens = this.compactionPrefix?.contextTokens ?? 0
+      const tier =
+        card.longContextTier !== undefined && lastTokens >= card.longContextTier.fromTokens
+          ? card.longContextTier
+          : undefined
+      const inputRate = tier?.input ?? card.input
+      readRate = tier?.cachedInput ?? card.cachedInput ?? inputRate
+      if (model.cacheDuration === '12h') {
+        writeRate =
+          tier?.cacheWrite12h ?? card.cacheWrite12h ?? inputRate * OPENAI_CACHE_WRITE_12H_MULTIPLE
+      } else if (model.cacheDuration === '1h') {
+        writeRate =
+          tier?.cacheWrite1h ??
+          card.cacheWrite1h ??
+          tier?.cacheWrite ??
+          card.cacheWrite ??
+          inputRate
+      } else {
+        writeRate = tier?.cacheWrite ?? card.cacheWrite ?? inputRate
+      }
+    } else if (model.pricing.kind === 'local' && model.localTime !== undefined) {
+      writeRate = model.localTime.prefill
+      readRate = model.localTime.read
+    }
+    return {
+      prefixCached: true,
+      cacheCold: isCacheCold,
+      writeRate,
+      readRate,
+      expectedRemainingRequests: this.autoCompact.expectedRemainingRequests(),
+    }
+  }
+
   /** Whole trailing turns only; one older turn must actually be replaced. */
   private compactionTail(windowTokens: number): readonly ReplayItem[] {
-    const maxTokens = Math.min(
-      COMPACTION_TAIL_MAX_TOKENS,
-      Math.floor(windowTokens * COMPACTION_TAIL_WINDOW_FRACTION),
-    )
+    const provider = replayProducer(this.modelId).provider
+    const maxTokens = resolveCompactionDefaults(
+      provider,
+      windowTokens,
+      this.deps.compactionOverrides?.(),
+    ).preserveTailTokens
     const turns = [
       ...new Set(
         this.replay
@@ -18737,15 +18823,26 @@ export class ModelApiSession implements ScheduledAgentSession {
           )
     const summaryTokens = this.autoCompact.summaryTokens ?? previousTokens
     const model = this.autoCompactModel()
+    const defaults = resolveCompactionDefaults(
+      replayProducer(this.modelId).provider,
+      window,
+      this.deps.compactionOverrides?.(),
+    )
+    const warmCached =
+      this.lastCacheActivity?.modelId === this.modelId
+        ? Math.min(sent.cachedTokens ?? 0, measured.contextTokens)
+        : 0
     const decision = this.autoCompact.decide(
       {
         ...model,
         ...measured,
         contextTokens: Math.max(measured.contextTokens, sent.contextTokens ?? 0),
         windowTokens: window,
+        nearWindowTokens: defaults.nearWindowTokens,
+        minOccupancyTokens: defaults.minOccupancyTokens,
         summaryTokens,
         summaryInputTokens: measured.contextTokens,
-        cachedTokens: 0,
+        cachedTokens: warmCached,
         summaryOutputTokens: Math.min(summaryBudget, summaryTokens),
         summaryRequests: 2,
       },
@@ -19129,6 +19226,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     // history always carries it, never half-applied.
     apply?.onApplied?.()
     this.compactionPrefix = undefined
+    this.lastCacheActivity = undefined
     const summaryEntry = this.replay[0]
     if (summaryEntry !== undefined) {
       const bytes = JSON.stringify(summaryEntry.item)

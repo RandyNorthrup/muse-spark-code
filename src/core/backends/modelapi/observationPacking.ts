@@ -183,6 +183,72 @@ interface PackedOutput {
   isPacked: boolean
 }
 
+/**
+Prefix-cache policy for mid-prefix packing (RLF-PACKCACHE, arXiv:2611.22238).
+When `prefixCached` is true, already-sent tool outputs stay whole while the
+cache is warm instead of mutating mid-prefix after `OBS_PACK_WHOLE_SENDS`,
+unless at a cold-cache boundary or exact break-even math clears. Ingestion-time
+packing (`markEarly` and `> SHELL_PACKED_MAX_CHARS`, `sends === 0`) always
+runs immediately with zero prefix invalidation.
+*/
+export interface PackCachePolicy {
+  readonly prefixCached: boolean
+  /** Prefix cache is already cold (TTL expired, model switch, post-compaction). */
+  readonly cacheCold?: boolean | undefined
+  /** Effective per-token fresh/cache-write cost (same unit as `readRate`). */
+  readonly writeRate?: number | undefined
+  /** Effective per-token cached-prefix read cost (same unit as `writeRate`). */
+  readonly readRate?: number | undefined
+  /** Estimated remaining ordinary requests on this warm prefix, when known. */
+  readonly expectedRemainingRequests?: number | undefined
+}
+
+function itemCharLength(item: InputItem): number {
+  if (item.type === 'function_call_output' && typeof item.output === 'string') {
+    return item.output.length
+  }
+  if (
+    item.type === 'message' &&
+    item.content.length === 1 &&
+    item.content[0]?.type === 'input_text'
+  ) {
+    return item.content[0].text.length
+  }
+  return JSON.stringify(item).length
+}
+
+function isWarmSwapProfitable(
+  savedTokens: number,
+  postSwapSuffixTokens: number,
+  policy: PackCachePolicy,
+): boolean {
+  const { writeRate, readRate, expectedRemainingRequests } = policy
+  if (
+    writeRate === undefined ||
+    readRate === undefined ||
+    !Number.isFinite(writeRate) ||
+    !Number.isFinite(readRate) ||
+    writeRate < 0 ||
+    readRate < 0 ||
+    savedTokens <= 0
+  ) {
+    return false
+  }
+  if (writeRate <= readRate) {
+    return true
+  }
+  if (
+    expectedRemainingRequests === undefined ||
+    !Number.isFinite(expectedRemainingRequests) ||
+    expectedRemainingRequests <= 0
+  ) {
+    return false
+  }
+  const perRequestSaving = savedTokens * readRate
+  const rewritePenalty = postSwapSuffixTokens * (writeRate - readRate)
+  return expectedRemainingRequests * perRequestSaving > rewritePenalty
+}
+
 /** One session's packed outputs and its savings ledger. */
 export class ObservationPack {
   private readonly outputs = new Map<string, PackedOutput>()
@@ -200,6 +266,7 @@ export class ObservationPack {
   */
   private readonly counted = new WeakSet<readonly InputItem[]>()
   private tokensAvoided = 0
+  private invalidatedSuffixTokens = 0
   /**
   D107 §6.2 (M125 lane M): outputs the fast judge triaged before their
   first send. A marked output packs on its first projection through the
@@ -297,6 +364,96 @@ export class ObservationPack {
     })
   }
 
+  private buildPlaceholderItem(
+    item: InputItem,
+    id: string,
+    entry: PackedOutput,
+    isNote: boolean,
+  ): InputItem | undefined {
+    if (isNote && item.type === 'message') {
+      const part = item.content[0]
+      if (part?.type !== 'input_text') return undefined
+      // TOOLCAP: this note entered the replay through the session bound
+      // (noteForModel binds every background note), so the brand only
+      // restates what the choke measured (PLAN.md §8: TOOLCAP brand).
+      const packed = this.placeholder(id, entry, {
+        type: 'function_call_output',
+        call_id: id,
+        output: restoredToolText(part.text),
+      })
+      if (
+        packed.type === 'function_call_output' &&
+        typeof packed.output === 'string' &&
+        this.placeholders.has(packed)
+      ) {
+        const note: InputItem = {
+          ...item,
+          content: [{ type: 'input_text', text: packed.output }],
+        }
+        this.placeholders.set(note, entry)
+        return note
+      }
+      return undefined
+    }
+    const packed = this.placeholder(id, entry, item)
+    return this.placeholders.has(packed) ? packed : undefined
+  }
+
+  private promoteCacheAware(
+    input: readonly InputItem[],
+    candidates: readonly {
+      readonly index: number
+      readonly entry: PackedOutput
+      readonly placeholder: InputItem
+      readonly savedTokens: number
+      readonly placeholderTokens: number
+    }[],
+    unsentTailStart: number,
+    policy: PackCachePolicy,
+  ): void {
+    if (candidates.length === 0) return
+    if (policy.cacheCold === true) {
+      for (const candidate of candidates) {
+        candidate.entry.isPacked = true
+      }
+      return
+    }
+    const sentEnd = Math.max(-1, unsentTailStart - 1)
+    const candidateByIndex = new Map(candidates.map((candidate) => [candidate.index, candidate]))
+    for (let first = 0; first < candidates.length; first += 1) {
+      const start = candidates[first]
+      if (start === undefined) continue
+      let savedTokens = 0
+      for (let cursor = first; cursor < candidates.length; cursor += 1) {
+        savedTokens += candidates[cursor]?.savedTokens ?? 0
+      }
+      let postSwapSuffixTokens = 0
+      for (let pos = start.index; pos <= sentEnd; pos += 1) {
+        const chosen = candidateByIndex.get(pos)
+        const current = input[pos]
+        if (chosen !== undefined) {
+          postSwapSuffixTokens += chosen.placeholderTokens
+        } else if (current !== undefined) {
+          postSwapSuffixTokens += estimatePackTokens(itemCharLength(current))
+        }
+      }
+      if (isWarmSwapProfitable(savedTokens, postSwapSuffixTokens, policy)) {
+        for (let cursor = first; cursor < candidates.length; cursor += 1) {
+          const promoted = candidates[cursor]
+          if (promoted !== undefined) promoted.entry.isPacked = true
+        }
+        if (
+          policy.writeRate !== undefined &&
+          policy.readRate !== undefined &&
+          policy.writeRate > policy.readRate
+        ) {
+          this.invalidatedSuffixTokens += postSwapSuffixTokens
+        }
+        return
+      }
+    }
+  }
+
   /** Mark one output to pack before its first whole send. */
   public markEarly(callId: string): void {
     this.early.add(callId)
@@ -306,8 +463,10 @@ export class ObservationPack {
   The request's input with packable outputs projected: whole while an
   output is still new, a placeholder once it packed. Registers outputs it
   has not seen; counting happens in `noteSent`, once per request sent.
+  When `policy?.prefixCached` is true, already-sent eligible outputs pack
+  only at a cold-cache boundary or when batch USD break-even clears.
   */
-  public project(input: readonly InputItem[]): InputItem[] {
+  public project(input: readonly InputItem[], policy?: PackCachePolicy): InputItem[] {
     // Each output's tool, named by its call in the same request.
     const tools = new Map<string, string>()
     for (const item of input) {
@@ -315,7 +474,14 @@ export class ObservationPack {
         tools.set(item.call_id, item.name)
       }
     }
-    return input.map((item) => {
+    interface Slot {
+      readonly id: string
+      readonly entry: PackedOutput
+      readonly isNote: boolean
+      readonly readyNow: boolean
+    }
+    const slots = new Map<number, Slot>()
+    for (const [index, item] of input.entries()) {
       // Background completions are host-authored user notes, not tool
       // outputs. Keep the original note in replay and project only this
       // known kind; ordinary user messages are never packed.
@@ -328,44 +494,76 @@ export class ObservationPack {
         ) {
           const id = backgroundNoteId(part.text)
           const entry = this.register(id, part.text, undefined)
-          if (entry.isPacked || entry.text.length > SHELL_PACKED_MAX_CHARS) {
-            // TOOLCAP: this note entered the replay through the session bound
-            // (noteForModel binds every background note), so the brand only
-            // restates what the choke measured (PLAN.md §8: TOOLCAP brand).
-            const packed = this.placeholder(id, entry, {
-              type: 'function_call_output',
-              call_id: id,
-              output: restoredToolText(part.text),
-            })
-            if (
-              packed.type === 'function_call_output' &&
-              typeof packed.output === 'string' &&
-              this.placeholders.has(packed)
-            ) {
-              const note: InputItem = {
-                ...item,
-                content: [{ type: 'input_text', text: packed.output }],
-              }
-              this.placeholders.set(note, entry)
-              return note
-            }
-          }
-          this.wholeNotes.set(item, entry)
+          slots.set(index, {
+            id,
+            entry,
+            isNote: true,
+            readyNow: entry.isPacked || entry.text.length > SHELL_PACKED_MAX_CHARS,
+          })
         }
-        return item
+        continue
       }
       if (item.type !== 'function_call_output' || typeof item.output !== 'string') {
-        return item
+        continue
       }
       if (item.output.length <= OBS_PACK_THRESHOLD_CHARS) {
         this.early.delete(item.call_id)
-        return item
+        continue
       }
       const entry = this.register(item.call_id, item.output, tools.get(item.call_id))
       if (this.early.delete(item.call_id)) entry.isPacked = true
-      return entry.isPacked || entry.text.length > SHELL_PACKED_MAX_CHARS
-        ? this.placeholder(item.call_id, entry, item)
-        : item
+      slots.set(index, {
+        id: item.call_id,
+        entry,
+        isNote: false,
+        readyNow: entry.isPacked || entry.text.length > SHELL_PACKED_MAX_CHARS,
+      })
+    }
+
+    const built = new Map<number, InputItem>()
+    if (policy?.prefixCached === true) {
+      let unsentTailStart = input.length
+      for (let pos = input.length - 1; pos >= 0; pos -= 1) {
+        const slot = slots.get(pos)
+        if (slot?.entry.sends === 0) {
+          unsentTailStart = pos
+        } else {
+          break
+        }
+      }
+      const candidates: {
+        readonly index: number
+        readonly entry: PackedOutput
+        readonly placeholder: InputItem
+        readonly savedTokens: number
+        readonly placeholderTokens: number
+      }[] = []
+      for (const [index, slot] of slots) {
+        if (slot.readyNow || slot.entry.sends < OBS_PACK_WHOLE_SENDS) continue
+        const original = input[index]
+        if (original === undefined) continue
+        const placeholder = this.buildPlaceholderItem(original, slot.id, slot.entry, slot.isNote)
+        if (placeholder === undefined) continue
+        const placeholderTokens = estimatePackTokens(itemCharLength(placeholder))
+        const savedTokens = estimatePackTokens(slot.entry.text.length) - placeholderTokens
+        if (savedTokens <= 0) continue
+        built.set(index, placeholder)
+        candidates.push({ index, entry: slot.entry, placeholder, savedTokens, placeholderTokens })
+      }
+      this.promoteCacheAware(input, candidates, unsentTailStart, policy)
+    }
+
+    return input.map((item, index) => {
+      const slot = slots.get(index)
+      if (slot === undefined) return item
+      if (slot.readyNow || slot.entry.isPacked) {
+        const cached = built.get(index)
+        if (cached !== undefined) return cached
+        const packed = this.buildPlaceholderItem(item, slot.id, slot.entry, slot.isNote)
+        if (packed !== undefined) return packed
+      }
+      if (slot.isNote) this.wholeNotes.set(item, slot.entry)
+      return item
     })
   }
 
@@ -374,13 +572,16 @@ export class ObservationPack {
   whole sends count toward the swap, packed sends add what they left out
   to the ledger. The ledger counts what the placeholder still costs out,
   so it matches the tokens left out of the request. A retried attempt of
-  the same request is not counted again.
+  the same request is not counted again. When `policy?.prefixCached` is
+  true, reaching `OBS_PACK_WHOLE_SENDS` leaves `isPacked` false so the next
+  `project(input, policy)` promotes only on a cold boundary or break-even.
   */
-  public noteSent(input: readonly InputItem[]): void {
+  public noteSent(input: readonly InputItem[], policy?: PackCachePolicy): void {
     if (this.counted.has(input)) {
       return
     }
     this.counted.add(input)
+    const shouldDeferWarmSwap = policy?.prefixCached === true
     for (const item of input) {
       const packed = this.placeholders.get(item)
       if (packed !== undefined) {
@@ -398,7 +599,7 @@ export class ObservationPack {
         (item.type === 'function_call_output' ? this.outputs.get(item.call_id) : undefined)
       if (entry === undefined || entry.isPacked) continue
       entry.sends += 1
-      if (entry.sends >= OBS_PACK_WHOLE_SENDS) {
+      if (!shouldDeferWarmSwap && entry.sends >= OBS_PACK_WHOLE_SENDS) {
         entry.isPacked = true
       }
     }
@@ -412,6 +613,11 @@ export class ObservationPack {
   /** The estimated tokens packed sends have left out this session. */
   public savings(): number {
     return this.tokensAvoided
+  }
+
+  /** Estimated cached-prefix suffix tokens invalidated by profitable warm mid-prefix swaps. */
+  public invalidatedTokens(): number {
+    return this.invalidatedSuffixTokens
   }
 
   /**
