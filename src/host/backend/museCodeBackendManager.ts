@@ -71,6 +71,7 @@ import {
   type MuseLaunch,
   resolveMuseLaunch,
   withLoopbackBypass,
+  withMuseShellKeyDrop,
 } from '../../core/backends/musecode/launch'
 import { buildChildEnvironment, environmentValue } from '../../core/execGuard'
 import { type GuardedChildEnv, NO_WORKSPACE } from '../../core/executables'
@@ -439,6 +440,7 @@ export class MuseCodeBackendManager {
       args: [...launch.args],
       ...(this.deps.workspaceRoot !== undefined && { cwd: this.deps.workspaceRoot }),
       env,
+      refuseDeclaredBreakingSchema: true,
       onStderr: (chunk: string) => {
         refusal ??= stderrStartFault(chunk)
         // A chatty or looping CLI must not flood the log (PLAN.md D24), and
@@ -652,22 +654,25 @@ export class MuseCodeBackendManager {
   }
 
   public childEnvironment(): GuardedChildEnv {
-    const env = withLoopbackBypass(
-      buildChildEnvironment({
-        platform: process.platform,
-        baseEnv: process.env,
-        extraVariables: [...this.proxyVariables(), ...this.deps.getEnvironmentVariables()],
-        systemRoot: process.env['SystemRoot'],
-        programFiles: process.env['ProgramFiles'],
-        ...(this.deps.accountHome !== undefined && { accountHome: this.deps.accountHome }),
-        scope:
-          this.deps.workspaceRoot === undefined
-            ? { noWorkspace: NO_WORKSPACE, realpath: realpathSync }
-            : {
-                workspaceRoot: this.deps.workspaceRoot,
-                realpath: realpathSync,
-              },
-      }),
+    const env = withMuseShellKeyDrop(
+      withLoopbackBypass(
+        buildChildEnvironment({
+          platform: process.platform,
+          baseEnv: process.env,
+          extraVariables: [...this.proxyVariables(), ...this.deps.getEnvironmentVariables()],
+          systemRoot: process.env['SystemRoot'],
+          programFiles: process.env['ProgramFiles'],
+          ...(this.deps.accountHome !== undefined && { accountHome: this.deps.accountHome }),
+          scope:
+            this.deps.workspaceRoot === undefined
+              ? { noWorkspace: NO_WORKSPACE, realpath: realpathSync }
+              : {
+                  workspaceRoot: this.deps.workspaceRoot,
+                  realpath: realpathSync,
+                },
+        }),
+        process.platform,
+      ),
       process.platform,
     )
     return this.deps.getAgentFence?.() === false

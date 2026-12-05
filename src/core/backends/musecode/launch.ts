@@ -21,6 +21,7 @@ import {
   MUSE_CMD_FILE,
   MUSE_POSIX_EXECUTABLE,
   MUSE_POSIX_INSTALL_SEGMENTS,
+  MUSE_SHELL_DROP_META_API_KEY_VARIABLE,
   MUSE_VERSION_FILE,
   MUSE_WINDOWS_EXE_SUFFIX,
   MUSE_WINDOWS_INSTALL_SEGMENTS,
@@ -261,6 +262,21 @@ export function withLoopbackBypass<T extends NodeJS.ProcessEnv>(
     )
   }
   return bypassed
+}
+
+/**
+Ask Muse Code 1.4.21+ (`muse serve`) to drop any ambient user `META_API_KEY`
+before spawning shell, `!`, or Monitor child commands (AGENTS rule 8, RLF-UPSDK2).
+Setting this flag cannot introduce a workspace PATH entry: a guarded environment
+stays guarded.
+*/
+export function withMuseShellKeyDrop<T extends NodeJS.ProcessEnv>(
+  env: T,
+  platform: NodeJS.Platform,
+): T {
+  const hardened: T = { ...env }
+  setEnvironmentVariable(hardened, platform, MUSE_SHELL_DROP_META_API_KEY_VARIABLE, '1')
+  return hardened
 }
 
 export type { CredentialPathInput } from './credentialPath'
