@@ -8494,6 +8494,16 @@ nsa i thing we need to make sure we are prepared and in compliance".
    The 2026-12-05 inventory (main 35db555021 and int 78f8b43cbf) found no
    weak primitive used for security. Its changes are milestone M129's.
 
+### D265 — Opt-in sandboxed JavaScript Code Mode (2026-12-05; lane RLF-CODEMODE)
+
+Pi (`v1.8.0`), OpenCode (`v2.4.4+`), and Codex (`rust-v0.174.0`) converged on letting an agent execute a short sandboxed JavaScript program that batches, filters, and aggregates multiple tool or MCP calls in one step so large intermediate outputs stay outside the prompt prefix (`docs/research/synthesis-2026-12-05.md` §3). The rule in force for our planned implementation (M130):
+
+1. **Opt in and lazy.** Off by default (`museSpark.modelApiCodeMode` machine-scoped boolean; ACP `--code-mode` flag). Zero Code Mode runtime bytes load at extension activation or on first paint (D6); its worker/WASM bundle ships in its own measured lazy chunk loaded on first invocation.
+2. **Strict sandbox isolation.** Scripts run inside an isolated runtime (QuickJS-WASM or equivalent zero-ambient-capability guest; never `eval`, `new Function`, or unsandboxed `node:vm` inside the host process) with **no** direct filesystem, network, process, environment, or host-global access, and a bounded guest memory limit and cooperative cancellation via `AbortSignal` (no arbitrary hidden step/round cutoff on the agent turn, D121).
+3. **Host-gated tool dispatch only.** The guest invokes only registered read/workspace/MCP tools exposed as explicit async JSON-RPC stubs validated with `zod` on both sides (rule 7). Every stub passes through the exact same permission mode, protected-path/Windows-alias check, approval card, `withoutCredentials` env scrub, MCP definition-hash pin, and interactive `D48` `PaidUseConsent` popup as a direct model tool call — no silent batch bypass, no approval merging across tools, and no unredacted secrets returned to guest memory.
+4. **Compact return, honest accounting.** Only the script's serialized summary result (or structured error) appends to the conversation input (append-only, preserving warm prefix cache); raw intermediate tool results stay in the ephemeral guest run unless inspected by the user in the UI card. Each inner paid/MCP call records its own item/usage row (rule 12).
+5. **Proof before default.** Enabling by default requires a paired dollar-per-solved-task evaluation (`RLF-EVALDOLLARS`) comparing cached input, cache write, output tokens, and pass rate, plus adversarial sandbox-escape red/green drills recorded in `docs/certification/m130.md`.
+
 ## 3. Open questions (need the owner)
 
 <a id="q-secposture"></a>
@@ -9962,6 +9972,15 @@ cached: "0.15", currency: "USD" }`, `isDefault`, `isActive`, `releaseDate`.
   extension must track the child PID and kill the tree on dispose.
 
 ## 6. Milestones
+
+### M130 — Opt-in sandboxed Code Mode for batched tool and MCP calls (D265)
+
+**Status 2026-12-05: planned.** Design recorded in D265 (`docs/research/synthesis-2026-12-05.md` §3, §5). Implementation waits for the `0.19.1` release cut and QuickJS-WASM runtime dependency review under rule 9.
+
+- **A. Isolated runtime & lazy bundle.** Pick and pin an audited QuickJS-WASM (or equivalent zero-capability) engine with measured lazy chunk budget (`dist/codeMode.js`), deterministic cooperative `AbortSignal` cancellation, and zero direct fs/net/env/process globals.
+- **B. Host-gated tool/MCP bridge.** Expose only the turn's approved tool set over `zod`-validated RPC frames back into the host dispatcher, preserving permission modes, protected-path fences, MCP rug-pull pins, and `D48` paid-use consent per inner call.
+- **C. UI card, ledger & ACP flag.** Show the script, each dispatched inner call (including paid badges), and the compact returned value; add machine-scoped `museSpark.modelApiCodeMode` (default `false`) and ACP `--code-mode`.
+- **D. Certification & paired dollar eval.** Adversarial escape drills (prototype pollution, memory exhaustion, infinite loop cancel, unapproved write/paid call refusal) and paired cached-dollar eval recorded in `docs/certification/m130.md`.
 
 ### M129 — Security posture: scanning, OpenSSF silver, post-quantum readiness (D264)
 

@@ -1589,6 +1589,13 @@
       "title": "Deferred MCP loading and prefix meters",
       "summary": "MCP tools are always offered in one sorted, cache-stable order, and past a threshold you set their schemas load on demand through tool search instead of riding every request; Account & usage shows what tool definitions and rules files cost per request.",
       "area": "models-providers"
+    },
+    {
+      "id": "M130",
+      "title": "Opt-in sandboxed Code Mode",
+      "summary": "When enabled, the agent can run a short isolated JavaScript script to batch and filter approved tool and MCP calls before returning a compact result, keeping large intermediate outputs out of the prompt cache.",
+      "area": "agents",
+      "labels": ["experimental"]
     }
   ]
 }
