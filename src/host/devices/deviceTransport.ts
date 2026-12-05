@@ -14,6 +14,7 @@ import {
 import { openDeviceChannel, type DeviceChannel, type DeviceChannelPort } from './deviceChannel'
 import type { Logger } from '../logger'
 import { failureForLog } from '../../core/backends/musecode/logText'
+import { preferredTlsGroups } from '../../core/tlsGroups'
 
 // P binds only after bilateral confirmation and durable storage. Active is
 // the current pairing/offer state, re-read for each queued request and send.
@@ -137,6 +138,7 @@ export class DeviceTransport {
       this.listeners.has(pair.pairId)
     )
       throw new Error('unpaired')
+    const ecdhCurve = preferredTlsGroups()
     const server = createServer(
       {
         key: pair.privateKey,
@@ -146,6 +148,7 @@ export class DeviceTransport {
         rejectUnauthorized: true,
         minVersion: 'TLSv1.3',
         maxVersion: 'TLSv1.3',
+        ...(ecdhCurve !== undefined && { ecdhCurve }),
         secureOptions: constants.SSL_OP_NO_TICKET,
         handshakeTimeout: DEVICE_LIMITS.handshakeDeadlineMs,
       },
@@ -319,6 +322,7 @@ export class DeviceTransport {
               reject(new Error('revoked'))
               return
             }
+            const ecdhCurve = preferredTlsGroups()
             socket = connect({
               host: address,
               port,
@@ -329,6 +333,7 @@ export class DeviceTransport {
               rejectUnauthorized: true,
               minVersion: 'TLSv1.3',
               maxVersion: 'TLSv1.3',
+              ...(ecdhCurve !== undefined && { ecdhCurve }),
               secureOptions: constants.SSL_OP_NO_TICKET,
               checkServerIdentity: (_hostname, certificate) =>
                 fingerprint(certificate.raw) === pair.peerFingerprint

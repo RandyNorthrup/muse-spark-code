@@ -96,7 +96,7 @@ jobs:
           - name: unit lint
             gates: 'format:check lint:js:unit lint:js:tests'
           - name: build
-            gates: 'typecheck check:badges check:tokens check:art check:l10n check:reference check:host-api check:mhp check:plan check:roadmap check:editor-matrix check:catches check:usable-reply check:wrap-up-request check:no-output-cap check:no-round-cap check:workflow-scripts deadcode cycles duplication build security:audit'
+            gates: 'typecheck check:badges check:tokens check:art check:l10n check:reference check:host-api check:mhp check:plan check:roadmap check:editor-matrix check:catches check:crypto check:usable-reply check:wrap-up-request check:no-output-cap check:no-round-cap check:workflow-scripts deadcode cycles duplication build security:audit'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -910,6 +910,8 @@ jobs:
       - run: pip install -r .github/vsix-compress/requirements.txt
       # One production build for every target; each target is packed from
       # its own filtered stage, plus the untargeted fallback (PLAN.md D209).
+      - name: set deterministic SOURCE_DATE_EPOCH from HEAD commit
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - run: npm run build
       - name: pack one .vsix per supported target plus the fallback
         env:
@@ -1110,8 +1112,37 @@ jobs:
           path: dist/muse-spark-code-acp-*.tgz
           if-no-files-found: error
           retention-days: 30
-      - name: CycloneDX inventories for shipped bundles and native runtime dependencies
-        run: node scripts/release-sbom.mjs
+      - name: CycloneDX inventories for shipped bundles, native runtime dependencies, and cryptography (CBOM)
+        run: |
+          node scripts/release-sbom.mjs
+          node scripts/release-cbom.mjs
+      - name: verify repeatable build (clean second build matches SHA-256)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          first="$RUNNER_TEMP/repro-first.sha256"
+          second="$RUNNER_TEMP/repro-second.sha256"
+          sha256sum \
+            "muse-spark-code-linux-x64-${version}.vsix" \
+            "dist/muse-spark-code-acp-${version}.tgz" \
+            dist/sbom/muse-spark-code.cdx.json \
+            dist/sbom/muse-spark-code-acp.cdx.json \
+            dist/sbom/cryptography.cdx.json > "$first"
+          sleep 2
+          npm run build
+          node scripts/package-vsix.mjs --target linux-x64
+          node scripts/package-acp.mjs
+          node scripts/release-sbom.mjs
+          node scripts/release-cbom.mjs
+          sha256sum \
+            "muse-spark-code-linux-x64-${version}.vsix" \
+            "dist/muse-spark-code-acp-${version}.tgz" \
+            dist/sbom/muse-spark-code.cdx.json \
+            dist/sbom/muse-spark-code-acp.cdx.json \
+            dist/sbom/cryptography.cdx.json > "$second"
+          diff -u "$first" "$second"
+          echo "Repeatable build verified byte-for-byte with SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: muse-spark-code-sboms

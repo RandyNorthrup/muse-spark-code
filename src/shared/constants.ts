@@ -484,7 +484,11 @@ export const NODE_MAX_CHALLENGES = 100
 export const NODE_CHALLENGE_NONCE_BYTES = 16
 export const NODE_CHALLENGE_KEY_BYTES = 32
 export const NODE_CHALLENGE_MAX_CHARS = 4096
-export const NODE_CHALLENGE_KEY_CONTEXT = 'muse-node-auth-challenges-v1'
+export const NODE_CHALLENGE_KEY_FILE = 'node-challenge-key.b64'
+// Minimum RSA modulus length in bits for imported SSH keys and OIDC JWKS keys (PLAN.md D264, M129 E).
+export const MIN_RSA_KEY_BITS = 2048
+// Preferred hybrid PQ + classical TLS 1.3 groups where OpenSSL supports ML-KEM (PLAN.md D264, M129 E).
+export const TLS_HYBRID_ECDH_CURVES = 'X25519MLKEM768:X25519:P-256:P-384'
 export const NODE_PROOF_MAX_ATTEMPTS = 100
 export const NODE_PROOF_WINDOW_MS = 60 * 1000
 export const NODE_MAX_WORKSPACES = 64

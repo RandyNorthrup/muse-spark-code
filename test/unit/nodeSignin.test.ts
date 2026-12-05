@@ -30,7 +30,7 @@ const RFC6238_SECRET = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
 describe('node passwords', () => {
   it('verifies only the password it hashed, and records its parameters', () => {
     const stored = hashNodePassword('correct horse battery staple')
-    expect(stored.startsWith('scrypt$32768$8$1$')).toBe(true)
+    expect(stored.startsWith('scrypt$131072$8$1$')).toBe(true)
     expect(isNodePasswordValid('correct horse battery staple', stored)).toBe(true)
     expect(isNodePasswordValid('wrong password', stored)).toBe(false)
     expect(isNodePasswordValid('correct horse battery staple', 'scrypt$broken')).toBe(false)

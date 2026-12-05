@@ -72,6 +72,10 @@ happened, not what was planned; superseded entries are kept.
   and the Roles section says how to enable teams. Setting
   `museSpark.team` to false still turns teams off.
 
+### Security
+
+- **OpenSSF Best Practices Silver & Gold readiness and post-quantum hardening (M129 C/D/E, D264):** added `GOVERNANCE.md`, `docs/assurance-case.md`, `docs/openssf-best-practices.md`, `docs/security/cryptography.md`, download-verification and 7-day/90-day vulnerability-response steps in `SECURITY.md`, synced `README.md` / `CONTRIBUTING.md` / `docs/RELEASING.md`, and added a Dec 2026 – Dec 2027 horizon and "Not planned" scope to `ROADMAP.md`. Native C helper scripts now honor `CC`/`CPPFLAGS`/`CFLAGS`/`LDFLAGS`, add `-ffile-prefix-map` and hardening flags, and preserve debug symbols when `-g` is set. Added repeatable packaging (`SOURCE_DATE_EPOCH`, sorted/normalized VSIX & `.tgz` archives, clean double-build SHA-256 diff in CI), CycloneDX 1.6 CBOM generation (`cryptography.cdx.json`), `npm run check:crypto`, Linux ASan/UBSan workflow (`.github/workflows/native-sanitizers.yml`), sharded V8 coverage workflow (`.github/workflows/coverage.yml`), independent 256-bit random node login-challenge keys, `scrypt` `N=2^17` for new node password hashes (keeping legacy `N=2^15` verification), minimum 2048-bit RSA checks on imported SSH keys and ChatGPT JWKS tokens, and TLS 1.3 hybrid `X25519MLKEM768` preference where supported by runtime OpenSSL.
+
 ### Fixed
 
 - **Refreshed the browser check's Chrome for Testing pin to `158.0.8127.107` (r1727472, published `2026-12-01`)**, updated `.gitleaksignore` for the three rewritten historical test-fixture commit hashes after the `2026-11-19` history push, and pinned `cargo-deny@0.21.0` and `cargo-audit@0.23.0` in `.github/workflows/desktop.yml` for Rust `1.94.1` compatibility.

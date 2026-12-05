@@ -1,0 +1,119 @@
+# Dynamic analysis (AddressSanitizer + UndefinedBehaviorSanitizer) for the
+# native C helpers (PLAN.md D264, M129 D, OpenSSF Best Practices Silver
+# `dynamic_analysis_unsafe` / `build_standard_variables` / `build_preserve_debug`
+# and Gold `dynamic_analysis` / `dynamic_analysis_enable_assertions`).
+# Built with `-g` (debug info preserved, not stripped) and without `-DNDEBUG`
+# so runtime assertions stay enabled.
+name: Native sanitizers
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '11 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  asan-ubsan:
+    name: native C helpers (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: install OpenSSL headers and build tools
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev file
+      - name: compile vault-peer, portal-record, and created helpers with ASan/UBSan and debug info
+        env:
+          CC: /usr/bin/cc
+          CFLAGS: '-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1'
+          LDFLAGS: '-fsanitize=address,undefined'
+        run: |
+          out="$RUNNER_TEMP/asan-helpers"
+          mkdir -p "$out"
+          node --input-type=module -e "import { buildLinuxHelper } from './scripts/build-linux-helper.mjs'; import { buildPortalRecord } from './scripts/build-portal-record.mjs'; import { buildVaultPeer } from './scripts/build-vault-peer.mjs'; const out = process.argv[1]; buildVaultPeer(out); buildPortalRecord(out); buildLinuxHelper(out);" "$out"
+          for bin in "$out/muse-vault-peer" "$out/muse-portal-record" "$out/muse-created"; do
+            desc="$(file "$bin")"
+            echo "$desc"
+            if [[ "$desc" != *"not stripped"* ]]; then
+              echo "::error::$bin was stripped despite -g in CFLAGS" >&2
+              exit 1
+            fi
+          done
+      - name: install Node dependencies for confine helper build
+        run: npm ci
+      - name: compile confine helper with ASan/UBSan and debug info
+        env:
+          CC: /usr/bin/cc
+          CFLAGS: '-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1'
+          LDFLAGS: '-fsanitize=address,undefined'
+        run: |
+          out="$RUNNER_TEMP/asan-confine"
+          node --input-type=module -e "import { buildConfine } from './scripts/build-confine.mjs'; await buildConfine(process.argv[1]);" "$out"
+          desc="$(file "$out/muse-confine")"
+          echo "$desc"
+          if [[ "$desc" != *"not stripped"* ]]; then
+            echo "::error::muse-confine was stripped despite -g in CFLAGS" >&2
+            exit 1
+          fi
+      - name: exercise native helpers under ASan + UBSan
+        run: |
+          out="$RUNNER_TEMP/asan-helpers"
+          confine="$RUNNER_TEMP/asan-confine/muse-confine"
+          work="$RUNNER_TEMP/asan-work"
+          mkdir -p "$work"
+
+          # Require clean refusal codes (1 or 2); ASan/UBSan abort_on_error exits 134/non-1..2.
+          expect_refuse() {
+            local rc=0
+            "$@" >/dev/null 2>&1 || rc=$?
+            if [ "$rc" -ne 1 ] && [ "$rc" -ne 2 ]; then
+              echo "::error::expected clean refusal exit 1 or 2 from $*, got $rc" >&2
+              exit 1
+            fi
+          }
+
+          # muse-vault-peer: identity of current shell, invalid inputs, kernel lock on fd 3.
+          "$out/muse-vault-peer" identity "$$" > "$work/id.json"
+          grep -Fq '"uid"' "$work/id.json"
+          expect_refuse "$out/muse-vault-peer" identity -1
+          expect_refuse "$out/muse-vault-peer" identity not-a-number
+          expect_refuse "$out/muse-vault-peer" parent "$$" 0
+          expect_refuse "$out/muse-vault-peer" run relative/path
+          lockfile="$work/broker.lock"
+          : > "$lockfile"
+          chmod 600 "$lockfile"
+          exec 3<> "$lockfile"
+          printf '' | "$out/muse-vault-peer" lock | grep -Fq '"locked":true'
+          exec 3>&-
+
+          # muse-created: invalid/missing arguments refuse cleanly without UB or leaks.
+          expect_refuse "$out/muse-created"
+          expect_refuse "$out/muse-created" bogus
+          expect_refuse "$out/muse-created" retire "$work" 0:0 child id tok 0:0
+
+          # muse-portal-record: invalid/missing arguments refuse cleanly without UB or leaks.
+          expect_refuse "$out/muse-portal-record"
+          expect_refuse "$out/muse-portal-record" --unknown-flag
+
+          # muse-confine: argument/stdin refusal paths before kernel seccomp hooks ASan.
+          expect_refuse "$confine"
+          expect_refuse "$confine" --invalid-mode
+          expect_refuse bash -c 'printf "" | "$1" stat' _ "$confine"
+          echo "All native C helpers passed ASan + UBSan checks"

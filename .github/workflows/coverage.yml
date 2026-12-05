@@ -1,0 +1,81 @@
+# Sharded V8 statement/line and branch coverage report (PLAN.md D264, M129 D,
+# OpenSSF Best Practices Silver `test_statement_coverage80` and Gold
+# `test_statement_coverage90` / `test_branch_coverage80`).
+name: Coverage
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      min_lines:
+        description: 'Optional minimum merged line coverage percentage (blank for report-only; 80 for Silver floor)'
+        required: false
+        default: '80'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shard:
+    name: coverage shard ${{ matrix.shard }}/8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - run: npm ci
+      - name: run unit shard with V8 coverage
+        run: npx vitest run --shard=${{ matrix.shard }}/8 --coverage --coverage.reporter=lcov
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lcov-shard-${{ matrix.shard }}
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 14
+
+  merge:
+    name: merge and check coverage
+    needs: [shard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7.0.0
+        with:
+          pattern: lcov-shard-*
+          path: coverage-shards
+      - name: merge shard LCOV reports
+        env:
+          MIN_LINES: ${{ inputs.min_lines || '80' }}
+        run: |
+          args=(coverage-shards --summary coverage-summary.json)
+          if [ -n "$MIN_LINES" ]; then
+            args+=(--min-lines "$MIN_LINES")
+          fi
+          node scripts/merge-coverage.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-summary
+          path: coverage-summary.json
+          if-no-files-found: error
+          retention-days: 30

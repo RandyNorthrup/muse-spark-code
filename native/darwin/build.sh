@@ -87,9 +87,32 @@ JS
 # universal or bare binary is produced or shipped. Dictation's microphone
 # permission comes from the bundle's localized resources, as screen
 # recording's already does.
+CC_BIN="${CC:-cc}"
+REPO_ROOT="$(cd ../.. && pwd)"
+PREFIX_MAP_FLAG="-ffile-prefix-map=${REPO_ROOT}=."
+USER_CPPFLAGS=()
+USER_CFLAGS=()
+USER_LDFLAGS=()
+if [ -n "${CPPFLAGS:-}" ]; then read -r -a USER_CPPFLAGS <<< "$CPPFLAGS"; fi
+if [ -n "${CFLAGS:-}" ]; then read -r -a USER_CFLAGS <<< "$CFLAGS"; fi
+if [ -n "${LDFLAGS:-}" ]; then read -r -a USER_LDFLAGS <<< "$LDFLAGS"; fi
+KEEP_DEBUG=0
+for flag in ${USER_CFLAGS[@]+"${USER_CFLAGS[@]}"}; do
+  if [ "$flag" = "-g" ] || { [[ "$flag" == -g* ]] && [ "$flag" != "-g0" ]; }; then
+    KEEP_DEBUG=1
+  fi
+done
+maybe_strip() {
+  if [ "$KEEP_DEBUG" -eq 0 ]; then
+    strip -x "$1"
+  fi
+}
+
 for arch in "${ARCHES[@]}"; do
   if [ "$arch" = arm64 ]; then cc_arch=arm64; else cc_arch=x86_64; fi
-  cc -Os -Wall -Wextra -Werror -arch "$cc_arch" -mmacosx-version-min="$MIN_MACOS" \
+  "$CC_BIN" -Os -fstack-protector-strong -D_FORTIFY_SOURCE=2 "$PREFIX_MAP_FLAG" \
+    -Wall -Wextra -Werror -arch "$cc_arch" -mmacosx-version-min="$MIN_MACOS" \
+    ${USER_CPPFLAGS[@]+"${USER_CPPFLAGS[@]}"} ${USER_CFLAGS[@]+"${USER_CFLAGS[@]}"} \
     -c MuseSparkCreated.c -o "$CREATED_OBJECT"
   swiftc -Osize \
     -target "${cc_arch}-apple-macos${MIN_MACOS}" \
@@ -97,7 +120,7 @@ for arch in "${ARCHES[@]}"; do
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PLIST" \
     -o "$BUILD_DIR/${SCREEN_EXECUTABLE}-${arch}" \
     "$BUILD_DIR/main.swift" ScreenRecord.swift "$CREATED_OBJECT"
-  strip -x "$BUILD_DIR/${SCREEN_EXECUTABLE}-${arch}"
+  maybe_strip "$BUILD_DIR/${SCREEN_EXECUTABLE}-${arch}"
   APP="$BUILD_DIR/muse-dictate-screen-${arch}.app"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   mv "$BUILD_DIR/${SCREEN_EXECUTABLE}-${arch}" "$APP/Contents/MacOS/$SCREEN_EXECUTABLE"
@@ -146,7 +169,7 @@ for arch in "${ARCHES[@]}"; do
     -target "${cc_arch}-apple-macos${MIN_MACOS}" \
     -Xlinker -dead_strip \
     -o "${VAULT_OUTPUT}-${arch}" VaultKey.swift
-  strip -x "${VAULT_OUTPUT}-${arch}"
+  maybe_strip "${VAULT_OUTPUT}-${arch}"
   codesign --force --sign - --identifier com.musespark.vault "${VAULT_OUTPUT}-${arch}"
   codesign --verify --strict "${VAULT_OUTPUT}-${arch}"
   lipo -info "${VAULT_OUTPUT}-${arch}"
@@ -158,9 +181,11 @@ rm -f "$VAULT_OUTPUT"
 PEER_OUTPUT=muse-vault-peer
 for arch in "${ARCHES[@]}"; do
   if [ "$arch" = arm64 ]; then cc_arch=arm64; else cc_arch=x86_64; fi
-  cc -Os -Wall -Wextra -Werror -arch "$cc_arch" -mmacosx-version-min="$MIN_MACOS" \
-    ../../native/posix/vaultPeer.c -o "${PEER_OUTPUT}-${arch}"
-  strip -x "${PEER_OUTPUT}-${arch}"
+  "$CC_BIN" -Os -fstack-protector-strong -D_FORTIFY_SOURCE=2 "$PREFIX_MAP_FLAG" \
+    -Wall -Wextra -Werror -arch "$cc_arch" -mmacosx-version-min="$MIN_MACOS" \
+    ${USER_CPPFLAGS[@]+"${USER_CPPFLAGS[@]}"} ${USER_CFLAGS[@]+"${USER_CFLAGS[@]}"} \
+    ../../native/posix/vaultPeer.c ${USER_LDFLAGS[@]+"${USER_LDFLAGS[@]}"} -o "${PEER_OUTPUT}-${arch}"
+  maybe_strip "${PEER_OUTPUT}-${arch}"
   codesign --force --sign - --identifier com.musespark.vault-peer "${PEER_OUTPUT}-${arch}"
   codesign --verify --strict "${PEER_OUTPUT}-${arch}"
   lipo -info "${PEER_OUTPUT}-${arch}"

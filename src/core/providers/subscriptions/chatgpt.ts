@@ -6,6 +6,7 @@ import {
   CREDENTIAL_RECORD_VERSION,
   HTTP_STATUS,
   MILLISECONDS_PER_SECOND,
+  MIN_RSA_KEY_BITS,
   OAUTH_CODE_TTL_MS,
   PKCE_STATE_BYTES,
 } from '../../../shared/constants'
@@ -343,7 +344,9 @@ export function verifyChatGptIdToken(options: {
   }
   try {
     const publicKey = createPublicKey({ key: { kty: key.kty, n: key.n, e: key.e }, format: 'jwk' })
+    const modulusLength = publicKey.asymmetricKeyDetails?.modulusLength ?? 0
     if (
+      modulusLength < MIN_RSA_KEY_BITS ||
       !verify(
         'RSA-SHA256',
         Buffer.from(`${parts.header}.${parts.claims}`),
