@@ -700,6 +700,22 @@ describe('a landing of more files than a Traffic row can list (real host, real g
     expect(named.recovery[0]?.actions).toContain('recover')
   }, 120_000)
 
+  it('keeps Recover for an open landing of more files than a row may list', async () => {
+    const rig = await makeRig()
+    const names = Object.keys(manyFiles())
+    // The slice as the panel parses it: one row past its bound once failed the whole of Traffic.
+    const slice = trafficSliceSchema.parse(
+      projectTeamTraffic(rig.service, 2, [], [], 'this-window', [
+        { ...openRow('landing-many'), paths: names },
+      ]),
+    )
+    const [row] = slice.recovery
+    expect(row?.id).toBe('landing-many')
+    expect(row?.actions).toContain('recover')
+    expect(row?.paths).toEqual(names.slice(0, TEAM_WRITE_SET_MAX))
+    expect(row?.detail).toContain(plural(UI_TEXT.teamMergeMorePaths, MANY - NAMES_SHOWN))
+  }, 120_000)
+
   it('stays in Traffic when a save stops the batch, and its reason fits', async () => {
     const rig = await makeRig({
       landing: (repo) => ({

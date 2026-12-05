@@ -134,6 +134,28 @@ describe('stopping a landing in the middle of its batch', () => {
     },
     LONG_MS,
   )
+
+  it(
+    'puts back what went in when the stop comes at a guard of its last file',
+    async () => {
+      const fixture = await fixtureFor('task-stop-guard', BATCH)
+      const stop = new AbortController()
+      const ports: EngineLandingPorts = {
+        // The last file's guard once the batch has begun to write: the first file has landed.
+        validateTarget: async (target) => {
+          if (stop.signal.aborted || path.basename(target) !== 'c.txt') return
+          if ((await textOf(fixture, 'a.txt')) === 'after\n')
+            stop.abort(new Error('stopped by the caller'))
+        },
+      }
+      await expect(land(fixture, ports, stop.signal)).rejects.toThrow('stopped by the caller')
+      for (const file of BATCH) expect(await textOf(fixture, file)).toBe('before\n')
+      expect(await isLocked(fixture)).toBe(false)
+      expect(await landingStatuses(fixture.storage)).toEqual(['recovered'])
+      expect(await stagesIn(fixture.root)).toEqual([])
+    },
+    LONG_MS,
+  )
 })
 
 /** Bytes no text decoding survives: a BOM, Latin-1, a NUL, and a line ending. */
