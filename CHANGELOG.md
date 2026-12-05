@@ -137,6 +137,10 @@ happened, not what was planned; superseded entries are kept.
   parts (with any single file past a part routed through disk) so neither landing nor recovery hits
   git's buffer ceiling; check launch retries count only missed confirmations rather than waits on a
   busy host, and a check canceled before launch releases its slot instead of holding it.
+- **Retryable Gemini malformed finishes.** Empty Gemini `MALFORMED_RESPONSE` and
+  `MALFORMED_FUNCTION_CALL` finishes now emit a typed `streamError` before any synthetic empty
+  assistant item so `CodecClient` retries under Gemini's documented retry bound (partial responses
+  keep returning `response.failed` so nothing duplicates).
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.

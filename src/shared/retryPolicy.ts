@@ -105,7 +105,10 @@ export const RETRY_TABLES: Record<RetryFormat, RetryTables> = {
   },
   gemini: {
     statuses: INDUSTRY_RETRY_STATUSES,
-    errorKinds: [],
+    // Google AI Studio GenerateContent FinishReason: transient malformed
+    // candidate finishes before any output are retried under Gemini's bound
+    // (aistudio.google.com/api-reference/generate-content, RLF-CODECFIX).
+    errorKinds: ['MALFORMED_RESPONSE', 'MALFORMED_FUNCTION_CALL'],
     quotaKinds: QUOTA_ERROR_KINDS,
   },
   ollama: {

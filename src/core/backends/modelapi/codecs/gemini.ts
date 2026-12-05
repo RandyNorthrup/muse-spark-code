@@ -844,6 +844,7 @@ function toUsage(usage: z.infer<typeof geminiUsageSchema>): Usage | undefined {
 }
 
 const GEMINI_MAX_TOKENS = 'MAX_TOKENS'
+const GEMINI_RETRYABLE_FINISH_REASONS = new Set(['MALFORMED_RESPONSE', 'MALFORMED_FUNCTION_CALL'])
 const GEMINI_MESSAGE_ID = 'msg_1'
 const GEMINI_REASONING_ID = 'rs_1'
 
@@ -1096,10 +1097,29 @@ export async function* decodeGeminiStream(
   if (!isSeenFrame || responseId === undefined) {
     throw new ModelApiError('Gemini returned an empty stream', 0, undefined, undefined)
   }
+  const hasAnySegment = segments.some(
+    (segment) => segment.text !== '' || segment.signature !== undefined,
+  )
+  // Transient malformed candidate finish before any content arrived: throw a
+  // typed `streamError` before yielding a synthetic empty message item so
+  // CodecClient retries under Gemini's retry table without duplicating output.
+  if (
+    !isMessageOpen &&
+    !isReasoningOpen &&
+    !hasAnySegment &&
+    finishReason !== undefined &&
+    calls.length === 0 &&
+    GEMINI_RETRYABLE_FINISH_REASONS.has(finishReason)
+  ) {
+    throw new ModelApiError(
+      `Gemini stopped the turn: ${finishReason}`,
+      0,
+      'streamError',
+      finishReason,
+    )
+  }
   const messageParts = textPartsOf(segments)
-  const isShowsMessage =
-    segments.some((segment) => segment.text !== '' || segment.signature !== undefined) ||
-    calls.length === 0
+  const isShowsMessage = hasAnySegment || calls.length === 0
   if (isShowsMessage && !isMessageOpen) {
     isMessageOpen = true
     yield {
