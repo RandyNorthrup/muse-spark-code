@@ -137,6 +137,11 @@ happened, not what was planned; superseded entries are kept.
   parts (with any single file past a part routed through disk) so neither landing nor recovery hits
   git's buffer ceiling; check launch retries count only missed confirmations rather than waits on a
   busy host, and a check canceled before launch releases its slot instead of holding it.
+- **Added the Grok Build (`grok agent --no-leader stdio`) external ACP preset.** Users with
+  `@xai-official/grok` installed can run Grok Build as an external ACP orchestrator using their own
+  `grok login` without reading `~/.grok/auth.json` or reusing another app's OAuth client ID;
+  because `grok` exposes no flag to suppress user MCP servers, autonomous team-worker spawns fail
+  closed like `codex` and `copilot`.
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.

@@ -140,7 +140,9 @@ function processWorkerDeps(input: {
   readonly isTrusted: () => boolean
   readonly resolve: (launch: TeamMuseServeLaunch | undefined) => TeamMuseServeLaunch | undefined
   readonly pathEntries: () => readonly string[]
-  readonly presets?: Readonly<Record<'own' | 'claude' | 'codex' | 'gemini' | 'copilot', AcpPreset>>
+  readonly presets?: Readonly<
+    Record<'own' | 'claude' | 'codex' | 'gemini' | 'copilot' | 'grok', AcpPreset>
+  >
   readonly checks?: () => readonly CheckCommandSetting[]
 }): Omit<TeamProcessWorkersDeps, 'runGit'> {
   const museLaunch: TeamMuseServeLaunch | undefined =
@@ -174,7 +176,9 @@ function processWorkerDeps(input: {
 
 async function makeRig(options: {
   readonly agent: TeamAgentRef
-  readonly presets?: Readonly<Record<'own' | 'claude' | 'codex' | 'gemini' | 'copilot', AcpPreset>>
+  readonly presets?: Readonly<
+    Record<'own' | 'claude' | 'codex' | 'gemini' | 'copilot' | 'grok', AcpPreset>
+  >
   readonly pathEntries?: readonly string[]
   readonly withoutMuse?: boolean
   readonly checks?: () => readonly CheckCommandSetting[]

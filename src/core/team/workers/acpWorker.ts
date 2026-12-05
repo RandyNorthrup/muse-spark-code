@@ -132,6 +132,16 @@ export const ACP_PRESETS: Readonly<Record<AcpPresetId, AcpPreset>> = {
     modes: { readOnly: undefined, writePaths: undefined, engineering: undefined },
     forbiddenModes: [],
   },
+  // grok 1.0.77 (`grok agent --no-leader stdio`) exposes no CLI flag to suppress
+  // user MCP servers, so `withoutUserServersSwitch` stays absent and team worker
+  // spawn fails closed just like `codex` and `copilot`.
+  grok: {
+    id: 'grok',
+    command: EXTERNAL_PRESET_LAUNCH.grok.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.grok.defaultArgs,
+    modes: { readOnly: undefined, writePaths: undefined, engineering: undefined },
+    forbiddenModes: ['bypassPermissions', 'dontAsk', 'auto'],
+  },
   // Our own agent's modes are its permission modes (`availablePermissionModes`,
   // src/shared/permissionModes.ts): Plan reads and reasons only, Manual asks
   // for every action. Accept edits, Auto and Bypass answer without asking

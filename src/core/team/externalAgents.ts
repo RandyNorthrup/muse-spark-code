@@ -11,8 +11,8 @@ import type { TeamAgentPays, TeamAgentRef } from '../../shared/team'
 import { teamExternalAgentSettingSchema } from '../../shared/externalAgentSetting'
 import { CLAUDE_AGENT_LABEL } from '../../shared/constants'
 
-/** An external agent preset (D75's list, D250's offers). */
-export type ExternalPresetId = 'claude' | 'codex' | 'gemini' | 'copilot' | 'own'
+/** An external agent preset (D75's list, D250's offers; RLF-GROKACP adds Grok Build). */
+export type ExternalPresetId = 'claude' | 'codex' | 'gemini' | 'copilot' | 'grok' | 'own'
 
 /**
 The presets' launch facts: the command the host finds on the PATH and the
@@ -61,6 +61,17 @@ export const EXTERNAL_PRESET_LAUNCH: Readonly<
     defaultArgs: ['--acp'],
     label: 'Copilot',
     signInCommand: 'copilot',
+    pays: 'subscription',
+  },
+  // RLF-GROKACP (2026-12-05): `@xai-official/grok` native ACP v1 stdio server
+  // (initialize handshake captured live on grok 1.0.77 in isolated empty home,
+  // zero credentials read, zero model turns). Uses `--no-leader` so a session
+  // never attaches silently to another leader daemon.
+  grok: {
+    command: 'grok',
+    defaultArgs: ['agent', '--no-leader', 'stdio'],
+    label: 'Grok Build',
+    signInCommand: 'grok login',
     pays: 'subscription',
   },
   own: {

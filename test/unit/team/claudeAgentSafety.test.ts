@@ -191,6 +191,7 @@ describe("Claude's preset meets the team's spend consent (D262)", () => {
       codex: 'subscription',
       gemini: 'subscription',
       copilot: 'subscription',
+      grok: 'subscription',
       own: 'subscription',
     })
     const saved: TeamAgentRef = {
