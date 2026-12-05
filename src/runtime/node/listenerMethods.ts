@@ -7,7 +7,7 @@ import {
 } from '../../shared/hostApi/nodeMethods'
 import { nodeStepUpSchema, type NodeSession, type NodeStepUp } from '../../shared/nodeAuth'
 import { NODE_STEP_UP_TTL_MS } from '../../shared/constants'
-import { NodeListenerError, type NodeListenerVerifier } from './listenerGuard'
+import { listenerError, NodeListenerError, type NodeListenerVerifier } from './listenerGuard'
 
 /** Construct a shared port scoped to the verified session, never to an editor. */
 export type NodeListenerMethodFactory = (
@@ -46,21 +46,21 @@ export async function dispatchNodeMethod(
   },
   signal: AbortSignal,
 ): Promise<unknown> {
-  if (ports.verifier === undefined) throw new NodeListenerError('unavailable')
+  if (ports.verifier === undefined) throw listenerError('unavailable')
   const entry = nodeMethods[method]
-  if (session === null && entry.access !== 'public') throw new NodeListenerError('unauthenticated')
+  if (session === null && entry.access !== 'public') throw listenerError('unauthenticated')
   const parsed = entry.params.safeParse(raw)
-  if (!parsed.success) throw new NodeListenerError('invalidRequest')
+  if (!parsed.success) throw listenerError('invalidRequest')
   if (entry.access === 'stepUp') {
     const action = actions[method]
-    if (session === null || action === undefined) throw new NodeListenerError('forbidden')
+    if (session === null || action === undefined) throw listenerError('forbidden')
     const fields = proofFields.parse(
       Object.fromEntries(
         Object.entries(parsed.data).filter(([key]) => key === 'stepUpId' || key === 'actionDigest'),
       ),
     )
     const actionDigest = nodeActionDigest(method, parsed.data)
-    if (fields.actionDigest !== actionDigest) throw new NodeListenerError('forbidden')
+    if (fields.actionDigest !== actionDigest) throw listenerError('forbidden')
     // A1's proofs fail with plain said words by contract; the wire answers
     // forbidden, never a leak and never a hung socket.
     let consumed: unknown
@@ -84,7 +84,7 @@ export async function dispatchNodeMethod(
       proof.expiresAt <= now ||
       now - proof.verifiedAt >= NODE_STEP_UP_TTL_MS
     )
-      throw new NodeListenerError('forbidden')
+      throw listenerError('forbidden')
   }
   signal.throwIfAborted()
   return entry.result.parse(
@@ -93,10 +93,11 @@ export async function dispatchNodeMethod(
 }
 
 export function nodeRoute(url: string | undefined): NodeMethodName {
-  const method = url?.slice(1)
-  if (url?.startsWith('/') !== true) throw new NodeListenerError('notFound')
-  if (method !== undefined && isNodeMethod(method)) return method
-  throw new NodeListenerError('notFound')
+  if (url?.startsWith('/') === true) {
+    const method = url.slice(1)
+    if (isNodeMethod(method)) return method
+  }
+  throw listenerError('notFound')
 }
 
 function isNodeMethod(value: string): value is NodeMethodName {

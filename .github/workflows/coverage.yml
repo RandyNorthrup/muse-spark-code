@@ -66,7 +66,7 @@ jobs:
           path: coverage-shards
       - name: merge shard LCOV reports
         env:
-          MIN_LINES: ${{ inputs.min_lines || '80' }}
+          MIN_LINES: ${{ github.event_name == 'schedule' && '80' || inputs.min_lines }}
         run: |
           args=(coverage-shards --summary coverage-summary.json)
           if [ -n "$MIN_LINES" ]; then

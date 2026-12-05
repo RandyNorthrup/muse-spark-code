@@ -5,10 +5,9 @@
 import { createSecureContext } from 'node:tls'
 import { TLS_HYBRID_ECDH_CURVES } from '../shared/constants'
 
-const probeCache = new Map<string, boolean>()
-
-function isUnsupportedCurveError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ERR_CRYPTO_OPERATION_FAILED'
+const cached: { curves: string | undefined; isReady: boolean } = {
+  curves: undefined,
+  isReady: false,
 }
 
 /** Probe whether the runtime TLS stack accepts `curves` (`X25519MLKEM768` hybrid list). */
@@ -17,17 +16,19 @@ export function isTlsCurvesSupported(curves: string): boolean {
     createSecureContext({ ecdhCurve: curves })
     return true
   } catch (error: unknown) {
-    if (isUnsupportedCurveError(error)) return false
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_CRYPTO_OPERATION_FAILED')
+      return false
     throw error
   }
 }
 
 /** Preferred hybrid TLS 1.3 ECDH/KEM groups for sockets this product owns, or undefined for runtime default. */
 export function preferredTlsGroups(): string | undefined {
-  let supported = probeCache.get(TLS_HYBRID_ECDH_CURVES)
-  if (supported === undefined) {
-    supported = isTlsCurvesSupported(TLS_HYBRID_ECDH_CURVES)
-    probeCache.set(TLS_HYBRID_ECDH_CURVES, supported)
+  if (!cached.isReady) {
+    cached.curves = isTlsCurvesSupported(TLS_HYBRID_ECDH_CURVES)
+      ? TLS_HYBRID_ECDH_CURVES
+      : undefined
+    cached.isReady = true
   }
-  return supported ? TLS_HYBRID_ECDH_CURVES : undefined
+  return cached.curves
 }

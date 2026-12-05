@@ -81,27 +81,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     requestedBy: [
       {
         importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseCodeHost.deleteSession',
-        side: ['acp', 'vscode'],
-      },
-      {
-        importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.admitScheduled',
-        side: ['acp', 'vscode'],
-      },
-      {
-        importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.importForeignSkills',
-        side: ['acp', 'vscode'],
-      },
-      {
-        importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.restoreScheduleMode',
-        side: ['acp', 'vscode'],
-      },
-      {
-        importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.setApprovalMode',
+        symbol: 'loadApprovalModes',
         side: ['acp', 'vscode'],
       },
     ],

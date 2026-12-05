@@ -559,7 +559,7 @@ Functions, variables, classes, enums and members declared in `@types/vscode`; th
 | `node:stream/promises`   | 3     |
 | `node:string_decoder`    | 5     |
 | `node:timers/promises`   | 49    |
-| `node:tls`               | 3     |
+| `node:tls`               | 4     |
 | `node:url`               | 21    |
 | `node:util`              | 19    |
 | `node:vm`                | 1     |

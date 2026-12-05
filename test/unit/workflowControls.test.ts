@@ -16,7 +16,7 @@ import type { ConversationMessage } from '../../src/host/views/chatSurface'
 import {
   workflowControlResultSchema,
   workflowResumeResultSchema,
-} from '../../src/core/backends/musecode/MuseCodeHost'
+} from '../../src/core/backends/musecode/approvalModesEntry'
 import { itemSnapshotSchema, type ItemSnapshot } from '../../src/shared/agentEvents'
 import { workflowChildSchema } from '../../src/shared/workflowChild'
 import { DEFAULT_MODEL_ID, UI_TEXT } from '../../src/shared/constants'

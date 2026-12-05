@@ -22,7 +22,7 @@ import {
 import { nodeEventSchema, nodeTerminalClientFrameSchema, type NodeEvent } from '../../shared/node'
 import type { NodeSession } from '../../shared/nodeAuth'
 import type { NodeListenerOptions } from './listener'
-import { nodeAuthenticate, nodeHeader, NodeListenerError } from './listenerGuard'
+import { listenerError, nodeAuthenticate, nodeHeader, NodeListenerError } from './listenerGuard'
 import { dispatchNodeMethod } from './listenerMethods'
 
 /** U2 supplies the authorized, ordered stream; disconnect must dispose its PTY. */
@@ -59,22 +59,23 @@ export function upgradeNodeTerminal(
   options: NodeListenerOptions,
   lifetime: AbortSignal,
 ): void {
-  const key = nodeHeader(request, 'sec-websocket-key')
+  const header = (name: string) => nodeHeader(request, name)
+  const key = header('sec-websocket-key')
   if (
     key === undefined ||
     request.url !== '/node/terminal/stream' ||
     request.method !== 'GET' ||
-    nodeHeader(request, 'upgrade')?.toLowerCase() !== 'websocket' ||
-    nodeHeader(request, 'connection')?.toLowerCase() !== 'upgrade' ||
-    nodeHeader(request, 'sec-websocket-version') !== '13' ||
+    header('upgrade')?.toLowerCase() !== 'websocket' ||
+    header('connection')?.toLowerCase() !== 'upgrade' ||
+    header('sec-websocket-version') !== '13' ||
     Buffer.from(key, 'base64').length !== NODE_WS_MASK_BYTES * NODE_WS_MASK_BYTES ||
     !/^[A-Za-z0-9+/]{22}==$/u.test(key) ||
-    nodeHeader(request, 'authorization') !== undefined ||
-    nodeHeader(request, 'sec-websocket-protocol') !== undefined ||
+    header('authorization') !== undefined ||
+    header('sec-websocket-protocol') !== undefined ||
     options.verifier === undefined ||
     options.terminal === undefined
   )
-    throw new NodeListenerError('forbidden')
+    throw listenerError('forbidden')
 
   // Unexpected socket failures reach the serve console; the peer only sees the close.
   const report = (_error: unknown): void => {
@@ -107,8 +108,7 @@ export function upgradeNodeTerminal(
 
   const write = async (bytes: Buffer, opcode: number): Promise<void> => {
     signal.throwIfAborted()
-    if (bytes.length + socket.writableLength > NODE_WS_QUEUE_BYTES)
-      throw new NodeListenerError('tooLarge')
+    if (bytes.length + socket.writableLength > NODE_WS_QUEUE_BYTES) throw listenerError('tooLarge')
     await new Promise<void>((resolve, reject) => {
       socket.write(encodeFrame(bytes, opcode), (error) => {
         if (error) reject(error)
@@ -124,7 +124,7 @@ export function upgradeNodeTerminal(
       | 'node/terminal/close',
     params: unknown,
   ): Promise<void> => {
-    if (session === undefined) throw new NodeListenerError('unauthenticated')
+    if (session === undefined) throw listenerError('unauthenticated')
     await dispatchNodeMethod(
       method,
       params,
@@ -146,7 +146,7 @@ export function upgradeNodeTerminal(
       return
     }
     if (opcode === NODE_WS_PING || opcode === NODE_WS_PONG) {
-      if (session === undefined) throw new NodeListenerError('unauthenticated')
+      if (session === undefined) throw listenerError('unauthenticated')
       if (opcode === NODE_WS_PING) await write(bytes, NODE_WS_PONG)
       return
     }
@@ -154,11 +154,11 @@ export function upgradeNodeTerminal(
     const frame = nodeTerminalClientFrameSchema.parse(raw)
     if (session === undefined) {
       if (frame.type !== 'auth' || options.clock.monotonicMs() >= deadline)
-        throw new NodeListenerError('unauthenticated')
+        throw listenerError('unauthenticated')
       bearer = frame.bearer
       session = await nodeAuthenticate(options.verifier, bearer, options.ownerId, signal)
       if (options.clock.monotonicMs() >= deadline || options.verifier === undefined)
-        throw new NodeListenerError('unauthenticated')
+        throw listenerError('unauthenticated')
       signal = AbortSignal.any([signal, options.verifier.sessionSignal(session.id)])
       signal.addEventListener('abort', close, { once: true })
       signal.throwIfAborted()
@@ -166,7 +166,7 @@ export function upgradeNodeTerminal(
       await dispatch('node/terminal/attach', { terminalId })
       clearTimeout(timer)
       const terminal = options.terminal
-      if (terminal === undefined) throw new NodeListenerError('unavailable')
+      if (terminal === undefined) throw listenerError('unavailable')
       // Install after ownership check; observe rejection without blocking inbound input.
       void terminal(
         session,
@@ -175,7 +175,7 @@ export function upgradeNodeTerminal(
           await nodeAuthenticate(options.verifier, bearer, options.ownerId, signal)
           const parsed = nodeEventSchema.parse(event)
           if (!('terminalId' in parsed) || parsed.terminalId !== terminalId)
-            throw new NodeListenerError('forbidden')
+            throw listenerError('forbidden')
           await write(Buffer.from(JSON.stringify(parsed)), NODE_WS_TEXT)
         },
         signal,
@@ -183,7 +183,7 @@ export function upgradeNodeTerminal(
       return
     }
     await nodeAuthenticate(options.verifier, bearer, options.ownerId, signal)
-    if (frame.type === 'auth') throw new NodeListenerError('forbidden')
+    if (frame.type === 'auth') throw listenerError('forbidden')
     if (frame.type === 'input')
       await dispatch('node/terminal/write', { terminalId, data: frame.data })
     else if (frame.type === 'resize')
@@ -197,7 +197,7 @@ export function upgradeNodeTerminal(
   const ingest = (chunk: Buffer): void => {
     try {
       if (buffered.length + chunk.length + queuedBytes > NODE_WS_QUEUE_BYTES)
-        throw new NodeListenerError('tooLarge')
+        throw listenerError('tooLarge')
       buffered = Buffer.concat([buffered, chunk])
       while (buffered.length >= 2) {
         const opcode = buffered[0]
@@ -208,22 +208,22 @@ export function upgradeNodeTerminal(
           ![NODE_WS_TEXT, NODE_WS_CLOSE, NODE_WS_PING, NODE_WS_PONG].includes(opcode) ||
           (sizeByte & NODE_WS_MASK_FLAG) === 0
         )
-          throw new NodeListenerError('invalidRequest')
+          throw listenerError('invalidRequest')
         let size = sizeByte & NODE_WS_LENGTH_64
-        if (size === NODE_WS_LENGTH_64) throw new NodeListenerError('tooLarge')
+        if (size === NODE_WS_LENGTH_64) throw listenerError('tooLarge')
         let offset = 2
         if (size === NODE_WS_LENGTH_16) {
           if (buffered.length < NODE_WS_MASK_BYTES) return
           size = buffered.readUInt16BE(2)
           offset = NODE_WS_MASK_BYTES
-          if (size <= NODE_WS_SHORT_MAX) throw new NodeListenerError('invalidRequest')
+          if (size <= NODE_WS_SHORT_MAX) throw listenerError('invalidRequest')
         }
         if (
           size > NODE_WS_FRAME_BYTES ||
           (opcode !== NODE_WS_TEXT && size > NODE_WS_SHORT_MAX) ||
           (opcode === NODE_WS_CLOSE && size === 1)
         )
-          throw new NodeListenerError('tooLarge')
+          throw listenerError('tooLarge')
         if (buffered.length < offset + NODE_WS_MASK_BYTES + size) return
         const bytes = Buffer.from(
           buffered.subarray(offset + NODE_WS_MASK_BYTES, offset + NODE_WS_MASK_BYTES + size),
@@ -238,7 +238,7 @@ export function upgradeNodeTerminal(
           frameCount = 0
         }
         frameCount += 1
-        if (frameCount > NODE_TERMINAL_FRAMES_PER_S) throw new NodeListenerError('rateLimited')
+        if (frameCount > NODE_TERMINAL_FRAMES_PER_S) throw listenerError('rateLimited')
         queuedBytes += bytes.length
         const previous = queue
         queue = (async () => {

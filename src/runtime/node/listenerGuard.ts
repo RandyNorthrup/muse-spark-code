@@ -54,6 +54,11 @@ export class NodeListenerError extends Error {
   }
 }
 
+/** Construct a typed `NodeListenerError`, forwarding `cause` when provided. */
+export function listenerError(code: NodeListenerErrorCode, cause?: unknown): NodeListenerError {
+  return cause === undefined ? new NodeListenerError(code) : new NodeListenerError(code, { cause })
+}
+
 /** Every node page handler funnels through this boundary: only a
 NodeListenerError (or the caller's own cancellation) escapes. Any other
 throw — a filesystem TypeError, a rejected port promise, a Zod parse of a
@@ -70,7 +75,7 @@ export async function guardNodeHandler<T>(
     if (error instanceof NodeListenerError) throw error
     if (signal.aborted) throw error
     report(error)
-    throw new NodeListenerError('unavailable')
+    throw listenerError('unavailable')
   }
 }
 
@@ -88,7 +93,7 @@ export function nodeHeader(request: IncomingMessage, name: string): string | und
   let value: string | undefined
   for (let index = 0; index < request.rawHeaders.length; index += 2) {
     if (request.rawHeaders[index]?.toLowerCase() !== name) continue
-    if (value !== undefined) throw new NodeListenerError('forbidden')
+    if (value !== undefined) throw listenerError('forbidden')
     value = request.rawHeaders[index + 1]
   }
   return value
@@ -99,21 +104,22 @@ export function guardNodeRequest(
   config: NodeConfig,
   isWebsocket: boolean,
 ): void {
-  const host = nodeHeader(request, 'host')
+  const header = (name: string) => nodeHeader(request, name)
+  const host = header('host')
   const port = config.listener?.port
   const allowed = config.browserNames.map((name) => new URL(`https://${name}:${String(port)}`).host)
   if (
     host === undefined ||
     !allowed.includes(host) ||
-    nodeHeader(request, 'origin') !== `https://${host}` ||
-    nodeHeader(request, 'sec-fetch-site') !== 'same-origin' ||
+    header('origin') !== `https://${host}` ||
+    header('sec-fetch-site') !== 'same-origin' ||
     !(isWebsocket ? ['websocket'] : ['cors', 'same-origin']).includes(
-      nodeHeader(request, 'sec-fetch-mode') ?? '',
+      header('sec-fetch-mode') ?? '',
     ) ||
-    nodeHeader(request, 'sec-fetch-dest') !== (isWebsocket ? 'websocket' : 'empty') ||
-    nodeHeader(request, 'cookie') !== undefined
+    header('sec-fetch-dest') !== (isWebsocket ? 'websocket' : 'empty') ||
+    header('cookie') !== undefined
   ) {
-    throw new NodeListenerError('forbidden')
+    throw listenerError('forbidden')
   }
 }
 
@@ -123,17 +129,17 @@ export async function nodeAuthenticate(
   ownerId: string,
   signal: AbortSignal,
 ): Promise<NodeSession> {
-  if (verifier === undefined) throw new NodeListenerError('unavailable')
+  if (verifier === undefined) throw listenerError('unavailable')
   if (bearer === undefined || !nodeTokenSchema.safeParse(bearer).success)
-    throw new NodeListenerError('unauthenticated')
+    throw listenerError('unauthenticated')
   try {
     const session = nodeSessionSchema.parse(await verifier.verifyBearer(bearer, signal))
     signal.throwIfAborted()
-    if (session.ownerId !== ownerId) throw new NodeListenerError('unauthenticated')
+    if (session.ownerId !== ownerId) throw listenerError('unauthenticated')
     return session
   } catch (error: unknown) {
     // No verifier/account text or bearer leaves this boundary.
-    throw new NodeListenerError('unauthenticated', { cause: error })
+    throw listenerError('unauthenticated', error)
   }
 }
 
@@ -166,7 +172,7 @@ export class NodeListenerAdmission {
     }
     let state = this.sources.get(source)
     if (state === undefined) {
-      if (this.sources.size >= NODE_LISTENER_MAX_SOURCES) throw new NodeListenerError('rateLimited')
+      if (this.sources.size >= NODE_LISTENER_MAX_SOURCES) throw listenerError('rateLimited')
       state = initialAdmission()
       this.sources.set(source, state)
     }
@@ -179,7 +185,7 @@ export class NodeListenerAdmission {
       state.busy >= NODE_LISTENER_SOURCE_CONNECTIONS ||
       (isSignin && (state.retryAt > now || state.attempts >= NODE_PROOF_MAX_ATTEMPTS))
     ) {
-      throw new NodeListenerError('rateLimited')
+      throw listenerError('rateLimited')
     }
     state.busy += 1
     state.lastAt = now

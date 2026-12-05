@@ -46,10 +46,9 @@ export function prepareTeamProcess(
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import os from 'node:os'
 import * as z from 'zod/mini'
-// Deep SDK imports, never the barrel (see MuseCodeHost.ts): the barrel's
-// unused layers would ride into the team bundles.
-import { Connection } from '@muse-code/sdk/dist/src/connection/connection.js'
-import { checkServedFingerprint } from '@muse-code/sdk/dist/src/fingerprint.js'
+// Shared from dist/museCode.js (externalized by deferredCohort for
+// dist/teamProcess.js, avoiding duplicate SDK copies across both bundles).
+import { Connection, checkServedFingerprint } from '../backend/museCodeEntry'
 
 import type { TeamJournal } from './teamJournal'
 import {

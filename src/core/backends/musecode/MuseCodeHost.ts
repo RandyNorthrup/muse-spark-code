@@ -60,7 +60,6 @@ import {
   APPROVAL_REJECT_ATTEMPTS,
   APPROVAL_REJECT_DEADLINE_MS,
   CLARIFICATION_FORMAT,
-  CONTRIBUTOR_MODEL_SUFFIX,
   GOAL_RECOVERY_MAX_PAGES,
   GOAL_RECOVERY_PAGE_LIMIT,
   JSON_RPC_ERRORS,
@@ -108,7 +107,6 @@ import {
   subscriptionUsageSchema,
   usageReadResultSchema,
 } from '../../../shared/usage'
-import { backgroundTaskRowSchema, sessionHookRowSchema } from '../../../shared/sessionLists'
 import {
   type AgentHost,
   type ApprovalDecision,
@@ -180,7 +178,6 @@ import { PromptLedger } from './promptLedger'
 import { toEpochMs } from '../../../shared/epochMs'
 import {
   NATIVE_FEEDBACK_READER,
-  submitMuseFeedback,
   type FeedbackOutcomeReader,
   type FeedbackRequest,
 } from './feedback'
@@ -503,50 +500,9 @@ export function toModelSummary(
   }
 }
 
-/**
-One listed base model's contributor counterpart, by name: the CLI accepts
-`<base>-contributor` at `session/start` for every listed base (verified
-2026-10-18 on 1.4.10 for all four served ids, and the CLI's own bundled
-code-review agent names `muse-wonder-full-1.0-contributor`), while
-`model/list` never serves the row itself. Limits and effort support are
-the base row's own; the label is the id, never an invented name; a
-contributor session is never flagged active on the wire, so neither is
-the derived row.
-*/
-export function toContributorSummary(base: MuseCodeModelSummary): MuseCodeModelSummary {
-  return {
-    modelId: `${base.modelId}${CONTRIBUTOR_MODEL_SUFFIX}`,
-    displayLabel: `${base.modelId}${CONTRIBUTOR_MODEL_SUFFIX}`,
-    contextLimit: base.contextLimit,
-    ...(base.outputLimit !== undefined && { outputLimit: base.outputLimit }),
-    isDefault: false,
-    isActive: false,
-    ...(base.variants !== undefined && { variants: base.variants }),
-    ...(base.reasoningEffortVariants !== undefined && {
-      reasoningEffortVariants: base.reasoningEffortVariants,
-    }),
-    ...(base.defaultReasoningEffort !== undefined && {
-      defaultReasoningEffort: base.defaultReasoningEffort,
-    }),
-  }
-}
-
-/**
-The contributor counterparts of a `model/list` reading: one per listed
-base model, skipping rows that already name the tier (so a future CLI
-that serves the rows itself never doubles them).
-*/
-export function contributorModelSummaries(
-  models: readonly MuseCodeModelSummary[],
-): readonly MuseCodeModelSummary[] {
-  const listed = new Set(models.map((model) => model.modelId))
-  return models
-    .filter(
-      (model) =>
-        !model.modelId.endsWith(CONTRIBUTOR_MODEL_SUFFIX) &&
-        !listed.has(`${model.modelId}${CONTRIBUTOR_MODEL_SUFFIX}`),
-    )
-    .map((model) => toContributorSummary(model))
+/** Load the deferred modes and rare-command chunk once per call site. */
+function loadApprovalModes() {
+  return import('./approvalModesEntry')
 }
 
 /**
@@ -570,78 +526,18 @@ export function stripUnacceptedDecisionFeedback(
   }
 }
 
-/**
-One recorded `skill/list` row as the summary the palette reads (M127):
-the declared `title` rides along only when the skill sets one.
-*/
-export function toSkillSummary(
-  skill: z.infer<typeof skillListResultSchema>['skills'][number],
-): SkillSummary {
-  return {
-    selector: skill.selector,
-    displayName: skill.displayName,
-    ...(skill.title !== undefined && { title: skill.title }),
-    description: skill.description,
-    argumentHint: skill.argumentHint,
-  }
+function claimPending<T>(
+  pending: Map<string, { readonly sessionId: string; readonly settle: (value: T) => void }>,
+  commandId: string,
+  build: () => T,
+): T | undefined {
+  const waiting = pending.get(commandId)
+  if (waiting === undefined) return undefined
+  pending.delete(commandId)
+  const value = build()
+  waiting.settle(value)
+  return value
 }
-
-/** Exported for the M127 capture tests. */
-export const backgroundTaskListResultSchema = z.object({
-  tasks: z.array(backgroundTaskRowSchema),
-})
-
-/** One recorded `task/list` row as the summary readers get. */
-export function toBackgroundTaskSummary(
-  task: z.infer<typeof backgroundTaskListResultSchema>['tasks'][number],
-): BackgroundTaskSummary {
-  return {
-    taskId: task.taskId,
-    kind: task.kind,
-    status: task.status,
-    ...(task.startedAt !== undefined && { startedAt: task.startedAt }),
-    ...(task.tool !== undefined && { tool: task.tool }),
-    ...(task.backgroundInitiator !== undefined && {
-      backgroundInitiator: task.backgroundInitiator,
-    }),
-  }
-}
-
-/** Exported for the M127 capture tests. */
-export const hookListResultSchema = z.object({
-  hooks: z.array(sessionHookRowSchema),
-})
-
-/** One recorded `hook/list` row as readers get it. */
-export function toSessionHookRow(
-  hook: z.infer<typeof hookListResultSchema>['hooks'][number],
-): SessionHookRow {
-  return { key: hook.key, event: hook.event, handlerKind: hook.handlerKind, enabled: hook.enabled }
-}
-
-/** Exported for the M127 capture tests. */
-export const pluginListResultSchema = z.object({
-  plugins: z.array(
-    z.object({
-      id: z.string(),
-      version: z.string(),
-      enabled: z.boolean(),
-      source: z.unknown(),
-    }),
-  ),
-})
-
-/** One recorded `plugin/list` row as readers get it. */
-export function toSessionPluginRow(
-  plugin: z.infer<typeof pluginListResultSchema>['plugins'][number],
-): SessionPluginRow {
-  return { id: plugin.id, version: plugin.version, enabled: plugin.enabled, source: plugin.source }
-}
-
-const recapRequestResultSchema = z.object({
-  commandId: z.string(),
-  status: z.string(),
-})
 
 /**
 Claims a `recap/completed` settlement for its waiter by the request's
@@ -656,19 +552,12 @@ export function claimRecapSettlement(
   >,
   params: z.infer<typeof recapCompletedSchema>,
 ): SessionRecap | undefined {
-  const waiting = pending.get(params.commandId)
-  if (waiting === undefined) {
-    return undefined
-  }
-  pending.delete(params.commandId)
-  const recap: SessionRecap = {
+  return claimPending(pending, params.commandId, () => ({
     outcome: params.outcome,
     ...(params.title !== undefined && { title: params.title }),
     ...(params.text !== undefined && { text: params.text }),
     ...(params.reason !== undefined && { reason: params.reason }),
-  }
-  waiting.settle(recap)
-  return recap
+  }))
 }
 
 /**
@@ -684,17 +573,10 @@ export function claimLeaveSettlement(
   >,
   params: z.infer<typeof leaveCompletedSchema>,
 ): SessionLeave | undefined {
-  const waiting = pending.get(params.commandId)
-  if (waiting === undefined) {
-    return undefined
-  }
-  pending.delete(params.commandId)
-  const leave: SessionLeave = {
+  return claimPending(pending, params.commandId, () => ({
     outcome: params.outcome,
     ...(params.reason !== undefined && { reason: params.reason }),
-  }
-  waiting.settle(leave)
-  return leave
+  }))
 }
 
 const recapCompletedSchema = z.object({
@@ -707,107 +589,12 @@ const recapCompletedSchema = z.object({
   reason: z.optional(z.string()),
 })
 
-const computerUseSetupSchema = z.object({
-  accessibility: z.string(),
-  inputMonitoring: z.string(),
-  screenRecording: z.string(),
-  setup: z.string(),
-  message: z.optional(z.string()),
-  refused: z.optional(z.string()),
-})
-
-/** One grants-and-phase answer from a `computerUseSetup` result, however asked. */
-function toComputerUseSetup(result: unknown): ComputerUseSetup {
-  const parsed = computerUseSetupSchema.parse(result)
-  return {
-    accessibility: parsed.accessibility,
-    inputMonitoring: parsed.inputMonitoring,
-    screenRecording: parsed.screenRecording,
-    setup: parsed.setup,
-    ...(parsed.message !== undefined && { message: parsed.message }),
-    ...(parsed.refused !== undefined && { refused: parsed.refused }),
-  }
-}
-
-/** Exported for the RLF-M47 capture tests: parses the recorded `workflow/resume` ack. */
-export const workflowResumeResultSchema = z.object({
-  commandId: z.string(),
-  status: z.string(),
-  turnId: z.string(),
-})
-
-/** Exported for the M127 capture tests: parses the recorded `session/leave` ack. */
-export const sessionLeaveResultSchema = z.object({
-  commandId: z.string(),
-  status: z.string(),
-})
-
 /** A `session/leaveCompleted` settlement (1.4.11): outcome and reason are open. */
 export const leaveCompletedSchema = z.object({
   commandId: z.string(),
   sessionId: z.string(),
   outcome: z.string(),
   reason: z.optional(z.string()),
-})
-
-/**
-Exported for the M127 capture tests: the shared pause/cancel/child-control
-ack (SDK `WorkflowControlResult`) — settlement arrives as the workflow
-item's view events, never through the ack.
-*/
-export const workflowControlResultSchema = z.object({
-  commandId: z.string(),
-  status: z.string(),
-})
-
-/** Exported for the M127 capture tests: parses the `skill/setActivation` receipt. */
-export const skillSetActivationResultSchema = z.object({
-  activation: z.string(),
-  commandId: z.string(),
-  previous: z.string(),
-  scope: z.string(),
-  selector: z.string(),
-  status: z.string(),
-})
-
-/** Exported for the M127 capture tests: parses the `computerUseSettings/read` answer. */
-export const computerUseSettingsResultSchema = z.object({
-  blockedApps: z.array(
-    z.object({
-      bundleId: z.string(),
-      locked: z.boolean(),
-      prefix: z.optional(z.boolean()),
-    }),
-  ),
-  computerControl: z.string(),
-  screenshots: z.string(),
-  apps: z.optional(
-    z.array(
-      z.object({
-        bundleId: z.string(),
-        choice: z.string(),
-        lastAskedAt: z.optional(z.string()),
-        locked: z.optional(z.boolean()),
-        lockedBy: z.optional(z.string()),
-        name: z.optional(z.string()),
-      }),
-    ),
-  ),
-})
-
-/** Exported for the M127 capture tests: parses the recorded `skill/list` result. */
-export const skillListResultSchema = z.object({
-  skills: z.array(
-    z.object({
-      selector: z.string(),
-      displayName: z.string(),
-      // The skill's declared human-readable name (1.4.7
-      // `metadata.display-name`); absent when the skill declares none.
-      title: z.optional(z.string()),
-      description: z.string(),
-      argumentHint: z.optional(z.string()),
-    }),
-  ),
 })
 
 const readOutputResultSchema = z.object({
@@ -1687,7 +1474,7 @@ export class MuseSession implements ScheduledAgentSession {
     this.heldScheduleEvents = []
     try {
       const admittedMode = mspApprovalMode(run.context.mode)
-      const modes = await import('./approvalModesEntry')
+      const modes = await loadApprovalModes()
       await modes.applyModeChange(this.modeOps(), admittedMode, token, run)
       // While the unattended run is in charge the session reviews with the
       // host default `:auto-review`: the run answers what the grant allows
@@ -1749,7 +1536,7 @@ export class MuseSession implements ScheduledAgentSession {
     // not reject every later turn and mode change on the handle.
     this.restoringScheduleMode = (async () => {
       try {
-        const modes = await import('./approvalModesEntry')
+        const modes = await loadApprovalModes()
         await modes.restoreScheduleEffect(this.modeOps(), effect)
       } catch (error: unknown) {
         this.log.warn(
@@ -2324,7 +2111,8 @@ export class MuseSession implements ScheduledAgentSession {
     verb: 'workflow/pause' | 'workflow/cancel' | 'workflow/childControl',
     params: Record<string, unknown>,
   ): Promise<string> {
-    return workflowControlResultSchema.parse(await this.workflowCommand(verb, params)).status
+    const modes = await loadApprovalModes()
+    return modes.parseWorkflowControl(await this.workflowCommand(verb, params))
   }
 
   /** One workflow command under its own id; a workflow refusal keeps its words. */
@@ -2833,7 +2621,7 @@ export class MuseSession implements ScheduledAgentSession {
   public async setApprovalMode(mode: string): Promise<void> {
     const token = this.owner.token()
     await this.restoringScheduleMode
-    const modes = await import('./approvalModesEntry')
+    const modes = await loadApprovalModes()
     await modes.runSetApprovalMode(
       this.modeOps(),
       token,
@@ -3068,28 +2856,26 @@ export class MuseSession implements ScheduledAgentSession {
 
   /** The user-invocable skills in this session's workspace and plugins. */
   public async listSkills(): Promise<readonly SkillSummary[]> {
-    const result = await this.command('skill/list', {})
-    return skillListResultSchema.parse(result).skills.map((skill) => toSkillSummary(skill))
+    const modes = await loadApprovalModes()
+    return modes.parseSkillList(await this.command('skill/list', {}))
   }
 
   /** The session's live background-task inventory, oldest first (M127, `task/list` query). */
   public async listBackgroundTasks(): Promise<readonly BackgroundTaskSummary[]> {
-    const result = await this.command('task/list', {})
-    return backgroundTaskListResultSchema
-      .parse(result)
-      .tasks.map((task) => toBackgroundTaskSummary(task))
+    const modes = await loadApprovalModes()
+    return modes.parseBackgroundTaskList(await this.command('task/list', {}))
   }
 
   /** The session's installed hook rows (M127, `hook/list` query). */
   public async listSessionHooks(): Promise<readonly SessionHookRow[]> {
-    const result = await this.command('hook/list', {})
-    return hookListResultSchema.parse(result).hooks.map((hook) => toSessionHookRow(hook))
+    const modes = await loadApprovalModes()
+    return modes.parseSessionHookList(await this.command('hook/list', {}))
   }
 
   /** The installed plugin records (M127, `plugin/list` query). */
   public async listSessionPlugins(): Promise<readonly SessionPluginRow[]> {
-    const result = await this.command('plugin/list', {})
-    return pluginListResultSchema.parse(result).plugins.map((plugin) => toSessionPluginRow(plugin))
+    const modes = await loadApprovalModes()
+    return modes.parseSessionPluginList(await this.command('plugin/list', {}))
   }
 
   /**
@@ -3103,7 +2889,7 @@ export class MuseSession implements ScheduledAgentSession {
   ): Promise<ForeignSkillImport> {
     // The receipt's reader is deferred with the other rare session commands;
     // it loads before the import runs, so a missing chunk imports nothing.
-    const { parseSkillImport } = await import('./approvalModesEntry')
+    const { parseSkillImport } = await loadApprovalModes()
     const commandId = this.channel.connection.mintCommandId()
     const result = await this.command(
       'skill/import',
@@ -3125,10 +2911,10 @@ export class MuseSession implements ScheduledAgentSession {
   public async resumeWorkflowRun(
     workflowRunId: string,
   ): Promise<{ readonly status: string; readonly turnId: string }> {
-    const parsed = workflowResumeResultSchema.parse(
+    const modes = await loadApprovalModes()
+    return modes.parseWorkflowResume(
       await this.workflowCommand('workflow/resume', { workflowRunId }),
     )
-    return { status: parsed.status, turnId: parsed.turnId }
   }
 
   /**
@@ -3169,6 +2955,7 @@ export class MuseSession implements ScheduledAgentSession {
   Answers the activation in force plus what it replaced.
   */
   public async setSkillActivation(change: SkillActivationChange): Promise<SkillActivation> {
+    const { parseSkillSetActivation } = await loadApprovalModes()
     const commandId = this.channel.connection.mintCommandId()
     const result = await this.command(
       'skill/setActivation',
@@ -3179,14 +2966,7 @@ export class MuseSession implements ScheduledAgentSession {
       },
       commandId,
     )
-    const parsed = skillSetActivationResultSchema.parse(result)
-    return {
-      selector: parsed.selector,
-      scope: parsed.scope,
-      activation: parsed.activation,
-      previous: parsed.previous,
-      status: parsed.status,
-    }
+    return parseSkillSetActivation(result)
   }
 
   /**
@@ -3194,7 +2974,8 @@ export class MuseSession implements ScheduledAgentSession {
   the same grants-and-phase answer as the check, for this session.
   */
   public async readComputerUseSetup(): Promise<ComputerUseSetup> {
-    return toComputerUseSetup(await this.command('computerUseSetup/read', {}))
+    const modes = await loadApprovalModes()
+    return modes.toComputerUseSetup(await this.command('computerUseSetup/read', {}))
   }
 
   /** Releases this surface's hold; the last one forgets the session (D25). */
@@ -3566,6 +3347,21 @@ export class MuseCodeHost implements AgentHost {
       this.channel.connection.mintCommandId(),
       undefined,
       assertCanSend,
+    )
+  }
+
+  private commandWithId(
+    method: string,
+    params: Record<string, unknown>,
+    commandId: string,
+  ): Promise<unknown> {
+    return commandWithin(
+      this.channel,
+      this.channel.generation,
+      method,
+      params,
+      undefined,
+      commandId,
     )
   }
 
@@ -3967,19 +3763,12 @@ export class MuseCodeHost implements AgentHost {
     })
     this.pendingRecaps.set(commandId, { sessionId, settle })
     try {
-      const ack = recapRequestResultSchema.parse(
-        await commandWithin(
-          this.channel,
-          this.channel.generation,
-          'recap/request',
-          { sessionId },
-          undefined,
-          commandId,
-        ),
+      const modes = await loadApprovalModes()
+      modes.parseCommandAck(
+        await this.commandWithId('recap/request', { sessionId }, commandId),
+        'recap/request',
+        commandId,
       )
-      if (ack.commandId !== commandId) {
-        throw new Error(`recap/request ack did not echo its commandId ${commandId}`)
-      }
       return await withDeadline(
         settled,
         MSP_SETTLE_TIMEOUT_MS,
@@ -4010,22 +3799,16 @@ export class MuseCodeHost implements AgentHost {
     })
     this.pendingLeaves.set(commandId, { sessionId, settle })
     try {
-      const ack = sessionLeaveResultSchema.parse(
-        await commandWithin(
-          this.channel,
-          this.channel.generation,
+      const modes = await loadApprovalModes()
+      modes.parseCommandAck(
+        await this.commandWithId(
           'session/leave',
-          {
-            sessionId,
-            ...(options?.stop === true && { stop: true }),
-          },
-          undefined,
+          { sessionId, ...(options?.stop === true && { stop: true }) },
           commandId,
         ),
+        'session/leave',
+        commandId,
       )
-      if (ack.commandId !== commandId) {
-        throw new Error(`session/leave ack did not echo its commandId ${commandId}`)
-      }
       return await withDeadline(
         settled,
         MSP_SETTLE_TIMEOUT_MS,
@@ -4041,18 +3824,10 @@ export class MuseCodeHost implements AgentHost {
   idle is an accepted no-op. Answers the cancel's admission status.
   */
   public async cancelSessionRecap(sessionId: string): Promise<string> {
+    const modes = await loadApprovalModes()
     const commandId = this.channel.connection.mintCommandId()
-    const result = recapRequestResultSchema.parse(
-      await commandWithin(
-        this.channel,
-        this.channel.generation,
-        'recap/cancel',
-        { sessionId },
-        undefined,
-        commandId,
-      ),
-    )
-    return result.status
+    return modes.parseCommandAck(await this.commandWithId('recap/cancel', { sessionId }, commandId))
+      .status
   }
 
   /**
@@ -4061,7 +3836,8 @@ export class MuseCodeHost implements AgentHost {
   (a Linux host answers `computerUseUnavailable`) flow as the MSP error.
   */
   public async checkComputerUseSetup(): Promise<ComputerUseSetup> {
-    return toComputerUseSetup(await this.command('computerUseSetup/check', {}))
+    const modes = await loadApprovalModes()
+    return modes.toComputerUseSetup(await this.command('computerUseSetup/check', {}))
   }
 
   /**
@@ -4073,17 +3849,13 @@ export class MuseCodeHost implements AgentHost {
     readonly installed?: boolean
     readonly showBuiltIns?: boolean
   }): Promise<ComputerUseSettingsInfo> {
-    const result = await this.command('computerUseSettings/read', {
-      ...(options?.installed === true && { installed: true }),
-      ...(options?.showBuiltIns === true && { showBuiltIns: true }),
-    })
-    const parsed = computerUseSettingsResultSchema.parse(result)
-    return {
-      blockedApps: parsed.blockedApps,
-      computerControl: parsed.computerControl,
-      screenshots: parsed.screenshots,
-      ...(parsed.apps !== undefined && { apps: parsed.apps }),
-    }
+    const modes = await loadApprovalModes()
+    return modes.parseComputerUseSettings(
+      await this.command('computerUseSettings/read', {
+        ...(options?.installed === true && { installed: true }),
+        ...(options?.showBuiltIns === true && { showBuiltIns: true }),
+      }),
+    )
   }
 
   /** Includes every returned deletion outcome; only known terminals settle a command. */
@@ -4110,7 +3882,7 @@ export class MuseCodeHost implements AgentHost {
     this.deletionStopped.signal.throwIfAborted()
     const commandId = this.channel.connection.mintCommandId()
     // Deferred with the modes chunk: a delete is rare and never at activation.
-    const { deleteHostSession } = await import('./approvalModesEntry')
+    const { deleteHostSession } = await loadApprovalModes()
     await deleteHostSession({
       sessionId,
       commandId,
@@ -4119,14 +3891,7 @@ export class MuseCodeHost implements AgentHost {
       log: this.log,
       admit: async () => {
         reader.parseDeleteAdmission(
-          await commandWithin(
-            this.channel,
-            this.channel.generation,
-            'session/delete',
-            { sessionId },
-            undefined,
-            commandId,
-          ),
+          await this.commandWithId('session/delete', { sessionId }, commandId),
           commandId,
         )
       },
@@ -4329,9 +4094,9 @@ export class MuseCodeHost implements AgentHost {
         return toModelSummary(model)
       }
     })
-    return this.features.contributorMode === true
-      ? [...models, ...contributorModelSummaries(models)]
-      : models
+    if (this.features.contributorMode !== true) return models
+    const { contributorModelSummaries } = await loadApprovalModes()
+    return [...models, ...contributorModelSummaries(models)]
   }
 
   /** Registered literal secrets remain in the host; only the scrubbed note is previewed. */
@@ -4345,6 +4110,7 @@ export class MuseCodeHost implements AgentHost {
     if (reader === undefined || !this.info.grantedCapabilities.includes('feedback')) {
       throw new Error(UI_TEXT.feedbackFailed)
     }
+    const { submitMuseFeedback } = await loadApprovalModes()
     return await submitMuseFeedback(
       input,
       {

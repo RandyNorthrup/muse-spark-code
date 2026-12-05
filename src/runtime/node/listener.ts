@@ -20,6 +20,7 @@ import { nodeMethods } from '../../shared/hostApi/nodeMethods'
 import { NodePrivateFiles } from './privateFiles'
 import {
   guardNodeRequest,
+  listenerError,
   nodeAuthenticate,
   nodeHeader,
   NodeListenerAdmission,
@@ -47,18 +48,19 @@ export interface NodeListenerOptions {
   readonly print: (line: string) => void
 }
 
+const JSON_HEADERS = {
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+} as const
+
 function refuse(response: ServerResponse, error: unknown): void {
   if (response.headersSent) {
     response.destroy()
     return
   }
   const code = error instanceof NodeListenerError ? error.code : 'unavailable'
-  response.writeHead(NODE_HTTP_STATUS[code], {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store',
-    Connection: 'close',
-    'X-Content-Type-Options': 'nosniff',
-  })
+  response.writeHead(NODE_HTTP_STATUS[code], { ...JSON_HEADERS, Connection: 'close' })
   response.end(JSON.stringify({ code }))
 }
 
@@ -69,19 +71,18 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
     ) ||
     nodeHeader(request, 'content-encoding') !== undefined
   )
-    throw new NodeListenerError('invalidRequest')
+    throw listenerError('invalidRequest')
   const length = nodeHeader(request, 'content-length')
   if (length !== undefined && (Number(length) > NODE_HTTP_BODY_BYTES || !/^\d+$/u.test(length)))
-    throw new NodeListenerError('tooLarge')
+    throw listenerError('tooLarge')
   const parts: Buffer[] = []
   let bytes = 0
   for await (const part of request) {
     // Node may emit text if an adapter changed encoding; account for its UTF8 bytes.
-    if (typeof part !== 'string' && !(part instanceof Buffer))
-      throw new NodeListenerError('invalidRequest')
+    if (typeof part !== 'string' && !(part instanceof Buffer)) throw listenerError('invalidRequest')
     const buffer = Buffer.from(part)
     bytes += buffer.length
-    if (bytes > NODE_HTTP_BODY_BYTES) throw new NodeListenerError('tooLarge')
+    if (bytes > NODE_HTTP_BODY_BYTES) throw listenerError('tooLarge')
     parts.push(buffer)
   }
   try {
@@ -92,7 +93,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   } catch (error: unknown) {
     // Only the decoders throw here: malformed JSON or non-UTF-8 bytes.
     if (!(error instanceof SyntaxError) && !(error instanceof TypeError)) throw error
-    throw new NodeListenerError('invalidRequest', { cause: error })
+    throw listenerError('invalidRequest', error)
   }
 }
 
@@ -124,9 +125,10 @@ export class NodeListener {
     response.once('close', () => {
       pending.abort()
     })
+    const { verifier, ownerId, methods, clock } = this.options
     try {
       guardNodeRequest(request, this.config, false)
-      if (request.method !== 'POST') throw new NodeListenerError('invalidRequest')
+      if (request.method !== 'POST') throw listenerError('invalidRequest')
       const method = nodeRoute(request.url)
       hasAuthenticated = [
         'node/auth/signin',
@@ -134,25 +136,24 @@ export class NodeListener {
         'node/auth/stepUp/complete',
       ].includes(method)
       const entry = nodeMethods[method]
-      release = this.admission.enter(request.socket.remoteAddress ?? '', hasAuthenticated)
+      const source = request.socket.remoteAddress ?? ''
+      release = this.admission.enter(source, hasAuthenticated)
       const auth = nodeHeader(request, 'authorization')
       const session =
         entry.access === 'public'
           ? null
           : await nodeAuthenticate(
-              this.options.verifier,
+              verifier,
               auth?.startsWith('Bearer ') === true ? auth.slice('Bearer '.length) : undefined,
-              this.options.ownerId,
+              ownerId,
               signal,
             )
-      if (this.options.verifier === undefined) throw new NodeListenerError('unavailable')
+      if (verifier === undefined) throw listenerError('unavailable')
       // Session death aborts in-flight work, but a method that ends its own
       // session (end, lock, wipe) still answers: only the client side guards
       // the write below.
       const work =
-        session === null
-          ? signal
-          : AbortSignal.any([signal, this.options.verifier.sessionSignal(session.id)])
+        session === null ? signal : AbortSignal.any([signal, verifier.sessionSignal(session.id)])
       work.throwIfAborted()
       const body = await readBody(request)
       const result = await dispatchNodeMethod(
@@ -160,19 +161,15 @@ export class NodeListener {
         body,
         session,
         {
-          source: request.socket.remoteAddress ?? '',
-          methods: this.options.methods,
-          verifier: this.options.verifier,
-          now: () => this.options.clock.now(),
+          source,
+          methods,
+          verifier,
+          now: () => clock.now(),
         },
         work,
       )
       signal.throwIfAborted()
-      response.writeHead(NODE_HTTP_STATUS.ok, {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      })
+      response.writeHead(NODE_HTTP_STATUS.ok, JSON_HEADERS)
       response.end(JSON.stringify(result))
       isFailed = false
     } catch (error: unknown) {
@@ -190,27 +187,28 @@ export class NodeListener {
 
   async start(): Promise<void> {
     if (this.starting || this.server !== undefined || this.lifetime.signal.aborted)
-      throw new NodeListenerError('unavailable')
+      throw listenerError('unavailable')
     const listener = this.config.listener
-    if (listener === null) throw new NodeListenerError('unavailable')
+    if (listener === null) throw listenerError('unavailable')
     this.starting = true
     try {
-      const tls = this.options.tls
+      const { tls, clock, print } = this.options
       const files = new NodePrivateFiles(tls.root)
       const cert = await files.read(tls.certificateFile, NODE_MAX_AUTH_BYTES)
       const key = await files.read(tls.privateKeyFile, NODE_MAX_AUTH_BYTES)
       const certificate = new X509Certificate(cert)
       const fingerprint = certificate.fingerprint256.replaceAll(':', '').toLowerCase()
+      const now = clock.now()
       if (
         fingerprint !== nodeDigestSchema.parse(tls.fingerprint) ||
         certificate.ca ||
-        Date.parse(certificate.validFrom) > this.options.clock.now() ||
-        Date.parse(certificate.validTo) <= this.options.clock.now() ||
+        Date.parse(certificate.validFrom) > now ||
+        Date.parse(certificate.validTo) <= now ||
         this.config.browserNames.some(
           (name) => certificate.checkHost(name, { subject: 'never', wildcards: false }) !== name,
         )
       )
-        throw new NodeListenerError('forbidden')
+        throw listenerError('forbidden')
       this.lifetime.signal.throwIfAborted()
       const ecdhCurve = preferredTlsGroups()
       const server = createServer(
@@ -274,7 +272,7 @@ export class NodeListener {
           resolve()
         })
       })
-      this.options.print(`${UI_TEXT.nodeLabels.fingerprint}: ${certificate.fingerprint256}`)
+      print(`${UI_TEXT.nodeLabels.fingerprint}: ${certificate.fingerprint256}`)
     } catch (error: unknown) {
       await this.close()
       throw error

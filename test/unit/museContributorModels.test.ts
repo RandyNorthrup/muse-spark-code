@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import {
   contributorModelSummaries,
   toContributorSummary,
-} from '../../src/core/backends/musecode/MuseCodeHost'
+} from '../../src/core/backends/musecode/approvalModesEntry'
 import { workerServeArgs } from '../../src/core/team/workers/museCodeWorker'
 import { recordedMuseCodeModels } from './helpers/recordedMuseCodeModels'
 
