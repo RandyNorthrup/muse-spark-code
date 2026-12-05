@@ -1723,6 +1723,20 @@
           "description": "%config.modelApiAutoCompaction.description%",
           "scope": "machine"
         },
+        "museSpark.modelApiAutoCompactThresholdTokens": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.modelApiAutoCompactThresholdTokens.description%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiAutoCompactTailTokens": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.modelApiAutoCompactTailTokens.description%",
+          "scope": "machine"
+        },
         "museSpark.modelApiStrictTools": {
           "type": "boolean",
           "default": true,

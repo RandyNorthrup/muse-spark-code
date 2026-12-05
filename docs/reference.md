@@ -415,6 +415,10 @@ conversationStart&modelPricing: On by default. Compacts long Model API conversat
 
 conversationStart&modelPricing: On by default. Compacts long Model API conversations at a settled tool boundary; each summary is a paid model call. The paid-use consent notice names the price and daily budget before the first charge. The ACP agent asks once through the editor permission request and stays off where the client cannot ask; headless exec runs it only with --auto-compaction under --max-budget-usd.
 
+immediate: Token count at which automatic compaction triggers on the Model API backend. 0 uses the selected provider’s recommended default (for example, 900,000 for Meta 1M, 150,000 for Anthropic, 85.5% of context for OpenAI, or 90% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
+immediate: Maximum trailing tokens kept verbatim when compacting on the Model API backend. 0 uses the selected provider’s recommended default (for example, 30% of context for Gemini, or up to 20,000 / 8% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
 ```json
 {
   "paidFeature": "autoCompaction",
@@ -476,7 +480,7 @@ conversationStart&modelPricing: On by default. Compacts long Model API conversat
 
 Surfaces: vscode:modelApi, acp:modelApi. Paid: yes; consent required; admission depends on the surface.
 
-Commands: —. Settings: `museSpark.modelApiAutoCompaction`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
+Commands: —. Settings: `museSpark.modelApiAutoCompaction`, `museSpark.modelApiAutoCompactThresholdTokens`, `museSpark.modelApiAutoCompactTailTokens`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
 
 ### Pinned constraints
 
@@ -3890,6 +3894,34 @@ Type: `"boolean"`. Default: `true`. Scope: `machine`.
 {
   "type": "boolean",
   "default": true
+}
+```
+
+### museSpark.modelApiAutoCompactThresholdTokens
+
+immediate: Token count at which automatic compaction triggers on the Model API backend. 0 uses the selected provider’s recommended default (for example, 900,000 for Meta 1M, 150,000 for Anthropic, 85.5% of context for OpenAI, or 90% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
+Type: `"integer"`. Default: `0`. Scope: `machine`.
+
+```json
+{
+  "type": "integer",
+  "default": 0,
+  "minimum": 0
+}
+```
+
+### museSpark.modelApiAutoCompactTailTokens
+
+immediate: Maximum trailing tokens kept verbatim when compacting on the Model API backend. 0 uses the selected provider’s recommended default (for example, 30% of context for Gemini, or up to 20,000 / 8% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
+Type: `"integer"`. Default: `0`. Scope: `machine`.
+
+```json
+{
+  "type": "integer",
+  "default": 0,
+  "minimum": 0
 }
 ```
 

@@ -1518,7 +1518,14 @@ binding run passed on 2026-10-12 (receipts in
 `docs/certification/m101-binding-report.json` and
 `docs/certification/m101-binding-report.md`).
 `museSpark.modelApiAutoCompaction` defaults to `true`; set it to `false` to
-turn the mechanism off. The ACP agent uses the same core: compaction is on
+turn the mechanism off. `museSpark.modelApiAutoCompactThresholdTokens` and
+`museSpark.modelApiAutoCompactTailTokens` both default to `0`, which uses the
+selected provider's recommended compaction defaults (`900,000` tokens for Meta
+1M, `150,000` trigger / `50,000` minimum occupancy for Anthropic, `85.5%` of
+context for OpenAI, `50%` trigger / `30%` preserved tail for Gemini, and `90%`
+trigger / `50%` minimum occupancy / up to `20,000` or `8%` tail when a provider
+publishes none); setting any positive integer overrides the default with no
+hardcoded upper cap. The ACP agent uses the same core: compaction is on
 by default and its first paid use asks once through the editor's permission
 request, naming the model, the price and the daily budget; `--no-auto-compaction`
 turns it off, and where the client cannot show the approval it stays off.

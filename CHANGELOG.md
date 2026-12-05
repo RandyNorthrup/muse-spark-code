@@ -149,6 +149,18 @@ happened, not what was planned; superseded entries are kept.
   `$0.30`/`$0.012`/`$1.50` per 1M billed in full from `200,001` input tokens) across policy cards,
   cost estimation, session budgets, judge admission, team ceilings, consent fingerprints, usage
   journals, and headless exec ledgers.
+- **Prefix-cache-aware observation packing, `12h` / long-context compaction math, and
+  provider-recommended compaction defaults.** On prefix-cached models, `ObservationPack` no longer
+  mutates already-sent historical tool outputs mid-prefix after `2` sends while the cache is warm
+  unless exact batch USD break-even clears (evaluating each suffix cut and tracking invalidated
+  suffix tokens honestly), batching deferred swaps at cold-cache boundaries while keeping
+  ingestion-time packing (`markEarly` and oversized outputs) immediate with zero invalidation.
+  `AutoCompact` now prices `'12h'` cache retention and long-context cache read/write rates and
+  reads the live prefix's warm `cachedTokens`. Default compaction triggers and preserved tails now
+  come from cited provider recommendations (`900,000` for Meta 1M, `150,000` / `50,000` for
+  Anthropic, `85.5%` for OpenAI, `50%` / `30%` tail for Gemini), overridable with no hardcoded
+  upper cap via `museSpark.modelApiAutoCompactThresholdTokens` and
+  `museSpark.modelApiAutoCompactTailTokens`.
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.

@@ -221,6 +221,8 @@
   "walkthrough.gettingStarted.step.judgeSetup.title": "設定本機評判器",
   "walkthrough.gettingStarted.step.judgeSetup.description": "本機上的私有評判器:掃描硬體、選擇模型並安裝。掃描不寫入任何內容,也不呼叫任何內容。\n[設定本機評判器](command:museSpark.setUpLocalJudge)",
   "config.modelApiAutoCompaction.description": "預設為開啟。在穩定的工具邊界壓縮長 Model API 對話；每次摘要都是付費模型呼叫。付費使用同意通知會在首次收費前列出價格和每日預算。ACP 代理透過編輯器權限請求詢問一次，在用戶端無法詢問時保持關閉；無頭 exec 僅在 --auto-compaction 和 --max-budget-usd 下執行它。",
+  "config.modelApiAutoCompactThresholdTokens.description": "在 Model API 後端觸發自動壓縮的 token 數。0 表示使用所選供應商建議的預設值（例如 Meta 1M 為 900,000，Anthropic 為 150,000，OpenAI 為上下文的 85.5%，未公布時為 90%）。任意正整數皆可覆寫該值，無硬編碼上限。",
+  "config.modelApiAutoCompactTailTokens.description": "在 Model API 後端執行壓縮時原樣保留的最大結尾 token 數。0 表示使用所選供應商建議的預設值（例如 Gemini 為上下文的 30%，未公布時最多 20,000 / 8%）。任意正整數皆可覆寫該值，無硬編碼上限。",
   "config.modelApiStrictTools.description": "當所選模型支援時，使用嚴格的工具結構描述。關閉後保留原有工具宣告。",
   "config.modelApiParallelReads.description": "並行執行安全的唯讀工具呼叫，每次最多四個。其他工具呼叫依序執行。",
   "config.webSearchMaxPerRequest.description": "每次回答允許的服務端網頁搜尋次數上限。除非自行設定，否則不限：預設為0，不傳送上限，由服務方決定；設定的數量按設定值執行。首次收費前會顯示價格和共用每日預算。",
