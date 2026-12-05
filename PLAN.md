@@ -8425,7 +8425,77 @@ it to Anthropic. Rules, quotes, proof and the upstream issue:
 `docs/certification/rlf-claudesafe.md`. Re-read by 2027-01-31 (the account
 policy's 90-day recheck).
 
+### D264 — Security posture: every GitHub scanner on, OpenSSF silver, post-quantum readiness (owner, 2026-12-05)
+
+The owner, 2026-12-05: "i want all of the code scanning and quality things
+enabled and setup on github also i want to get a silver badge for best
+practices oss and there was a statement about cryptography released by the
+nsa i thing we need to make sure we are prepared and in compliance".
+
+1. **GitHub scanning.** Every scanner GitHub offers this personal-account
+   public repository is on: Dependabot alerts and security updates, secret
+   scanning with push protection, private vulnerability reporting, and
+   CodeQL. Turned on through the REST API on 2026-12-05. CodeQL first ran as
+   default setup with the extended suite for actions, c-cpp, csharp,
+   javascript-typescript and python (run 47541986485, green, 100 open
+   alerts). It moves to an advanced-setup workflow so the Swift helpers are
+   analyzed too (manual build on macOS); the two can't run side by side.
+   Three features are not offered to this repository, and none is a
+   deferral of ours: GitHub Code Quality (organization repositories on Team
+   or Enterprise Cloud only), and secret scanning's non-provider patterns
+   and validity checks (GitHub Secret Protection license). OpenSSF Scorecard
+   and dependency review run as workflows. A code-scanning alert is fixed or
+   dismissed with its reason written on the alert, never left open.
+2. **OpenSSF Best Practices, silver.** Passing first, then silver, on
+   bestpractices.dev. Every criterion's evidence is a link into this
+   repository, kept in `docs/openssf-best-practices.md`. Registering, the
+   form's self-attestations, access continuity (a GitHub successor and a
+   backup on npm, the Marketplace and Open VSX), the DCO and any signing key
+   are the owner's (Q-SECPOSTURE).
+3. **Post-quantum readiness.** NSA, ONCD and CISA's 2026-12-02 issuances
+   (NSA advisory PP-26-4956, "Immediate Actions to Push Toward
+   Post-Quantum"; the joint statement; CNSA 2.0 FAQ v2.2) bind National
+   Security Systems and their vendors, not this product. For everyone else
+   they are a recommendation. "Prepared and in compliance" means CNSA 2.0 is
+   the target profile where the choice is ours, and the inventory says where
+   it is not:
+   - **New crypto we write** uses AES-256, SHA-384 or SHA-512, and ML-KEM
+     or ML-DSA where the runtime offers them, and carries an algorithm
+     identifier so a later change can read the old form.
+   - **TLS we configure** offers TLS 1.3 and the runtime's hybrid
+     post-quantum groups. The provider decides what is negotiated, and the
+     docs say so.
+   - **What we don't choose is named, not hidden:** Electron safeStorage,
+     the OS keychains, TPM 2.0 (no post-quantum algorithms), Sigstore,
+     npm provenance and Marketplace signing.
+   - **The cryptography inventory** (`docs/security/cryptography.md`, with a
+     CycloneDX CBOM beside each release's SBOM) lists every call site that
+     chooses an algorithm. A gate fails when a call site appears that the
+     inventory doesn't list.
+   - **A readiness statement** answers the ASD/CISA/NSA "Post-quantum
+     questions to ask your vendors" (2026-11-04) and gives a dated roadmap
+     that ends before 2030-12-31.
+   - **SECURITY.md** takes reports of cryptographic weaknesses.
+
+   The 2026-12-05 inventory (main 35db555021 and int 78f8b43cbf) found no
+   weak primitive used for security. Its changes are milestone M129's.
+
 ## 3. Open questions (need the owner)
+
+<a id="q-secposture"></a>
+
+- **Q-SECPOSTURE — the owner's steps for the security posture
+  (2026-12-05, D264).**
+  1. Register the repository at bestpractices.dev: sign in with GitHub,
+     then Add project.
+  2. Access continuity, a silver MUST: a GitHub account successor, plus a
+     backup person on npm, the Marketplace and Open VSX, or a written
+     reason why not.
+  3. Adopt the DCO with a sign-off check. The lead recommends yes.
+  4. Renew `VSCE_PAT` (set 2026-09-24) before the next Marketplace release.
+  5. Optionally, register a tag-signing key; it is a credential, so the
+     owner's call.
+  6. Choose which new checks the "main" ruleset requires.
 
 <a id="q-cc-licence"></a>
 
@@ -9878,6 +9948,63 @@ cached: "0.15", currency: "USD" }`, `isDefault`, `isActive`, `releaseDate`.
   extension must track the child PID and kill the tree on dispose.
 
 ## 6. Milestones
+
+### M129 — Security posture: scanning, OpenSSF silver, post-quantum readiness (D264)
+
+**Status 2026-12-05: planned.** The GitHub settings are on (D264 §1). The
+rest is built on this PC: the rigs, VMs and server are offline, and OS work
+is paused (owner, 2026-12-05). Each slice lands on the int lineage; `main`
+gets them with 0.19.1.
+
+- **A. Workflows.** `scorecard.yml` (ossf/scorecard-action, SARIF to code
+  scanning, the README badge); `dependency-review.yml` on pull requests;
+  `codeql.yml` in advanced setup for all six languages, Swift built by
+  `native/darwin/build.sh` on macOS. Default setup is switched off once
+  `codeql.yml` uploads. Actions are pinned by commit, as everywhere.
+- **B. Code-scanning triage.** The 100 open alerts from the first CodeQL
+  run: 31 js/file-system-race, 14 js/insufficient-password-hash, 10
+  js/insecure-temporary-file, 8 js/client-side-request-forgery and 37
+  others, including js/xss, js/redos, js/missing-origin-check and
+  actions/cache-poisoning. Each is judged against the int code: a real one
+  is fixed with a test that failed first; a false one is dismissed with its
+  reason.
+- **C. Silver documents.** `GOVERNANCE.md` (model, roles, continuity),
+  the roadmap's horizon and its "Not planned" list
+  (`scripts/lib/roadmap.mjs`), the known doc defects (README's What's New
+  anchor; CONTRIBUTING's count of required checks and the rulesets' bypass
+  wording), `docs/assurance-case.md` (threat model, trust boundaries,
+  design principles, the weaknesses countered), SECURITY.md's "Verifying a
+  download" and its vulnerability-response steps, and
+  `docs/openssf-best-practices.md`.
+- **D. Silver engineering.**
+  - The C builds honor `CC`, `CFLAGS`, `CPPFLAGS` and `LDFLAGS`, and keep
+    debug information when asked.
+  - Repeatable builds: `SOURCE_DATE_EPOCH`, normalized archives, and a CI
+    job that builds twice and compares.
+  - Statement coverage is measured across the shards, published, and held
+    at 80% or more.
+  - The C/C++ helpers are built with AddressSanitizer and
+    UndefinedBehaviorSanitizer and run under the suites that drive them.
+- **E. Post-quantum readiness.**
+  - `docs/security/cryptography.md`: the inventory and the readiness
+    statement.
+  - A CycloneDX CBOM published with each release's SBOM.
+  - The inventory gate.
+  - SECURITY.md's line on cryptographic weakness reports.
+  - TLS 1.3 offered with the runtime's hybrid groups where we own the
+    socket.
+  - From the inventory:
+    - the node's login-challenge key becomes independent of its TLS key;
+    - node passwords use scrypt at the vault's parameters, not N=2^15;
+    - imported SSH RSA keys and JWKS RSA keys have a minimum size.
+  - The vault's derivations and MACs move to SHA-384 in a versioned format
+    that still reads today's. Its design is recorded here before code, and
+    its suites run on hosted CI only.
+  - The roadmap gets dated items for hybrid ML-KEM key wrapping of the
+    hardware slots, and ML-DSA-87 release signing once Sigstore offers it.
+- **Owner steps.** Q-SECPOSTURE.
+- **Record.** `docs/certification/m129.md`: each gate's red drill, the
+  alert triage table, and the inventory's sources.
 
 ### M128 — Deferred MCP loading, cache-stable catalogue and prefix meters (2026-11-02)
 
