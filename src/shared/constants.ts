@@ -5417,9 +5417,13 @@ export const AGENT_IMPORT_HOOK_EVENTS_WITHOUT_MATCHER: readonly string[] = [
   'Stop',
 ]
 /**
-Codex's 12 hook events (learn.chatgpt.com/docs/hooks; rust-v0.160.0),
-by the same names Muse Code uses; anything else in a Codex file is shown,
-never converted. `Interrupt` converts only with `async:true`.
+Codex's 12 native-parity hook events (learn.chatgpt.com/docs/hooks; verified
+2026-12-05 against openai/codex `codex-rs/hooks/schema/generated`), by the same
+names Muse Code uses; anything else in a Codex file (including the newer
+observe-only `PreModelRequest` and `PostModelRequest` sampling hooks in
+`model-request.command.input.schema.json`, which have no matching Muse Code
+native hook name) is shown, never converted into `hooks.json`. `Interrupt`
+converts only with `async:true`.
 */
 export const AGENT_IMPORT_CODEX_EVENTS: readonly string[] = [
   'SessionStart',

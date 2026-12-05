@@ -161,6 +161,10 @@ happened, not what was planned; superseded entries are kept.
   Anthropic, `85.5%` for OpenAI, `50%` / `30%` tail for Gemini), overridable with no hardcoded
   upper cap via `museSpark.modelApiAutoCompactThresholdTokens` and
   `museSpark.modelApiAutoCompactTailTokens`.
+- **Retryable Gemini malformed finishes.** Empty Gemini `MALFORMED_RESPONSE` and
+  `MALFORMED_FUNCTION_CALL` finishes now emit a typed `streamError` before any synthetic empty
+  assistant item so `CodecClient` retries under Gemini's documented retry bound (partial responses
+  keep returning `response.failed` so nothing duplicates).
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.
