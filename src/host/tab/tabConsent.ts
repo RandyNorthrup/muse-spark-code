@@ -4,8 +4,9 @@
 // sufficient. Built inside the lazy bundle on the first Tab request, so
 // activation carries none of it. Pure: no `vscode` import.
 
-import { MODEL_API_PRICES_PER_MILLION, MODEL_API_PRICES_VERIFIED_ON } from '../../shared/constants'
+import { MODEL_API_PRICES_VERIFIED_ON } from '../../shared/constants'
 import { modelApiPaidTier } from '../../shared/paidBoundary'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import type { Logger } from '../logger'
 
 /**
@@ -38,7 +39,7 @@ export function tabPriceFingerprint(model: string): string | undefined {
   const tier = modelApiPaidTier(model)
   return tier === undefined
     ? undefined
-    : JSON.stringify([tier, MODEL_API_PRICES_PER_MILLION[tier], MODEL_API_PRICES_VERIFIED_ON])
+    : JSON.stringify([tier, metaTierPrice(tier), MODEL_API_PRICES_VERIFIED_ON])
 }
 
 /** The persisted Always record (extension-private workspace state): one key, its scope. */

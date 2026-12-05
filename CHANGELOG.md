@@ -138,6 +138,17 @@ happened, not what was planned; superseded entries are kept.
   parts (with any single file past a part routed through disk) so neither landing nor recovery hits
   git's buffer ceiling; check launch retries count only missed confirmations rather than waits on a
   busy host, and a check canceled before launch releases its slot instead of holding it.
+- **Provider catalog refreshed to 2026-12-05, `gemini-4-argon` reroute added, and `muse-ember-1.0`
+  listed with two-tier pricing.** Re-synced the vendored `models.dev` snapshot across all 15
+  providers (`338,523` bytes, covering new model families and December pricing updates), added
+  Google's scheduled `gemini-4-argon` → `gemini-4-carbon` automatic reroute effective `2026-12-15`
+  (`gemini-2.5-pro` and `gemini-2.5-flash` turned active on `2026-12-01`), and added Meta's
+  `muse-ember-1.0` (`1,048,576` context, `524,288` max output, `minimal`–`max` effort, strict tools
+  left off until captured live, Standard mode only) with exact two-tier pricing
+  (`$0.10`/`$0.004`/`$0.50` per 1M up to `200,000` input tokens including cached;
+  `$0.30`/`$0.012`/`$1.50` per 1M billed in full from `200,001` input tokens) across policy cards,
+  cost estimation, session budgets, judge admission, team ceilings, consent fingerprints, usage
+  journals, and headless exec ledgers.
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.

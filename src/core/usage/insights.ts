@@ -13,7 +13,7 @@
 
 import {
   LONG_SESSION_MS,
-  MODEL_API_PRICES_PER_MILLION,
+  type MODEL_API_PRICES_PER_MILLION,
   UI_TEXT,
   REMINDER_RUN_TOOL_COUNT_MAX,
   TOKENS_PER_MILLION,
@@ -21,6 +21,7 @@ import {
 } from '../../shared/constants'
 import { formatUsd as formatMoney } from '../../shared/l10n/exactUsd'
 import { modelApiPaidTier } from '../../shared/paid'
+import { metaTierRatesForInput } from '../../shared/tokenRatePrice'
 import type { UsageInsights } from '../../shared/usage'
 import { Usd, type UsdAmount } from '../../shared/usd'
 
@@ -238,7 +239,7 @@ export function costForTier(
   usage: BillableUsage,
   tier: keyof typeof MODEL_API_PRICES_PER_MILLION,
 ): UsdAmount {
-  const prices = MODEL_API_PRICES_PER_MILLION[tier]
+  const prices = metaTierRatesForInput(tier, usage.inputTokens)
   const cached = Math.min(usage.cachedTokens, usage.inputTokens)
   const fresh = usage.inputTokens - cached
   return Usd.from(prices.input)

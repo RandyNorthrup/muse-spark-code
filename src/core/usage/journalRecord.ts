@@ -12,6 +12,7 @@ import {
   SECONDS_PER_HOUR,
   USAGE_JOURNAL_VERSION,
 } from '../../shared/constants'
+import { modelApiPaidTier } from '../../shared/paidBoundary'
 import { USD_LIABILITY_DECIMALS } from '../../shared/usdConstants'
 import {
   usageRecordSchema,
@@ -144,17 +145,9 @@ function planPriceTier(
   if (context.provider !== 'meta' && context.backend !== 'museCode') {
     return undefined
   }
-  const standard: readonly string[] = MODEL_API_PRICED_MODELS.standard
-  if (standard.includes(context.model)) {
-    return 'standard'
-  }
-  const contributor: readonly string[] = MODEL_API_PRICED_MODELS.contributor
-  if (contributor.includes(context.model)) {
-    return 'contributor'
-  }
-  const wonder: readonly string[] = MODEL_API_PRICED_MODELS.wonder
-  if (wonder.includes(context.model)) {
-    return 'wonder'
+  const listed = modelApiPaidTier(context.model)
+  if (listed !== undefined) {
+    return listed
   }
   return context.model.endsWith(CONTRIBUTOR_MODEL_SUFFIX) ? 'contributor' : undefined
 }

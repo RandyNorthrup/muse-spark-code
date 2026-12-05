@@ -27,10 +27,11 @@ describe('provider catalogue sync', () => {
     const text = readFileSync(snapshotFile, 'utf8')
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(MAX_SNAPSHOT_BYTES)
     const document = parseCatalogSnapshot(text)
-    // The sealed snapshot (2026-11-02): o3-mini deprecated, mistral-large-4
-    // beta. A re-sync that moves either word fails here first, by design.
-    expect(document.providers['openai'].models['o3-mini'].status).toBe('deprecated')
-    expect(document.providers['mistral'].models['mistral-large-4'].status).toBe('beta')
+    // The sealed snapshot (2026-12-05): gpt-5 deprecated (o3-mini was retired
+    // from models.dev after 2026-11-02), deepseek-v4-1-flash-1017 beta. A
+    // re-sync that moves either word fails here first, by design.
+    expect(document.providers['openai'].models['gpt-5'].status).toBe('deprecated')
+    expect(document.providers['mistral'].models['deepseek-v4-1-flash-1017'].status).toBe('beta')
     const kept = Object.values(document.providers).flatMap((provider) =>
       Object.values(provider.models).filter((model) => model.status !== undefined),
     )
@@ -40,7 +41,7 @@ describe('provider catalogue sync', () => {
   it('keeps the status word when the sync filters a recorded download', () => {
     const sealedText = readFileSync(snapshotFile, 'utf8')
     const sealed = parseCatalogSnapshot(sealedText)
-    // The sealed rows are the 2026-11-02 download's own rows, trimmed by
+    // The sealed rows are the 2026-12-05 download's own rows, trimmed by
     // this same filter: fed back as a download, the real filter must
     // return them byte for byte, status words included, under the cap.
     const download = Object.fromEntries(
@@ -50,8 +51,8 @@ describe('provider catalogue sync', () => {
       ]),
     )
     const providers = filterCatalog(download)
-    expect(providers['openai'].models['o3-mini'].status).toBe('deprecated')
-    expect(providers['mistral'].models['mistral-large-4'].status).toBe('beta')
+    expect(providers['openai'].models['gpt-5'].status).toBe('deprecated')
+    expect(providers['mistral'].models['deepseek-v4-1-flash-1017'].status).toBe('beta')
     expect(snapshotText(snapshotDocument(providers, sealed.fetchedAt))).toBe(sealedText)
   })
 

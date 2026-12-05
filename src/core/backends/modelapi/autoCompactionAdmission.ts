@@ -3,38 +3,23 @@ import type { SpendClaim } from '../../paid/spendClaim'
 // C-M101-1: paid consent and, under a person-set daily limit (D208), per-attempt
 // daily claims shared by editor and runtime.
 import { Usd, type UsdAmount } from '../../../shared/usd'
-import { MODEL_API_PRICES_PER_MILLION, TOKENS_PER_MILLION } from '../../../shared/constants'
 import { modelApiPaidTier } from '../../../shared/paid'
 import { estimateCostUsd } from '../../usage/insights'
 import type { CoreLogger } from '../../logging'
 import type { reserveRequestAmount } from '../../providers/priceCard'
-import type { requestImageCount } from './modelPolicy'
+import { metaPriceCard, type requestImageCount } from './modelPolicy'
 import type { AutoCompactModel } from './autoCompact'
 import { AutoCompactionNotAuthorizedError } from '../../paid/autoCompactionError'
 import type { ModelApiHostDeps } from './ModelApiHost'
 import type { CreateResponseBody, Usage } from './schemas'
 
-/**
-Meta catalogue rates for the cost model, projected to exact per-token
-money like every other catalogue quote; anything else is unpriced there.
-*/
-function perTokenUsd(amount: UsdAmount): number {
-  return Number(Usd.from(amount).divide(TOKENS_PER_MILLION).toString())
-}
-
 export function resolveAutoCompactModel(modelId: string): AutoCompactModel | undefined {
   const tier = modelApiPaidTier(modelId)
   if (tier === undefined) return undefined
-  const million = MODEL_API_PRICES_PER_MILLION[tier]
   return {
     pricing: {
       kind: 'priced',
-      card: {
-        input: perTokenUsd(million.input),
-        cachedInput: perTokenUsd(million.cachedInput),
-        output: perTokenUsd(million.output),
-        source: 'catalogue',
-      },
+      card: metaPriceCard(tier),
     },
   }
 }

@@ -26,5 +26,12 @@
     "from": "2026-12-01",
     "docUrl": "https://aistudio.google.com/docs/changelog#11-02-2026",
     "readOn": "2026-11-02"
+  },
+  {
+    "id": "gemini-4-argon",
+    "serves": "gemini-4-carbon",
+    "from": "2026-12-15",
+    "docUrl": "https://aistudio.google.com/docs/changelog#12-01-2026",
+    "readOn": "2026-12-05"
   }
 ]

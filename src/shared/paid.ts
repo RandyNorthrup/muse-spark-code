@@ -420,6 +420,7 @@ function tokenRatesByTier(): string {
     `${MODEL_API_PRICED_MODELS.standard.join(', ')}: ${tokenRatePrice('standard')}`,
     `${MODEL_API_PRICED_MODELS.contributor.join(', ')}: ${tokenRatePrice('contributor')}`,
     `${MODEL_API_PRICED_MODELS.wonder.join(', ')}: ${tokenRatePrice('wonder')}`,
+    `${MODEL_API_PRICED_MODELS.ember.join(', ')}: ${tokenRatePrice('ember')}`,
   ].join('\n')
 }
 

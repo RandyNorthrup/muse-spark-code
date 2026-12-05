@@ -8,12 +8,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { UiText } from '../../shared/l10n/en'
 import { setUiText } from '../../shared/l10n/text'
-import {
-  GLOBAL_STATE_KEYS,
-  MODEL_API_PRICES_PER_MILLION,
-  PAID_PRICES_USD,
-  type PaidFeature,
-} from '../../shared/constants'
+import { GLOBAL_STATE_KEYS, PAID_PRICES_USD, type PaidFeature } from '../../shared/constants'
 import {
   autoReviewPrice,
   modelApiPaidTier,
@@ -21,6 +16,7 @@ import {
   scheduledRunPrice,
   type PaidUseRequest,
 } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import type { UsdAmount } from '../../shared/usd'
 import type { PaidUseAnswer, PaidUseConsentDeps } from '../../core/paid/paidConsent'
 import {
@@ -77,7 +73,7 @@ export interface AccountPaidServiceDeps {
 /** A model's tariff as data: its id, its tier and the tier's rates, if priced. */
 function modelTariff(modelId: string): readonly unknown[] {
   const tier = modelApiPaidTier(modelId)
-  return [modelId, tier ?? null, tier === undefined ? null : MODEL_API_PRICES_PER_MILLION[tier]]
+  return [modelId, tier ?? null, tier === undefined ? null : metaTierPrice(tier)]
 }
 
 /** A model-billed feature's price for the account line: the model's rates when known. */
