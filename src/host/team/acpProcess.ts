@@ -104,7 +104,7 @@ export interface AcpPresetInstall {
 
 /**
 The install source per preset, from the ACP registry's distributions
-(research §4.6). `gemini`, `copilot` and our own agent have none here:
+(research §4.6). `gemini`, `copilot`, `grok` and our own agent have none here:
 the user installs those CLIs themselves, or the extension bundles ours.
 */
 export const ACP_PRESET_INSTALLS: Readonly<Record<AcpPresetId, AcpPresetInstall | undefined>> = {
@@ -121,6 +121,7 @@ export const ACP_PRESET_INSTALLS: Readonly<Record<AcpPresetId, AcpPresetInstall 
   },
   gemini: undefined,
   copilot: undefined,
+  grok: undefined,
   own: undefined,
 }
 

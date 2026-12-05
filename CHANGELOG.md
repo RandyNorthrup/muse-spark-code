@@ -165,6 +165,11 @@ happened, not what was planned; superseded entries are kept.
   `MALFORMED_FUNCTION_CALL` finishes now emit a typed `streamError` before any synthetic empty
   assistant item so `CodecClient` retries under Gemini's documented retry bound (partial responses
   keep returning `response.failed` so nothing duplicates).
+- **Added the Grok Build (`grok agent --no-leader stdio`) external ACP preset.** Users with
+  `@xai-official/grok` installed can run Grok Build as an external ACP orchestrator using their own
+  `grok login` without reading `~/.grok/auth.json` or reusing another app's OAuth client ID;
+  because `grok` exposes no flag to suppress user MCP servers, autonomous team-worker spawns fail
+  closed like `codex` and `copilot`.
 - **A program holding a file stops a team landing cleanly.** On Windows the landing puts
   back what it wrote and releases git's lock at once, says which file, and lands when you
   try again. It used to leave the lock for you to remove.

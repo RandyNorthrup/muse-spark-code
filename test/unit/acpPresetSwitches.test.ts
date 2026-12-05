@@ -18,7 +18,7 @@ const STARTS: readonly (readonly [AcpPresetId, readonly string[]])[] = [
   ['gemini', ['--acp', '--allowed-mcp-server-names', 'muse-team-no-user-mcp-servers']],
   ['claude', ['--hide-claude-auth']],
 ]
-const REFUSED: readonly AcpPresetId[] = ['codex', 'copilot']
+const REFUSED: readonly AcpPresetId[] = ['codex', 'copilot', 'grok']
 
 describe('the preset switches', () => {
   it.each(STARTS)('%s starts with its captured switch', (id, args) => {

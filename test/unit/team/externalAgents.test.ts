@@ -24,6 +24,7 @@ describe('external agent presets', () => {
       'codex',
       'gemini',
       'copilot',
+      'grok',
       'own',
     ])
     for (const preset of presets) {
@@ -65,7 +66,7 @@ describe('external agent presets', () => {
       model: 'other',
     })
     expect(resolveExternalAgent({ agentId: 'gone', model: 'gone' }, raw)).toBeUndefined()
-    expect(allExternalAgents(raw)).toHaveLength(6)
+    expect(allExternalAgents(raw)).toHaveLength(7)
   })
 })
 
@@ -85,7 +86,7 @@ describe('external offers', () => {
       canLeadKind: () => true,
     })
     expect(absent).toEqual([])
-    expect(offers).toHaveLength(5)
+    expect(offers).toHaveLength(6)
     expect(offers[0]).toMatchObject({
       ref: 'external:claude',
       label: 'Claude Agent',
