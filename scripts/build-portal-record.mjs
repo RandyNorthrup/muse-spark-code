@@ -2,6 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import {
+  nativeCompileFlags,
+  nativeCompiler,
+  nativeCompilerEnv,
+  nativeLinkFlags,
+} from './lib/nativeBuildEnv.mjs'
 
 /**
 Build the shipped portal recorder for this Linux architecture: the
@@ -18,17 +24,17 @@ export function buildPortalRecord(directory = path.join('native', 'linux', proce
     throw new Error('Unsupported portal recorder architecture')
   mkdirSync(directory, { recursive: true })
   execFileSync(
-    '/usr/bin/cc',
+    nativeCompiler(),
     [
-      '-Os',
-      '-s',
-      '-Wall',
-      '-Wextra',
-      '-Werror',
+      ...nativeCompileFlags({
+        baseFlags: ['-Os', '-Wall', '-Wextra', '-Werror'],
+        stripWhenNoDebug: true,
+      }),
       'native/posix/portalRecord.c',
+      ...nativeLinkFlags({}),
       '-o',
       path.join(directory, 'muse-portal-record'),
     ],
-    { stdio: 'inherit', env: { PATH: '/usr/bin:/bin' } },
+    { stdio: 'inherit', env: nativeCompilerEnv() },
   )
 }

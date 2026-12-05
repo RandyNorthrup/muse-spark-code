@@ -13,6 +13,7 @@ import {
   NODE_MAX_AUTH_BYTES,
   UI_TEXT,
 } from '../../shared/constants'
+import { preferredTlsGroups } from '../../core/tlsGroups'
 import { nodeConfigSchema, type NodeConfig, type NodeClock } from '../../shared/node'
 import { nodeDigestSchema } from '../../shared/nodeAuth'
 import { nodeMethods } from '../../shared/hostApi/nodeMethods'
@@ -211,11 +212,13 @@ export class NodeListener {
       )
         throw new NodeListenerError('forbidden')
       this.lifetime.signal.throwIfAborted()
+      const ecdhCurve = preferredTlsGroups()
       const server = createServer(
         {
           cert,
           key,
           minVersion: 'TLSv1.3',
+          ...(ecdhCurve !== undefined && { ecdhCurve }),
           maxHeaderSize: NODE_HTTP_HEADER_BYTES,
           handshakeTimeout: NODE_HTTP_TIMEOUT_MS,
         },

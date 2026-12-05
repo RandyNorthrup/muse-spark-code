@@ -9965,10 +9965,7 @@ cached: "0.15", currency: "USD" }`, `isDefault`, `isActive`, `releaseDate`.
 
 ### M129 — Security posture: scanning, OpenSSF silver, post-quantum readiness (D264)
 
-**Status 2026-12-05: planned.** The GitHub settings are on (D264 §1). The
-rest is built on this PC: the rigs, VMs and server are offline, and OS work
-is paused (owner, 2026-12-05). Each slice lands on the int lineage; `main`
-gets them with 0.19.1.
+**Status 2026-12-05: building.** The GitHub settings are on (D264 §1), slice A workflows and slice B 100-alert CodeQL triage landed (97 dismissed on GitHub, 3 fixed on `int`), and slices C (Silver + Gold docs), D (standard C build vars, debug preservation, `SOURCE_DATE_EPOCH` repeatable packaging + double-build CI diff, ASan/UBSan workflow, sharded V8 coverage workflow), and E (`docs/security/cryptography.md`, CycloneDX CBOM `cryptography.cdx.json`, `check:crypto` gate, `SECURITY.md` crypto reporting, TLS 1.3 hybrid `X25519MLKEM768` preference, independent node login-challenge key, node `scrypt` `N=2^17`, minimum 2048-bit RSA checks for SSH import & ChatGPT JWKS, and the vault v2 SHA-384 design below) are built on `int`. **Vault v2 SHA-384 design record:** increment vault record/AAD version `v` from `1` to `2` in `src/core/vault/crypto.ts` and `src/shared/vault.ts`, deriving subkeys with `HKDF-SHA384`, authenticating state/audit chains with `HMAC-SHA384` / `SHA-384`, and generating 32-byte (256-bit) recovery codes; keep read-only `v: 1` decoding for seamless in-place migration once implemented and verified on hosted CI (never executed locally per rig constraint). **PQ roadmap targets (horizon Dec 2026 – Dec 2027):** hybrid `ML-KEM-1024` hardware vault wrapping once macOS CryptoKit / Windows CNG APIs stabilize across supported OS versions, and `ML-DSA-87` release signing once upstream Sigstore / npm / Marketplace ship support. The remaining owner items stay in `Q-SECPOSTURE` (`bestpractices.dev` registration `<ID>` for the live README badge, DCO choice, access continuity lockbox, optional tag signing, multi-human Gold criteria, and issue `#157` reply). Each slice lands on the int lineage; `main` gets them with 0.19.1.
 
 - **A. Workflows.** `scorecard.yml` (ossf/scorecard-action, SARIF to code
   scanning, the README badge); `dependency-review.yml` on pull requests;

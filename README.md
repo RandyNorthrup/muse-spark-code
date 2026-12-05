@@ -37,7 +37,8 @@ key to the CLI.
 The [roadmap](ROADMAP.md) shows what is in the next release, what is being
 built, what is planned and what each release shipped.
 
-**Contents:** [What's new](#whats-new-in-0182) · [Roadmap](ROADMAP.md) ·
+**Contents:** [What's new](#whats-new-in-0190) · [Roadmap](ROADMAP.md) ·
+[Governance](GOVERNANCE.md) ·
 [Highlights](#highlights) · [Screenshots](#screenshots) ·
 [Get started](#get-started) · [Backends](#backends) · [Subscriptions](#subscriptions) ·
 [Permission modes](#permission-modes) ·

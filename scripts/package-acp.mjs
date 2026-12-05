@@ -39,6 +39,7 @@ import { packLegalDataArchive } from './lib/legalArchive.mjs'
 import { packRuntimeArchive } from './lib/packageArchive.mjs'
 import { ACP_BUNDLES as BUNDLES, acpUsageAssets } from './lib/acpBundles.mjs'
 import { removePackageStage, writeStageReceipt } from './lib/packageStage.mjs'
+import { normalizeTgzFile } from './lib/reproducibleTar.mjs'
 
 const STAGE = path.join('dist', 'acp-package')
 const NATIVE_DEPENDENCY = '@napi-rs/keyring'
@@ -318,6 +319,7 @@ try {
     renameSync(path.join('dist', packedName), path.join('dist', targeted))
     packedName = targeted
   }
+  normalizeTgzFile(path.join('dist', packedName))
   execFileSync(
     process.execPath,
     ['test/packaging/moduleExports.test.mjs', 'acp', path.join('dist', packedName)],

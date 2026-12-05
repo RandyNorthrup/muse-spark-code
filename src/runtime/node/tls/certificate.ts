@@ -4,7 +4,6 @@ import {
   randomUUID,
   X509Certificate,
   createPrivateKey,
-  hkdfSync,
 } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { constants } from 'node:fs'
@@ -14,7 +13,7 @@ import { execResourceFile } from '../../../core/resources/launcher'
 import {
   NODE_MAX_AUTH_BYTES,
   NODE_CHALLENGE_KEY_BYTES,
-  NODE_CHALLENGE_KEY_CONTEXT,
+  NODE_CHALLENGE_KEY_FILE,
   NODE_TLS_CERT_FILE,
   NODE_TLS_KEY_FILE,
   NODE_TLS_DIRECTORY,
@@ -69,20 +68,36 @@ export function checkNodeCertificate(
   return digest
 }
 
-/** Derive a separate auth key from the same protected, atomically published TLS pair. */
+function encodeChallengeKeyRecord(fingerprint256: string, secret: Buffer): string {
+  return `${fingerprint256}|${secret.toString('base64')}\n`
+}
+
+function decodeChallengeKeyRecord(raw: string, fingerprint256: string): Buffer | undefined {
+  const trimmed = raw.trim()
+  const separator = trimmed.indexOf('|')
+  if (separator === -1 || trimmed.slice(0, separator) !== fingerprint256) return undefined
+  const secret = Buffer.from(trimmed.slice(separator + 1), 'base64')
+  return secret.length === NODE_CHALLENGE_KEY_BYTES ? secret : undefined
+}
+
+/** Read (or initialize) an independent 256-bit random auth key bound to the active TLS pair (D264). */
 export async function readNodeChallengeKey(files: NodePrivateFiles): Promise<Buffer> {
   const key = createPrivateKey(await files.read(NODE_TLS_KEY_FILE, NODE_MAX_AUTH_BYTES))
   const certificate = new X509Certificate(await files.read(NODE_TLS_CERT_FILE, NODE_MAX_AUTH_BYTES))
   if (!certificate.checkPrivateKey(key)) throw new Error(UI_TEXT.nodeErrors.forbidden)
-  return Buffer.from(
-    hkdfSync(
-      'sha256',
-      key.export({ type: 'pkcs8', format: 'der' }),
-      certificate.fingerprint256,
-      NODE_CHALLENGE_KEY_CONTEXT,
-      NODE_CHALLENGE_KEY_BYTES,
-    ),
+  try {
+    const stored = await files.read(NODE_CHALLENGE_KEY_FILE, NODE_MAX_AUTH_BYTES)
+    const parsed = decodeChallengeKeyRecord(stored, certificate.fingerprint256)
+    if (parsed !== undefined) return parsed
+  } catch (error: unknown) {
+    if (!isMissingFile(error)) throw error
+  }
+  const fresh = randomBytes(NODE_CHALLENGE_KEY_BYTES)
+  await files.write(
+    NODE_CHALLENGE_KEY_FILE,
+    encodeChallengeKeyRecord(certificate.fingerprint256, fresh),
   )
+  return fresh
 }
 
 /** Check on-node resolution; clients still need their own LAN DNS/hosts entry. */
@@ -187,8 +202,13 @@ export async function issueNodeCertificate(
     const pem = await readFile(staging.file(temporaryCert), 'utf8')
     const fingerprint = checkNodeCertificate(pem, privateKey, names, now())
     signal.throwIfAborted()
+    const issuedCert = new X509Certificate(pem)
     await staging.write(NODE_TLS_KEY_FILE, privateKey)
     await staging.write(NODE_TLS_CERT_FILE, pem)
+    await staging.write(
+      NODE_CHALLENGE_KEY_FILE,
+      encodeChallengeKeyRecord(issuedCert.fingerprint256, randomBytes(NODE_CHALLENGE_KEY_BYTES)),
+    )
     await rm(staging.file(temporaryKey))
     await rm(staging.file(temporaryCert))
     const directory = await open(staging.root, constants.O_RDONLY | constants.O_DIRECTORY)

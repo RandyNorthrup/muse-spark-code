@@ -4,6 +4,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import {
+  nativeCompileFlags,
+  nativeCompiler,
+  nativeCompilerEnv,
+  nativeLinkFlags,
+} from './lib/nativeBuildEnv.mjs'
 
 /**
 Build the confined created-path helper for this Linux architecture.
@@ -18,22 +24,19 @@ export function buildLinuxHelper(directory = path.join('native', 'linux', proces
     throw new Error('Unsupported Linux helper architecture')
   mkdirSync(directory, { recursive: true })
   execFileSync(
-    '/usr/bin/cc',
+    nativeCompiler(),
     [
-      '-Os',
-      '-s',
-      '-Wall',
-      '-Wextra',
-      '-Werror',
-      '-DMUSE_CREATED_STANDALONE',
+      ...nativeCompileFlags({
+        baseFlags: ['-Os', '-Wall', '-Wextra', '-Werror', '-DMUSE_CREATED_STANDALONE'],
+        stripWhenNoDebug: true,
+      }),
       'native/darwin/MuseSparkCreated.c',
-      '-Wl,--gc-sections',
-      '-Wl,-Bstatic',
-      '-lcrypto',
-      '-Wl,-Bdynamic',
+      ...nativeLinkFlags({
+        baseLinkFlags: ['-Wl,--gc-sections', '-Wl,-Bstatic', '-lcrypto', '-Wl,-Bdynamic'],
+      }),
       '-o',
       path.join(directory, 'muse-created'),
     ],
-    { stdio: 'inherit', env: { PATH: '/usr/bin:/bin' } },
+    { stdio: 'inherit', env: nativeCompilerEnv() },
   )
 }

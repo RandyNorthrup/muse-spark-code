@@ -31,9 +31,49 @@ Please do not open a public issue for a vulnerability.
   contains no credentials), the steps to reproduce, and what an attacker
   gains.
 
-You will get an acknowledgement within seven days. A confirmed
-vulnerability is fixed in a patch release and credited in the changelog
-unless you prefer otherwise.
+You will receive an acknowledgment within **7 days**. Our vulnerability
+response process is:
+
+1. **Triage (within 7 days):** confirm reproduction, scope, affected versions,
+   and assign a CVSS severity score inside the private GitHub Security Advisory.
+2. **Private fix:** develop and test the patch privately in the advisory's
+   temporary fork, with a regression test that fails on the vulnerable code.
+3. **CVE assignment:** request a CVE identifier through GitHub Security
+   Advisories when the impact warrants one.
+4. **Coordinated release:** publish a patch release across GitHub Releases,
+   Visual Studio Marketplace, Open VSX, and npm, publish the advisory with
+   reporter credit (unless you prefer to remain anonymous), and note the fix
+   in `CHANGELOG.md`.
+5. **Disclosure target:** **90 days** from initial report to public disclosure
+   (shorter once a patch is released or if active exploitation is observed).
+
+Treat **cryptographic weaknesses** — weak randomness, nonce reuse, non-constant-time
+secret comparisons, algorithm downgrade paths, insufficient key length, or
+deprecated primitives — as security vulnerabilities and report them through
+this same private channel. See [docs/security/cryptography.md](docs/security/cryptography.md)
+for our full cryptographic inventory and post-quantum readiness statement, and
+[docs/assurance-case.md](docs/assurance-case.md) for our threat model, trust
+boundaries, and security review record.
+
+## Verifying a download
+
+Every release publishes cryptographic digests and provenance attestations:
+
+- **GitHub Releases checksums:**
+  ```sh
+  sha256sum -c SHA256SUMS --ignore-missing
+  ```
+- **GitHub Sigstore keyless build provenance** (signed by `.github/workflows/release.yml` on `refs/tags/vX.Y.Z`):
+  ```sh
+  gh attestation verify <downloaded-file> --repo RandyNorthrup/muse-spark-code
+  ```
+- **npm package (`muse-spark-code-acp`) signatures and SLSA v1 provenance:**
+  ```sh
+  npm audit signatures
+  ```
+- **Visual Studio Marketplace:** VS Code verifies the Marketplace signature automatically on install.
+
+Version tags (`v*`) are currently unsigned; package integrity relies on the checksums, Sigstore attestations, npm provenance, and Marketplace signatures above (see [docs/RELEASING.md](docs/RELEASING.md)).
 
 ## Supported versions
 

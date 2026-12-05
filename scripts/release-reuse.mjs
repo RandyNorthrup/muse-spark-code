@@ -71,6 +71,7 @@ function assetNames(version) {
     `muse-spark-code-acp-${version}.tgz`,
     'muse-spark-code.cdx.json',
     'muse-spark-code-acp.cdx.json',
+    'cryptography.cdx.json',
   ].toSorted((a, b) => a.localeCompare(b))
 }
 

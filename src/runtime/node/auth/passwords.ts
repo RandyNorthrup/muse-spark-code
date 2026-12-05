@@ -1,15 +1,19 @@
-// Passwords (M110e lane A2, D90.11): scrypt with recorded parameters
-// (N=32768, r=8, p=1, 32-byte keys, 16-byte salts), stored as
-// `scrypt$N$r$p$salt$hash`. Verification compares in constant time and
-// says only that the password is wrong, never how.
+// Passwords (M110e lane A2, D90.11; raised to vault OWASP scrypt parameters in
+// M129 E, D264): scrypt with recorded parameters (N=131072, r=8, p=1, 32-byte
+// keys, 16-byte salts), stored as `scrypt$N$r$p$salt$hash`. Existing hashes
+// carry their own recorded parameters and still verify. Verification compares
+// in constant time and says only that the password is wrong, never how.
 import { scryptSync, timingSafeEqual, randomBytes } from 'node:crypto'
+import { VAULT_KDF } from '../../../shared/constants'
 
-const SCRYPT_N = 32_768
-const SCRYPT_R = 8
-const SCRYPT_P = 1
+const SCRYPT_N = VAULT_KDF.scrypt.N
+const SCRYPT_R = VAULT_KDF.scrypt.r
+const SCRYPT_P = VAULT_KDF.scrypt.p
 const SCRYPT_KEY_BYTES = 32
-const SCRYPT_SALT_BYTES = 16
-const SCRYPT_MAXMEM_BYTES = 67_108_864
+const SCRYPT_SALT_BYTES = VAULT_KDF.saltBytes
+// Salsa20/8 block size (128 bytes); 2x headroom matches src/core/vault/kdf.ts.
+const SCRYPT_BLOCK_BYTES = 128
+const SCRYPT_MAXMEM_BYTES = 2 * SCRYPT_BLOCK_BYTES * SCRYPT_N * SCRYPT_R
 const SCRYPT_PARTS = 6
 
 export function hashNodePassword(password: string): string {

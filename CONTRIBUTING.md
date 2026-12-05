@@ -2,8 +2,19 @@
 
 Thank you for helping. This repository is run by its planning document:
 `PLAN.md` holds the decisions, the open questions, the milestones and the
-definition of done, and `AGENTS.md` holds the working rules every change
-follows. Read both before a change of any size.
+definition of done, `AGENTS.md` holds the working rules every change
+follows, and [GOVERNANCE.md](GOVERNANCE.md) describes how decisions,
+roles and releases are managed. Read `PLAN.md` and `AGENTS.md` before a
+change of any size.
+
+## Small tasks for new contributors
+
+Self-contained starter issues (documentation fixes, localization updates,
+focused unit tests, and small bug fixes) are tracked with the
+`good first issue` label on
+[GitHub Issues](https://github.com/RandyNorthrup/muse-spark-code/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+Before starting work on an issue, leave a short note on the thread so two
+contributors do not duplicate effort.
 
 ## Setting up
 
@@ -87,11 +98,11 @@ Use this order for a candidate branch:
    full branch check without a pull request.
 5. Use `gh run watch RUN_ID --exit-status`, then
    `gh run view RUN_ID --json headSha,jobs`. Match `headSha` to the pushed
-   commit and inspect all five required conclusions. After the PR checks and
+   commit and inspect all seven required conclusions. After the PR checks and
    review pass, choose **Merge when ready** (`gh pr merge N --merge`) to put
    the PR in GitHub's merge queue. The `merge_group` event runs the full tier
    once on the merge commit that will become `main`; the queue merges it only
-   if all five pass, and removes the PR otherwise. Fix failures and repeat
+   if all seven pass, and removes the PR otherwise. Fix failures and repeat
    from the exact-tree gate; later branch changes need fresh PR checks and a
    fresh queue entry. Do not merge `main` into a PR just to refresh it: the
    queue tests the combination itself.
@@ -223,8 +234,8 @@ Use this order for a candidate branch:
   says so.
 - `main` is protected: changes land through a pull request with the CI
   checks green, it cannot be force-pushed or deleted, and release tags
-  (`v*`) cannot be moved or deleted, except by a repository admin (both
-  rulesets let the Admin role bypass them).
+  (`v*`) cannot be moved or deleted. All three repository rulesets have
+  `bypass_actors: []` (no role bypasses them while active).
 
 ## CI tiers and required checks
 
@@ -587,8 +598,42 @@ record with this command in the same change.
 ## Style
 
 Prettier and ESLint decide formatting and style; the hooks apply them on
-commit. Comments explain why, not what. Timeouts, limits and other magic
+commit. Enforced presets across languages:
+
+- **TypeScript / JavaScript:** `typescript-eslint` (`strictTypeChecked` and
+  `stylisticTypeChecked`) plus `eslint-plugin-unicorn` (`recommended`), zero
+  warnings allowed (`--max-warnings=0`), and Prettier.
+- **CSS:** `stylelint-config-standard` plus the design-token guard
+  (`npm run check:tokens`).
+- **PowerShell:** `PSScriptAnalyzer`.
+- **C / C++ native helpers:** `-Wall -Wextra -Werror` (plus `-Wconversion -Wshadow`
+  on confinement helpers).
+
+Comments explain why, not what. Timeouts, limits and other magic
 values are named constants in `src/shared/constants.ts`.
+
+## Code review standards
+
+Every pull request must be reviewed before merge against these criteria:
+
+1. **Correctness & scope:** matches its stated problem and `PLAN.md`
+   decision/milestone without unrelated churn or dead code.
+2. **Real tests & red/green proof:** new or fixed behavior includes tests
+   running real code (no mocks, fake timers, or invented wire shapes; wire
+   shapes come from live captures), proven to fail before the fix (`AGENTS.md`
+   rule 3).
+3. **Security & privacy:** all external boundaries (`postMessage`, MSP, HTTP,
+   MCP, settings) validate with `zod`; no secrets leave `SecretStorage` / OS
+   keychain; child processes scrub credentials via `withoutCredentials`; paid
+   operations obey explicit `D48` consent; C/C++ helpers avoid unsafe memory
+   operations and pass ASan/UBSan in CI.
+4. **Gates & docs:** every required CI check passes on the first attempt of
+   the exact merge commit; escape hatches are logged inline and in `PLAN.md`
+   §8; localization tables, `featureCatalog.ts`, `ROADMAP.md`, `README.md`,
+   and `CHANGELOG.md` move with the code.
+5. **Outside contributions:** pull requests from external contributors also
+   complete [docs/contributor-vetting.md](docs/contributor-vetting.md) prior
+   to workflow approval or merge.
 
 ## Questions and the attention dock (M112)
 

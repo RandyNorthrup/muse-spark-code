@@ -13,6 +13,7 @@ import {
 import {
   NODE_MAX_AUTH_BYTES,
   NODE_CHALLENGE_KEY_BYTES,
+  NODE_CHALLENGE_KEY_FILE,
   NODE_TLS_CERT_FILE,
   NODE_TLS_KEY_FILE,
   NODE_TLS_DIRECTORY,
@@ -74,7 +75,7 @@ afterAll(async () => {
 
 describe('H02 pinned non-CA certificate', () => {
   nodeNativeTest(
-    'H02/H05 derives a stable challenge key from the protected pair and rotates with it',
+    'H02/H05 provides a stable independent random challenge key per pair and rotates with it',
     async () => {
       const original = await readNodeChallengeKey(new NodePrivateFiles(fixture.certificateRoot))
       expect(original).toHaveLength(NODE_CHALLENGE_KEY_BYTES)
@@ -115,7 +116,9 @@ describe('H02 pinned non-CA certificate', () => {
     ).toBe(fixture.fingerprint)
     expect(await readdir(fixture.root)).toEqual([NODE_TLS_DIRECTORY])
     expect(await readdir(fixture.certificateRoot)).toEqual(
-      [NODE_TLS_CERT_FILE, NODE_TLS_KEY_FILE].toSorted((a, b) => a.localeCompare(b, 'en')),
+      [NODE_CHALLENGE_KEY_FILE, NODE_TLS_CERT_FILE, NODE_TLS_KEY_FILE].toSorted((a, b) =>
+        a.localeCompare(b, 'en'),
+      ),
     )
   })
   nodeNativeTest(
@@ -332,7 +335,9 @@ describe('H02 pinned non-CA certificate', () => {
         expect(await readdir(root)).toEqual([NODE_TLS_DIRECTORY])
         const committed = new NodePrivateFiles(issued.root)
         expect(await readdir(committed.root)).toEqual(
-          [NODE_TLS_CERT_FILE, NODE_TLS_KEY_FILE].toSorted((a, b) => a.localeCompare(b, 'en')),
+          [NODE_CHALLENGE_KEY_FILE, NODE_TLS_CERT_FILE, NODE_TLS_KEY_FILE].toSorted((a, b) =>
+            a.localeCompare(b, 'en'),
+          ),
         )
         const certificate = await committed.read(NODE_TLS_CERT_FILE, NODE_MAX_AUTH_BYTES)
         const key = await committed.read(NODE_TLS_KEY_FILE, NODE_MAX_AUTH_BYTES)
