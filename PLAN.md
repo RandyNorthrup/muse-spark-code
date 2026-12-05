@@ -448,6 +448,20 @@ dedupe to the top-level copy). Integrity matches the registry tarball
 (sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==).
 `security:audit` exits 0 with only the markdown-it exception.
 
+Audit update (2026-12-05, D29, D260; owner approved 7.1.2 over 7.1.1): pin
+`cross-spawn` to 7.1.2 through `overrides` for GHSA-ghv9-86vm-4v8m (critical:
+Windows batch-file command injection), GHSA-m6qr-m48x-3xhh (high: Windows
+argument injection via backslashes before a double quote) and
+GHSA-w3gc-668g-rf8f (high: Windows command injection when the command is not
+a plain program name or path), taking 7.1.2's follow-up fix for batch files
+found in `PATH` seeing the wrong `%~dp0` directory in 7.1.0–7.1.1 (published
+2026-11-29T03:57Z; D260 removes the release-age wait while planned features
+are built). Dev tooling only (`@modelcontextprotocol/sdk` `^7.0.5`, `eslint`
+`^7.0.6`, `foreground-child` `^7.0.6`, `npm-run-all2` `^7.0.6`); all accept
+7.1.2. Integrity matches the registry tarball
+(`sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==`).
+`security:audit` exits 0 with 0 exceptions.
+
 SDK142 update (2026-10-02): `@muse-code/sdk` 1.4.2, published September 30,
 matches CLI 1.4.2-R4684.1 and is a drop-in for the runtime code imported by
 the extension. It waits for `.npmrc`'s seven-day release-age rule until
