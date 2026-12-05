@@ -20,6 +20,14 @@ export interface TierPrice {
   readonly input: UsdAmount
   readonly cachedInput: UsdAmount
   readonly output: UsdAmount
+  readonly longContextTier?:
+    | {
+        readonly fromTokens: number
+        readonly input: UsdAmount
+        readonly cachedInput: UsdAmount
+        readonly output: UsdAmount
+      }
+    | undefined
 }
 /**
 EXECPROV round 6: which input bound a ticket's reservation used. `exact`
@@ -240,7 +248,12 @@ function freezeResponseTicket(
 ): ResponseTicket {
   return Object.freeze({
     ...request,
-    price: Object.freeze({ ...request.price }),
+    price: Object.freeze({
+      ...request.price,
+      ...(request.price.longContextTier !== undefined && {
+        longContextTier: Object.freeze({ ...request.price.longContextTier }),
+      }),
+    }),
     kind: 'responses',
     n,
     reserveUsd: usd(amount),
@@ -298,10 +311,16 @@ function ceiling(value: bigint): bigint {
   return (value + UNIT - ONE) / UNIT
 }
 function charge(price: TierPrice, input: number, output: number, cached = 0): bigint {
+  const effective =
+    price.longContextTier !== undefined && input >= price.longContextTier.fromTokens
+      ? price.longContextTier
+      : price
+  if (effective !== price && Usd.from(effective.cachedInput).compare(Usd.from(effective.input)) > 0)
+    throw new RangeError('long-context cachedInput exceeds input')
   return ceiling(
-    BigInt(input - cached) * units(price.input) +
-      BigInt(cached) * units(price.cachedInput) +
-      BigInt(output) * units(price.output),
+    BigInt(input - cached) * units(effective.input) +
+      BigInt(cached) * units(effective.cachedInput) +
+      BigInt(output) * units(effective.output),
   )
 }
 

@@ -117,7 +117,6 @@ import {
   AGENT_SOURCE_LABELS,
   IS_AUTO_COMPACTION_EVALUATED,
   AUTO_COMPACTION_MEMORY_PATH_PREFIX,
-  MODEL_API_PRICES_PER_MILLION,
   TOKENS_PER_MILLION,
   SETTING_DEFAULTS,
   type MEDIA_AUDIO_ACTION_OPTIONS,
@@ -394,6 +393,7 @@ import {
   replayProducer,
   type ReplayProducer,
   effortForPolicy,
+  metaPriceCard,
   metaResolvedModel,
   minOutputTokensForPolicy,
   modelPolicyFor,
@@ -18584,17 +18584,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       return supplied ?? { pricing: { kind: 'unpriced' } }
     const tier = modelApiPaidTier(this.modelId)
     if (tier === undefined) return { pricing: { kind: 'unpriced' } }
-    const card = MODEL_API_PRICES_PER_MILLION[tier]
     return {
       pricing: {
         kind: 'priced',
-        card: {
-          // M101's economic heuristic uses approximate rates; admissions remain exact USD.
-          input: Number(Usd.from(card.input).divide(TOKENS_PER_MILLION).toString()),
-          cachedInput: Number(Usd.from(card.cachedInput).divide(TOKENS_PER_MILLION).toString()),
-          output: Number(Usd.from(card.output).divide(TOKENS_PER_MILLION).toString()),
-          source: 'catalogue',
-        },
+        card: metaPriceCard(tier),
       },
     }
   }

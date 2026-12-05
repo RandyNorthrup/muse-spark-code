@@ -12,8 +12,9 @@ import { Usd, usdAmountSchema, type UsdAmount } from '../../shared/usd'
 // privacy).
 
 import { randomUUID } from 'node:crypto'
-import { MODEL_API_PRICES_PER_MILLION, TOKENS_PER_MILLION } from '../../shared/constants'
+import { TOKENS_PER_MILLION } from '../../shared/constants'
 import { modelApiPaidTier } from '../../shared/paid'
+import { metaTierRatesForInput, metaWorstCaseTierRates } from '../../shared/tokenRatePrice'
 
 /** Per-million-token prices a reservation is computed from. */
 export interface JudgeTokenPrices {
@@ -27,10 +28,13 @@ The verified tariff for a model, or undefined when the extension knows no
 price for it. Unpriced models are refused, never estimated (a suffix
 display fallback is not a verified tariff or capped spending).
 */
-export function judgePriceOf(modelId: string): JudgeTokenPrices | undefined {
+export function judgePriceOf(modelId: string, inputTokens?: number): JudgeTokenPrices | undefined {
   const tier = modelApiPaidTier(modelId)
   if (tier === undefined) return undefined
-  const prices = MODEL_API_PRICES_PER_MILLION[tier]
+  const prices =
+    inputTokens === undefined
+      ? metaWorstCaseTierRates(tier)
+      : metaTierRatesForInput(tier, inputTokens)
   return {
     input: Usd.from(prices.input).toAmount(),
     cachedInput: Usd.from(prices.cachedInput).toAmount(),
@@ -62,9 +66,10 @@ function assertUsableCount(value: number, name: string): void {
 
 function verifiedPrices(
   modelId: string,
-  priceOf: (modelId: string) => JudgeTokenPrices | undefined,
+  priceOf: (modelId: string, inputTokens?: number) => JudgeTokenPrices | undefined,
+  inputTokens: number,
 ): JudgeTokenPrices {
-  const price = priceOf(modelId)
+  const price = priceOf(modelId, inputTokens)
   if (price === undefined) {
     throw new JudgeUnpricedError(modelId)
   }
@@ -86,14 +91,18 @@ export function worstCaseJudgeCostUsd(args: {
   readonly modelId: string
   readonly estimatedInputTokens: number
   readonly maxOutputTokens: number
-  readonly priceOf?: (modelId: string) => JudgeTokenPrices | undefined
+  readonly priceOf?: (modelId: string, inputTokens?: number) => JudgeTokenPrices | undefined
 }): UsdAmount {
   assertUsableCount(args.estimatedInputTokens, 'estimated input tokens')
   assertUsableCount(args.maxOutputTokens, 'max output tokens')
   if (args.maxOutputTokens < 1) {
     throw new TypeError('Judge admission max output tokens must be at least 1')
   }
-  const price = verifiedPrices(args.modelId, args.priceOf ?? judgePriceOf)
+  const price = verifiedPrices(
+    args.modelId,
+    args.priceOf ?? judgePriceOf,
+    args.estimatedInputTokens,
+  )
   return Usd.from(price.input)
     .times(args.estimatedInputTokens)
     .add(Usd.from(price.output).times(args.maxOutputTokens))
@@ -352,7 +361,7 @@ function createClaim(args: {
       }
       // Use the same verified source as reservation, including its cache
       // rate. A missing tariff throws JudgeUnpricedError and keeps liability.
-      const price = verifiedPrices(args.modelId, args.priceOf)
+      const price = verifiedPrices(args.modelId, args.priceOf, usage.inputTokens)
       const actualCostUsd = Usd.from(price.input)
         .times(usage.inputTokens - usage.cachedTokens)
         .add(Usd.from(price.cachedInput).times(usage.cachedTokens))

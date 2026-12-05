@@ -3,6 +3,7 @@ import type { TeamToolContext } from './teamSeams'
 import { Usd, type UsdAmount } from '../../shared/usd'
 // Paid team pricing and grant scopes load with the team runtime (M96, D6).
 import {
+  MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION,
   MODEL_API_PRICES_PER_MILLION,
   MODEL_API_PRICE_DECIMALS,
   TEAM_MODEL_TEXT,
@@ -16,6 +17,7 @@ import {
   type TeamWorkerConfirmation,
   type PaidUseRequest,
 } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import type { PaidUseConsentDeps } from '../paid/paidConsent'
 
 type TeamUseRequest = Extract<PaidUseRequest, { readonly feature: 'teamWorkers' }>
@@ -93,7 +95,11 @@ export function teamWorkerPrice(
       .join(', ')
     const tariff =
       task.rates ?? (tier === undefined ? undefined : MODEL_API_PRICES_PER_MILLION[tier])
-    const rates =
+    const longContext =
+      tier !== undefined && task.rates === undefined
+        ? MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION[tier]
+        : undefined
+    const baseRates =
       tariff === undefined
         ? fill(UI_TEXT.paidTeamWorkerUnpriced, { tokens: formatNumber(task.taskCeilingTokens) })
         : fill(UI_TEXT.paidTeamWorkerRates, {
@@ -103,6 +109,14 @@ export function teamWorkerPrice(
             output: formatUsd(tariff.output, MODEL_API_PRICE_DECIMALS),
             tokens: formatNumber(task.taskCeilingTokens),
           })
+    const rates =
+      longContext === undefined
+        ? baseRates
+        : `${baseRates} ${fill(UI_TEXT.paidProviderPriceTier, {
+            threshold: formatNumber(longContext.fromTokens),
+            input: formatUsd(longContext.input, MODEL_API_PRICE_DECIMALS),
+            output: formatUsd(longContext.output, MODEL_API_PRICE_DECIMALS),
+          })}`
     return fill(UI_TEXT.paidTeamWorkerLine, {
       role: task.role,
       model: `${task.modelId} (${scope})`,
@@ -139,7 +153,7 @@ export function teamWorkerScopes(tasks: readonly TeamWorkerConfirmation[]): read
       task.priceTier ??
         (task.rates === undefined ? tier : JSON.stringify(task.rates)) ??
         'unpriced',
-      tier === undefined ? null : MODEL_API_PRICES_PER_MILLION[tier],
+      tier === undefined ? null : metaTierPrice(tier),
     ])
   })
 }
@@ -174,8 +188,20 @@ export function quoteKeyTasksUsd(
     if (tariff === undefined) return undefined
     // Exact: the ceiling at the dearest rate, one power-of-ten division
     // at the end (M121, as the preview's costOf).
+    const longContext =
+      tier !== undefined && task.rates === undefined
+        ? MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION[tier]
+        : undefined
+    const candidates = [
+      tariff.input,
+      tariff.output,
+      tariff.cachedInput ?? tariff.input,
+      ...(longContext !== undefined && task.taskCeilingTokens >= longContext.fromTokens
+        ? [longContext.input, longContext.output, longContext.cachedInput]
+        : []),
+    ]
     let dearest = Usd.from(0)
-    for (const rate of [tariff.input, tariff.output, tariff.cachedInput ?? tariff.input]) {
+    for (const rate of candidates) {
       const priced = Usd.from(rate)
       if (priced.compare(dearest) > 0) dearest = priced
     }

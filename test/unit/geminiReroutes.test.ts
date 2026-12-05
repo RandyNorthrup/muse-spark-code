@@ -31,7 +31,7 @@ function geminiSection(): {
 
 describe('Gemini reroutes', () => {
   it('cites every reroute with its provider page and read day', () => {
-    expect(GEMINI_REROUTES).toHaveLength(4)
+    expect(GEMINI_REROUTES).toHaveLength(5)
     for (const row of GEMINI_REROUTES) {
       expect(row.docUrl).toMatch(/^https:\/\/aistudio\.google\.com\/docs\/changelog#/)
       expect(row.readOn).toMatch(/^\d{4}-\d{2}-\d{2}$/)
@@ -64,11 +64,21 @@ describe('Gemini reroutes', () => {
       serves: 'gemini-3.5-flash-lite',
       active: false,
     })
+    expect(resolveGeminiReroute('gemini-4-argon', '2026-12-05')).toEqual({
+      serves: 'gemini-4-carbon',
+      active: false,
+      from: '2026-12-15',
+    })
+    expect(resolveGeminiReroute('gemini-4-argon', '2026-12-15')).toMatchObject({
+      serves: 'gemini-4-carbon',
+      active: true,
+    })
   })
 
   it('answers the serving row while active, none while future', () => {
-    // The sealed snapshot (2026-11-02) prices the stale 3.5-flash row at
-    // $1.50/$9 against the serving 3.6-flash row at $0.75/$3.75.
+    // The sealed snapshot (2026-12-05) still carries the stale 3.5-flash row at
+    // $1.50/$9 against the serving 3.6-flash row at $0.75/$3.75; gemini-2.5-pro
+    // turned active on 2026-12-01, while gemini-4-argon stays future until 2026-12-15.
     const { fetchedAt, models } = geminiSection()
     const active = applyGeminiReroute(models, 'gemini-3.5-flash', fetchedAt)
     expect(active.row).toMatchObject({ id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash' })
@@ -78,14 +88,22 @@ describe('Gemini reroutes', () => {
       servesLabel: 'Gemini 3.6 Flash',
       active: true,
     })
-    const future = applyGeminiReroute(models, 'gemini-2.5-pro', fetchedAt)
-    expect(future.row).toBeUndefined()
-    expect(future.reroute).toEqual({
+    const activeDated = applyGeminiReroute(models, 'gemini-2.5-pro', fetchedAt)
+    expect(activeDated.row).toMatchObject({ id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' })
+    expect(activeDated.reroute).toEqual({
       requested: 'gemini-2.5-pro',
       serves: 'gemini-3.8-flash',
       servesLabel: 'Gemini 3.8 Flash',
+      active: true,
+    })
+    const future = applyGeminiReroute(models, 'gemini-4-argon', fetchedAt)
+    expect(future.row).toBeUndefined()
+    expect(future.reroute).toEqual({
+      requested: 'gemini-4-argon',
+      serves: 'gemini-4-carbon',
+      servesLabel: 'Gemini 4 Carbon',
       active: false,
-      from: '2026-12-01',
+      from: '2026-12-15',
     })
     expect(applyGeminiReroute(models, 'gemini-3.6-flash', fetchedAt)).toEqual({
       row: undefined,
@@ -122,7 +140,7 @@ describe('Gemini reroutes', () => {
             preset: 'gemini',
             auth: 'apiKey',
             address: 'https://generativelanguage.googleapis.com',
-            models: ['gemini-3.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash'],
+            models: ['gemini-3.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-4-argon'],
           },
         ],
       }),
@@ -145,21 +163,30 @@ describe('Gemini reroutes', () => {
       servesLabel: 'Gemini 3.6 Flash',
       active: true,
     })
-    const future = rows.find((row) => row.modelId === 'gemini/gemini-2.5-pro')
-    expect(future?.displayLabel).toBe('Gemini 2.5 Pro')
-    expect(future?.inputUsdPerMTokens).toBe(1.25)
-    expect(future?.reroute).toEqual({
+    const activePro = rows.find((row) => row.modelId === 'gemini/gemini-2.5-pro')
+    expect(activePro?.displayLabel).toBe('Gemini 3.8 Flash')
+    expect(activePro?.inputUsdPerMTokens).toBe(0.75)
+    expect(activePro?.reroute).toEqual({
       requested: 'gemini-2.5-pro',
       serves: 'gemini-3.8-flash',
       servesLabel: 'Gemini 3.8 Flash',
-      active: false,
-      from: '2026-12-01',
+      active: true,
     })
     const lite = rows.find((row) => row.modelId === 'gemini/gemini-2.5-flash')
     expect(lite?.reroute).toMatchObject({
       requested: 'gemini-2.5-flash',
       serves: 'gemini-3.5-flash-lite',
+      active: true,
+    })
+    const futureArgon = rows.find((row) => row.modelId === 'gemini/gemini-4-argon')
+    expect(futureArgon?.displayLabel).toBe('Gemini 4 Argon')
+    expect(futureArgon?.inputUsdPerMTokens).toBe(4)
+    expect(futureArgon?.reroute).toEqual({
+      requested: 'gemini-4-argon',
+      serves: 'gemini-4-carbon',
+      servesLabel: 'Gemini 4 Carbon',
       active: false,
+      from: '2026-12-15',
     })
   })
 

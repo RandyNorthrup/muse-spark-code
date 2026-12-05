@@ -10,6 +10,8 @@ import { estimateCostUsd } from '../../usage/insights'
 import {
   EFFORT_PROVIDER_DEFAULT,
   MODEL_API_BASE_URL,
+  MODEL_API_EMBER_MAX_OUTPUT_TOKENS,
+  MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION,
   MODEL_API_MIN_OUTPUT_TOKENS,
   MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS,
   MODEL_API_PRICES_PER_MILLION,
@@ -21,11 +23,12 @@ import {
 } from '../../../shared/constants'
 import type { ModelCapabilities } from '../../providers/capabilities'
 import type { ModelCapabilityRecord } from '../../providers/capabilityRecord'
-import type { ModelPricing, PricedUsage } from '../../providers/priceCard'
+import type { ModelPricing, PriceCard, PricedUsage } from '../../providers/priceCard'
 
 import { outputTokenMinimumMessage } from '../../../shared/providerRouting'
 import { effortLevelsFor, resolveReasoning, type ReasoningControl } from '../../../shared/effort'
 import { modelApiPaidTier } from '../../../shared/paid'
+import type { MetaPaidTier } from '../../../shared/paidBoundary'
 import { planOfferedLevels, resolvePlanEffort, type ChatGptPlanFacts } from './planFacts'
 
 /** The configured provider and exact model that produced opaque reasoning. */
@@ -141,12 +144,35 @@ function knownFlag(flag: boolean | undefined): Known<true> {
   return flag ? { state: 'yes', value: true } : { state: 'no' }
 }
 
+function perTokenUsd(amount: UsdAmount): number {
+  return Number(Usd.from(amount).divide(TOKENS_PER_MILLION).toAmount())
+}
+
+/** Catalogue PriceCard for a verified Meta tariff tier, including any long-context tier. */
+export function metaPriceCard(tier: MetaPaidTier): PriceCard {
+  const rates = MODEL_API_PRICES_PER_MILLION[tier]
+  const longContext = MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION[tier]
+  return {
+    input: perTokenUsd(rates.input),
+    cachedInput: perTokenUsd(rates.cachedInput),
+    output: perTokenUsd(rates.output),
+    ...(longContext !== undefined && {
+      longContextTier: {
+        fromTokens: longContext.fromTokens,
+        input: perTokenUsd(longContext.input),
+        cachedInput: perTokenUsd(longContext.cachedInput),
+        output: perTokenUsd(longContext.output),
+      },
+    }),
+    source: 'catalogue',
+  }
+}
+
 /** Meta records come exclusively from the existing Meta constants. */
 export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}): ModelPolicy {
   const producer = replayProducer(model)
   const isMeta = producer.provider === 'meta' && isModelApiModelId(model)
   const tier = isMeta ? modelApiPaidTier(model) : undefined
-  const rates = tier === undefined ? undefined : MODEL_API_PRICES_PER_MILLION[tier]
   const slash = model.indexOf('/')
   const capabilities = isMeta
     ? { toolCalling: true, vision: true, reasoning: true, parallelToolCalls: true }
@@ -162,20 +188,10 @@ export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}
   let pricing: ModelPricing = evidence.pricing ?? { kind: 'unpriced' }
   if (isMeta) {
     pricing =
-      rates === undefined
-        ? { kind: 'unpriced' }
-        : {
-            kind: 'priced',
-            card: {
-              input: Number(Usd.from(rates.input).divide(TOKENS_PER_MILLION).toAmount()),
-              cachedInput: Number(
-                Usd.from(rates.cachedInput).divide(TOKENS_PER_MILLION).toAmount(),
-              ),
-              output: Number(Usd.from(rates.output).divide(TOKENS_PER_MILLION).toAmount()),
-              source: 'catalogue',
-            },
-          }
+      tier === undefined ? { kind: 'unpriced' } : { kind: 'priced', card: metaPriceCard(tier) }
   }
+  const metaMaxOutput =
+    tier === 'ember' ? MODEL_API_EMBER_MAX_OUTPUT_TOKENS : MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS
   return {
     input: { images: knownFlag(capabilities?.vision) },
     identity: {
@@ -198,7 +214,7 @@ export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}
       ...(!isMeta && planFacts !== undefined && { planFacts }),
     },
     output: {
-      maxTokens: isMeta ? MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS : evidence.maxOutputTokens,
+      maxTokens: isMeta ? metaMaxOutput : evidence.maxOutputTokens,
       minTokens: isMeta ? MODEL_API_MIN_OUTPUT_TOKENS : evidence.minOutputTokens,
     },
     hosted: { webSearch: isMeta ? { state: 'yes', value: true } : webSearch },

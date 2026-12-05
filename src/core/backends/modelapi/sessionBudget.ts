@@ -23,7 +23,6 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import {
   MODEL_API_MAX_OUTPUT_TOKENS,
-  MODEL_API_PRICES_PER_MILLION,
   SESSION_BUDGET_MIN_BYTES_PER_TOKEN,
   TOKENS_PER_MILLION,
   UI_TEXT,
@@ -31,6 +30,7 @@ import {
 } from '../../../shared/constants'
 import { fill, plural } from '../../../shared/l10n/text'
 import { modelApiPaidTier } from '../../../shared/paid'
+import { metaTierRatesForInput } from '../../../shared/tokenRatePrice'
 import { Usd, multiplyUsd, usdAmountSchema, type UsdAmount } from '../../../shared/usd'
 import { SpendLedgerError } from '../../paid/spendLedgerError'
 import { formatUsd, estimateCostUsd } from '../../usage/insights'
@@ -227,7 +227,7 @@ export function fitRequest(request: {
   }
   if (!Number.isSafeInteger(request.estimatedInputTokens) || request.estimatedInputTokens < 0)
     throw new SpendLedgerError('integrity', { scope: 'session', file: 'claim or amount' })
-  const prices = MODEL_API_PRICES_PER_MILLION[tier]
+  const prices = metaTierRatesForInput(tier, request.estimatedInputTokens)
   const inputCost = Usd.from(prices.input)
     .times(request.estimatedInputTokens)
     .divide(TOKENS_PER_MILLION)

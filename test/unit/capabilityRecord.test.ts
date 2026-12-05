@@ -963,13 +963,14 @@ describe('PROV-HONEST lifecycle honesty', () => {
   })
 
   it('reads the sealed snapshot status word into lifecycle and beta', () => {
-    // vendor/models-dev/snapshot.json (sealed 2026-11-02): o3-mini carries
-    // status deprecated and mistral-large-4 status beta. A re-sync that
-    // moves either word fails here first, by design.
+    // vendor/models-dev/snapshot.json (sealed 2026-12-05): gpt-5 carries
+    // status deprecated (o3-mini left models.dev after 2026-11-02) and
+    // deepseek-v4-1-flash-1017 status beta. A re-sync that moves either word
+    // fails here first, by design.
     const deprecated = resolveModelCapabilities(
-      { provider: 'openai', nativeModel: 'o3-mini', format: 'responses' },
+      { provider: 'openai', nativeModel: 'gpt-5', format: 'responses' },
       [
-        nativeCapabilityEvidence('openai', catalogueModel('openai', 'o3-mini'), {
+        nativeCapabilityEvidence('openai', catalogueModel('openai', 'gpt-5'), {
           kind: 'catalogue',
         }),
       ],
@@ -977,9 +978,9 @@ describe('PROV-HONEST lifecycle honesty', () => {
     expect(deprecated.identity.lifecycle).toBe('deprecated')
     expect(deprecated.identity.beta).toBeUndefined()
     const beta = resolveModelCapabilities(
-      { provider: 'mistral', nativeModel: 'mistral-large-4', format: 'chat' },
+      { provider: 'mistral', nativeModel: 'deepseek-v4-1-flash-1017', format: 'chat' },
       [
-        nativeCapabilityEvidence('mistral', catalogueModel('mistral', 'mistral-large-4'), {
+        nativeCapabilityEvidence('mistral', catalogueModel('mistral', 'deepseek-v4-1-flash-1017'), {
           kind: 'catalogue',
         }),
       ],

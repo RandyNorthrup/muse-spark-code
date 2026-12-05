@@ -131,10 +131,10 @@ export function paidFeatureName(feature: PaidFeature): string {
   return names[feature]
 }
 
+export type MetaPaidTier = keyof typeof MODEL_API_PRICES_PER_MILLION
+
 /** Unknown model tariffs cannot authorize a paid child task. */
-export function modelApiPaidTier(
-  modelId: string,
-): keyof typeof MODEL_API_PRICES_PER_MILLION | undefined {
+export function modelApiPaidTier(modelId: string): MetaPaidTier | undefined {
   const standard: readonly string[] = MODEL_API_PRICED_MODELS.standard
   if (standard.includes(modelId)) {
     return 'standard'
@@ -144,7 +144,11 @@ export function modelApiPaidTier(
     return 'contributor'
   }
   const wonder: readonly string[] = MODEL_API_PRICED_MODELS.wonder
-  return wonder.includes(modelId) ? 'wonder' : undefined
+  if (wonder.includes(modelId)) {
+    return 'wonder'
+  }
+  const ember: readonly string[] = MODEL_API_PRICED_MODELS.ember
+  return ember.includes(modelId) ? 'ember' : undefined
 }
 
 /** The features that are on (setting on and price accepted), and the tally. */

@@ -17,7 +17,10 @@ export function metaModelFacts(modelId: string):
     }
   | undefined {
   if (!MODEL_API_LEGACY_CONTEXT_MODELS.includes(modelId)) return undefined
-  const wonder: readonly string[] = MODEL_API_PRICED_MODELS.wonder
+  const spark: readonly string[] = [
+    ...MODEL_API_PRICED_MODELS.standard,
+    ...MODEL_API_PRICED_MODELS.contributor,
+  ]
   return {
     capabilities: {
       toolCalling: true,
@@ -25,9 +28,9 @@ export function metaModelFacts(modelId: string):
       reasoning: true,
       parallelToolCalls: true,
       // Owner's live 2026-10-05 strict-tool receipt (M101INT brief) covered
-      // Muse Spark only; Wonder's strict support is unmeasured, so strict
-      // tools are not sent there.
-      ...(!wonder.includes(modelId) && { supportsStrictTools: true }),
+      // Muse Spark only; Wonder and Ember strict support is unmeasured, so
+      // strict tools are not sent there.
+      ...(spark.includes(modelId) && { supportsStrictTools: true }),
     },
     quirks: { cachedUsageFields: ['input_tokens_details.cached_tokens'] },
   }

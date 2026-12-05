@@ -46,7 +46,6 @@ import {
   NO_COMPACTABLE_HISTORY,
   PAID_PRICES_USD,
   MODEL_API_IMAGE_MODEL,
-  MODEL_API_PRICES_PER_MILLION,
   MUSE_CREDENTIAL_FILE_MAX_BYTES,
   SECRET_KEYS,
   THINKING_OFF_EFFORT,
@@ -58,6 +57,7 @@ import { formatUsd } from '../../shared/l10n/exactUsd'
 import { effortNotForModelText } from '../../core/unknownModel'
 import { formatUsd as exactUsd, parseUsd } from '../../shared/accountUsd'
 import { modelApiPaidTier } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import {
   isFsError,
   isMissing,
@@ -1660,7 +1660,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                 // consumes the preview ledger's one request, so an exhausted
                 // run is refused before dispatch like a priced one.
                 let price: TierPrice | undefined
-                if (tier !== undefined) price = MODEL_API_PRICES_PER_MILLION[tier]
+                if (tier !== undefined) price = metaTierPrice(tier)
                 else if (isPlanModelRef(model ?? '')) {
                   const zero = Usd.from(0).toAmount()
                   price = { input: zero, cachedInput: zero, output: zero }

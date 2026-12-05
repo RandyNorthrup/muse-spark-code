@@ -6,6 +6,7 @@ import * as z from 'zod/mini'
 import { imagesResponseSchema, streamEventSchema } from '../../core/backends/modelapi/schemas'
 import { readImageInfo } from '../../core/imageDimensions'
 import { modelApiPaidTier } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import {
   EXEC_ENDPOINTS,
   EXEC_USD_DECIMALS,
@@ -17,7 +18,6 @@ import {
   MODEL_API_BASE_URL,
   MODEL_API_REQUEST_TIMEOUT_MS,
   MODEL_API_IMAGE_MODEL,
-  MODEL_API_PRICES_PER_MILLION,
   UI_TEXT,
 } from '../../shared/constants'
 import type { ExecEventBody, LastResponse, Refusal } from './execProtocol'
@@ -277,7 +277,7 @@ export function execFetch(input: {
         ? input.ledger.admitResponse({
             model: input.selectedModel,
             maxOutputTokens: responseShape.data.max_output_tokens,
-            price: input.planBilling ? zeroPrice : MODEL_API_PRICES_PER_MILLION[tier],
+            price: input.planBilling ? zeroPrice : metaTierPrice(tier),
           })
         : input.ledger.admitImage(endpoint)
     if ('refused' in ticket) {
