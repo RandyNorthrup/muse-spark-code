@@ -176,16 +176,17 @@ module.readPackedRuntime=(()=>{
   ]
   // Parity tests pack with a low quality: they assert decoded tables, which
   // are quality-invariant, while production keeps its own quality. Window
-  // sizes are decode-invariant too: the 7 MB code archive compresses about
-  // 31 KiB smaller with an 8 MiB window than the 4 MiB default (measured),
-  // while the locale tables compress best at the default.
+  // sizes are decode-invariant too: standard RFC 7932 max 16 MiB (`lgwin: 24`)
+  // covers the full ~15 MB code archive (past the 8 MiB `lgwin: 23` window),
+  // saving ~45.6 KiB (46,661 B) measured at quality 11 with zero decoder changes, while
+  // the locale tables compress best at the default.
   const quality = compressionQuality ?? L10N_COMPRESSION_QUALITY
   const packed = await Promise.all(
     members.map(([file, contents]) =>
       compressBrotli(contents, {
         params: {
           [zlibConstants.BROTLI_PARAM_QUALITY]: quality,
-          ...(file.endsWith(CODE_ARCHIVE) && { [zlibConstants.BROTLI_PARAM_LGWIN]: 23 }),
+          ...(file.endsWith(CODE_ARCHIVE) && { [zlibConstants.BROTLI_PARAM_LGWIN]: 24 }),
         },
       }),
     ),
