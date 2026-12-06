@@ -529,12 +529,15 @@ export class CreatedRegistry {
         ])
         return
       }
-      // A lost swap and a genuine refusal look the same (the helper exits 1
-      // either way). The live manifest tells them apart: unchanged means the
-      // helper refused this save; changed means another process published
-      // first, so merge again and publish again.
+      // A lost swap and a genuine refusal normally look the same (exit 1);
+      // the live manifest tells them apart unless two concurrent POSIX
+      // exchanges both rolled back and restored `live.previous`, in which
+      // case the helper exits 2 ("created directory helper contended").
       const current = await this.readLiveForSave()
-      if (current.previous === live.previous)
+      const isContended =
+        published.refusal instanceof Error &&
+        published.refusal.message.includes('created directory helper contended')
+      if (!isContended && current.previous === live.previous)
         throw new CreatedRegistrySaveError('refused', { cause: published.refusal })
       if (attempt >= CREATED_REGISTRY_SAVE_ATTEMPTS)
         throw new CreatedRegistrySaveError('contended', { cause: published.refusal })

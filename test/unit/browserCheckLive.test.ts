@@ -229,7 +229,7 @@ function request(url: string, overrides: Partial<BrowserCheckRequest> = {}): Bro
   return {
     url,
     actions: [],
-    allowedHosts: [],
+    allowedHosts: [new URL(url).origin],
     approvalKey: url,
     includeScreenshot: false,
     signal: new AbortController().signal,
@@ -344,7 +344,9 @@ describe.skipIf(STORAGE === undefined)(SUITE, () => {
     async () => {
       const before = live.outsideConnections
       const found = report(
-        await check({}, `http://${live.page}/widen`, { allowedHosts: [OUTSIDE_ADDRESS ?? ''] }),
+        await check({}, `http://${live.page}/widen`, {
+          allowedHosts: [`http://${live.page}`, `http://${live.outside}`],
+        }),
       )
       expect(found.failedRequests.shown).toEqual([])
       expect(live.outsideConnections - before).toBeGreaterThan(0)

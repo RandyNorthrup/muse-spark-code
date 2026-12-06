@@ -224,7 +224,7 @@ const running = check.runBrowserCheck(
   {
     url: `http://localhost:${String(port)}/page`,
     actions: [],
-    allowedHosts: [],
+    allowedHosts: [`http://localhost:${String(port)}`],
     approvalKey: 'restart',
     includeScreenshot: false,
     signal: new globalThis.AbortController().signal,

@@ -176,7 +176,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           ACP_TARGET: ${{ matrix.acp-target }}
         run: |
-          runtime=(dist/muse-spark-code-acp-"*"-$ACP_TARGET.tgz)
+          runtime=(dist/muse-spark-code-acp-*-"$ACP_TARGET".tgz)
           sha="$(sha256sum "${runtime[0]}" | cut -d' ' -f1)"
           docker run --rm --privileged -v "$PWD:/work" -w /work muse-nodeos-builder \
             python3 os/build.py "$TARGET" --runtime "/work/${runtime[0]}" --runtime-sha256 "$sha" --mkosi /usr/local/bin/mkosi
@@ -188,7 +188,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           ACP_TARGET: ${{ matrix.acp-target }}
         run: |
-          runtime=(dist/muse-spark-code-acp-"*"-$ACP_TARGET.tgz)
+          runtime=(dist/muse-spark-code-acp-*-"$ACP_TARGET".tgz)
           sha="$(sha256sum "${runtime[0]}" | cut -d' ' -f1)"
           docker run --rm --privileged -v "$PWD:/work" -w /work muse-nodeos-builder \
             python3 os/build.py "$TARGET" --runtime "/work/${runtime[0]}" --runtime-sha256 "$sha" --mkosi /usr/local/bin/mkosi

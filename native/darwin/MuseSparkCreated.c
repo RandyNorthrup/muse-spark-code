@@ -58,6 +58,7 @@ int muse_memory_main(void) {
 
 static const char *marker = ".muse-owner.json";
 static void refuse(void) { fputs("created directory helper refused\n", stderr); exit(1); }
+static void contend(void) { fputs("created directory helper contended\n", stderr); exit(2); }
 static struct stat info(int fd) { struct stat s; if (fstat(fd, &s)) refuse(); return s; }
 static void identity(struct stat s, char *out) {
   snprintf(out, 64, "%llu:%llu", (unsigned long long)s.st_dev, (unsigned long long)s.st_ino);
@@ -114,9 +115,13 @@ static void publish(int parent, const char *stage, const char *target, const cha
     identity(displaced, key);
     if (strcmp(key, previous)) {
       if (move_entry(parent, candidate, target, 1)) refuse();
-      refuse();
+      contend();
     }
-    same_name(parent, target, held);
+    struct stat published;
+    if (fstatat(parent, target, &published, AT_SYMLINK_NOFOLLOW) ||
+        published.st_dev != held.st_dev || published.st_ino != held.st_ino) {
+      contend();
+    }
     // The displaced verified manifest is retained; no external-name file unlink is safe on POSIX.
   }
   close(fd); puts("{\"published\":true}");
