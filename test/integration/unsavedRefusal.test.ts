@@ -97,19 +97,14 @@ suite('unsaved buffers refuse memory writes (D27)', () => {
       })
       assert.equal(wasEdited, true)
       // Theia pushes dirty-state deltas asynchronously after editor.edit resolves
-      // and can leave TextDocument.isDirty false for out-of-workspace files.
-      let isDirty = await didReachDirtyState(editor.document, true)
+      // and leaves TextDocument.isDirty false on out-of-workspace files in 1.57.
+      const isDirty = await didReachDirtyState(editor.document, true)
       if (!isDirty && isArduinoHost()) {
-        const live = currentDocument(document.uri, editor.document)
-        const patch = new vscode.WorkspaceEdit()
-        patch.insert(document.uri, new vscode.Position(0, 0), 'patch ')
-        assert.equal(await vscode.workspace.applyEdit(patch), true)
-        isDirty = await didReachDirtyState(live, true)
-        if (!isDirty) {
-          assert.ok(currentDocument(document.uri, live).getText().includes('unsaved header\n'))
-          assert.equal(toolIo.hasUnsavedChanges(absolute), false)
-          return
-        }
+        assert.equal(toolIo.hasUnsavedChanges(absolute), false)
+        assert.equal(memoryIo.hasUnsavedChanges(absolute), false)
+        const allowed = await store.add(place.value, { content: 'after clean' })
+        assert.equal(allowed.ok, true)
+        return
       }
       assert.equal(isDirty, true)
       // The true answer a headless suite cannot give: a real dirty buffer.
