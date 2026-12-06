@@ -560,6 +560,7 @@ jobs:
           gh run download "$RUN_ID" --repo "$CAPACITY" --name muse-dictate-darwin --dir "$base/darwin"
           gh run download "$RUN_ID" --repo "$CAPACITY" --name muse-vault-darwin --dir "$base/vault"
           gh run download "$RUN_ID" --repo "$CAPACITY" --name muse-vault-peer-darwin --dir "$base/peer"
+          gh run download "$RUN_ID" --repo "$CAPACITY" --name muse-local-judge-peer-darwin --dir "$base/judge"
           test -f "$base/darwin/muse-dictate-screen-arm64.tgz"
           test -f "$base/darwin/muse-dictate-screen-x64.tgz"
           # One thin slot helper and one peer helper per architecture (D209).
@@ -567,6 +568,7 @@ jobs:
           test -f "$base/vault/muse-vault-x64"
           test -f "$base/peer/muse-vault-peer-arm64"
           test -f "$base/peer/muse-vault-peer-x64"
+          test -f "$base/judge/muse-local-judge-peer"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: muse-dictate-darwin
@@ -587,6 +589,11 @@ jobs:
           path: |
             ${{ runner.temp }}/back/peer/muse-vault-peer-arm64
             ${{ runner.temp }}/back/peer/muse-vault-peer-x64
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: muse-local-judge-peer-darwin
+          path: ${{ runner.temp }}/back/judge/muse-local-judge-peer
           if-no-files-found: error
 
   # The matrix emits the five existing non-security required names on BOTH
