@@ -76,6 +76,8 @@ function spawnWorker(mode: string, args: unknown, hasIpc: boolean): ChildProcess
 }
 
 function exited(child: ChildProcess): Promise<number | null> {
+  // The worker may send its IPC report and exit before Promise.all resolves parentRun.
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode)
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error('refresh-lock worker did not exit'))

@@ -179,10 +179,13 @@ describe.skipIf(process.platform !== 'darwin')('M100 darwin worker', () => {
     const worker = driver()
     const isPrepared = await worker.selfTest()
     const marker = path.join(scratch.directory, 'marker.txt')
+    // Launch Node directly rather than /bin/sh: macOS /bin/sh is a genwrap shim
+    // whose execve() transiently overlaps two Mach tasks in the resource coalition
+    // (XNU proc_exec_switch_task), tripping active - 1 > 1 under attempt(1).
     const launched = await worker.launch(
       {
-        executable: '/bin/sh',
-        args: ['-c', `echo finished > "${marker}"`],
+        executable: process.execPath,
+        args: ['-e', 'require("node:fs").writeFileSync(process.argv[1], "finished\\n")', marker],
         cwd: scratch.directory,
         requiredTools: [],
       },

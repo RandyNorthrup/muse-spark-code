@@ -188,9 +188,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Electron 45 removed its postinstall hook and installs lazily via install.js.
       - name: fixture Electron
         working-directory: test/desktop/harness/electron-fixture
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
       - name: driver suite under Xvfb
         run: xvfb-run -a npx vitest run test/unit/desktop/harnessElectron.test.mjs --maxWorkers=3
       - name: driver CLI smoke

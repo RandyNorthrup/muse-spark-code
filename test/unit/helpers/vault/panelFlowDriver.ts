@@ -117,23 +117,29 @@ export async function drivePanelFlow(
     },
   })
   /** The panel's settled view: the state it shows once no reload or retry is pending. */
-  const settled = async (state: VaultPanelState['status']['state']): Promise<VaultPanelState> => {
+  const settled = async (
+    state: VaultPanelState['status']['state'],
+    step: string,
+  ): Promise<VaultPanelState> => {
     await vi.waitFor(
       () => {
         const frame = frames.at(-1)
         // A step that never settles says what the panel showed instead.
-        // The states the panel went through (newest last) tell a step that
-        // never ran from one that ran and fell back.
-        const states = frames
-          .slice(-12)
-          .map((one) => `${one.status.state}${one.retrying ? '(retrying)' : ''}`)
-        const shown = `${label}: reason ${String(frame?.status.reason)}, toasts ${JSON.stringify(toasts)}, log ${JSON.stringify(logged)}, ${String(frames.length)} frames, last states ${states.join(' > ')}`
+        // Every frame's state@lockEpoch (newest last) tells a step that never
+        // ran from one that unlocked and was re-locked by a concurrent epoch.
+        const states = frames.map(
+          (one) =>
+            `${one.status.state}@${String(one.status.lockEpoch)}${one.retrying ? '(retrying)' : ''}`,
+        )
+        const shown = `${label} [${step}]: reason ${String(frame?.status.reason)}, toasts ${JSON.stringify(toasts)}, log ${JSON.stringify(logged)}, ${String(frames.length)} frames, states ${states.join(' > ')}`
         expect(frame?.retrying ?? false, shown).toBe(false)
         expect(frame?.status.state, shown).toBe(state)
       },
       { timeout: STEP_TIMEOUT_MS, interval: 50 },
     )
-    expect(toasts, `${label}: no failure toast; log ${JSON.stringify(logged)}`).toEqual([])
+    expect(toasts, `${label} [${step}]: no failure toast; log ${JSON.stringify(logged)}`).toEqual(
+      [],
+    )
     const frame = frames.at(-1)
     if (frame === undefined) throw new Error('the panel published nothing')
     return frame
@@ -157,12 +163,12 @@ export async function drivePanelFlow(
   process.chdir(workingFolder)
   try {
     await host.handle({ type: 'vaultReady' })
-    await settled('uncreated')
+    await settled('uncreated', 'initial-ready')
 
     await host.handle({ type: 'vaultSetup' })
     expect(codes).toHaveLength(1)
     // Setup ends unlocked: its first unlock opens the audit log too.
-    const afterSetup = await settled('unlocked')
+    const afterSetup = await settled('unlocked', 'after-setup')
     expect(lockItem.at(-1)).toBe(true)
     const tier = afterSetup.status.tier
     if (expectedTier !== undefined) expect(tier, label).toBe(expectedTier)
@@ -175,14 +181,14 @@ export async function drivePanelFlow(
     const overtaken = host.handle({ type: 'vaultReady' })
     await host.handle({ type: 'vaultLock' })
     await overtaken
-    await settled('locked')
+    await settled('locked', 'after-first-lock')
     expect(lockItem.at(-1)).toBe(false)
 
     // The release-critical step on every platform: a set-up vault unlocks
     // from the panel, back onto the tier it was set up with, without a
     // prompt.
     await host.handle({ type: 'vaultUnlock' })
-    const unlocked = await settled('unlocked')
+    const unlocked = await settled('unlocked', 'after-first-unlock')
     expect(unlocked.status.tier, label).toBe(tier)
 
     await host.handle({ type: 'vaultAdd' })
@@ -201,10 +207,10 @@ export async function drivePanelFlow(
     expect(first.equals(value)).toBe(true)
 
     await host.handle({ type: 'vaultLock' })
-    await settled('locked')
+    await settled('locked', 'after-second-lock')
 
     await host.handle({ type: 'vaultUnlock' })
-    const again = await settled('unlocked')
+    const again = await settled('unlocked', 'after-second-unlock')
     // Both rows survive the lock; the panel's view hides the first-party one.
     expect(
       again.items.map((item) => item.name).toSorted((left, right) => left.localeCompare(right)),
