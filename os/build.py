@@ -338,6 +338,7 @@ def stage(args):
             "native/linux/arm64/muse-created",
             "native/linux/arm64/muse-vault-peer",
             "native/linux/MuseSparkLocalJudgePeer.c",
+            "native/linux/org.muse-spark-code.maker.policy",
             "native/runner/runner-helper.ps1",
             "native/runner/runner-helper.sh",
         }

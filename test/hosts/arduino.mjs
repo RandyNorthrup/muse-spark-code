@@ -57,15 +57,11 @@ execFileSync('unzip', [
 cpSync(path.join(work, 'unpacked/extension'), extension, { recursive: true })
 cpSync(path.join(root, 'test/fixtures/workspace'), workspace, { recursive: true })
 writeFileSync(path.join(workspace, 'workspace.ino'), 'void setup() {}\nvoid loop() {}\n')
-const fakeMuse = execFileSync(
-  'sh',
-  [path.join(root, 'test/hosts/fake-muse.sh'), path.join(work, 'fake-muse')],
-  { encoding: 'utf8' },
-).trim()
+const xdgConfig = path.join(work, 'xdg-config')
+mkdirSync(xdgConfig, { recursive: true })
 writeFileSync(
   path.join(config, 'settings.json'),
   JSON.stringify({
-    'museSpark.museBinaryPath': fakeMuse,
     'security.workspace.trust.enabled': false,
     'museSpark.showWhatsNewOnUpdate': false,
     'arduino.checkForUpdates': false,
@@ -151,7 +147,7 @@ const app = await electron.launch({
       https_proxy: proxy,
       no_proxy: '127.0.0.1,localhost,::1',
     }),
-    XDG_CONFIG_HOME: path.join(work, 'fake-muse/config'),
+    XDG_CONFIG_HOME: xdgConfig,
     MUSE_ARDUINO_RESULT: resultFile,
     MUSE_HOST_CAPTURE: path.join(work, 'rename-commands.json'),
     MUSE_ARDUINO_TEST_CLI_RUNNER: testCliRunner,

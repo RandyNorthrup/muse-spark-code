@@ -98,11 +98,16 @@ function isRouteHeld(seen: RouteCounts): boolean {
 async function runRoute(isProxyOnCommandLine: boolean): Promise<RouteCounts> {
   Object.assign(counts, NO_COUNTS)
   live.isAfterKill = false
-  const proxy = await startCheckProxy({
-    url: live.pageUrl,
-    explicitHosts: [new URL(live.pageUrl).origin],
-    approvalKey: 'r51',
-  })
+  const proxy = await startCheckProxy(
+    {
+      url: live.pageUrl,
+      explicitHosts: [new URL(live.pageUrl).origin],
+      approvalKey: 'r51',
+    },
+    undefined,
+    undefined,
+    () => Promise.resolve([]),
+  )
   const stopObserving = proxy.observe((record) => {
     if (record.host !== OWN_ADDRESS) {
       return

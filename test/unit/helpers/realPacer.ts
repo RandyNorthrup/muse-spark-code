@@ -5,14 +5,22 @@ import { ModelApiPacing } from '../../../src/core/backends/modelapi/pacing'
 export function realRecordingPacer(): {
   readonly pacing: ModelApiPacing
   readonly waits: number[]
+  readonly earlyShortfalls: number[]
 } {
   const waits: number[] = []
+  const earlyShortfalls: number[] = []
   const pacing = new ModelApiPacing({
     now: () => Date.now(),
     wait: (ms: number) => {
       waits.push(ms)
-      return new Promise<void>((done) => setTimeout(done, ms))
+      const startedAt = Date.now()
+      return new Promise<void>((done) =>
+        setTimeout(() => {
+          earlyShortfalls.push(Math.max(0, ms - (Date.now() - startedAt)))
+          done()
+        }, ms),
+      )
     },
   })
-  return { pacing, waits }
+  return { pacing, waits, earlyShortfalls }
 }
