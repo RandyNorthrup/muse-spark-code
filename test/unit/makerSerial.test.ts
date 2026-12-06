@@ -271,7 +271,11 @@ setInterval(() => {}, 100);`,
     const orphan = Number(capture.bytes.toString('utf8').trim())
     expect(orphan).toBeGreaterThan(0)
     expect(capture.reason).toBe('ended')
-    expect(await isTestProcessAlive(orphan)).toBe(false)
+    // Linux do_exit closes inherited pipes (resolving child 'close') slightly
+    // before transitioning /proc/<pid>/stat to state Z (CI run 47691733213).
+    await vi.waitFor(async () => {
+      expect(await isTestProcessAlive(orphan)).toBe(false)
+    })
     expect(isProcessGone(monitor.pid)).toBe(true)
   })
 

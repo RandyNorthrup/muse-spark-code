@@ -470,10 +470,12 @@ it('replacement payload resets consent and recomputes its digest', async () => {
   await waitFor(() => {
     expect(receipts.at(-1)).toBe(hash('hello'))
     // PayloadReview calls onRendered before React commits setPrepared and runs
-    // the IntersectionObserver effect (flaked on windows shard 6 in CI run 47586186811).
+    // the passive IntersectionObserver useEffect (flaked on windows shard 6 in
+    // 47586186811 and ubuntu/macos in 47691733213).
     expect(screen.getByRole('region', { name: UI_TEXT.makerReadPayload })).toHaveTextContent(
       'hello',
     )
+    expect(browser.visible.isObserving()).toBe(true)
   })
   act(() => {
     browser.visible()

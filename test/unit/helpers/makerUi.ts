@@ -147,6 +147,7 @@ export function installMakerBrowser() {
       )
   }
   return Object.assign(visible, {
+    isObserving: () => ends.some((end) => end.targets.size > 0),
     resize: (nextWidth = width) => {
       width = nextWidth
       for (const resize of resizes) if (resize.active) resize.callback()
