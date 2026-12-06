@@ -323,6 +323,7 @@ def stage(args):
             "dist/runtime.bundles.json.br",
             "dist/whatsNew.json",
             "dist/judgeModels.json",
+            "dist/webview/portable/modules.json",
             "dist/legal-data/NOTICE.md",
             "dist/legal-data/provenance.json",
             "l10n/ui.tables.json.br",

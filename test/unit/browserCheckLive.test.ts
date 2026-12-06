@@ -358,7 +358,11 @@ describe.skipIf(STORAGE === undefined)(SUITE, () => {
     'lets nothing reach beyond loopback: subresources, redirects, frames, workers, sockets, link-local',
     async () => {
       const before = live.outsideConnections
-      const found = report(await check({}, `http://${live.page}/escape`))
+      const found = report(
+        await check({}, `http://${live.page}/escape`, {
+          allowedHosts: [`http://${live.page}`, `http://localhost:${live.pagePort}`],
+        }),
+      )
       expect(live.outsideConnections - before).toBe(0)
       const outside = live.outside
       expect(found.blockedRequests.shown).toEqual(
