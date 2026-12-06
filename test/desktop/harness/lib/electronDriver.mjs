@@ -5,6 +5,7 @@
 // app's own node_modules, the repository's, or the fixture's — in that
 // order — and a refusal naming every place searched.
 
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,11 +15,21 @@ import { findExecutable } from './tools.mjs'
 const HARNESS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const FIXTURE_DIR = path.join(HARNESS_DIR, 'electron-fixture')
 
-function electronFrom(dir) {
+function electronFrom(dir, env = process.env) {
   try {
     const requireFrom = createRequire(path.join(dir, 'package.json'))
-    const resolved = requireFrom('electron')
-    return typeof resolved === 'string' ? resolved : undefined
+    // Read path.txt directly rather than calling require('electron'): electron's
+    // index.js spawns install.js to download the binary whenever dist/ is absent.
+    const packageDir = path.dirname(requireFrom.resolve('electron/package.json'))
+    const pathFile = path.join(packageDir, 'path.txt')
+    const executable = existsSync(pathFile) ? readFileSync(pathFile, 'utf8').trim() : ''
+    const override = env.ELECTRON_OVERRIDE_DIST_PATH
+    if (override !== undefined && override !== '') {
+      return path.join(override, executable === '' ? 'electron' : executable)
+    }
+    if (executable === '') return undefined
+    const fullPath = path.join(packageDir, 'dist', executable)
+    return existsSync(fullPath) ? fullPath : undefined
   } catch {
     return undefined
   }
@@ -39,7 +50,7 @@ export async function resolveElectron({ repoRoot, appDir, env = process.env }) {
   for (const dir of [appDir, repoRoot, FIXTURE_DIR]) {
     if (dir === undefined) continue
     searched.push(path.join(dir, 'node_modules/electron'))
-    const resolved = electronFrom(dir)
+    const resolved = electronFrom(dir, env)
     if (resolved === undefined) continue
     const found = await findExecutable(resolved, env)
     if (found !== undefined) return { path: found }

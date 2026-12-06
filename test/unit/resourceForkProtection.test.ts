@@ -299,6 +299,8 @@ describe.runIf(canBindTrees())('fork protection on bound trees', () => {
           void bound.host.refreshTrees()
           return flood.stoppedForFork?.() !== undefined
         })
+        // Let the in-flight 521-process kill finish before teardown unregisters the ticket.
+        await bound.host.refreshTrees()
         expect(flood.stoppedForFork?.()).toBe('activeProcess')
         // The offending group is gone; the unrelated lease never noticed.
         await waitFor('the flood to die', () => root?.pid !== undefined && !isGroupLive(root.pid))
