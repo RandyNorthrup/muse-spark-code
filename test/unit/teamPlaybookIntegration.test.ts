@@ -5,7 +5,7 @@
 // the board reads the live team facts, and on Windows every git read runs in
 // the worker's real contained job over the compiled MuseSparkJob type.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -45,23 +45,10 @@ function scratch(): { data: string; workspace: string } {
   const data = path.join(root, 'data')
   const workspace = path.join(root, 'ws')
   mkdirSync(data, { recursive: true })
-  mkdirSync(workspace, { recursive: true })
-  // The policy's dispatch baseline reads git: the workspace is a real repo.
-  execFileSync('git', ['init', '-b', 'main'], { cwd: workspace })
-  execFileSync(
-    'git',
-    [
-      '-c',
-      'user.name=Test',
-      '-c',
-      'user.email=test@example.invalid',
-      'commit',
-      '--allow-empty',
-      '-m',
-      'base',
-    ],
-    { cwd: workspace },
-  )
+  // Copy the real repo seeded once in beforeAll so per-test setup never pays
+  // two synchronous git subprocess cold starts inside the 5 s test deadline.
+  if (shared.templateRepo === undefined) throw new Error('missing template repo')
+  cpSync(shared.templateRepo, workspace, { recursive: true })
   return { data, workspace }
 }
 
@@ -81,14 +68,33 @@ const lane = (id: string, starts: readonly string[] = []): PlaybookLane => ({
 })
 
 const IS_WINDOWS = process.platform === 'win32'
-const shared: { storage?: string; assembly?: string } = {}
+const shared: { storage?: string; assembly?: string; templateRepo?: string } = {}
 
 beforeAll(async () => {
+  const templateRepo = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-template-'))
+  // The policy's dispatch baseline reads git: the workspace is a real repo.
+  execFileSync('git', ['init', '-b', 'main'], { cwd: templateRepo })
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'base',
+    ],
+    { cwd: templateRepo },
+  )
+  shared.templateRepo = templateRepo
   if (!IS_WINDOWS) return
   shared.storage = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-job-'))
   shared.assembly = await compiledJobAssembly(shared.storage)
 }, GOVERNED_ROUND_TIMEOUT_MS)
 afterAll(async () => {
+  if (shared.templateRepo !== undefined) await removeFolder(shared.templateRepo)
   if (shared.storage !== undefined) await removeFolder(shared.storage)
 })
 

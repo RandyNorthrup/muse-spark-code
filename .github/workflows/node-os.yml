@@ -246,7 +246,7 @@ jobs:
           name: node-os-images-${{ matrix.build-target }}
       - name: install QEMU and the firmware
         shell: bash
-        run: sudo apt-get install -y qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64
       # KVM where the runner offers it, TCG where it does not; the driver's
       # receipt (result.json) names the acceleration the boot ran under.
       - name: let the runner user open /dev/kvm

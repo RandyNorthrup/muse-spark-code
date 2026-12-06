@@ -76,9 +76,12 @@ writeFileSync(
     `  user: ${JSON.stringify(path.join(testHome, 'Arduino'))}`,
   ].join('\n'),
 )
-// Production product bytes stay intact; only test bundles are added to this fixture.
+// Production product bytes stay intact; only test bundles and fixtures are added to this fixture.
 const integration = path.join(extension, 'dist/test/integration')
 cpSync(path.join(root, 'dist/test/integration'), integration, { recursive: true })
+for (const fixture of ['test/hostApi/scenarios', 'test/fixtures/tabHooks']) {
+  cpSync(path.join(root, fixture), path.join(extension, fixture), { recursive: true })
+}
 const runner = path.join(extension, 'dist/test/hosts/arduino-runner.cjs')
 await build({
   entryPoints: [path.join(root, 'test/hosts/arduino-test-runner.mjs')],
