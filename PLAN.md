@@ -8546,8 +8546,9 @@ a person can copy, narrow or replace each new role as D75 allows.
 
 - **Q-SECPOSTURE — the owner's steps for the security posture
   (2026-12-05, D264).**
-  1. Register the repository at bestpractices.dev: sign in with GitHub,
-     then Add project.
+  1. ~~Register the repository at bestpractices.dev~~ — **done (`2026-12-05`)**:
+     project **`17538`** (`https://www.bestpractices.dev/en/projects/17538`);
+     live badge linked in `README.md`.
   2. Access continuity, a silver MUST: a GitHub account successor, plus a
      backup person on npm, the Marketplace and Open VSX, or a written
      reason why not.
