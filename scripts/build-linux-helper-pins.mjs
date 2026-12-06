@@ -12,7 +12,7 @@
 // `node scripts/check-linux-helper-pins.mjs` verifies the result,
 // including against the uploaded assets.
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { isEntryPoint } from './lib/entryPoint.mjs'
 
@@ -52,12 +52,18 @@ export const EXPECTED = {
   ],
 }
 
-/** SHA-256 and size of one built helper file; refuses empty files. */
+/** SHA-256 and size of one built helper file; refuses empty files (single-FD, no TOCTOU). */
 export function hashHelperFile(file) {
-  const info = statSync(file)
-  if (!info.isFile() || info.size === 0) throw new Error(`Helper file is missing or empty: ${file}`)
-  const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex')
-  return { bytes: info.size, sha256 }
+  const fd = openSync(file, 'r')
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size === 0)
+      throw new Error(`Helper file is missing or empty: ${file}`)
+    const sha256 = createHash('sha256').update(readFileSync(fd)).digest('hex')
+    return { bytes: info.size, sha256 }
+  } finally {
+    closeSync(fd)
+  }
 }
 
 const ARCHES = ['x64', 'arm64']

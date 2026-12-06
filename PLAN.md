@@ -8504,6 +8504,42 @@ Pi (`v1.8.0`), OpenCode (`v2.4.4+`), and Codex (`rust-v0.174.0`) converged on le
 4. **Compact return, honest accounting.** Only the script's serialized summary result (or structured error) appends to the conversation input (append-only, preserving warm prefix cache); raw intermediate tool results stay in the ephemeral guest run unless inspected by the user in the UI card. Each inner paid/MCP call records its own item/usage row (rule 12).
 5. **Proof before default.** Enabling by default requires a paired dollar-per-solved-task evaluation (`RLF-EVALDOLLARS`) comparing cached input, cache write, output tokens, and pass rate, plus adversarial sandbox-escape red/green drills recorded in `docs/certification/m130.md`.
 
+### D266 — Release roles: the team learns the jobs that shipped 0.19.0 (M131, owner 2026-10-18; ported from PR #252)
+
+**D266 — The team gains the roles, report shapes and playbook loops the
+lead's fleet used to join, fix, review and prove 0.19.0, so a person's team
+can run the same flow.** (Originally drafted as D206/M128 in PR #252 on
+2026-10-18; renumbered to D266/M131 on 2026-12-05 because `int` already
+assigned M128 to deferred MCP loading.) D75's seven built-in roles (Research,
+Design, Marketing, Engineering, QA, Code Review, Docs), its pools, caps and
+orchestrator slot, D96's playbook, D101's evidence rules and D103's routing
+stay as they are; D266 adds to them through the same `AGENT.md` role keys, so
+a person can copy, narrow or replace each new role as D75 allows.
+
+- **The orchestrator still merges.** D75 keeps the owner's words: "the
+  orchestration agent should be in charge of merging the code". D266 adds no
+  integrator role; the orchestrator's merge (`mergeQueue.ts`,
+  `mergeRoutine.ts`, `teamMerge.ts`) gains integration: an ordered candidate
+  list, late candidates taken in number order, both sides' intent kept at
+  every conflict, generated files regenerated instead of hand-merged, and any
+  candidate whose ancestry holds an excluded branch refused.
+- **Eight new built-in roles** (`AGENT.md` with charter, tool groups,
+  workspace mode and report shape): **Merge share** (`own-branch`, `share`),
+  **Fix round** (`own-branch`, `fix`), **Branch review** (new `review-fix`
+  mode, `verdict`), **Real use** (`own-branch`, `real-use`, packed product in
+  an empty workspace with stated call count and dollar cap), **Suite triage**
+  (`triage`, never skips a test or widens a timeout), **Test truth audit**
+  (`summary`), **Security audit** (`review`), and **Notes truth** (`verdict`).
+- **Code Review re-review.** `reviewerPick.ts` keeps preferring a model that
+  wrote none of the change; D266 adds the re-review brief (earlier findings +
+  fix range) ending in one machine-read verdict line (`mergeable`, or
+  `not mergeable` with blocking findings).
+- **Playbook loops (D96):** fix-round loop, merge split across share tasks,
+  candidate ancestry discipline, verify-the-verdict checks against every
+  covered tree, and explicit not-taken records with reasons.
+- **No limit of ours.** D266 adds no cap, timeout or default; a role's caps
+  are the person's own pool settings (D75).
+
 ## 3. Open questions (need the owner)
 
 <a id="q-secposture"></a>
@@ -9972,6 +10008,29 @@ cached: "0.15", currency: "USD" }`, `isDefault`, `isActive`, `releaseDate`.
   extension must track the child PID and kill the tree on dispose.
 
 ## 6. Milestones
+
+### M131 — Release roles: the team learns the jobs that shipped 0.19.0 (D266)
+
+**Status 2026-10-18: planned.** Ported from PR #252 and renumbered from M128/D206 (M128 on `int` is deferred MCP loading); starts after `0.19.1` ships.
+
+- **Goal.** D266: a person's team can run the flow that joined, fixed,
+  reviewed and proved 0.19.0 — fix-round loops to a `mergeable` verdict,
+  merge splits across share tasks, real use on the packed product with a
+  stated call and dollar cap, suite triage, test-truth and security audits,
+  and release-note checks — with roles a person can copy and narrow as D75
+  allows.
+- **Depends on.** M96 (D75), M116 (D96), M119 (D101), M120 (D103), M102 (usage journal).
+- **Order.** Lane 0 first; then R and S together; then P; then V; D last.
+- **Owner engine.** Left blank for every lane; assigned at launch, never reviewed by the engine that wrote it.
+- **Lanes.**
+  - **0 Contract and strings.** `src/shared/constants.ts` (`TEAM_BUILTIN_ROLE_IDS`, `review-fix` in `TEAM_WORKSPACE_MODES`/`TEAM_WORKSPACE_ORDER`, `verdict`/`share`/`fix`/`real-use`/`triage` in `TEAM_REPORT_SHAPES`), `src/shared/team.ts`, `en.ts`, and the 14 `l10n/ui.*.json`.
+  - **R Roles.** `src/core/team/builtInRoles.ts`, `roles.ts`, `charter.ts`, `toolsets.ts`: the eight new built-in roles; project copies may only narrow each.
+  - **S Report shapes.** Parsing and validation of the five new report shapes and their states on the Agent map and roster.
+  - **P Playbook loops.** `src/core/orchestration/playbook/*`, `mergeQueue.ts`, `mergeRoutine.ts`, `teamMerge.ts`: fix-round loop, merge split, candidate discipline, verify-the-verdict, and not-taken records.
+  - **V Real-use ledger.** States call count and dollar cap before running and counts calls from the M102 journal afterward; refuses requests with unknown model tiers.
+  - **D Docs.** Help, README's team section, `first-party-skills/orchestrator_playbook/SKILL.md`, CHANGELOG.
+- **Gates.** Every new role loads and validates; project copies widening a role are refused; real-code playbook drills (converging fix-round loop and seeded merge split); each new test broken once on purpose and recorded in `docs/certification/m131.md`. Real life: packed product in an empty workspace with stated call and dollar cap.
+- **Out of scope.** D75's seven roles, pools and caps; any cap, timeout or default of ours.
 
 ### M130 — Opt-in sandboxed Code Mode for batched tool and MCP calls (D265)
 

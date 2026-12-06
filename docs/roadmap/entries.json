@@ -1596,6 +1596,12 @@
       "summary": "When enabled, the agent can run a short isolated JavaScript script to batch and filter approved tool and MCP calls before returning a compact result, keeping large intermediate outputs out of the prompt cache.",
       "area": "agents",
       "labels": ["experimental"]
+    },
+    {
+      "id": "M131",
+      "title": "Release roles for your team",
+      "summary": "Team roles and loops for shipping a release: fix rounds until review says mergeable, big merges split across helpers, real use of the packed product within a call and cost cap you set, failure triage, and audits of tests, security and notes.",
+      "area": "agents"
     }
   ]
 }

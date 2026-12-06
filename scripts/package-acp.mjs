@@ -18,10 +18,13 @@
 
 import { execFile, execFileSync } from 'node:child_process'
 import {
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -102,20 +105,28 @@ const pageAssets = [
   'dist/webview/voiceCompanion.js',
   'dist/webview/voiceCompanion.css',
 ]
+function readRegularUtf8(source, message) {
+  const fd = openSync(source, 'r')
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(message)
+    return readFileSync(fd, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
 // Every installed display language needs the usage family too (lane L).
 for (const table of readdirSync('l10n')) {
   if (!/^ui\..+\.json$/u.test(table)) continue
   const source = path.join('l10n', table.replace(/^ui\./u, 'usage.'))
-  if (!statSync(source).isFile()) throw new Error(`${source} is missing`)
-  JSON.parse(readFileSync(source, 'utf8'))
+  JSON.parse(readRegularUtf8(source, `${source} is missing`))
 }
 for (const schema of SCHEMAS) {
   const source = path.join('docs', 'schemas', schema)
-  if (!statSync(source).isFile()) {
-    throw new Error(`${source} is not a regular file: run "npm run schema:exec" first`)
-  }
   // A missing or malformed contract must stop packaging, never ship silently.
-  JSON.parse(readFileSync(source, 'utf8'))
+  JSON.parse(
+    readRegularUtf8(source, `${source} is not a regular file: run "npm run schema:exec" first`),
+  )
 }
 
 try {
