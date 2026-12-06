@@ -38,9 +38,26 @@ const manifest = JSON.parse(await readFile(path.join(root, COMPANION_MANIFEST), 
 const variants = JSON.parse(await readFile(path.join(root, COMPANION_VARIANTS), 'utf8'))
 const names = Object.keys(manifest).toSorted(compareStrings)
 const strips = new Map()
-for (const name of names) {
-  strips.set(name, PNG.sync.read(await readRoot(`${COMPANION_ANIM}/${name}.png`)))
-}
+const strips2x = new Map()
+const stripsHc = new Map()
+const stills = new Map()
+const stills2x = new Map()
+await Promise.all(
+  names.map(async (name) => {
+    const [one, two, hc, still, still2x] = await Promise.all([
+      readRoot(`${COMPANION_ANIM}/${name}.png`),
+      readRoot(`${COMPANION_2X}/${name}.png`),
+      readRoot(`${COMPANION_HC}/${name}.png`),
+      readRoot(`${COMPANION_STILL}/${name}.png`),
+      readRoot(`${COMPANION_STILL_2X}/${name}.png`),
+    ])
+    strips.set(name, PNG.sync.read(one))
+    strips2x.set(name, PNG.sync.read(two))
+    stripsHc.set(name, PNG.sync.read(hc))
+    stills.set(name, PNG.sync.read(still))
+    stills2x.set(name, PNG.sync.read(still2x))
+  }),
+)
 
 function compareStrings(left, right) {
   if (left === right) return 0
@@ -96,10 +113,10 @@ describe('companion variants', () => {
     }
   })
 
-  it('doubles the strips and round-trips the paint', async () => {
+  it('doubles the strips and round-trips the paint', () => {
     for (const name of ['walk', 'beam']) {
       const one = strips.get(name)
-      const two = PNG.sync.read(await readRoot(`${COMPANION_2X}/${name}.png`))
+      const two = strips2x.get(name)
       expect([two.width, two.height]).toEqual([one.width * 2, one.height * 2])
       let absolute = 0
       let samples = 0
@@ -121,22 +138,22 @@ describe('companion variants', () => {
     }
   })
 
-  it('upscales one strip exactly as committed', async () => {
+  it('upscales one strip exactly as committed', () => {
     const one = strips.get('think')
     const fresh = upscaleStrip2x({
       width: one.width,
       height: one.height,
       data: Buffer.from(one.data),
     })
-    const committed = PNG.sync.read(await readRoot(`${COMPANION_2X}/think.png`))
+    const committed = strips2x.get('think')
     expect([fresh.width, fresh.height]).toEqual([committed.width, committed.height])
     expect(fresh.data.equals(Buffer.from(committed.data))).toBe(true)
   })
 
-  it('keeps the paint and adds only black and white rings', async () => {
+  it('keeps the paint and adds only black and white rings', () => {
     for (const name of names) {
       const one = strips.get(name)
-      const hc = PNG.sync.read(await readRoot(`${COMPANION_HC}/${name}.png`))
+      const hc = stripsHc.get(name)
       expect([hc.width, hc.height]).toEqual([one.width, one.height])
       expect(opaqueCount(hc)).toBeGreaterThan(opaqueCount(one))
       for (let at = 0; at < one.data.length; at += 4) {
@@ -161,14 +178,14 @@ describe('companion variants', () => {
     }
   })
 
-  it('outlines one strip exactly as committed', async () => {
+  it('outlines one strip exactly as committed', () => {
     const one = strips.get('think')
     const fresh = outlineStrip(
       { width: one.width, height: one.height, data: Buffer.from(one.data) },
       2,
       2,
     )
-    const committed = PNG.sync.read(await readRoot(`${COMPANION_HC}/think.png`))
+    const committed = stripsHc.get('think')
     expect(fresh.data.equals(Buffer.from(committed.data))).toBe(true)
     let white = 0
     let black = 0
@@ -181,12 +198,12 @@ describe('companion variants', () => {
     expect(black).toBeGreaterThan(0)
   })
 
-  it('stills are their recorded frames at both scales', async () => {
+  it('stills are their recorded frames at both scales', () => {
     for (const name of names) {
       const entry = manifest[name]
       const frame = variants.animations[name].stillFrame
       const one = strips.get(name)
-      const still = PNG.sync.read(await readRoot(`${COMPANION_STILL}/${name}.png`))
+      const still = stills.get(name)
       const expected = cropFrame(
         { width: one.width, height: one.height, data: Buffer.from(one.data) },
         frame,
@@ -194,8 +211,8 @@ describe('companion variants', () => {
         entry.h,
       )
       expect(Buffer.from(still.data).equals(expected.data)).toBe(true)
-      const two = PNG.sync.read(await readRoot(`${COMPANION_2X}/${name}.png`))
-      const still2x = PNG.sync.read(await readRoot(`${COMPANION_STILL_2X}/${name}.png`))
+      const two = strips2x.get(name)
+      const still2x = stills2x.get(name)
       const expected2x = cropFrame(
         { width: two.width, height: two.height, data: Buffer.from(two.data) },
         frame,
