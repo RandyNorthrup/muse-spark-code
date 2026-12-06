@@ -167,11 +167,9 @@ export function registerEditorChat(deps: {
     }
     const result: unknown = api.registerLanguageModelChatProvider(EDITOR_CHAT_VENDOR, provider)
     if (!isDisposable(result)) throw new Error(UI_TEXT.editorChatRefused)
-    registration = {
-      dispose: () => {
-        result.dispose()
-      },
-    }
+    registration = new vscode.Disposable(() => {
+      result.dispose()
+    })
   }
   refresh()
   const listener = vscode.workspace.onDidChangeConfiguration((event) => {

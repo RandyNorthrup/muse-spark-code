@@ -27,7 +27,7 @@ function escape(text: string): string {
 export function openRecordingPreview(
   preview: ScreenRecordingPreview,
   deps: RecordingPreviewDeps,
-): vscode.Disposable {
+): Pick<vscode.Disposable, 'dispose'> {
   setUiText(deps.l10n.table, deps.l10n.locale)
   const root = vscode.Uri.file(path.dirname(preview.path))
   const panel = vscode.window.createWebviewPanel(

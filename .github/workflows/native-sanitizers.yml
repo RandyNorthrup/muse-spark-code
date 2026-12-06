@@ -79,23 +79,25 @@ jobs:
           work="$RUNNER_TEMP/asan-work"
           mkdir -p "$work"
 
-          # Require clean refusal codes (1 or 2); ASan/UBSan abort_on_error exits 134/non-1..2.
-          expect_refuse() {
+          # Require exact clean refusal codes; ASan/UBSan abort_on_error exits 134/non-zero mismatch.
+          expect_exit() {
+            local want="$1"
+            shift
             local rc=0
             "$@" >/dev/null 2>&1 || rc=$?
-            if [ "$rc" -ne 1 ] && [ "$rc" -ne 2 ]; then
-              echo "::error::expected clean refusal exit 1 or 2 from $*, got $rc" >&2
+            if [ "$rc" -ne "$want" ]; then
+              echo "::error::expected clean refusal exit $want from $*, got $rc" >&2
               exit 1
             fi
           }
 
           # muse-vault-peer: identity of current shell, invalid inputs, kernel lock on fd 3.
           "$out/muse-vault-peer" identity "$$" > "$work/id.json"
-          grep -Fq '"uid"' "$work/id.json"
-          expect_refuse "$out/muse-vault-peer" identity -1
-          expect_refuse "$out/muse-vault-peer" identity not-a-number
-          expect_refuse "$out/muse-vault-peer" parent "$$" 0
-          expect_refuse "$out/muse-vault-peer" run relative/path
+          grep -Fq '"userId"' "$work/id.json"
+          expect_exit 1 "$out/muse-vault-peer" identity -1
+          expect_exit 1 "$out/muse-vault-peer" identity not-a-number
+          expect_exit 1 "$out/muse-vault-peer" parent "$$" 0
+          expect_exit 1 "$out/muse-vault-peer" run relative/path
           lockfile="$work/broker.lock"
           : > "$lockfile"
           chmod 600 "$lockfile"
@@ -104,16 +106,24 @@ jobs:
           exec 3>&-
 
           # muse-created: invalid/missing arguments refuse cleanly without UB or leaks.
-          expect_refuse "$out/muse-created"
-          expect_refuse "$out/muse-created" bogus
-          expect_refuse "$out/muse-created" retire "$work" 0:0 child id tok 0:0
+          expect_exit 1 "$out/muse-created"
+          expect_exit 1 "$out/muse-created" bogus
+          expect_exit 1 "$out/muse-created" retire "$work" 0:0 child id tok 0:0
 
-          # muse-portal-record: invalid/missing arguments refuse cleanly without UB or leaks.
-          expect_refuse "$out/muse-portal-record"
-          expect_refuse "$out/muse-portal-record" --unknown-flag
+          # muse-portal-record: self-test and invalid/missing arguments (usage exit 2).
+          "$out/muse-portal-record" --self-test | grep -Fq 'muse-portal-record-ready'
+          expect_exit 2 "$out/muse-portal-record"
+          expect_exit 2 "$out/muse-portal-record" --unknown-flag
 
-          # muse-confine: argument/stdin refusal paths before kernel seccomp hooks ASan.
-          expect_refuse "$confine"
-          expect_refuse "$confine" --invalid-mode
-          expect_refuse bash -c 'printf "" | "$1" stat' _ "$confine"
+          # muse-confine: probe and refusal paths (JUDGE_FAST_B1_REFUSED_EXIT = 125).
+          "$confine" probe >/dev/null
+          expect_exit 125 "$confine"
+          expect_exit 125 "$confine" --invalid-mode
+          expect_exit 125 bash -c 'printf "" | "$1" stat' _ "$confine"
+
+          # muse-local-judge-peer (Linux): compile with ASan/UBSan + debug info and check usage refusal.
+          /usr/bin/cc -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1 \
+            native/linux/MuseSparkLocalJudgePeer.c -fsanitize=address,undefined -o "$out/muse-local-judge-peer"
+          expect_exit 2 "$out/muse-local-judge-peer"
+          expect_exit 2 "$out/muse-local-judge-peer" not-a-pid
           echo "All native C helpers passed ASan + UBSan checks"

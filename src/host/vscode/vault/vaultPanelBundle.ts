@@ -26,9 +26,9 @@ export interface VaultWindowControls {
 }
 /** All commands remain available even before the vault has an item. */
 export function registerVaultCommands(
-  register: (id: string, action: () => Promise<void>) => Disposable,
+  register: (id: string, action: () => Promise<void>) => Pick<Disposable, 'dispose'>,
   load: () => VaultWindowControls,
-): Disposable {
+): Pick<Disposable, 'dispose'> {
   let controls: VaultWindowControls | undefined
   const current = () => {
     controls ??= load()

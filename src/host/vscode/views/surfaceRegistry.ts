@@ -23,7 +23,7 @@ export class SurfaceRegistry {
   }
 
   /** Registers a surface; the returned disposable unregisters it. */
-  public add(surface: ChatSurface): vscode.Disposable {
+  public add(surface: ChatSurface): Pick<vscode.Disposable, 'dispose'> {
     this.surfaces.set(surface.id, surface)
     this.activate(this.activeId ?? surface.id)
     return {
@@ -40,7 +40,7 @@ export class SurfaceRegistry {
   }
 
   /** Observe surfaces leaving the registry (view closed, panel disposed). */
-  public onRemoved(listener: (surface: ChatSurface) => void): vscode.Disposable {
+  public onRemoved(listener: (surface: ChatSurface) => void): Pick<vscode.Disposable, 'dispose'> {
     this.removedListeners.add(listener)
     return {
       dispose: () => {
@@ -53,7 +53,7 @@ export class SurfaceRegistry {
   Observe the active surface changing (M46): the keybindings' context keys
   follow the conversation the user is looking at.
   */
-  public onActiveChanged(listener: () => void): vscode.Disposable {
+  public onActiveChanged(listener: () => void): Pick<vscode.Disposable, 'dispose'> {
     this.activeListeners.add(listener)
     return {
       dispose: () => {

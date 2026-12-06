@@ -54,7 +54,9 @@ describe('shared maker views', () => {
       store.receive({ v: 1, type: 'makerApproval', request })
     })
     const dialog = await screen.findByRole('dialog', { name: UI_TEXT.makerApprovalTitle })
-    await waitFor(() => expect(dialog).toHaveTextContent('M104 S190'))
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent('M104 S190')
+    })
     expect(dialog).toHaveTextContent(request.digest)
     expect(dialog).toHaveTextContent(MAKER_UI_MACHINE.registrationId)
     expect(dialog).toHaveTextContent('Klipper')
@@ -62,9 +64,9 @@ describe('shared maker views', () => {
     act(() => {
       visibility.current()
     })
-    await waitFor(() =>
-      expect(within(dialog).getByRole('button', { name: UI_TEXT.makerSendOnce })).toBeEnabled(),
-    )
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: UI_TEXT.makerSendOnce })).toBeEnabled()
+    })
     fireEvent.click(within(dialog).getByRole('button', { name: UI_TEXT.makerSendOnce }))
     expect(posted.at(-1)).toEqual({
       v: 1,
@@ -174,7 +176,9 @@ describe('shared maker views', () => {
     const dialog = await screen.findByRole('dialog', { name: UI_TEXT.makerApprovalTitle })
     expect(dialog).toHaveTextContent(UI_TEXT.makerResetWarning)
     expect(dialog).toHaveTextContent(UI_TEXT.makerIdentityUnknown)
-    await waitFor(() => expect(dialog).toHaveTextContent(String.raw`␀\xff`))
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent(String.raw`␀\xff`)
+    })
     expect(dialog).toHaveTextContent('board-one')
     expect(dialog).toHaveTextContent('esp32')
     store.dispose()

@@ -168,7 +168,7 @@ export function devicesWindow(options: {
   readonly log: Logger
   readonly production: Omit<DeviceProductionContext, 'log'>
   readonly loadBundle?: ((file: string) => unknown) | undefined
-}): vscode.Disposable & { open(): void } {
+}): { dispose(): void; open(): void } {
   const { log } = options
   let tab: DevicesPanelTab | undefined
   const open = (): void => {

@@ -2143,11 +2143,11 @@ async function activateWindow(
       log,
     },
   })
-  tabDisposables.push({
-    dispose: () => {
+  tabDisposables.push(
+    new vscode.Disposable(() => {
       tab.dispose()
-    },
-  })
+    }),
+  )
   // Tab on at startup (the default): the provider is registered now, and
   // the secret read and dist/tab.js wait for the first request (RVM94HU 7).
   tab.refresh()

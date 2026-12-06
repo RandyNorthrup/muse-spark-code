@@ -3,7 +3,7 @@
 // before it. It is single use and expires on use, on setup completion, or
 // on reboot (it lives in memory and as a hash in the owner-only store):
 // there is no wall-clock lifetime of ours (PLAN.md D121, D208).
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomInt, timingSafeEqual } from 'node:crypto'
 
 /** Crockford's alphabet without I, L, O and U: nothing ambiguous to type. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -12,10 +12,9 @@ const CODE_GROUP = 5
 const RECOVERY_CHARS = 40
 
 function issueGroupedCode(chars: number): string {
-  const bytes = randomBytes(chars)
   let flat = ''
-  for (const byte of bytes) {
-    const char = CODE_ALPHABET[byte % CODE_ALPHABET.length]
+  for (let index = 0; index < chars; index += 1) {
+    const char = CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]
     if (char === undefined) throw new Error('setup code alphabet exhausted')
     flat += char
   }

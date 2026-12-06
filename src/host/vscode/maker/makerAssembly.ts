@@ -33,10 +33,11 @@ export interface MakerAssemblyDeps {
   readonly dataDirectory: string
 }
 
-export interface MakerAssembly extends vscode.Disposable {
+export interface MakerAssembly {
   readonly host: VscodeMakerHost
   readonly commands: MakerCommands
   readonly engine: MakerEngine
+  dispose(): void
 }
 
 export async function createMakerAssembly(deps: MakerAssemblyDeps): Promise<MakerAssembly> {

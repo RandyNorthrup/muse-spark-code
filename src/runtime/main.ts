@@ -1867,7 +1867,7 @@ async function serve(
       // M105 lane F: /uploads over the runtime's account ledger.
       ...(runtime.uploads !== undefined && { uploads: runtime.uploads }),
       isHardwareWorkspace: runtime.isHardwareWorkspace,
-      ...(maker !== undefined && { maker }),
+      ...(maker !== undefined && { makerTools: maker }),
       version: packageVersion(),
       options: {
         canBypass: maker === undefined && options.canBypass,

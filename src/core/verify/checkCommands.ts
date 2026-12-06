@@ -35,7 +35,7 @@ import { posixQuoted, powerShellQuoted } from '../shellQuote'
 /** The setting's whole list, at any length, each name once. */
 export const checkCommandsSchema = z.array(checkCommandSchema).check(
   z.refine((checks) => new Set(checks.map((check) => check.name)).size === checks.length, {
-    message: 'each check needs a name of its own',
+    error: 'each check needs a name of its own',
   }),
 )
 

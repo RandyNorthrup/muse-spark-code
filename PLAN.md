@@ -8549,9 +8549,11 @@ a person can copy, narrow or replace each new role as D75 allows.
   1. ~~Register the repository at bestpractices.dev~~ — **done (`2026-12-05`)**:
      project **`17538`** (`https://www.bestpractices.dev/en/projects/17538`);
      live badge linked in `README.md`.
-  2. Access continuity, a silver MUST: a GitHub account successor, plus a
-     backup person on npm, the Marketplace and Open VSX, or a written
-     reason why not.
+  2. ~~Access continuity, a silver MUST~~ — **attested (`2026-12-05`)**:
+     owner confirmed a designated trusted contact holds offline emergency
+     credentials for GitHub, npm, Marketplace and Open VSX if the maintainer is
+     unavailable (`GOVERNANCE.md#continuity`, no secrets stored). Optional
+     GitHub Account Successor & co-maintainer remain recommended follow-ups.
   3. Adopt the DCO with a sign-off check. The lead recommends yes.
   4. Renew `VSCE_PAT` (set 2026-09-24) before the next Marketplace release.
   5. Optionally, register a tag-signing key; it is a credential, so the

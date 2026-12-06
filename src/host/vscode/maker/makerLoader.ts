@@ -30,11 +30,12 @@ export interface MakerLoaderDeps {
   readonly bundlePath: string
 }
 
-export interface MakerLoader extends vscode.Disposable {
+export interface MakerLoader {
   /** The shared assembly, loaded on first use; a failed load retries on the next use. */
   readonly assembly: () => Promise<MakerAssembly>
   /** The `ide` tools, built synchronously behind a sync require. */
   readonly ideTools: () => readonly McpTool[]
+  dispose(): void
 }
 
 export function makerLoader(deps: MakerLoaderDeps): MakerLoader {

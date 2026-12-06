@@ -16,6 +16,7 @@ import {
   createPrivateKey,
   generateKeyPairSync,
   randomBytes,
+  randomInt,
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto'
@@ -72,9 +73,10 @@ function digestOf(text: string): Buffer {
 }
 
 function newOwnerCode(): string {
-  const bytes = randomBytes(CONNECTOR_REMOTE_LIMITS.ownerCodeChars)
-  // 32 letters divide 256 evenly: no bias.
-  return [...bytes].map((byte) => OWNER_CODE_ALPHABET[byte % OWNER_CODE_ALPHABET.length]).join('')
+  return Array.from(
+    { length: CONNECTOR_REMOTE_LIMITS.ownerCodeChars },
+    () => OWNER_CODE_ALPHABET[randomInt(OWNER_CODE_ALPHABET.length)],
+  ).join('')
 }
 
 function normalizedCode(text: string): string {

@@ -311,9 +311,9 @@ it('a width change revokes review until the newly wrapped payload reaches its en
     browser.visible.resize(120)
   })
   expect(send).toBeDisabled()
-  await waitFor(() =>
-    expect(document.querySelector('.maker-payload-rows')).not.toHaveStyle({ height: '0px' }),
-  )
+  await waitFor(() => {
+    expect(document.querySelector('.maker-payload-rows')).not.toHaveStyle({ height: '0px' })
+  })
   expect(send).toBeDisabled()
 })
 it('large payloads require summary and digest confirmation without per-byte visibility proof', async () => {
@@ -513,7 +513,9 @@ it('a 100,000-line rendering stays virtual and Stop responds below 100 ms during
   expect(await responded).toBeLessThan(100)
   expect(posted.at(-1)).toEqual({ v: 1, type: 'makerStop' })
   await waitFor(
-    () => expect(screen.getByText(UI_TEXT.makerConfirmSummaryDigest)).toBeInTheDocument(),
+    () => {
+      expect(screen.getByText(UI_TEXT.makerConfirmSummaryDigest)).toBeInTheDocument()
+    },
     { timeout: 4000 },
   )
   expect(document.querySelectorAll('.maker-payload-rows > span').length).toBeLessThan(20)
@@ -526,11 +528,11 @@ it('search reaches an unmounted row in the complete canonical rendering', async 
     target: { value: 'needle' },
   })
   fireEvent.click(screen.getByRole('button', { name: UI_TEXT.makerFindNext }))
-  await waitFor(() =>
+  await waitFor(() => {
     expect(screen.getByRole('region', { name: UI_TEXT.makerReadPayload })).toHaveTextContent(
       'needle',
-    ),
-  )
+    )
+  })
 })
 it('Stop cancels search on its own event path before any search work resumes', async () => {
   const { store, posted } = uiBridge()

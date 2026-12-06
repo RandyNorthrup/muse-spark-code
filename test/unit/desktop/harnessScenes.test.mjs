@@ -140,6 +140,9 @@ describe('desktop scenes in a real browser', () => {
     const chrome = findChrome()
     if (chrome === undefined) throw new Error('Chrome is required for the desktop scene suite')
     runtime.browser = await chromium.launch({ executablePath: chrome })
+    const warm = await runtime.browser.newPage()
+    await warm.goto('about:blank')
+    await warm.close()
     const served = await serveDesktopScenes(root)
     runtime.server = served.server
     runtime.port = served.port

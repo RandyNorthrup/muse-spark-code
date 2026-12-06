@@ -224,7 +224,7 @@ const launchSchema = z
           record.confirmation !== undefined &&
           record.confirmation.container !== 'processGroup' &&
           (record.end.notOwned?.length ?? 0) === 0),
-      { message: 'TEAM_RETIREMENT_PROOF_INVALID' },
+      { error: 'TEAM_RETIREMENT_PROOF_INVALID' },
     ),
   )
 

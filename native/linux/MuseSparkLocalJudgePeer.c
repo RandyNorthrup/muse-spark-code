@@ -50,9 +50,10 @@ static int identity(int directory, int lease, unsigned long pid,
   char *field = strtok_r(fields, " \n", &save);
   /* stat field 22, indexed after the parenthesized comm (field 2). */
   for (int index = 0; index < 19 && field; index++) field = strtok_r(NULL, " \n", &save);
-  if (!field || strspn(field, "0123456789") != strlen(field) ||
-      strlen(field) >= start_size) return 0;
-  strcpy(start, field);
+  if (!field) return 0;
+  size_t field_len = strlen(field);
+  if (strspn(field, "0123456789") != field_len || field_len >= start_size) return 0;
+  memcpy(start, field, field_len + 1);
   ssize_t length = readlinkat(directory, "exe", executable, exe_size - 1);
   if (length <= 0 || (size_t)length >= exe_size - 1) return 0;
   executable[length] = '\0';

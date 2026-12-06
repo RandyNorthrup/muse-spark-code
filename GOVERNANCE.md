@@ -26,18 +26,16 @@ Conduct reports follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Roles and responsibilities
 
-| Role                              | Current holder                              | Responsibilities                                                                                                                                                                                                            |
-| --------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Maintainer**                    | Randy Northrup (`@RandyNorthrup`)           | Architecture and scope decisions, code review and merges, release cuts, publishing (Visual Studio Marketplace, Open VSX, npm, GitHub Releases), vulnerability triage and advisory publication, Code of Conduct enforcement. |
-| **Contributors**                  | Community issue/PR authors                  | Reporting bugs, proposing enhancements, submitting focused pull requests with tests and documentation matching [CONTRIBUTING.md](CONTRIBUTING.md).                                                                          |
-| **Security reporters**            | Any finder                                  | Privately reporting vulnerabilities via GitHub Security Advisories under [SECURITY.md](SECURITY.md) for coordinated disclosure.                                                                                             |
-| **Backup / successor maintainer** | _Unassigned (tracked under `Q-SECPOSTURE`)_ | Emergency maintenance, release-channel continuity, and repository transfer if the primary maintainer becomes unavailable.                                                                                                   |
+| Role                          | Current holder                                                     | Responsibilities                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Maintainer**                | Randy Northrup (`@RandyNorthrup`)                                  | Architecture and scope decisions, code review and merges, release cuts, publishing (Visual Studio Marketplace, Open VSX, npm, GitHub Releases), vulnerability triage and advisory publication, Code of Conduct enforcement.   |
+| **Contributors**              | Community issue/PR authors                                         | Reporting bugs, proposing enhancements, submitting focused pull requests with tests and documentation matching [CONTRIBUTING.md](CONTRIBUTING.md).                                                                            |
+| **Security reporters**        | Any finder                                                         | Privately reporting vulnerabilities via GitHub Security Advisories under [SECURITY.md](SECURITY.md) for coordinated disclosure.                                                                                               |
+| **Backup / emergency access** | _Designated trusted offline contact (owner-attested `2026-12-05`)_ | Emergency account continuity for repository and release-channel access (GitHub, npm, Visual Studio Marketplace, Open VSX) if the primary maintainer becomes unavailable; no secrets or personal identities are stored in git. |
 
 ## Continuity
 
-No credentials, recovery codes, or personal tokens are stored in this repository. Repository and publishing-channel continuity covers:
+No credentials, recovery codes, personal contact details, or tokens are stored in this repository. Repository and publishing-channel continuity covers:
 
-- GitHub repository successor designation (`@RandyNorthrup` account settings).
-- Backup ownership/access for the npm package (`muse-spark-code-acp`), the Visual Studio Marketplace publisher (`RandyNorthrup`), the Open VSX namespace (`RandyNorthrup`), and supporting infrastructure tokens (kept in an offline lockbox outside git).
-
-Verification of the offline backup arrangements and any future co-maintainer assignment is tracked as an open owner action (`Q-SECPOSTURE` in `PLAN.md` §3). This section will record the role names (never secrets) once a backup maintainer is designated.
+- **Offline emergency access (owner-attested `2026-12-05`):** a designated trusted contact outside the repository holds emergency access to the maintainer's account credentials for GitHub (`@RandyNorthrup`), npm (`muse-spark-code-acp`), the Visual Studio Marketplace publisher (`RandyNorthrup`), and the Open VSX namespace (`RandyNorthrup`) so the project can continue or transfer cleanly if the maintainer becomes incapacitated or unreachable.
+- **Additional safeguards:** designating an active co-maintainer and GitHub Account Successor remains optional future hardening tracked under `Q-SECPOSTURE` in `PLAN.md` §3.
