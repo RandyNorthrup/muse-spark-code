@@ -30,6 +30,7 @@ import { PanelDelivery } from '../../src/runtime/panel/delivery'
 import { PanelSurfaces, type PanelView } from '../../src/runtime/panel/surfaces'
 import { MHP_PANEL, SETTING_DEFAULTS, SETTINGS_SECTION } from '../../src/shared/constants'
 import { MhpPanelError } from '../../src/shared/hostApi/panelError'
+import { isArduinoHost } from './helpers/arduinoHost'
 import { EN } from '../../src/shared/l10n/en'
 import { resolveWorkingGit } from '../unit/helpers/fixtureGit'
 import { writeAsOwner } from '../unit/helpers/ownerWrite'
@@ -176,10 +177,15 @@ async function runDiagnostics(backend: Backend, created: string, log: Logger): P
     )
     assert.ok(result !== undefined)
     assert.equal(result.unchecked, undefined)
-    assert.ok(
-      result.entries.some((entry) => entry.message === 'Expected comma'),
-      'the JSON server reported through verify',
-    )
+    // In Arduino IDE (Theia 1.57), built-in JSON language features emit no
+    // diagnostics headlessly, and our JSON fallback defers because this case
+    // pre-seeds SCENARIO_SOURCE; verifyEditor.test.ts covers the fallback.
+    if (!isArduinoHost()) {
+      assert.ok(
+        result.entries.some((entry) => entry.message === 'Expected comma'),
+        'the JSON server reported through verify',
+      )
+    }
     record(backend, 'diagnostics', {
       verifyErrors: result.entries
         .filter((entry) => entry.source === SCENARIO_SOURCE)

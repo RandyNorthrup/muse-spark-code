@@ -153,6 +153,7 @@ const app = await electron.launch({
     XDG_CONFIG_HOME: xdgConfig,
     MUSE_ARDUINO_RESULT: resultFile,
     MUSE_HOST_CAPTURE: path.join(work, 'rename-commands.json'),
+    MUSE_HOST_LOG_FILE: path.join(work, 'arduino.log'),
     MUSE_ARDUINO_TEST_CLI_RUNNER: testCliRunner,
   },
   timeout: 120_000,

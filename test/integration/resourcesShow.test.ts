@@ -9,6 +9,7 @@ import {
   COMMAND_IDS,
   EXTENSION_QUALIFIED_ID,
 } from '../../src/shared/constants'
+import { isArduinoHost } from './helpers/arduinoHost'
 
 const TAB_WAIT_TIMEOUT_MS = 5000
 const TAB_POLL_INTERVAL_MS = 50
@@ -46,11 +47,11 @@ async function logFilesUnder(dir: string): Promise<string[]> {
 }
 
 /** Every drop line in the development host's logs, counted per line. */
-async function dropCounts(logRoot: string): Promise<Map<string, number>> {
+async function dropCounts(logRoot: string, singleFile?: string): Promise<Map<string, number>> {
   const counts = new Map<string, number>()
   // No catch: when the logs cannot be read the drop cannot be observed, so
   // the test must fail rather than pass blind.
-  const files = await logFilesUnder(logRoot)
+  const files = singleFile === undefined ? await logFilesUnder(logRoot) : [singleFile]
   for (const file of files) {
     const info = await stat(file)
     if (!info.isFile()) continue
@@ -79,15 +80,23 @@ suite('Show Resources delivers its state', () => {
     const extension = vscode.extensions.getExtension(EXTENSION_QUALIFIED_ID)
     assert.ok(extension, `extension ${EXTENSION_QUALIFIED_ID} not found`)
     await extension.activate()
+    const hostLogFile = isArduinoHost() ? process.env['MUSE_HOST_LOG_FILE'] : undefined
     const logRoot = path.join(extension.extensionUri.fsPath, '.vscode-test')
-    const before = await dropCounts(logRoot)
-    await vscode.commands.executeCommand(COMMAND_IDS.openInNewTab)
-    await waitForChatPanel()
+    const before = await dropCounts(logRoot, hostLogFile)
+    const panel = await vscode.commands.executeCommand<vscode.WebviewPanel | undefined>(
+      COMMAND_IDS.openInNewTab,
+    )
+    if (isArduinoHost()) {
+      assert.ok(panel, 'the command returned the created chat panel')
+      assert.equal(panel.visible, true)
+    } else {
+      await waitForChatPanel()
+    }
     await vscode.commands.executeCommand(COMMAND_IDS.showResources)
     const deadline = Date.now() + DROP_SETTLE_MS
     let grown: string[] = []
     while (Date.now() < deadline) {
-      grown = increased(before, await dropCounts(logRoot))
+      grown = increased(before, await dropCounts(logRoot, hostLogFile))
       if (grown.length > 0) break
       await new Promise((resolve) => setTimeout(resolve, DROP_POLL_INTERVAL_MS))
     }

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import * as vscode from 'vscode'
 import { createMemoryIo, systemPath } from '../../src/host/backend/memoryIo'
+import { showEditorDocument } from '../../src/host/vscode/editor/showDocument'
 import { MemoryStore } from '../../src/core/memory/memoryStore'
 import { FILE_REFUSAL_MODEL_TEXT } from '../../src/shared/constants'
 import type { Logger } from '../../src/host/logger'
@@ -67,7 +68,7 @@ suite('unsaved buffers refuse memory writes (D27)', () => {
     const absolute = place.value.absolute
     assert.equal(toolIo.hasUnsavedChanges(absolute), false)
     const document = await vscode.workspace.openTextDocument(absolute)
-    const editor = await vscode.window.showTextDocument(document)
+    const editor = await showEditorDocument(document)
     try {
       await editor.edit((builder) => {
         builder.insert(new vscode.Position(0, 0), 'unsaved header\n')

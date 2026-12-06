@@ -17,8 +17,11 @@ import {
   PLAN_MARKDOWN_BUNDLE_FILE,
   SETTING_DEFAULTS,
   SETTINGS_SECTION,
+  VSCODE_COMMANDS,
+  WALKTHROUGH_QUALIFIED_ID,
 } from '../../src/shared/constants'
 import { removeFolder } from '../unit/helpers/temporaryFolders'
+import { isArduinoHost } from './helpers/arduinoHost'
 import {
   activeTextEditorFsPath,
   TAB_POLL_INTERVAL_MS,
@@ -42,11 +45,36 @@ function activeTextTabFsPath(): string | undefined {
   return activeTab?.input instanceof vscode.TabInputText ? activeTab.input.uri.fsPath : undefined
 }
 
+async function closeRulesDocument(target: vscode.Uri, requiresVisible: boolean): Promise<void> {
+  const tabs = vscode.window.tabGroups.all
+    .flatMap((group) => group.tabs)
+    .filter(
+      (tab) =>
+        tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === target.toString(),
+    )
+  if (tabs.length > 0) {
+    await vscode.window.tabGroups.close(tabs, true)
+    return
+  }
+  const editor = vscode.window.visibleTextEditors.find(
+    (shown) => shown.document.uri.toString() === target.toString(),
+  )
+  if (editor === undefined) {
+    assert.equal(requiresVisible, false, 'the owned AGENTS.md editor is still visible')
+    return
+  }
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Missing tab identities require the same exact-editor close API as the M103A2 production adapter; never close a focused chat panel.
+  editor.hide()
+  const deadline = Date.now() + TAB_WAIT_TIMEOUT_MS
+  while (vscode.window.visibleTextEditors.includes(editor) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
+  }
+  assert.equal(vscode.window.visibleTextEditors.includes(editor), false)
+}
+
 suite('activation', () => {
   let chatPanel: vscode.WebviewPanel | undefined
   let isChatDisposed = false
-  const isArduino = () =>
-    vscode.extensions.getExtension('dankeboy36.vscode-arduino-api') !== undefined
 
   test('the extension is installed and activates', async () => {
     const extension = vscode.extensions.getExtension(EXTENSION_QUALIFIED_ID)
@@ -78,7 +106,7 @@ suite('activation', () => {
     chatPanel.onDidDispose(() => {
       isChatDisposed = true
     })
-    if (isArduino()) {
+    if (isArduinoHost()) {
       // This host omits webviews from tabGroups. Its panel lifecycle is the
       // native API that can prove creation, visibility and in-place reuse.
       assert.equal(chatPanel.viewType, CHAT_PANEL_VIEW_TYPE)
@@ -144,36 +172,17 @@ suite('activation', () => {
           target.fsPath,
           'the chat panel took the keyboard from the file just opened',
         )
-        assert.equal(
-          activeTextTabFsPath(),
-          target.fsPath,
-          'the chat panel took the active tab from the file just opened',
-        )
+        if (!isArduinoHost()) {
+          assert.equal(
+            activeTextTabFsPath(),
+            target.fsPath,
+            'the chat panel took the active tab from the file just opened',
+          )
+        }
         await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
       }
     } finally {
-      const tabs = vscode.window.tabGroups.all
-        .flatMap((group) => group.tabs)
-        .filter(
-          (tab) =>
-            tab.input instanceof vscode.TabInputText &&
-            tab.input.uri.toString() === target.toString(),
-        )
-      if (tabs.length > 0) {
-        await vscode.window.tabGroups.close(tabs, true)
-      } else {
-        const editor = vscode.window.visibleTextEditors.find(
-          (shown) => shown.document.uri.toString() === target.toString(),
-        )
-        assert.ok(editor, 'the owned AGENTS.md editor is still visible')
-        // eslint-disable-next-line @typescript-eslint/no-deprecated -- Missing tab identities require the same exact-editor close API as the M103A2 production adapter; never close a focused chat panel.
-        editor.hide()
-        const deadline = Date.now() + TAB_WAIT_TIMEOUT_MS
-        while (vscode.window.visibleTextEditors.includes(editor) && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
-        }
-        assert.equal(vscode.window.visibleTextEditors.includes(editor), false)
-      }
+      await closeRulesDocument(target, true)
       await vscode.workspace.fs.delete(target)
     }
   })
@@ -185,12 +194,34 @@ suite('activation', () => {
     const isChatTab = (tab: vscode.Tab | undefined) =>
       tab?.input instanceof vscode.TabInputWebview &&
       tab.input.viewType.includes(CHAT_PANEL_VIEW_TYPE)
+    let isTargetCreated = false
     try {
       // This case owns its panel, so an earlier case's cleanup cannot leave
       // Focus Input with no surface and no tab to bring forward.
-      await vscode.commands.executeCommand(COMMAND_IDS.openInNewTab)
+      const panel = await vscode.commands.executeCommand<vscode.WebviewPanel>(
+        COMMAND_IDS.openInNewTab,
+      )
+      if (isArduinoHost()) {
+        assert.ok(panel, 'the command returned the created panel')
+        chatPanel = panel
+        isChatDisposed = false
+        panel.onDidDispose(() => {
+          isChatDisposed = true
+        })
+        await vscode.commands.executeCommand(COMMAND_IDS.createRulesFile)
+        isTargetCreated = true
+        await waitForDocument(target)
+        await vscode.commands.executeCommand(COMMAND_IDS.focusInput)
+        const deadline = Date.now() + TAB_WAIT_TIMEOUT_MS
+        while (Date.now() < deadline && !panel.active) {
+          await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
+        }
+        assert.equal(panel.active, true, 'Focus Input did not bring the chat panel forward')
+        return
+      }
       await waitForTab(isChatTab)
       await vscode.commands.executeCommand(COMMAND_IDS.createRulesFile)
+      isTargetCreated = true
       await waitForTab(
         (tab) =>
           tab.input instanceof vscode.TabInputText &&
@@ -232,16 +263,8 @@ suite('activation', () => {
     } finally {
       // Close the file tab wherever it is; the chat panels stay for the
       // later cases that count them.
-      const textTab = vscode.window.tabGroups.all
-        .flatMap((group) => group.tabs)
-        .find(
-          (tab) =>
-            tab.input instanceof vscode.TabInputText && tab.input.uri.fsPath === target.fsPath,
-        )
-      if (textTab !== undefined) {
-        await vscode.window.tabGroups.close(textTab)
-      }
-      await vscode.workspace.fs.delete(target)
+      await closeRulesDocument(target, false)
+      if (isTargetCreated) await vscode.workspace.fs.delete(target)
     }
   })
 
@@ -250,7 +273,7 @@ suite('activation', () => {
       vscode.window.tabGroups.all
         .flatMap((group) => group.tabs)
         .filter((tab) => tab.input instanceof vscode.TabInputWebview).length
-    if (isArduino()) {
+    if (isArduinoHost()) {
       assert.ok(chatPanel, 'a chat panel from the earlier test is open')
       assert.equal(isChatDisposed, false)
       await vscode.commands.executeCommand(COMMAND_IDS.newConversation)
@@ -275,7 +298,26 @@ suite('activation', () => {
   })
 
   test('opens the walkthrough (D15)', async () => {
-    await vscode.commands.executeCommand(COMMAND_IDS.openWalkthrough)
+    const panel = await vscode.commands.executeCommand<vscode.WebviewPanel | undefined>(
+      COMMAND_IDS.openWalkthrough,
+    )
+    if (isArduinoHost()) {
+      // Theia can omit fallback webview panels from tabGroups; verify the returned panel directly.
+      if (panel !== undefined) {
+        assert.equal(panel.viewType, WALKTHROUGH_QUALIFIED_ID)
+        assert.ok(panel.title.includes('Muse Spark'), panel.title)
+        assert.equal(panel.visible, true)
+        assert.ok(panel.webview.html.includes('AGENTS.md'))
+        panel.dispose()
+        return
+      }
+      const commands = await vscode.commands.getCommands(true)
+      assert.ok(
+        commands.includes(VSCODE_COMMANDS.openWalkthrough),
+        'openWalkthrough returned no fallback panel even though native command is absent',
+      )
+      return
+    }
     // The walkthrough opens in VS Code's Welcome editor.
     await waitForTab(
       (candidate) => candidate.label === 'Welcome' || candidate.label.includes('Muse Spark'),
@@ -289,6 +331,11 @@ suite('activation', () => {
 // three-argument push that makes a branch on a local bare remote.
 suite('VS Code git extension API (M71)', () => {
   test('commits and pushes through the members the extension calls', async () => {
+    if (isArduinoHost() && vscode.extensions.getExtension('vscode.git') === undefined) {
+      // Arduino IDE ships no built-in vscode.git plugin; prove the explicit refusal.
+      await assert.rejects(() => loadGitApi(), /built-in Git extension is not available/i)
+      return
+    }
     // Inside the workspace, as the extension's repository always is: VS Code
     // 1.99 to at least 1.104 open no repository through the API outside the
     // workspace folders unless `git.openRepositoryInParentFolders` is "always".
