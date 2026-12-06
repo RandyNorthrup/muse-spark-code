@@ -469,6 +469,11 @@ it('replacement payload resets consent and recomputes its digest', async () => {
   const view = render(<PayloadReview content="hello" onRendered={receipt} onReviewed={reviewed} />)
   await waitFor(() => {
     expect(receipts.at(-1)).toBe(hash('hello'))
+    // PayloadReview calls onRendered before React commits setPrepared and runs
+    // the IntersectionObserver effect (flaked on windows shard 6 in CI run 47586186811).
+    expect(screen.getByRole('region', { name: UI_TEXT.makerReadPayload })).toHaveTextContent(
+      'hello',
+    )
   })
   act(() => {
     browser.visible()
@@ -477,8 +482,10 @@ it('replacement payload resets consent and recomputes its digest', async () => {
   view.rerender(<PayloadReview content={'hello\r'} onRendered={receipt} onReviewed={reviewed} />)
   await waitFor(() => {
     expect(receipts.at(-1)).toBe(hash('hello\r'))
+    expect(screen.getByRole('region', { name: UI_TEXT.makerReadPayload })).toHaveTextContent(
+      'hello␍',
+    )
   })
-  expect(screen.getByRole('region', { name: UI_TEXT.makerReadPayload })).toHaveTextContent('hello␍')
 })
 it('a 100,000-line rendering stays virtual and Stop responds below 100 ms during preparation', async () => {
   const { store, posted } = uiBridge()
