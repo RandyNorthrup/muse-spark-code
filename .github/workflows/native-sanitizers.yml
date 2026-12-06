@@ -115,8 +115,10 @@ jobs:
           expect_exit 2 "$out/muse-portal-record"
           expect_exit 2 "$out/muse-portal-record" --unknown-flag
 
-          # muse-confine: probe and refusal paths (JUDGE_FAST_B1_REFUSED_EXIT = 125).
-          "$confine" probe >/dev/null
+          # muse-confine: probe enters Landlock + seccomp (blocking LSan's exit-time ptrace/clone),
+          # so keep ASan + strict_string_checks + UBSan enabled with detect_leaks=0 only for probe.
+          mkdir -p "$work/probe"
+          (cd "$work/probe" && ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:strict_string_checks=1 "$confine" probe >/dev/null)
           expect_exit 125 "$confine"
           expect_exit 125 "$confine" --invalid-mode
           expect_exit 125 bash -c 'printf "" | "$1" stat' _ "$confine"
