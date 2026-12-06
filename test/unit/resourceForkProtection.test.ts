@@ -344,23 +344,25 @@ describe.runIf(canBindTrees())('fork protection on bound trees', () => {
   it('stops a spawn flood past the rate bound alone', async () => {
     // Only the rate narrows here, so the rate comparison fires in isolation
     // (at production values the count always trips first on sampled trees).
+    // 35 children against spawnCap 20 trips spawnRate cleanly inside the 5 s
+    // test default even on loaded macOS runners (100 hit 5,037 ms in run 47579737028).
     const bound = boundHost({
       helperPath,
       forkCaps: {
         processCap: RESOURCE_TREE_PROCESS_CAP,
-        spawnCap: 60,
+        spawnCap: 20,
         spawnWindowMs: RESOURCE_TREE_SPAWN_WINDOW_MS,
       },
     })
     const flood = await bound.host.admit('check')
     let root: ChildProcess | undefined
     try {
-      root = spawnGroup(await floodScript(folder), ['100'])
+      root = spawnGroup(await floodScript(folder), ['35'])
       flood.register({ pid: root.pid, group: true })
       await awaitReady(root)
       if (root.pid === undefined) throw new Error('flood has no pid')
       const floodGroup = root.pid
-      await waitFor('the flood to fill', () => groupSize(floodGroup) >= 101)
+      await waitFor('the flood to fill', () => groupSize(floodGroup) >= 36)
       await waitFor('the rate stop', () => {
         void bound.host.refreshTrees()
         return flood.stoppedForFork?.() !== undefined

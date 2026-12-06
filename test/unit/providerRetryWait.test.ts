@@ -160,8 +160,15 @@ describe('a provider-named 429 wait', () => {
     expect(order).toEqual(['foreground'])
     await backgrounded
     expect(order).toEqual(['foreground', 'background'])
-    expect(waits).toHaveLength(1)
+    // Real timers (libuv uv_now vs Date.now) can wake 1 ms early and sleep the
+    // exact remainder (e.g. [249, 1], CI run 47579737028): require the first
+    // sleep alone to carry the derived wait (no polling) and the sum to stay
+    // within the 250 ms derived delay.
+    const totalWaitMs = waits.reduce((sum, ms) => sum + ms, 0)
+    expect(waits.length).toBeGreaterThanOrEqual(1)
+    expect(waits.every((ms) => ms > 0)).toBe(true)
     expect(waits[0] ?? 0).toBeGreaterThan(200)
-    expect(waits[0] ?? 0).toBeLessThanOrEqual(250)
+    expect(totalWaitMs).toBeGreaterThan(200)
+    expect(totalWaitMs).toBeLessThanOrEqual(250)
   })
 })
