@@ -203,11 +203,19 @@ export class VaultMigration {
       eraseItem(item)
     }
   }
-  private async verifyLegacy(
+  /**
+  How the legacy copy compares with the vault copy this row journals.
+  `absent` is a missing copy (a finished retire, or a delete that landed
+  before a journal commit). `same` is the vault bytes. `conflict` is
+  different bytes, which a later write must not overwrite. A vault copy
+  that fails its digest still throws `verification`; a legacy copy that
+  does not decode still throws the codec's fault.
+  */
+  private async legacyRelation(
     entry: MigrationCredential,
     row: MigrationRecord,
     lease: MigrationLease,
-  ): Promise<void> {
+  ): Promise<'absent' | 'same' | 'conflict'> {
     let item: VaultItem | undefined
     let legacyItem: VaultItem | undefined
     let source: Uint8Array | null = null
@@ -220,13 +228,12 @@ export class VaultMigration {
       if (itemDigest(item) !== row.digest) throw new VaultMigrationFault('verification')
       source = await this.deps.legacy.read(entry.key)
       lease.assertCurrent()
-      // A previously completed delete may precede a crashed journal commit.
-      if (source === null) return
+      if (source === null) return 'absent'
       legacyItem = entry.decode(source)
       validateMigrationItem(legacyItem, entry.itemId)
       current = entry.encode(item)
       old = entry.encode(legacyItem)
-      if (!areSameBytes(current, old)) throw new VaultMigrationFault('conflict')
+      return areSameBytes(current, old) ? 'same' : 'conflict'
     } finally {
       old?.fill(0)
       current?.fill(0)
@@ -234,6 +241,16 @@ export class VaultMigration {
       eraseItem(legacyItem)
       eraseItem(item)
     }
+  }
+  private async verifyLegacy(
+    entry: MigrationCredential,
+    row: MigrationRecord,
+    lease: MigrationLease,
+  ): Promise<void> {
+    // A previously completed delete may precede a crashed journal commit,
+    // so an absent copy is not a conflict. Different bytes are.
+    if ((await this.legacyRelation(entry, row, lease)) === 'conflict')
+      throw new VaultMigrationFault('conflict')
   }
   /**
   Whether the legacy copy is absent while the slot still retains it. Only
@@ -256,6 +273,7 @@ export class VaultMigration {
   ): Promise<void> {
     const base = { ...row }
     delete base.retireIntent
+    delete base.undoIntent
     if (await this.legacyAbsent(entry, lease)) {
       await this.verified(row, lease)
       base.retireNote = RETIRE_RESUMED_WITHOUT_COPY_NOTE
@@ -454,9 +472,7 @@ export class VaultMigration {
   finishes — the vault copy goes, the legacy copy goes, the row goes
   `deleted`. Only a different digest is a key saved after the
   interruption, and it is never deleted here: only the stale vault copy
-  goes, and an apiKey record is then re-seeded with `store`, while an
-  opaque one stays in SecretStorage with the row `deleted`, which the
-  unlock skips like any signed-out opaque slot. A record that no longer
+  goes, and the newer record is then re-seeded with `store`. A record that no longer
   decodes refuses with the codec's own fault and nothing is deleted. With
   no legacy copy, the legacy remove runs only against the absent copy it
   expects, and the row completes `deleted` without touching SecretStorage.
@@ -471,6 +487,7 @@ export class VaultMigration {
     delete base.previous
     delete base.retireIntent
     delete base.retireNote
+    delete base.undoIntent
     await this.save({ ...base, phase: 'deleted', digest: null }, lease)
   }
   private async finishInterruptedDelete(
@@ -492,10 +509,6 @@ export class VaultMigration {
       try {
         decoded = entry.decode(live)
         await this.removeVaultCopyIfPresent(entry, lease)
-        if (decoded.material.kind !== 'apiKey') {
-          await this.completeDelete(row, lease)
-          return
-        }
         if (row.digest !== null && itemDigest(decoded) === row.digest) {
           await this.removeLegacy(entry.key, lease)
           await this.completeDelete(row, lease)
@@ -510,30 +523,73 @@ export class VaultMigration {
     }
   }
   /**
-  The live legacy record's decoded material kind. Null when the record is
-  absent or damaged — each caller leaves those to its own recovery — and
-  every buffer is wiped before returning.
+  Drop an undo mark without leaving `retired`. A refusal has already
+  decided not to write; clearing the mark stops the next unlock from
+  retrying that decision.
   */
-  private async liveMaterialKind(
+  private async clearUndoIntent(row: MigrationRecord, lease: MigrationLease): Promise<void> {
+    if (row.undoIntent === undefined) return
+    const base = { ...row }
+    delete base.undoIntent
+    await this.save(base, lease)
+  }
+  /**
+  Finish a retired undo, including one whose legacy write landed and whose
+  process then died. The mark is `pending` before the legacy write and
+  `written` only after that write has been read back. A different legacy
+  copy is never overwritten. `written` with the copy now gone means the
+  person removed it after the restore was saved, and it is not written
+  again. `pending` with the copy gone means the write itself never became
+  visible, so the restore finishes. The active row, with the retain window
+  restarted, is committed only when the copy then reads back the same.
+  One residual remains: a kill in the gap after the bytes land and before
+  the `written` mark, if the copy is also gone before resume reads it,
+  looks like `pending` with nothing there and the restore runs again.
+  */
+  private async finishUndo(
     entry: MigrationCredential,
+    row: MigrationRecord,
     lease: MigrationLease,
-  ): Promise<VaultItem['material']['kind'] | null> {
-    let live: Uint8Array | null = null
-    let decoded: VaultItem | undefined
-    try {
-      live = await this.deps.legacy.read(entry.key)
-      lease.assertCurrent()
-      if (live === null) return null
-      try {
-        decoded = entry.decode(live)
-      } catch {
-        return null
-      }
-      return decoded.material.kind
-    } finally {
-      eraseItem(decoded)
-      live?.fill(0)
+  ): Promise<void> {
+    if (row.phase !== 'retired') throw new VaultMigrationFault('window')
+    let current = row
+    const seen = await this.legacyRelation(entry, current, lease)
+    if (seen === 'conflict' || (seen === 'absent' && current.undoIntent === 'written')) {
+      await this.clearUndoIntent(current, lease)
+      throw new VaultMigrationFault('conflict')
     }
+    if (current.undoIntent !== 'written') {
+      if (current.undoIntent !== 'pending') {
+        current = { ...current, undoIntent: 'pending' }
+        await this.save(current, lease)
+      }
+      // Read again immediately before the write. The migration lock is
+      // in-process; SecretStorage has no compare-and-swap, so this is the
+      // same re-check `store` uses, not a cross-process claim. A conflict
+      // already returned above, so what remains is absent or the same bytes.
+      const again = await this.legacyRelation(entry, current, lease)
+      if (again === 'conflict') {
+        await this.clearUndoIntent(current, lease)
+        throw new VaultMigrationFault('conflict')
+      }
+      await this.mirror(entry, current, lease)
+      current = { ...current, undoIntent: 'written' }
+      await this.save(current, lease)
+    }
+    const after = await this.legacyRelation(entry, current, lease)
+    if (after !== 'same') {
+      await this.clearUndoIntent(current, lease)
+      throw new VaultMigrationFault('conflict')
+    }
+    const base = { ...current }
+    delete base.undoIntent
+    delete base.retireIntent
+    delete base.retireNote
+    delete base.retirementNoticePending
+    await this.save(
+      { ...base, retainLegacy: true, phase: 'active', startedRelease: this.currentRelease() },
+      lease,
+    )
   }
   /** The journal's phase for a key, or null before its first copy. */
   async journalPhase(key: string): Promise<MigrationRecord['phase'] | null> {
@@ -665,6 +721,32 @@ export class VaultMigration {
       return entry.request === null ? null : vaultPrivateReadSchema.parse(entry.request)
     })
   }
+  /**
+  Authoritative read for a retired slot: the legacy copy is gone by
+  design, so the vault copy is the only value. Returns the legacy
+  envelope bytes the installed readers parse. Any other phase, or no
+  row, is not a retired slot and reads null — active slots keep
+  reading their legacy copy, unchanged. A vault copy that fails
+  validation or its journaled digest is damage and refuses, never a
+  silent absence; the caller owns the returned bytes and erases them.
+  */
+  async readRetired(key: string): Promise<Uint8Array | null> {
+    const entry = this.credential(key)
+    return await this.run(async (lease) => {
+      const row = await this.record(entry, lease)
+      if (row?.phase !== 'retired') return null
+      let item: VaultItem | undefined
+      try {
+        item = await this.deps.vault.read(entry.itemId)
+        lease.assertCurrent()
+        validateMigrationItem(item, entry.itemId)
+        if (itemDigest(item) !== row.digest) throw new VaultMigrationFault('verification')
+        return entry.encode(item)
+      } finally {
+        eraseItem(item)
+      }
+    })
+  }
   async undo(key: string): Promise<void> {
     const entry = this.credential(key)
     await this.run(async (lease) => {
@@ -682,6 +764,23 @@ export class VaultMigration {
       await this.verifyLegacy(entry, row, lease)
       await this.mirror(entry, row, lease)
       await this.save({ ...row, phase: 'undone' }, lease)
+    })
+  }
+  /**
+  D241: undo a retired slot — restore its vault bytes to the legacy store
+  byte-exact and return the slot to `active` with the retain window
+  restarted, so the next unlock does not retire it again at once. Only
+  `retired` rows undo; every other phase refuses with `window`. The vault
+  copy must pass validation and its journaled digest, and a legacy copy
+  that reappeared with different bytes is never overwritten (`conflict`);
+  one with identical bytes is simply written again.
+  */
+  async undoRetired(key: string): Promise<void> {
+    const entry = this.credential(key)
+    await this.run(async (lease) => {
+      const row = await this.record(entry, lease)
+      if (row?.phase !== 'retired') throw new VaultMigrationFault('window')
+      await this.finishUndo(entry, row, lease)
     })
   }
   async retire(key: string): Promise<boolean> {
@@ -760,7 +859,9 @@ export class VaultMigration {
         )
           throw new VaultMigrationFault('conflict')
       }
-      await this.save({ ...row, previous: undefined, phase: 'deleting' }, lease)
+      const deleting = { ...row, previous: undefined, phase: 'deleting' as const }
+      delete deleting.undoIntent
+      await this.save(deleting, lease)
       lease.assertCurrent()
       await this.deps.vault.remove(entry.itemId, () => {
         lease.assertCurrent()
@@ -775,92 +876,8 @@ export class VaultMigration {
       delete base.previous
       delete base.retireIntent
       delete base.retireNote
+      delete base.undoIntent
       await this.save({ ...base, phase: 'deleted', digest: null }, lease)
-    })
-  }
-  /**
-  Drop a copy the engine can never verify: a `copying` or `writing` row
-  whose vault item the private channel cannot serve, or whose legacy
-  record no longer decodes to an apiKey row. Saves before the apiKey gate
-  stranded such rows with a `secret` item the unlock used to skip before
-  `resume` ever saw them. The stuck item goes when it is still there, and
-  the journal row goes with it, so the opaque record keeps working in
-  SecretStorage. Anything else — an apiKey row recovery can still finish,
-  or a row with no stuck item and no opaque record — reports false and is
-  left for its own recovery, and a damaged record stays the engine's to
-  report instead of being rolled back here.
-  */
-  async rollbackCopy(key: string): Promise<boolean> {
-    const entry = this.credential(key)
-    return await this.run(async (lease) => {
-      const row = await this.record(entry, lease)
-      if (!row || (row.phase !== 'copying' && row.phase !== 'writing')) return false
-      const listed = await this.deps.vault.list()
-      lease.assertCurrent()
-      const isPresent = listed.some((metadata) => metadata.id === entry.itemId)
-      let isStuck: boolean
-      if (isPresent) {
-        let isReadable = false
-        let item: VaultItem | undefined
-        try {
-          item = await this.deps.vault.read(entry.itemId)
-          lease.assertCurrent()
-          isReadable = true
-        } catch (error: unknown) {
-          if (!(error instanceof VaultMigrationFault) || error.code !== 'invalid') throw error
-        } finally {
-          eraseItem(item)
-        }
-        isStuck = !isReadable
-      } else {
-        const kind = await this.liveMaterialKind(entry, lease)
-        if (kind === null) return false
-        isStuck = kind !== 'apiKey'
-      }
-      if (!isStuck) return false
-      if (isPresent) {
-        await this.deps.vault.remove(entry.itemId, () => {
-          lease.assertCurrent()
-        })
-        lease.assertCurrent()
-      }
-      await this.deps.journal.remove(entry.key)
-      lease.assertCurrent()
-      return true
-    })
-  }
-  /**
-  Drop a vault copy the legacy slot no longer owns: the live record
-  decodes to something other than an apiKey row (an oauth, subscription
-  or account record saved over a migrated apiKey slot) while the journal
-  still claims the old key. A readable apiKey vault item is not "stuck",
-  so `rollbackCopy` leaves it; this removes it instead, without touching
-  the live SecretStorage record. A `copying` or `writing` row goes with
-  its item the way a rollback drops it; any other owned row (`active`,
-  `retired`, `deleting`) finishes `deleted` through the interrupted
-  sign-out path, which keeps a live copy it did not expect. Anything
-  else — no row, a terminal row, an absent or damaged record, or a
-  record that still decodes to an apiKey row — reports false and changes
-  nothing. Never deletes the SecretStorage record: that is the live key.
-  */
-  async removeStaleVaultCopy(key: string): Promise<boolean> {
-    const entry = this.credential(key)
-    return await this.run(async (lease) => {
-      const row = await this.record(entry, lease)
-      if (row === null || row.phase === 'deleted' || row.phase === 'undone') return false
-      const kind = await this.liveMaterialKind(entry, lease)
-      // An apiKey record is not stale — and an absent or damaged one stays
-      // the engine's own recovery to report. A newer record the finish path
-      // below reads is re-read there, so no check here can go stale.
-      if (kind === null || kind === 'apiKey') return false
-      if (row.phase === 'copying' || row.phase === 'writing') {
-        await this.removeVaultCopyIfPresent(entry, lease)
-        await this.deps.journal.remove(entry.key)
-        lease.assertCurrent()
-        return true
-      }
-      await this.finishInterruptedDelete(entry, row, lease)
-      return true
     })
   }
   /** Startup recovery runs before first-party bindings become usable. */
@@ -892,6 +909,23 @@ export class VaultMigration {
       })
       return
     }
+    // An undo killed after its legacy write is still `retired`, with the
+    // mark saying how far the write got. Finishing it here is what the
+    // next unlock does. A conflict was already refused and the mark
+    // cleared inside `finishUndo`; startup must not warn or retry it.
+    if (phase === 'retired') {
+      await this.run(async (lease) => {
+        const row = await this.record(entry, lease)
+        if (row?.phase !== 'retired' || row.undoIntent === undefined) return
+        try {
+          await this.finishUndo(entry, row, lease)
+        } catch (error: unknown) {
+          if (error instanceof VaultMigrationFault && error.code === 'conflict') return
+          throw error
+        }
+      })
+      return
+    }
     if (phase !== 'writing') return
     // A first `store` (no `previous`) interrupted after its journal intent
     // commits but before its first vault write leaves a `writing` row with
@@ -911,9 +945,11 @@ export class VaultMigration {
       if (listed.every((metadata) => metadata.id !== row.itemId)) {
         // The atomic vault write never committed.
         if (row.previous !== undefined) {
-          // A rotation: restore the previous usable journal row.
-          await this.save({ ...row, ...row.previous, previous: undefined }, lease)
-          return false
+          // A kind-changing rotation removed the previous item before its
+          // replacement could publish. The retained legacy record is the
+          // recoverable authority, not a previous digest with no item.
+          await this.save({ ...row, previous: undefined, phase: 'copying' }, lease)
+          return true
         }
         if (await this.legacyAbsent(entry, lease)) {
           const base = { ...row }

@@ -220,7 +220,7 @@ export class TeamMcpBridge {
     return this.deps.pool
       .bridgeTools()
       .filter((offered) => allowed.has(offered.server))
-      .filter((offered) => !caller.readOnly || offered.isReadOnly)
+      .filter((offered) => !caller.readOnly || offered.isPinnedReadOnly)
       .map((offered) => ({
         name: offered.functionName,
         ...(offered.tool.description !== undefined && { description: offered.tool.description }),
@@ -245,7 +245,7 @@ export class TeamMcpBridge {
     ) {
       return this.refused(`Unknown tool: ${functionName}`)
     }
-    if (caller.readOnly && !ref.isReadOnly) {
+    if (caller.readOnly && !ref.isPinnedReadOnly) {
       return this.refused(`Not offered to a read-only role: ${functionName}`)
     }
     // Validate before any pending record exists; M50 accepts JSON objects only.
@@ -659,7 +659,7 @@ export interface BridgeChecksDeps extends WorkerCheckRouting {
   /** Resolve existing files inside this caller's copy; omitted paths are its edited files. */
   readonly pathsFor: (paths: readonly string[] | undefined) => Promise<readonly string[]>
   /** M73 packing after the caller's hooks; no output is silently clipped. */
-  readonly pack: (results: readonly CheckResult[]) => Promise<unknown>
+  readonly pack: (results: readonly CheckResult[], names: readonly string[]) => Promise<unknown>
 }
 
 export function bridgeRunChecks(deps: BridgeChecksDeps): {
@@ -735,7 +735,10 @@ export function bridgeRunChecks(deps: BridgeChecksDeps): {
         )
       }
       admit()
-      const packed = await deps.pack(results)
+      const packed = await deps.pack(
+        results,
+        chosen.map((check) => check.name),
+      )
       admit()
       return packed
     },

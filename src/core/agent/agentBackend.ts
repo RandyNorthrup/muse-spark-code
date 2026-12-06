@@ -26,13 +26,20 @@ import type {
   ScheduleRunConfirmation,
 } from '../../shared/schedule'
 import type { ApprovalMode } from '../../shared/permissionModes'
+import type { ModelReroute } from '../providers/geminiReroutes'
 import type { MediaInfo } from '../../shared/media'
 import type { SessionExport } from '../export/sessionTransfer'
 import type { GitDraftOutputPort } from '../git/gitText'
+import type { FeedbackRequest } from '../backends/musecode/feedback'
 import type { ExtensionHookDispatch, ExtensionHookEvent } from '../backends/modelapi/extensionHooks'
 import type { UnattendedRun } from '../schedules/unattended'
 
-export type BackendKind = 'museCode' | 'modelApi'
+/**
+A conversation host's kind: Muse Code over MSP, the Model API engine, or
+an external ACP agent leading as orchestrator (D250). `external` is never
+a sign-in backend: the agent keeps its own sign-in and its own payer.
+*/
+export type BackendKind = 'museCode' | 'modelApi' | 'external'
 
 /** Shared empty result; importing it never loads a backend bundle. */
 export const NO_EXTENSION_HOOK_DISPATCH: ExtensionHookDispatch = {
@@ -74,6 +81,8 @@ export interface HostExit {
 // `is…` guards instead, which read the name and the field every copy sets;
 // the lint config refuses `instanceof` on these classes in src/.
 const SESSION_NOT_LOADED_ERROR = 'SessionNotLoadedError'
+/** The brand a load failure carries when no host holds the session id. */
+export const SESSION_NOT_FOUND_ERROR = 'SessionNotFoundError'
 const PROMPT_SETTLED_ERROR = 'PromptSettledError'
 const GOAL_REFUSED_ERROR = 'GoalRefusedError'
 const MUSE_CODE_FAULT_ERROR = 'MuseCodeFaultError'
@@ -99,6 +108,23 @@ export class SessionNotLoadedError extends Error {
     super(message)
     this.name = SESSION_NOT_LOADED_ERROR
   }
+}
+
+/**
+A load named a session id no host holds (never opened, or gone before the
+load). The agent answers resource-not-found, never an internal error. The
+name alone is the brand: the agent already knows the id from its request.
+*/
+export class SessionNotFoundError extends Error {
+  public constructor(public readonly sessionId: string) {
+    super(`session ${sessionId} is not known to this host`)
+    this.name = SESSION_NOT_FOUND_ERROR
+  }
+}
+
+/** Whether a load failed for a session id no host holds. */
+export function isSessionNotFoundError(error: unknown): error is SessionNotFoundError {
+  return isNamedError(error, SESSION_NOT_FOUND_ERROR)
 }
 
 /** Whether a host refused a command for a session it no longer holds. */
@@ -154,12 +180,20 @@ captured live 2026-10-02 on Muse Code 1.4.2):
   "approval decide settlement failed: approval ledger durability fence…"
   (meta-models/muse-code-sdk#29); after the replay fault it does so for
   every decision of that session.
+- `approvalPersistence` (RLF-HARVEST H1, captured live 2026-10-30 on
+  Muse Code 1.4.7): `approval/decide` answers -32603 `internal` with
+  "approval persistence timed out; the decision may still apply…" after
+  about ten seconds, while Muse Code goes on to settle it `accepted`.
+  The host returns this fault only once its own stage news confirms the
+  decision applied; a stage still waiting after the settle window is a
+  `DecisionNotAppliedError` instead.
 */
-export type MuseCodeFault = 'approvalReplay' | 'approvalLedger'
+export type MuseCodeFault = 'approvalReplay' | 'approvalLedger' | 'approvalPersistence'
 
 const MUSE_CODE_FAULTS: readonly unknown[] = [
   'approvalReplay',
   'approvalLedger',
+  'approvalPersistence',
 ] satisfies readonly MuseCodeFault[]
 
 export class MuseCodeFaultError extends Error {
@@ -358,7 +392,6 @@ export interface ModelSummary {
   readonly trainsOnContent?: boolean | undefined
   readonly planLimitsUrl?: string | undefined
   /**
-  /**
   Why this model cannot run the coding agent (tool calling unconfirmed):
   lists show it with this limit stated instead of hiding it, and an
   agent turn on it is refused with this sentence. Absent when it can.
@@ -377,6 +410,27 @@ export interface ModelSummary {
   readonly defaultEffort?: EffortLevel | undefined
   readonly fastTier?:
     { readonly id: string; readonly name: string; readonly description: string } | undefined
+  /**
+  A served catalogue's effort tiers (C-M106-3): the ordered selectable
+  tiers, their display strings, and the row's default, as `model/list`
+  sent them. Absent where the backend reports none; unknown tiers ride
+  verbatim so a later tier never breaks the list.
+  */
+  readonly variants?: readonly string[] | 'unknown' | undefined
+  readonly reasoningEffortVariants?:
+    readonly { readonly tier: string; readonly description?: string | undefined }[] | undefined
+  readonly defaultReasoningEffort?: string | undefined
+  /**
+  The model's lifecycle honesty (PROV-HONEST): `lifecycle` from the
+  provider's list or the catalogue (absent while active), `retiresAt`
+  where a shutdown day is announced, `beta` while the catalogue calls
+  it beta, and `reroute` while Google serves the id with another model.
+  The picker names each; nothing here blocks selecting the model.
+  */
+  readonly lifecycle?: 'deprecated' | 'retired' | undefined
+  readonly retiresAt?: string | undefined
+  readonly beta?: boolean | undefined
+  readonly reroute?: ModelReroute | undefined
 }
 
 export interface SkillSummary {
@@ -438,6 +492,61 @@ export interface ComputerUseSetup {
   readonly setup: string
   readonly message?: string | undefined
   readonly refused?: string | undefined
+}
+
+/** A `session/leave` handoff's settlement (M127, 1.4.11): open vocabularies. */
+export interface SessionLeave {
+  readonly outcome: string
+  readonly reason?: string | undefined
+}
+
+/** One skill activation to apply (M127, `skill/setActivation`). */
+export interface SkillActivationChange {
+  readonly selector: string
+  readonly scope: string
+  readonly activation: string
+}
+
+/** The activation in force after the write, plus what it replaced. */
+export interface SkillActivation {
+  readonly selector: string
+  readonly scope: string
+  readonly activation: string
+  readonly previous: string
+  readonly status: string
+}
+
+/** Skip or retry one workflow child (M127, `workflow/childControl`). */
+export interface WorkflowChildControl {
+  readonly workflowRunId: string
+  readonly childId: string
+  readonly attempt: number
+  readonly action: string
+}
+
+/** One row of the Settings apps list (M127, `computerUseSettings/read`). */
+export interface ComputerUseAppRow {
+  readonly bundleId: string
+  readonly choice: string
+  readonly lastAskedAt?: string | undefined
+  readonly locked?: boolean | undefined
+  readonly lockedBy?: string | undefined
+  readonly name?: string | undefined
+}
+
+/** One row of the Settings blocked-apps list. */
+export interface ComputerUseBlockedAppRow {
+  readonly bundleId: string
+  readonly locked: boolean
+  readonly prefix?: boolean | undefined
+}
+
+/** The host's computer-use settings (M127, `computerUseSettings/read`). */
+export interface ComputerUseSettingsInfo {
+  readonly blockedApps: readonly ComputerUseBlockedAppRow[]
+  readonly computerControl: string
+  readonly screenshots: string
+  readonly apps?: readonly ComputerUseAppRow[] | undefined
 }
 
 /**
@@ -601,6 +710,11 @@ export type WithdrawOutcome =
 export interface CompactOutcome {
   readonly status: string
   readonly reason: string | undefined
+  /** Turns folded into the summary; present when the backend counted them. */
+  readonly turns?: number
+  /** Replay entries before and after; present when the backend measured them. */
+  readonly beforeEntries?: number
+  readonly afterEntries?: number
 }
 
 export interface ApprovalDecision {
@@ -685,6 +799,45 @@ export function sessionRecordsPage(
     sessions: ordered.slice(start, end),
     nextCursor: end > start && end < ordered.length ? String(end) : undefined,
   }
+}
+
+/**
+Further pages for ids the loaded ones did not name (M88, PLAN.md D67):
+page from `startCursor` until every wanted id is seen or the list ends. A
+cursor seen before ends it too: the list is not advancing (Muse Code's
+cursors are the CLI's, opaque). Pure orchestration over `fetchPage`.
+*/
+export async function pageSessionsUntilFound(
+  fetchPage: (cursor: string | undefined) => Promise<SessionPage>,
+  wanted: ReadonlySet<string>,
+  startCursor: string | undefined,
+  isCancelled: () => boolean,
+): Promise<readonly SessionRecord[]> {
+  if (startCursor === undefined || wanted.size === 0) {
+    return []
+  }
+  const records: SessionRecord[] = []
+  const found = new Set<string>()
+  const seen = new Set<string>()
+  let cursor: string | undefined = startCursor
+  while (cursor !== undefined && !isCancelled()) {
+    if (seen.has(cursor)) {
+      return records
+    }
+    seen.add(cursor)
+    const page = await fetchPage(cursor)
+    records.push(...page.sessions)
+    for (const record of page.sessions) {
+      if (wanted.has(record.sessionId)) {
+        found.add(record.sessionId)
+      }
+    }
+    if (found.size >= wanted.size || isCancelled()) {
+      return records
+    }
+    cursor = page.nextCursor
+  }
+  return records
 }
 
 /** What a resumed or forked session's history yields for the transcript. */
@@ -777,8 +930,24 @@ export interface AgentSession {
   reviewer agrees with it: the session is not quarantined, and `actualMode`
   is the running mode the surface must show instead (empty when unknown).
   */
+  /** The effort the session currently holds, where the host tracks one. */
+  readonly currentEffort?: string
+  /**
+  Whether the session's model serves this effort tier. A default is sent
+  only where this says so; an explicit setting the model cannot serve is
+  refused by setReasoningEffort instead. Absent keeps today's send.
+  */
+  readonly servesReasoningEffort?: (reasoningEffort: string) => boolean
+  readonly setOutputCap?: (cap: number) => Promise<void>
+  /** One of the four MSP approval modes (shared/permissionModes.ts). */
   setApprovalMode(mode: string): Promise<void>
   compact(): Promise<CompactOutcome>
+  /**
+  Remove one pinned side constraint by its verbatim text (RLF-PINNED);
+  false when it is not pinned. Absent where the backend holds no pins of
+  its own (Muse Code compacts inside the CLI).
+  */
+  readonly unpinConstraint?: ((text: string) => boolean) | undefined
   decideApproval(decision: ApprovalDecision): Promise<void>
   answerQuestions(userInputId: string, answers: readonly QuestionAnswer[]): Promise<void>
   /** Decline the prompt: the tool call resolves with a cancelled result the model sees (M16). */
@@ -913,6 +1082,47 @@ export interface AgentSession {
   without it offers no Edit: the controller refuses before asking.
   */
   readonly withdrawQueued?: (ref: QueuedMessageRef) => Promise<WithdrawOutcome>
+  /**
+  Scrub registered literals from a feedback note for its preview
+  (C-M106-3R2): Muse Code only; a session without it previews the note
+  unchanged and the dialog still applies the shared pattern detector.
+  */
+  readonly previewFeedbackNote?: (note: string) => string
+  /**
+  Send the confirmed note with its classification (`feedback/submit`,
+  C-M106-3R2): Muse Code only, granted at the handshake. Files and the
+  session record are never attached: no captured frame certifies them, so
+  the reader refuses them with the upstream request. A session without
+  it offers no Send: the controller refuses before dispatch.
+  */
+  readonly submitFeedback?: (input: FeedbackRequest) => Promise<string>
+  /**
+  Apply a skill activation (M127, MSP `skill/setActivation`): the
+  selector names a skill from the session's catalog, the scope its
+  source. Absent where the backend keeps no skills.
+  */
+  readonly setSkillActivation?: (change: SkillActivationChange) => Promise<SkillActivation>
+  /**
+  Pause a live workflow run (M127, MSP `workflow/pause`). Absent where
+  the backend runs no workflows.
+  */
+  readonly pauseWorkflowRun?: (workflowRunId: string) => Promise<string>
+  /**
+  Cancel a workflow run (M127, MSP `workflow/cancel`). Absent where the
+  backend runs no workflows.
+  */
+  readonly cancelWorkflowRun?: (workflowRunId: string) => Promise<string>
+  /**
+  Skip or retry one workflow child (M127, MSP `workflow/childControl`),
+  keyed by the `(childId, attempt)` pair the run's `children[]` carries.
+  Absent where the backend runs no workflows.
+  */
+  readonly controlWorkflowChild?: (control: WorkflowChildControl) => Promise<string>
+  /**
+  The session's computer-use setup state (M127, MSP
+  `computerUseSetup/read`). Absent where the backend has no such setup.
+  */
+  readonly readComputerUseSetup?: () => Promise<ComputerUseSetup>
   dispose(): void
 }
 
@@ -999,6 +1209,25 @@ export interface AgentHost {
   setup.
   */
   readonly checkComputerUseSetup?: () => Promise<ComputerUseSetup>
+  /**
+  Hand a loaded session to another host (M127, MSP `session/leave`,
+  1.4.11): the ack admits, then the handoff settles on
+  `session/leaveCompleted` matched by commandId. Absent where the
+  backend keeps no sessions to hand off.
+  */
+  readonly leaveSession?: (
+    sessionId: string,
+    options?: { readonly stop?: boolean },
+  ) => Promise<SessionLeave>
+  /**
+  The host's computer-use settings (M127, MSP
+  `computerUseSettings/read`). Absent where the backend has no such
+  settings.
+  */
+  readonly readComputerUseSettings?: (options?: {
+    readonly installed?: boolean
+    readonly showBuiltIns?: boolean
+  }) => Promise<ComputerUseSettingsInfo>
   readonly sessionCount: number
   close(): Promise<void>
 }

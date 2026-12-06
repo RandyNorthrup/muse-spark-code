@@ -15,8 +15,11 @@
     <script>
       // `?bundle=models` loads the Models & Agents panel's own bundle
       // (M95) instead of the chat's, with its own stylesheet.
+      // `?bundle=judgeSetup` loads the setup wizard's (M125 lane W).
       const requestedBundle = new URLSearchParams(location.search).get('bundle')
-      const harnessBundle = ['models', 'usage'].includes(requestedBundle) ? requestedBundle : 'main'
+      const harnessBundle = ['models', 'usage', 'judgeSetup'].includes(requestedBundle)
+        ? requestedBundle
+        : 'main'
       if (harnessBundle === 'usage') document.write('<script src="/usage-harness.js"><\/script>')
       if (harnessBundle === 'models') {
         document.documentElement.classList.add('models-harness')
@@ -28,32 +31,42 @@
     </script>
     <script>
       // `?lang=<id>` renders the panel in l10n/ui.<id>.json, and
-      // `?lang=pseudo` in the pseudo-locale table scripts/pseudo-l10n.mjs
-      // writes (PLAN.md D33). The table goes into the page as the host puts
-      // it into a webview's HTML: a JSON <script id="muse-l10n"> holding
-      // `{ locale, table }`, with <html lang> set. The bundle reads it on
-      // its first run, so it is fetched synchronously, before the bundle's
-      // <script> below; without `?lang` nothing here runs. A table that
-      // cannot be read, or that the webview refuses, fails the page
-      // (harnessErrors, further down).
+      // `?lang=pseudo` or `?lang=pseudo-rtl` in the pseudo-locale tables
+      // scripts/pseudo-l10n.mjs writes (PLAN.md D33, M111 D91.20). The
+      // table goes into the page as the host puts it into a webview's
+      // HTML: a JSON <script id="muse-l10n"> holding `{ locale, table }`,
+      // with <html lang> set. The bundle reads it on its first run, so it
+      // is fetched synchronously, before the bundle's <script> below;
+      // without `?lang` nothing here runs. A table that cannot be read, or
+      // that the webview refuses, fails the page (harnessErrors, further
+      // down). The pseudo-RTL table also flips the page direction, so the
+      // mirrored layout renders.
       const harnessL10n = (() => {
         const lang = new URLSearchParams(location.search).get('lang')
         if (lang === null) {
           return {}
         }
         try {
-          const isPseudo = lang === 'pseudo'
+          const pseudoUi = {
+            pseudo: 'l10n/ui.pseudo.json',
+            'pseudo-rtl': 'l10n/ui.pseudo-rtl.json',
+          }[lang]
+          const pseudoUsage = {
+            pseudo: 'l10n/usage.pseudo.json',
+            'pseudo-rtl': 'l10n/usage.pseudo-rtl.json',
+          }[lang]
+          const isPseudo = pseudoUi !== undefined
           if (!isPseudo && !/^[a-z]{2,3}(?:-[a-z\d]+)*$/.test(lang)) {
             throw new Error('not a VS Code language id')
           }
-          const url = isPseudo ? 'l10n/ui.pseudo.json' : `../../l10n/ui.${lang}.json`
+          const url = pseudoUi ?? `../../l10n/ui.${lang}.json`
           const request = new XMLHttpRequest()
           request.open('GET', url, false)
           request.send()
           if (request.status !== 200) {
             throw new Error(`${url}: HTTP ${String(request.status)}`)
           }
-          // The pseudo table is English underneath: its plural rules apply.
+          // A pseudo table is English underneath: its plural rules apply.
           const locale = isPseudo ? 'en' : lang
           const table = JSON.parse(request.responseText)
           const element = document.createElement('script')
@@ -62,7 +75,7 @@
           element.textContent = JSON.stringify({ locale, table })
           document.head.append(element)
           if (harnessBundle === 'usage') {
-            const usageUrl = isPseudo ? 'l10n/usage.pseudo.json' : `../../l10n/usage.${lang}.json`
+            const usageUrl = pseudoUsage ?? `../../l10n/usage.${lang}.json`
             const usageRequest = new XMLHttpRequest()
             usageRequest.open('GET', usageUrl, false)
             usageRequest.send()
@@ -79,6 +92,9 @@
             document.head.append(usageElement)
           }
           document.documentElement.lang = locale
+          if (lang === 'pseudo-rtl') {
+            document.documentElement.dir = 'rtl'
+          }
           return { lang, table }
         } catch (error) {
           return { lang, error: `?lang=${lang}: ${String(error)}` }
@@ -249,7 +265,7 @@
       // Models captures finish counted actions after a lazy section arrives.
       if (harnessBundle === 'models')
         globalThis.harnessSceneWorkPending = () => pendingScenarioEvents > 0 || pendingFinds > 0
-      const whenFound = (selector, fn) => {
+      const whenFound = (selector, fn, settleMs = SETTLE_MS) => {
         if (isScenarioDone) refuse(`scene work after scenarioDone() in ${playingScenario}`)
         pendingFinds += 1
         const look = (waited) => {
@@ -271,7 +287,7 @@
           notePlayed()
         }
         // kept-timing: host-message delivery and React paints settle before the first readiness probe.
-        setTimeout(() => look(0), SETTLE_MS)
+        later(settleMs, () => look(0))
       }
       const files = [
         'src/extension.ts',
@@ -334,7 +350,12 @@
         height: 695,
         sizeBytes: 12345,
       })
-      let composer = { effort: 'high', isThinkingEnabled: true, permissionMode: 'manual' }
+      let composer = {
+        effort: 'high',
+        isThinkingEnabled: true,
+        isFastEnabled: false,
+        permissionMode: 'manual',
+      }
       // M79: where the harness's plan is saved, and a plan reply in the shape
       // Muse Code's `plan` skill sends it in Plan mode (captured live
       // 2026-09-27): the handoff, the plan, the handoff again.
@@ -425,6 +446,41 @@
         },
       ]
       const archivedIds = ['week']
+      // --- Prompt sequences and bookmarks (M88) ---
+      const storedSequences = [
+        {
+          schemaVersion: 1,
+          id: 'seq-1',
+          name: 'Morning review',
+          steps: ['Summarise the overnight failures.', 'File the follow-ups.'],
+          scope: 'user',
+          createdAt: ago(2 * 24 * HOUR),
+          updatedAt: ago(2 * HOUR),
+        },
+        {
+          schemaVersion: 1,
+          id: 'seq-2',
+          name: 'Release notes',
+          steps: ['List the merged changes.'],
+          scope: 'workspace',
+          createdAt: ago(9 * 24 * HOUR),
+          updatedAt: ago(9 * 24 * HOUR),
+        },
+      ]
+      const storedBookmarks = [
+        {
+          backend: 'modelApi',
+          sessionId: 'now',
+          title: 'Fix the parser',
+          bookmarkedAtMs: Date.now() - 2 * HOUR,
+        },
+        {
+          backend: 'modelApi',
+          sessionId: 'missing-chat',
+          title: 'Stored title of a gone session',
+          bookmarkedAtMs: Date.now() - 26 * HOUR,
+        },
+      ]
       const storedHistory = (sessionId, row, lastTurnId) => {
         const items = [
           {
@@ -495,6 +551,9 @@
       // a table it refused is reported so, and the page would otherwise be
       // checked in English as if it were translated.
       const webviewErrors = []
+      // What the webview reported on any page, for a page that ends without a result: a panel that
+      // refused its state stays on its first screen, and only the refusal names the field.
+      const webviewSaid = []
       let hasWebviewReady = false
       let hasScheduleHarnessMounted = false
       const scenarioName = new URLSearchParams(location.search).get('scenario')
@@ -505,6 +564,221 @@
         } else {
           localStorage.setItem('museSpark.chatGptPlanNotice.v1', '1')
         }
+      }
+      // M100 U: synthetic, strict lane-0 messages; no sockets or model calls.
+      const deviceId = '1'.repeat(32)
+      const devicePair = '2'.repeat(32)
+      const deviceHash = '4'.repeat(64)
+      const deviceInvitation = {
+        version: 1,
+        invitationId: '5'.repeat(32),
+        deviceId,
+        certificateDerBase64: 'AAAA',
+        fingerprint: deviceHash,
+        endpoint: { address: '10.2.3.4', port: 32123 },
+        issuedAt: 1000,
+        expiresAt: 2000,
+      }
+      const deviceConfirmation = {
+        version: 1,
+        pairId: devicePair,
+        localInvitationId: deviceInvitation.invitationId,
+        peerInvitationId: '6'.repeat(32),
+        localFingerprint: deviceHash,
+        peerFingerprint: '7'.repeat(64),
+        transcriptDigest: '8'.repeat(64),
+        confirmedAt: 1500,
+        signatureBase64: 'AAAA',
+      }
+      const devicePeerInvitation = {
+        ...deviceInvitation,
+        invitationId: '6'.repeat(32),
+        fingerprint: '0123456789abcdef'.repeat(4),
+      }
+      const deviceCaps = {
+        workers: 2,
+        processes: 4,
+        heavyChecks: 1,
+        tokens: 1000,
+        spendUsd: 1,
+        artifactBytes: 1024,
+      }
+      // M100P2U: synthetic phase-2 view facts; lane W wires the real host.
+      const deviceOwnerGrant = {
+        version: 1,
+        grantId: 'c'.repeat(32),
+        grantRevision: 1,
+        pairId: devicePair,
+        ownerId: 'a'.repeat(32),
+        roleId: '3'.repeat(32),
+        mode: 'manual',
+        repositoryId: 'b'.repeat(32),
+        lanes: true,
+        checks: false,
+        quota: deviceCaps,
+        issuedAt: 1000,
+        expiresAt: 2000,
+        requiresStepUp: false,
+      }
+      const deviceCapability = {
+        version: 1,
+        deviceId,
+        receiverIncarnationId: '9'.repeat(32),
+        observedAt: 1000,
+        platform: 'darwin',
+        osVersion: '26.0',
+        tools: ['read'],
+        engines: [],
+        presence: { touchId: true, windowsHello: false, tpm: false, secureEnclave: true },
+        power: 'battery',
+        sleepInhibited: true,
+        slotCap: 2,
+        pressure: { cpuPercent: 42, memoryPercent: 61, diskPercent: 73, transportResets: 3 },
+      }
+      const deviceThrottled = {
+        version: 1,
+        pairId: devicePair,
+        unknownSince: 1000,
+        reason: 'pressure',
+      }
+      const deviceOffer = {
+        deviceId,
+        receiverIncarnationId: '9'.repeat(32),
+        poolId: 'a'.repeat(32),
+        repositoryId: 'b'.repeat(32),
+        grantId: 'c'.repeat(32),
+        grantRevision: 1,
+        platform: 'darwin',
+        toolchainDigest: 'd'.repeat(64),
+        lanes: true,
+        checks: true,
+        caps: deviceCaps,
+        checkIds: ['e'.repeat(32)],
+        entries: [
+          {
+            entryId: 'f'.repeat(32),
+            roleId: '3'.repeat(32),
+            model: { providerId: 'local', modelId: 'qualified-model' },
+            capabilities: {
+              vision: false,
+              tools: true,
+              structuredOutput: true,
+              hostedSearch: false,
+              reasoningEffort: false,
+            },
+            readiness: 'ready',
+            payer: 'local',
+            caps: deviceCaps,
+          },
+        ],
+      }
+      const deviceMakerApproval = {
+        requestId: 'c'.repeat(32),
+        digest: 'd'.repeat(64),
+        target: {
+          kind: 'printer',
+          name: 'sim-printer',
+          endpoint: '/dev/ttyUSB0',
+          reportedAs: 'Marlin 2.1',
+          simulated: true,
+        },
+        operation: 'actuate',
+        preview: [
+          { kind: 'text', text: 'G1 X10 Y10 F1500' },
+          { kind: 'text', text: 'M104 S210' },
+        ],
+        analysis: {
+          bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 0 } },
+          maxTempC: 210,
+          maxFeedMmMin: 1500,
+          unknownCommands: [],
+        },
+        expiresAt: 2000000000000,
+      }
+      let deviceRevision = 0
+      const deviceFixture = (name) => {
+        const status = name.includes('uncertain')
+          ? 'uncertain'
+          : name.includes('blocked')
+            ? 'blocked-or-unreachable'
+            : name.includes('incompatible')
+              ? 'incompatible'
+              : name.includes('offline')
+                ? 'offline'
+                : name.includes('paused')
+                  ? 'paused'
+                  : 'connected'
+        const message = {
+          type: 'deviceState',
+          revision: ++deviceRevision,
+          state:
+            name === 'devices-off'
+              ? { enabled: false }
+              : {
+                  enabled: true,
+                  discoveryEnabled: name === 'devices-discovery',
+                  ...(name === 'devices-maker' && { makerApproval: deviceMakerApproval }),
+                  devices: [
+                    {
+                      deviceId,
+                      pairId: devicePair,
+                      label: 'Mac receiver',
+                      fingerprint: deviceHash,
+                      endpoint: deviceInvitation.endpoint,
+                      status,
+                      lastObservedAt: 1000,
+                      waitingApprovals:
+                        name.includes('waiting') || name === 'devices-prompts-narrow' ? 1 : 0,
+                      unresolvedAttempts: status === 'connected' ? 0 : 1,
+                      retainedLiabilityUsd: status === 'connected' ? 0 : 1,
+                      offers: [deviceOffer],
+                    },
+                  ],
+                },
+        }
+        return message
+      }
+      const deviceReply = (message) => {
+        const response = deviceFixture(scenarioName)
+        // Action facts are emitted only in correlated replies.
+        let setup
+        if (scenarioName === 'devices-discovery')
+          setup = { discovery: { serviceId: '_musespark._tcp', port: 32123 } }
+        else if (scenarioName === 'devices-owners')
+          setup = {
+            owners: [{ ownerId: 'a'.repeat(32), grants: [deviceOwnerGrant] }],
+          }
+        else if (scenarioName === 'devices-prompts-narrow')
+          setup = { stepUp: { grantId: 'c'.repeat(32) } }
+        else if (scenarioName === 'devices-power')
+          setup = { capability: deviceCapability, throttled: deviceThrottled }
+        else if (scenarioName === 'devices-blocked')
+          setup = { listenerApplication: 'Editor host', interfaceLabel: 'LAN en0' }
+        // M100P2U: keep the fixture's phase-2 facts and add the reply's
+        // correlation ids, so the strict panel schema parses.
+        response.setup = {
+          ...setup,
+          viewId: message.viewId,
+          requestId: message.requestId,
+          listenerApplication: 'Editor host',
+          interfaceLabel: 'LAN en0',
+        }
+        if (scenarioName.includes('blocked')) response.setup.failure = 'blocked-or-unreachable'
+        if (message.action.kind === 'pair') response.setup.invitation = deviceInvitation
+        if (message.action.kind === 'revokeGrant')
+          response.setup.grantRefusal = {
+            version: 1,
+            pairId: devicePair,
+            ownerId: message.action.ownerId,
+            reason: 'grant-revoked',
+            retryable: false,
+          }
+        if (message.action.kind === 'answerMakerApproval') delete response.state.makerApproval
+        if (message.action.kind === 'importInvitation')
+          response.setup.invitation = devicePeerInvitation
+        if (message.action.kind === 'confirmFingerprint')
+          response.setup.confirmation = deviceConfirmation
+        send(response)
       }
       // M25: the conversation a panel saved in VS Code's webview state before
       // the crash screen's Reload, as the webview's own snapshot writes it.
@@ -606,6 +880,25 @@
               send({ type: 'usage/state', state })
               break
             }
+            case 'previewFeedback': {
+              // The feedback dialog's scrubbed preview: no literals are
+              // registered in the harness, so the note comes back unchanged.
+              hostLater(0, () =>
+                send({ type: 'feedbackPreview', requestId: message.requestId, note: message.note }),
+              )
+              break
+            }
+            case 'submitFeedback': {
+              // The dialog's confirmed send: the captured note-only upload line.
+              hostLater(0, () =>
+                send({
+                  type: 'feedbackOutcome',
+                  requestId: message.requestId,
+                  outcome: shown('Feedback uploaded.'),
+                }),
+              )
+              break
+            }
             case 'sharingAction': {
               let value
               if (message.action === 'list')
@@ -651,8 +944,32 @@
               hostLater(0, () => send({ type: 'sharingResult', id: message.id, value }))
               break
             }
+            case 'deviceRequest': {
+              deviceReply(message)
+              break
+            }
             case 'hostAction': {
               if (message.action === 'reload') location.reload()
+              break
+            }
+            case 'requestSessionLists': {
+              // M127: the recorded 1.4.9 echo rows (one disabled SessionStart
+              // hook; no background tasks, no plugins).
+              hostLater(0, () =>
+                send({
+                  type: 'sessionLists',
+                  tasks: [],
+                  hooks: [
+                    {
+                      key: '/home/randy/lanes/MUSEUPDATE.app/home/data/muse-spark-code/resource-created/trees/muse-tree-ce2b4ea5-1911-4e24-a779-4f1d02e684ea/musews/.muse/hooks.json:session_start:def-589c31907f2c758b',
+                      event: 'sessionStart',
+                      handlerKind: 'project',
+                      enabled: false,
+                    },
+                  ],
+                  plugins: [],
+                }),
+              )
               break
             }
             case 'readReference': {
@@ -663,7 +980,9 @@
                     response.json(),
                   ),
                   fetch(
-                    harnessL10n.lang === undefined || harnessL10n.lang === 'pseudo'
+                    harnessL10n.lang === undefined ||
+                      harnessL10n.lang === 'pseudo' ||
+                      harnessL10n.lang === 'pseudo-rtl'
                       ? '../../package.nls.json'
                       : `../../package.nls.${harnessL10n.lang}.json`,
                   ).then((response) => response.json()),
@@ -760,10 +1079,18 @@
             case 'models/numCtx':
             case 'models/filter':
             case 'suggestions/accept':
-            case 'suggestions/change': {
+            case 'suggestions/change':
+            case 'vaultReady': {
               // Answered by the panel's fake host further down (M95 lane M);
               // `modelsAnswer` is defined by the time any page posts.
               modelsAnswer(message)
+              break
+            }
+            case 'judgeSetup/ready':
+            case 'judgeSetup/command':
+            case 'judgeSetup/openExternal': {
+              // Answered by the wizard's fake host (M125 lane W).
+              judgeSetupAnswer(message)
               break
             }
             case 'requestLegalFix': {
@@ -1001,6 +1328,81 @@
               send({ type: 'sessionList', sessions: storedSessions, archivedIds })
               break
             }
+            // --- Prompt sequences and bookmarks (M88) ---
+            case 'bookmarkSet': {
+              const at = storedBookmarks.findIndex(
+                (record) =>
+                  record.backend === message.backend && record.sessionId === message.sessionId,
+              )
+              if (message.isBookmarked && at === -1) {
+                storedBookmarks.push({
+                  backend: message.backend,
+                  sessionId: message.sessionId,
+                  title: message.title,
+                  bookmarkedAtMs: Date.now(),
+                })
+              } else if (!message.isBookmarked && at !== -1) {
+                storedBookmarks.splice(at, 1)
+              }
+              send({ type: 'bookmarks', bookmarks: storedBookmarks })
+              break
+            }
+            case 'requestSequences': {
+              hostLater(40, () =>
+                send({
+                  type: 'sequenceLibrary',
+                  sequences: storedSequences,
+                  hasWorkspace: true,
+                }),
+              )
+              break
+            }
+            case 'sequenceSave': {
+              const at = storedSequences.findIndex(
+                (row) => row.scope === message.sequence.scope && row.id === message.sequence.id,
+              )
+              if (at === -1) {
+                storedSequences.push(message.sequence)
+              } else {
+                storedSequences[at] = message.sequence
+              }
+              send({ type: 'sequenceLibrary', sequences: storedSequences, hasWorkspace: true })
+              break
+            }
+            case 'sequenceDelete': {
+              const at = storedSequences.findIndex(
+                (row) => row.scope === message.scope && row.id === message.id,
+              )
+              if (at !== -1) {
+                storedSequences.splice(at, 1)
+              }
+              send({ type: 'sequenceLibrary', sequences: storedSequences, hasWorkspace: true })
+              break
+            }
+            case 'sequenceStart': {
+              const row = storedSequences.find(
+                (candidate) => candidate.scope === message.scope && candidate.id === message.id,
+              )
+              if (row !== undefined) {
+                hostLater(40, () =>
+                  send({
+                    type: 'sequenceState',
+                    run: {
+                      sequenceId: row.id,
+                      scope: row.scope,
+                      name: row.name,
+                      step: 1,
+                      total: row.steps.length,
+                    },
+                  }),
+                )
+              }
+              break
+            }
+            case 'sequenceStop': {
+              send({ type: 'sequenceState' })
+              break
+            }
             case 'resumeSession': {
               const row = storedSessions.find((s) => s.sessionId === message.sessionId)
               // kept-timing: resume delivers history and session state after its host request.
@@ -1132,6 +1534,7 @@
               break
             }
             case 'webviewError': {
+              webviewSaid.push(message.message)
               if (harnessL10n.lang !== undefined) {
                 webviewErrors.push(`?lang=${harnessL10n.lang}: the webview: ${message.message}`)
               }
@@ -1372,7 +1775,15 @@
               break
             }
           }
-          if (['ready', 'modelsPanel/ready', 'tasksReady'].includes(message.type)) {
+          if (
+            [
+              'ready',
+              'modelsPanel/ready',
+              'tasksReady',
+              'devicesReady',
+              'judgeSetup/ready',
+            ].includes(message.type)
+          ) {
             hasWebviewReady = true
             window.dispatchEvent(new Event('webviewReady'))
           }
@@ -1397,6 +1808,11 @@
           'copilot-plan-narrow',
         ].includes(surfaceScenario)
       ) {
+        document.documentElement.style.width = '100%'
+        document.body.style.width = '100%'
+      }
+      if (new URLSearchParams(location.search).get('scenario')?.startsWith('devices-')) {
+        document.body.dataset.surface = 'devices'
         document.documentElement.style.width = '100%'
         document.body.style.width = '100%'
       }
@@ -1533,6 +1949,9 @@
         'Session Board': ['boardTitle'],
         // The permission-mode button reads "<title>: <mode>".
         'Permission Mode: Manual': ['permissionModeTitle', 'permissionModes.manual'],
+        // The reply menu's feedback pill reads the dialog's title.
+        'Send feedback to Muse Code': ['feedbackTitle'],
+        'Feedback uploaded.': ['feedbackUploaded'],
         // The Models & Agents panel's buttons carry text, not aria-labels
         // (M95): the steps below click them by that text.
         'Pick a Provider': ['wizardPickProvider'],
@@ -1738,6 +2157,22 @@
           privacyNote: 'Routing chooses who sees the prompt.',
         },
         {
+          id: 'gemini',
+          label: 'Google Gemini',
+          description: 'Gemini models on the generateContent API',
+          category: 'cloud',
+          format: 'gemini',
+          originKind: 'fixed',
+          originDisplay: 'https://generativelanguage.googleapis.com',
+          auth: 'apiKey',
+          connectOAuth: false,
+          keyHint: 'The key from AI Studio',
+          keyPage: 'https://aistudio.google.com/apikey',
+          docsUrl: 'https://ai.google.dev/gemini-api/docs',
+          privacyNote:
+            'Every request from here carries store=false, so Google does not store your prompts and responses, even on a project that stores by default.',
+        },
+        {
           id: 'ollama',
           label: 'Ollama',
           description: 'Models on this computer through Ollama',
@@ -1785,6 +2220,8 @@
             cheapestCapable: true,
             largestContext: false,
             isNew: false,
+            deprecated: false,
+            beta: false,
           },
         },
         {
@@ -1806,6 +2243,8 @@
             cheapestCapable: false,
             largestContext: false,
             isNew: true,
+            deprecated: false,
+            beta: false,
           },
         },
         {
@@ -1824,6 +2263,8 @@
             cheapestCapable: false,
             largestContext: false,
             isNew: false,
+            deprecated: true,
+            beta: false,
           },
         },
         {
@@ -1846,6 +2287,8 @@
             cheapestCapable: false,
             largestContext: true,
             isNew: false,
+            deprecated: false,
+            beta: false,
           },
         },
         {
@@ -1868,6 +2311,8 @@
             cheapestCapable: false,
             largestContext: false,
             isNew: true,
+            deprecated: false,
+            beta: true,
           },
         },
       ]
@@ -2009,6 +2454,17 @@
           case 'models-credential': {
             return wizard('credential', { blockers: [] })
           }
+          case 'models-credential-gemini': {
+            return wizard('credential', {
+              presetId: 'gemini',
+              address: 'https://generativelanguage.googleapis.com',
+              blockers: [],
+            })
+          }
+          case 'models-table': {
+            // No wizard: the Models section's table with its badges.
+            return { ...base }
+          }
           case 'models-test': {
             return wizard('test', {
               keyPresent: true,
@@ -2094,8 +2550,181 @@
               },
             }
           }
+          case 'models-roles': {
+            // The preference editor (M120 lane P): timers, auto-order and
+            // secondary roles over two staffed roles.
+            return {
+              ...base,
+              roles: {
+                document: {
+                  intensity: 'balanced',
+                  template: 'pair',
+                  roles: [
+                    {
+                      role: 'engineering',
+                      workspace: 'own-branch',
+                      tools: ['read', 'write'],
+                      report: 'summary',
+                      purpose: 'Build the shared core both sides run on.',
+                      done: 'The feature works and its tests pass.',
+                      pool: [
+                        {
+                          id: 'engineering/main',
+                          agent: {
+                            kind: 'engine',
+                            agentId: 'main',
+                            model: 'main',
+                            provider: 'meta',
+                            pays: 'key',
+                          },
+                          concurrent: 2,
+                          caps: [],
+                        },
+                        {
+                          id: 'engineering/reviewer',
+                          agent: {
+                            kind: 'engine',
+                            agentId: 'reviewer',
+                            model: 'reviewer',
+                            provider: 'meta',
+                            pays: 'key',
+                          },
+                          concurrent: 1,
+                          caps: [],
+                        },
+                      ],
+                      borrow: {
+                        demandWaitMs: 90000,
+                        lookaheadMs: 600000,
+                        finishGraceMs: 300000,
+                        recallWaitMs: 120000,
+                        cooldownMs: 180000,
+                      },
+                      autoOrder: true,
+                    },
+                    {
+                      role: 'code-review',
+                      workspace: 'read-only',
+                      tools: ['read'],
+                      report: 'review',
+                      pool: [
+                        {
+                          id: 'code-review/main',
+                          agent: {
+                            kind: 'engine',
+                            agentId: 'main',
+                            model: 'main',
+                            provider: 'meta',
+                            pays: 'key',
+                          },
+                          concurrent: 1,
+                          caps: [],
+                        },
+                      ],
+                    },
+                  ],
+                  assignments: [
+                    {
+                      candidateId: 'code-review/main',
+                      mainRole: 'code-review',
+                      secondaryRoles: ['engineering'],
+                    },
+                  ],
+                },
+                offers: [
+                  {
+                    ref: 'main/main',
+                    label: 'main',
+                    agent: {
+                      kind: 'engine',
+                      agentId: 'main',
+                      model: 'main',
+                      provider: 'meta',
+                      pays: 'key',
+                    },
+                    worker: true,
+                    toolCalling: true,
+                    contextWindow: 131072,
+                    imageInput: true,
+                    reasoning: true,
+                    inputRate: 1,
+                    outputRate: 2,
+                    cachedRate: 0.1,
+                    ceiling: 8,
+                    controls: [],
+                  },
+                ],
+                roleViews: [
+                  {
+                    role: 'engineering',
+                    name: 'Engineering',
+                    generated: '',
+                    allowedTools: ['read', 'write'],
+                    issues: [],
+                    warnings: [],
+                    reasons: {},
+                  },
+                  {
+                    role: 'code-review',
+                    name: 'Code Review',
+                    generated: '',
+                    allowedTools: ['read'],
+                    issues: [],
+                    warnings: [],
+                    reasons: {},
+                  },
+                ],
+                suggestions: [],
+                levelCosts: { minimal: '', light: '', balanced: '', heavy: '', max: '' },
+                sample: 'feature-tests',
+                preview: { cost: '', switches: '', steps: [], unstaffed: [] },
+                dirty: true,
+                hasSavedConfiguration: true,
+                issues: [],
+                defaultRef: 'main/main',
+                maxWorkers: 8,
+              },
+            }
+          }
+          case 'models-agents': {
+            // Move to… (M120 lane P) over the same pair team: one queued
+            // worker and an empty review role to move it to.
+            return {
+              ...modelsStateFor('models-roles'),
+              agents: {
+                tree: {
+                  orchestrator: { model: 'main', backend: 'modelApi', slot: 'default' },
+                  roles: [
+                    {
+                      id: 'engineering',
+                      name: 'Engineering',
+                      mode: 'own-branch',
+                      toolGroups: [],
+                      entries: [],
+                      queued: [{ taskId: 't2', brief: 'Docs pass', status: 'queued' }],
+                      unmerged: [],
+                      interrupted: [],
+                    },
+                    {
+                      id: 'code-review',
+                      name: 'Code Review',
+                      mode: 'read-only',
+                      toolGroups: [],
+                      entries: [],
+                      queued: [],
+                      unmerged: [],
+                      interrupted: [],
+                    },
+                  ],
+                },
+              },
+            }
+          }
           case 'models-undo': {
             return { ...base, pendingRemovals: [{ providerId: 'openrouter', label: 'OpenRouter' }] }
+          }
+          case 'models-vault-retired': {
+            return { ...base, vaultOffered: true }
           }
           case 'models-import': {
             return {
@@ -2121,6 +2750,26 @@
           }
         }
       }
+      // D241: the unlocked vault snapshot the host serves for the retired
+      // scene (a vault panel state, shaped as the management snapshot is):
+      // one migrated slot retired, listed with its own Undo.
+      const vaultRetiredState = () => ({
+        status: {
+          state: 'unlocked',
+          lockEpoch: 1,
+          tier: 'osStore',
+          provider: 'loginKeychain',
+          silentUnlock: true,
+          itemCount: 0,
+          reason: null,
+        },
+        items: [],
+        retired: [{ key: 'museSpark.provider.openrouter', label: 'Secret' }],
+        grants: [],
+        audit: [],
+        pending: [],
+        ambientFiles: [],
+      })
       // The live dataset a page load starts from; the answers below mutate
       // it, so ticking, pinning and filtering round-trip like the host.
       // (Ticking from a filtered table re-sends only the rows in view, a
@@ -2194,11 +2843,105 @@
           state: { ...modelsStateFor(scenarioName), ...patch, models: modelsLive },
         })
       }
+      // --- M125 lane W: the setup wizard's fake host. `?bundle=judgeSetup`
+      // loads the wizard's own bundle; its `judgeSetup/ready` is answered
+      // with the scenario's snapshot, and commands advance the script.
+      const judgeSetupScript = {
+        'judge-setup-scan': [
+          {
+            step: 'scan',
+            running: false,
+            summary: [
+              'macOS arm64, 16 GB RAM',
+              'GPU: Apple M2 (Metal)',
+              'CPU: arm64 with NEON',
+              'Free install disk: 42 GB',
+              'Ollama 0.6.2 with qwen3:8b',
+              'CPU probe: 1.4 GB/s',
+            ],
+          },
+        ],
+        'judge-setup-recommend': [
+          {
+            step: 'recommendation',
+            fitting: ['qwen3:8b', 'qwen3:4b'],
+            model: 'qwen3:8b',
+            backend: 'metal',
+            downloadBytes: 5200000000,
+            cpuOnly: false,
+            hosted: false,
+            reasons: ['Fastest verified p95 on this machine', 'Fits in 16 GB RAM'],
+            p95Ms: 1840,
+            classes: ['I', 'S'],
+          },
+        ],
+        'judge-setup-install': [
+          {
+            step: 'install',
+            model: 'qwen3:8b',
+            phase: 'fetch',
+            doneBytes: 2100000000,
+            totalBytes: 5200000000,
+          },
+        ],
+        'judge-setup-done': [
+          {
+            step: 'done',
+            model: 'qwen3:8b',
+            backend: 'metal',
+            classes: [
+              {
+                timingClass: 'I',
+                on: true,
+                reason: 'I answers within its deadline (p95 1,840 ms).',
+              },
+              {
+                timingClass: 'S',
+                on: true,
+                reason: 'S answers within its deadline (p95 1,840 ms).',
+              },
+              {
+                timingClass: 'B',
+                on: false,
+                reason: 'B misses its deadline (p95 1,840 ms); those decisions run as today.',
+              },
+              {
+                timingClass: 'P',
+                on: false,
+                reason: 'P misses its deadline (p95 1,840 ms); those decisions run as today.',
+              },
+            ],
+            checks: [
+              { family: 'loop.stuck', on: true, reason: 'Calibrated.' },
+              { family: 'triage.needFull', on: true, reason: 'Calibrated.' },
+              { family: 'effort.lower', on: false, reason: 'Not calibrated yet.' },
+            ],
+            smokeCorrect: 11,
+            smokeTotal: 12,
+          },
+        ],
+      }
+      const judgeSetupAnswer = (message) => {
+        if (message.type === 'judgeSetup/ready') {
+          const key =
+            scenarioName === 'judge-setup-recommend-advanced'
+              ? 'judge-setup-recommend'
+              : scenarioName
+          const frames = judgeSetupScript[key] ?? []
+          for (const snapshot of frames) send({ type: 'judgeSetup/snapshot', snapshot })
+        }
+      }
       const modelsAnswer = (message) => {
         switch (message.type) {
           case 'modelsPanel/ready': {
             modelsLive = modelsDataset()
             send({ type: 'modelsPanel/state', state: modelsStateFor(scenarioName) })
+            break
+          }
+          case 'vaultReady': {
+            if (scenarioName === 'models-vault-retired') {
+              send({ type: 'vaultState', state: vaultRetiredState() })
+            }
             break
           }
           case 'providers/select': {
@@ -2300,8 +3043,10 @@
       // entry, a capped one, and queued and unmerged tasks of their own.
       const teamTreeFixture = () => ({
         orchestrator: { model: 'muse-spark-1.3', backend: 'modelApi', slot: 'default' },
-        spentUsdToday: 1.2,
-        budgetUsdToday: 50,
+        // Exact decimal strings, never binary floats: teamTreeSchema's dollar
+        // fields reject numbers, and the tree never mounts (RVCM963JB P2-7).
+        spentUsdToday: '1.2',
+        budgetUsdToday: '50',
         roles: [
           {
             id: 'engineering',
@@ -2671,7 +3416,209 @@
           ],
         })
       }
+      // C-M106-3R3: the feedback dialog on a Muse Code session, opened from
+      // a reply's menu the way a user opens it.
+      const feedbackDialogScene = () => {
+        send({ type: 'authState', status: 'signedIn', backend: 'museCode' })
+        send({ type: 'sessionInfo', modelId: 'muse-spark-1.3', sessionId: 'feedback-harness' })
+        transcriptFixture({ isDone: true })
+        whenFound('[data-role="assistant"] .row-actions-button', (control) => {
+          control.click()
+          whenFound('.gooey-menu-pills', (pills) => {
+            const feedback = [...pills.querySelectorAll('button')].find(
+              (pill) => pill.getAttribute('aria-label') === shown('Send feedback to Muse Code'),
+            )
+            if (feedback === undefined) throw new Error('feedback pill never rendered')
+            feedback.click()
+          })
+        })
+      }
+      const makerFixture = (view) => {
+        const machine = {
+          registrationId: '2b4a9acb-2dc5-4f46-aeb8-40aee71bb875',
+          id: 'printer',
+          name: 'Bench printer',
+          kind: 'moonraker',
+          category: 'printer',
+          endpoint: 'http://192.168.1.5',
+          limits: { extruder: 200 },
+        }
+        send({
+          v: 1,
+          type: 'makerState',
+          isTrusted: true,
+          hardwareEnabled: view !== 'off',
+          isInteractive: true,
+          machines: [machine],
+          ports: [
+            { kind: 'serial', port: 'COM7', vid: '303a', pid: '1001', serialNumber: 'board-one' },
+          ],
+        })
+        if (view === 'approval' || view === 'serial') {
+          // The dialog binds consent to the payload's SHA-256 and rejects
+          // on sight when its own digest of the rendered bytes differs, so
+          // the digests are the real ones the host sends (makerPayloadDigest:
+          // 'M104 S190' and the 00ff bytes), not placeholders.
+          const common = {
+            id: '954e0cdb-0f0a-4be0-80f2-fd0e47a93d61',
+            digest:
+              view === 'serial'
+                ? '06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8'
+                : '6dc6daf7dfcff3c49a2cf9a641a715734724ed279aed3dc7482f3429f8aa7241',
+            expiresAt: Date.now() + 120_000,
+            action: 'actuate',
+          }
+          send({
+            v: 1,
+            type: 'makerApproval',
+            request:
+              view === 'serial'
+                ? {
+                    ...common,
+                    kind: 'serial',
+                    target: {
+                      kind: 'serial',
+                      port: 'COM7',
+                      vid: '303a',
+                      pid: '1001',
+                      serialNumber: 'board-one',
+                    },
+                    payload: { encoding: 'hex', value: '00ff' },
+                    baud: 115200,
+                    durationMs: 1000,
+                    dtr: false,
+                    rts: false,
+                    warnsAboutReset: true,
+                    flashIdentity: { status: 'unknown' },
+                  }
+                : {
+                    ...common,
+                    kind: 'machine',
+                    target: {
+                      kind: 'machine',
+                      registrationId: machine.registrationId,
+                      id: machine.id,
+                      name: machine.name,
+                      endpoint: machine.endpoint,
+                      identity: 'Klipper',
+                    },
+                    payload: 'M104 S190',
+                    analysis: {
+                      classes: ['actuate'],
+                      maxFeedMmMin: 1200,
+                      temperatures: { extruder: 190 },
+                      unknown: [],
+                      refused: [],
+                      hasMotion: false,
+                    },
+                  },
+          })
+        } else if (view === 'log') {
+          send({
+            v: 1,
+            type: 'makerDeviceLog',
+            entries: [
+              {
+                time: 1791266400000,
+                machine: 'Bench printer',
+                action: 'actuate',
+                payload: 'M104 S190',
+                digest: '6dc6daf7dfcff3c49a2cf9a641a715734724ed279aed3dc7482f3429f8aa7241',
+                approval: null,
+                outcome: 'sentOutcomeUnknown',
+              },
+            ],
+          })
+          // The toolbar's fixed pair comes after the Stop slot's
+          // per-machine buttons: Devices second from the end, Log last.
+          whenFound('.maker-toolbar', (bar) => {
+            const buttons = bar.querySelectorAll('button')
+            buttons[buttons.length - 1].click()
+          })
+        } else {
+          whenFound('.maker-toolbar', (bar) => {
+            const buttons = bar.querySelectorAll('button')
+            buttons[buttons.length - 2].click()
+          })
+          if (view === 'wizard')
+            whenFound('#maker-devices-title', (title) => {
+              const buttons = title.closest('[role="dialog"]').querySelectorAll('button')
+              buttons[buttons.length - 1].click()
+            })
+        }
+      }
       const steps = {
+        'maker-approval': () => makerFixture('approval'),
+        'maker-approval-narrow': () => {
+          document.documentElement.style.width = '100%'
+          document.body.style.width = '100%'
+          makerFixture('approval')
+        },
+        'maker-serial-approval': () => makerFixture('serial'),
+        'maker-devices': () => makerFixture('devices'),
+        'maker-hardware-off': () => makerFixture('off'),
+        'maker-wizard': () => makerFixture('wizard'),
+        'maker-log': () => makerFixture('log'),
+        'maker-preview': () => {
+          document.querySelector('#root').remove()
+          document.body.dataset.artifactId = '2b4a9acb-2dc5-4f46-aeb8-40aee71bb875'
+          const text = (key, english) => harnessL10n.table?.[key] ?? english
+          const main = document.createElement('main')
+          const title = document.createElement('h1')
+          title.textContent = text('makerPreviewTitle', 'Maker preview')
+          main.append(title)
+          const controls = document.createElement('div')
+          controls.className = 'maker-preview-controls'
+          for (const [action, key, english] of [
+            ['left', 'makerRotateLeft', 'Rotate left'],
+            ['right', 'makerRotateRight', 'Rotate right'],
+            ['in', 'makerZoomIn', 'Zoom in'],
+            ['out', 'makerZoomOut', 'Zoom out'],
+            ['reset', 'makerResetView', 'Reset view'],
+          ]) {
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.dataset.makerView = action
+            button.textContent = text(key, english)
+            controls.append(button)
+          }
+          main.append(controls)
+          const stop = document.createElement('button')
+          stop.type = 'button'
+          stop.dataset.makerStop = ''
+          stop.textContent = text('makerStopAll', 'Stop all machines')
+          controls.append(stop)
+          const canvas = document.createElement('canvas')
+          canvas.id = 'maker-canvas'
+          canvas.setAttribute('role', 'img')
+          canvas.setAttribute('aria-label', title.textContent)
+          main.append(canvas)
+          const unavailable = document.createElement('p')
+          unavailable.id = 'maker-preview-unavailable'
+          unavailable.hidden = true
+          unavailable.setAttribute('role', 'alert')
+          unavailable.textContent = text(
+            'makerPreviewUnavailable',
+            'Preview unavailable. Check the artifact and WebGL support.',
+          )
+          main.append(unavailable)
+          document.body.append(main)
+          const style = document.createElement('link')
+          style.rel = 'stylesheet'
+          style.href = '../../dist/webview/makerPreview.css'
+          document.head.append(style)
+          import('../../dist/webview/makerPreview.js').then(() => {
+            send({
+              v: 1,
+              type: 'makerMesh',
+              artifactId: document.body.dataset.artifactId,
+              positions: [
+                -1, -1, 0, 1, -1, 0, 0, 1, 0, -1, -1, 0, 0, 0, 1, 1, -1, 0, 1, -1, 0, 0, 0, 1, 0, 1,
+                0, 0, 1, 0, 0, 0, 1, -1, -1, 0,
+              ],
+            })
+          })
+        },
         'prompt-menu': () => promptMenuScene(),
         'prompt-menu-narrow': () => promptMenuScene(),
         'prompt-menu-toolbar': () => promptMenuScene(true),
@@ -2690,6 +3637,9 @@
           whenFound('[role="dialog"] button.button-secondary', (button) => button.click())
         },
         empty: () => {},
+        'session-lists': () => {
+          whenFound(`button[aria-label="${shown('Session lists')}"]`, (button) => button.click())
+        },
         // --- The pre-sign-in gate (M1/M7): what the panel shows before a
         // credential exists. `ready` above answers signedIn, so each step
         // pushes the gate state afterwards, as the host does on activation.
@@ -2770,7 +3720,7 @@
             type: 'paidState',
             state: {
               features: [],
-              tally: { webSearches: 0, images: 0, voiceSeconds: 0 },
+              tally: { webSearches: 0, images: 0, voiceSeconds: 0, scheduledRuns: 0 },
               isKeyStored: true,
               alwaysAllowed: [],
             },
@@ -2860,7 +3810,8 @@
           setDraft('/co')
         },
         models: () => {
-          click('Model')
+          // The pill names the current model too (RLF-A11Y), so it is found by class.
+          whenFound('.pill', (pill) => pill.click())
         },
         // --- M95: the picker grouped by provider, pinned first ---
         'models-byo': () => {
@@ -2894,15 +3845,49 @@
                 providerLabel: 'Ollama',
                 pricing: 'local',
               },
+              {
+                modelId: 'gemini/gemini-3.5-flash',
+                displayLabel: 'Gemini 3.6 Flash',
+                contextLimit: 1048576,
+                isDefault: false,
+                providerId: 'gemini',
+                providerLabel: 'Google Gemini',
+                pricing: 'priced',
+                inputUsdPerMTokens: 0.75,
+                outputUsdPerMTokens: 3.75,
+                marks: ['Serves gemini-3.5-flash requests'],
+              },
+              {
+                modelId: 'gemini/gemini-2.5-pro',
+                displayLabel: 'Gemini 2.5 Pro',
+                contextLimit: 1048576,
+                isDefault: false,
+                providerId: 'gemini',
+                providerLabel: 'Google Gemini',
+                pricing: 'priced',
+                inputUsdPerMTokens: 1.25,
+                outputUsdPerMTokens: 10,
+                marks: ['Routes to Gemini 3.8 Flash on Dec 1, 2026'],
+              },
+              {
+                modelId: 'openai/gpt-4o-2024-08-06',
+                displayLabel: 'GPT-4o',
+                contextLimit: 128000,
+                isDefault: false,
+                providerId: 'openai',
+                providerLabel: 'OpenAI',
+                pricing: 'priced',
+                inputUsdPerMTokens: 2.5,
+                outputUsdPerMTokens: 10,
+                marks: ['Retires Jan 14, 2027'],
+              },
             ],
           })
-          click('Model')
+          whenFound('.pill', (pill) => pill.click())
         },
         'pill-toggle': () => {
-          click('Model')
-          whenFound('.palette', () =>
-            whenFound(`button[aria-label="${shown('Model')}"]`, (model) => model.click()),
-          )
+          whenFound('.pill', (pill) => pill.click())
+          whenFound('.palette', () => whenFound('.pill', (pill) => pill.click()))
         },
         mention: () => {
           textarea().focus()
@@ -2928,6 +3913,25 @@
         'assistant-menu': () => {
           transcriptFixture({ isDone: true })
           whenFound('.message-assistant .row-actions-button', (control) => control.click())
+        },
+        // RLF-PINNED: the compaction card listing what is pinned across it,
+        // each pin with its Unpin button.
+        'pinned-constraints': () => {
+          window.harnessSilent = true
+          send({ type: 'sessionInfo', modelId: 'muse-spark-1.3', sessionId: 'pinned-harness' })
+          setDraft('Constraints:\n- Never use var anywhere\n- Keep each file under 300 lines')
+          key({ key: 'Enter' })
+          event({
+            type: 'itemCompleted',
+            item: {
+              itemId: 'pinned-compaction',
+              kind: 'compaction',
+              status: 'completed',
+              text: 'Context compacted',
+              pinnedConstraints: ['Never use var anywhere', 'Keep each file under 300 lines'],
+              fallbackText: 'Context compacted',
+            },
+          })
         },
         'chat-menu': () => {
           steps.rewind()
@@ -2964,6 +3968,23 @@
         },
         modes: () => {
           click('Permission Mode: Manual')
+        },
+        'modes-hardware': () => {
+          send({ type: 'authState', status: 'signedIn', backend: 'museCode' })
+          send({
+            type: 'settingsChanged',
+            settings: { ...settings, allowDangerouslySkipPermissions: true },
+          })
+          send({
+            type: 'composerState',
+            effort: 'high',
+            isThinkingEnabled: true,
+            permissionMode: 'manual',
+            isHardwareWorkspace: true,
+          })
+          whenFound(`button[aria-label="${shown('Permission Mode: Manual')}"]`, (mode) =>
+            mode.click(),
+          )
         },
         'modes-bypass': () => {
           send({
@@ -3159,6 +4180,49 @@
             },
           }
           send({ type: 'paidState', state: window.harnessPaid })
+          // M125 lane U: the window's fast-decision rolls ride the snapshot.
+          send({
+            type: 'judgeUsage',
+            usage: {
+              engine: 'off',
+              effectiveSource: 'none',
+              unverifiedLocal: false,
+              untested: false,
+              billing: 'none',
+              paidSourceSelected: false,
+              consent: 'not-required',
+              askFirstCharge: false,
+              showSubscriptionNote: false,
+              fast: {
+                rows: [
+                  {
+                    decision: 'loop.stuck',
+                    state: 'acted',
+                    reason: 'repeat',
+                    evaluated: 3,
+                    appliedTurns: 2,
+                  },
+                  {
+                    decision: 'triage.needFull',
+                    state: 'raised',
+                    reason: 'no-window',
+                    evaluated: 4,
+                    appliedTurns: 0,
+                    noWindow: 2,
+                  },
+                ],
+                totals: {
+                  turns: 5,
+                  appliedTurns: 2,
+                  raised: 3,
+                  acted: 2,
+                  judgeCalls: 0,
+                  judgeTokens: 0,
+                },
+                method: 'deterministic',
+              },
+            },
+          })
         },
         // --- D26: three approvals waiting; the oldest is docked, with the count ---
         'approval-several': () => {
@@ -3592,6 +4656,31 @@
             search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
           })
         },
+        // --- Prompt sequences (M88): the library from the palette, two rows ---
+        sequences: () => {
+          click('Commands')
+          whenFound('.palette-filter', (filter) => {
+            setValue(filter, HTMLInputElement.prototype, 'sequences')
+            filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+          })
+        },
+        'sequences-narrow': () => {
+          document.body.style.maxWidth = '300px'
+          steps['sequences']()
+        },
+        // --- Prompt sequences (M88): a run in progress above the composer ---
+        'sequences-run': () => {
+          send({
+            type: 'sequenceState',
+            run: {
+              sequenceId: 'seq-1',
+              scope: 'user',
+              name: 'Morning review',
+              step: 2,
+              total: 3,
+            },
+          })
+        },
         resume: () => {
           send({
             type: 'sessionInfo',
@@ -3985,6 +5074,26 @@
                 reviewerFindings: ['P2: preserve the user edit'],
                 review: 'same-model',
                 branchMoved: true,
+              },
+            },
+          })
+          // A landing the person's own save stopped: what changed, and its Undo Merge.
+          event({
+            type: 'itemStarted',
+            item: {
+              itemId: 'tm2',
+              kind: 'teamMerge',
+              status: 'inProgress',
+              teamMerge: {
+                taskId: 't4',
+                roleId: 'engineering',
+                brief: 'Move the docs',
+                branch: 'agents/engineering/t4',
+                filesChanged: 4,
+                affectedFiles: ['docs/usage.md', 'docs/setup.md', 'README.md', 'CHANGELOG.md'],
+                protectedPaths: [],
+                changedDuringLanding: ['docs/setup.md'],
+                review: 'same-model',
               },
             },
           })
@@ -4720,6 +5829,48 @@
             })
           })
         },
+        // --- C-M106-3R3: the feedback dialog on a Muse Code session ---
+        feedback: () => {
+          feedbackDialogScene()
+        },
+        'feedback-narrow': () => {
+          if (window.innerWidth !== 320) {
+            throw new Error('feedback-narrow requires a 320 px viewport')
+          }
+          document.documentElement.style.width = '100%'
+          document.body.style.width = '100%'
+          steps.feedback()
+        },
+        'feedback-preview': () => {
+          steps.feedback()
+          whenFound('#feedback-note', (note) => {
+            setValue(note, HTMLTextAreaElement.prototype, 'The summary counts lines wrong')
+            whenFound('.feedback-actions button[type="submit"]', (preview) => preview.click())
+          })
+        },
+        'feedback-preview-narrow': () => {
+          if (window.innerWidth !== 320) {
+            throw new Error('feedback-preview-narrow requires a 320 px viewport')
+          }
+          document.documentElement.style.width = '100%'
+          document.body.style.width = '100%'
+          steps['feedback-preview']()
+        },
+        'feedback-sent': () => {
+          steps['feedback-preview']()
+          // The Edit button arrives with the preview; only then is Send live.
+          whenFound('.feedback-fields .button-secondary', () => {
+            whenFound('.feedback-actions button[type="submit"]', (sendButton) => sendButton.click())
+          })
+        },
+        'feedback-sent-narrow': () => {
+          if (window.innerWidth !== 320) {
+            throw new Error('feedback-sent-narrow requires a 320 px viewport')
+          }
+          document.documentElement.style.width = '100%'
+          document.body.style.width = '100%'
+          steps['feedback-sent']()
+        },
         // --- Issue #4: the box grows with wrapped lines, capped at ten rows ---
         'composer-grow': () => {
           transcriptFixture({ isDone: true })
@@ -4857,6 +6008,21 @@
                 )
               })
             })
+          })
+        },
+        // --- Bookmarks (M88): the Bookmarked group first, with a live row,
+        // a stand-in for a gone session, and the header star lit ---
+        'history-bookmarked': () => {
+          send({
+            type: 'sessionInfo',
+            modelId: 'muse-spark-1.3',
+            contextLimit: 1007997,
+            sessionId: 'now',
+          })
+          send({ type: 'bookmarks', bookmarks: storedBookmarks })
+          click('Session History')
+          whenFound('.history .palette-filter', (search) => {
+            search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
           })
         },
         // --- M25: a patch past one page is fetched whole and numbered ---
@@ -5593,12 +6759,8 @@
         // --- M71: someone else's pull request, held, with its status and checks ---
         'git-held': () => {
           // The host holds the conversation in Plan until the worktree is trusted.
-          send({
-            type: 'composerState',
-            effort: 'high',
-            isThinkingEnabled: true,
-            permissionMode: 'plan',
-          })
+          composer = { ...composer, permissionMode: 'plan' }
+          send({ type: 'composerState', ...composer })
           send({
             type: 'gitState',
             state: {
@@ -5968,8 +7130,10 @@
           )
         },
         // --- M93 lane W: report a problem — a recorded failure's row and
-        // the preview dialog over the host's sealed draft ---
-        report: () => {
+        // the preview dialog over the host's sealed draft. Lane REPORTFLOW:
+        // the hint list guides the description and no export is refused;
+        // `report-connect` adds the nothing-can-connect hint above the form. ---
+        report: (connectHint = false) => {
           send({
             type: 'notice',
             level: 'error',
@@ -5997,11 +7161,19 @@
               'vscode: 1.99.0',
               'node: 22.20.4',
               'platform: linux',
-              'backend: museCode',
-              'cli: found (version 1.4.2); signed in: yes',
+              'backend: auto',
+              connectHint
+                ? 'cli: found; signed in: no'
+                : 'cli: found (version 1.4.2); signed in: yes',
               'stored model api key: no; META_API_KEY in environment: no',
               'shell sandbox: sandboxed',
               'settings (names only): museSpark.backend',
+              connectHint ? 'panel: landingSignedOut' : 'panel: not recorded',
+              'last notice: none',
+              'last sign-in: none',
+              connectHint
+                ? 'backend resolution: noneCliSignedOut'
+                : 'backend resolution: museCodeAuto',
               '',
               'Recent events (2):',
               '- 45s ago toolCallFailed TypeError',
@@ -6011,6 +7183,7 @@
             hash: '0'.repeat(64),
             canUseVscodeReporter: true,
             recordingUnavailable: false,
+            connectHint,
           })
           whenFound('.report-check input', () => {
             const boxes = [...document.querySelectorAll('.report-check input')].map((input) =>
@@ -6022,6 +7195,12 @@
               throw new Error('Report section checkboxes need 24 px between their centers')
             }
           })
+        },
+        // Lane REPORTFLOW: the nothing-can-connect hint above the form
+        // (the sentence, the two landing actions), with every export
+        // available on the empty description.
+        'report-connect': () => {
+          steps['report'](true)
         },
         // The runners open this one in a real 320 px viewport (the dialog's
         // backdrop is fixed to the viewport, so a narrow body would not test it).
@@ -6156,6 +7335,31 @@
           })
         },
         // --- M77: best-of-N: parallel attempts, their diffs side by side, "take this one" ---
+        'board-narrow': () => {
+          if (innerWidth !== 320) throw new Error('The board requires a 320 px viewport')
+          document.documentElement.style.width = '100%'
+          document.body.style.width = '100%'
+          steps.board()
+          whenFound('#board-listbox', () => {
+            const search = document.querySelector('[role="combobox"]')
+            if (search === null || document.activeElement !== search)
+              throw new Error('The mixed-backend board must focus its search')
+            search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+            whenFound('[id="board-row-museCode:s2"][aria-selected="true"]', () => {
+              if (
+                document.activeElement !== search ||
+                search.getAttribute('aria-activedescendant') !== 'board-row-museCode:s2'
+              )
+                throw new Error('The board arrows must reach the native row without moving focus')
+            })
+          })
+        },
+        'bestofn-narrow': () => {
+          if (innerWidth !== 320) throw new Error('Best-of-N requires a 320 px viewport')
+          document.documentElement.style.width = '100%'
+          document.body.style.width = '100%'
+          steps.bestofn()
+        },
         bestofn: () => {
           // The run lands first: the dialog shows the run view only for a run
           // it already knows when it opens.
@@ -6169,6 +7373,9 @@
               attempts: 3,
               requestCeilingPerAttempt: 8,
               status: 'running',
+              // Reported spend replays recorded receipts (M106 u8,
+              // 2026-10-05; OR-UNSUP, 2026-10-13 UTC): a complete
+              // receipt, a partial total, and an attempt with none yet.
               runAttempts: [
                 {
                   attemptId: 'a1',
@@ -6179,6 +7386,10 @@
                   requestsMade: 4,
                   ceilingReached: false,
                   approvalsDenied: 0,
+                  reportedInputTokens: 6,
+                  reportedOutputTokens: 5,
+                  reportedCostUsd: '0.00000091',
+                  hasUnreportedCost: false,
                   files: [{ path: 'src/parser.ts', insertions: 2, deletions: 2 }],
                   changedLines: 4,
                   diff: "--- a/src/parser.ts\n+++ b/src/parser.ts\n@@\n-    ['||', 4],\n+    ['??', 4],",
@@ -6193,6 +7404,10 @@
                   requestsMade: 8,
                   ceilingReached: true,
                   approvalsDenied: 1,
+                  reportedInputTokens: 2119,
+                  reportedOutputTokens: 689,
+                  reportedCostUsd: '0.00000091',
+                  hasUnreportedCost: true,
                   files: [{ path: 'src/parser.ts', insertions: 3, deletions: 1 }],
                   changedLines: 4,
                   diff: "--- a/src/parser.ts\n+++ b/src/parser.ts\n@@\n-    ['||', 4],\n-    ['??', 5],\n+    ['??', 4],\n+    ['||', 5],",
@@ -6237,6 +7452,24 @@
         'models-credential': () => {
           clickText('Pick a Provider')
         },
+        'models-credential-gemini': () => {
+          clickText('Pick a Provider')
+          // The look centers the credential step and its privacy note.
+          whenFound('.models-wizard-step', (step) => {
+            step.scrollIntoView()
+          })
+        },
+        'models-table': () => {
+          // The look centers the Models table and its badges.
+          const tab = [...document.querySelectorAll('.models-nav-item')].find((candidate) =>
+            candidate.textContent.includes('Models'),
+          )
+          if (tab === undefined) throw new Error('never rendered: the Models tab')
+          tab.click()
+          whenFound('.models-table', (table) => {
+            table.scrollIntoView()
+          })
+        },
         'models-test': () => {
           clickText('Pick a Provider')
         },
@@ -6262,6 +7495,28 @@
           clickText('Pick a Provider')
         },
         'models-providers': () => {},
+        'models-roles': () => {
+          clickText('Roles')
+          // The look centers the new borrow-timers block; the secondary
+          // roles ride the pool below it.
+          whenFound('.team-editor-card legend', () => {
+            const legends = [...document.querySelectorAll('.team-editor-card legend')]
+            const timers = legends.find((legend) => legend.textContent === 'Borrow timers')
+            if (timers === undefined) throw new Error('never rendered: Borrow timers')
+            timers.closest('fieldset')?.scrollIntoView()
+          })
+        },
+        'models-agents': () => {
+          clickText('Agents')
+          // The look opens Move to… on the queued worker.
+          whenFound('.team-tree', () => {
+            const move = [...document.querySelectorAll('.team-tree button')].find(
+              (candidate) => candidate.textContent.trim() === 'Move to…',
+            )
+            if (move === undefined) throw new Error('never rendered: Move to…')
+            move.click()
+          })
+        },
         'models-edit': () => {
           whenFound('.models-provider', () => clickText('Edit'))
         },
@@ -6276,6 +7531,10 @@
           whenFound('.models-nav', () => clickText('Models'))
         },
         'models-undo': () => {},
+        'models-vault-retired': () => {
+          send({ type: 'modelsPanel/navigate', section: 'vault' })
+          whenFound('.vault-actions button', () => {})
+        },
         'models-import': () => {
           clickText('Import')
         },
@@ -6283,6 +7542,17 @@
           document.body.style.maxWidth = '300px'
           whenFound('.models-nav', () => clickText('Models'))
         },
+        // --- M125 lane W: the setup wizard (`?bundle=judgeSetup`), one
+        // scenario per step. The fake host answers ready with each
+        // scenario's snapshot; the steps below only open Advanced where
+        // the picture wants it.
+        'judge-setup-scan': () => {},
+        'judge-setup-recommend': () => {},
+        'judge-setup-recommend-advanced': () => {
+          whenFound('.js-advanced summary', (control) => control.click())
+        },
+        'judge-setup-install': () => {},
+        'judge-setup-done': () => {},
         'readme-open-question': () => {
           transcriptFixture()
           questionScene('open')
@@ -6353,6 +7623,116 @@
           })
         },
       }
+      const deviceScenes = [
+        'devices-off',
+        'devices-pairing',
+        'devices-pairing-narrow',
+        'devices-connected',
+        'devices-waiting',
+        'devices-uncertain-narrow',
+        'devices-blocked-narrow',
+        'devices-unlink-narrow',
+        'devices-caps-narrow',
+        'devices-incompatible',
+        'devices-offline-narrow',
+        'devices-paused-narrow',
+        // M100P2U: phase-2 views against fakes; lane W wires the host.
+        'devices-qr',
+        'devices-discovery',
+        'devices-owners',
+        'devices-prompts-narrow',
+        'devices-power',
+        'devices-blocked',
+        'devices-maker',
+      ]
+      // Each Devices step waits for an element only a host message or its
+      // reply creates, so it cannot match early: probe at once, still bounded.
+      const whenReplied = (selector, fn) => whenFound(selector, fn, 0)
+      for (const name of deviceScenes) {
+        steps[name] = () => {
+          const message = deviceFixture(name)
+          send(message)
+          const checkWidth = () => {
+            if (
+              name.endsWith('-narrow') &&
+              document.documentElement.scrollWidth > window.innerWidth
+            )
+              throw new Error('Devices overflow at 320px')
+            for (const row of document.querySelectorAll('.device-decisions')) {
+              const buttons = [...row.querySelectorAll(':scope > button')]
+              if (buttons.length !== 2) throw new Error('Decision row must have two buttons')
+              const [first, second] = buttons.map((button) => button.getBoundingClientRect())
+              if (Math.abs(first.width - second.width) > 1 || first.top !== second.top)
+                throw new Error('Decision buttons must share a row and equal widths')
+            }
+            document.querySelector('.devices-view').dataset.devicesReady = 'true'
+          }
+          if (name === 'devices-off') {
+            checkWidth()
+            return
+          }
+          whenReplied('.device-card', () => {
+            if (name.startsWith('devices-pairing')) {
+              document.querySelector('.device-pairing button').click()
+              whenReplied('.device-public-text textarea', () => {
+                const form = document.querySelector('.device-pairing form')
+                setValue(
+                  form.querySelector('textarea'),
+                  HTMLTextAreaElement.prototype,
+                  JSON.stringify(devicePeerInvitation),
+                )
+                form.querySelector('button[type="submit"]').click()
+                whenReplied('.device-comparison', checkWidth)
+              })
+            } else if (name === 'devices-blocked-narrow') {
+              document.querySelector('.device-card form button[type="submit"]').click()
+              whenReplied('.devices-view [role="alert"]', checkWidth)
+            } else if (name === 'devices-qr') {
+              document.querySelector('.device-pairing button').click()
+              whenReplied('.device-public-text textarea', () => {
+                const form = document.querySelector('.device-pairing form')
+                setValue(
+                  form.querySelector('textarea'),
+                  HTMLTextAreaElement.prototype,
+                  JSON.stringify(devicePeerInvitation),
+                )
+                form.querySelector('button[type="submit"]').click()
+                whenReplied('.device-comparison', () => {
+                  document.querySelector('.device-public-text button').focus()
+                  checkWidth()
+                })
+              })
+            } else if (name === 'devices-discovery') {
+              // Setup facts arrive on the reply: summon one with the switch.
+              document.querySelector('.devices-view label input[type="checkbox"]').click()
+              whenReplied('.device-discovery-details', checkWidth)
+            } else if (name === 'devices-owners') {
+              document.querySelector('.device-actions button:first-child').click()
+              whenReplied('.device-owners button', () => {
+                document.querySelector('.device-owners button').click()
+                whenReplied('.devices-view [role="alert"]', checkWidth)
+              })
+            } else if (name === 'devices-prompts-narrow') {
+              document.querySelector('.device-actions button:first-child').click()
+              whenReplied('.device-prompts', checkWidth)
+            } else if (name === 'devices-power') {
+              document.querySelector('.devices-view label input[type="checkbox"]').click()
+              whenReplied('.device-power', checkWidth)
+            } else if (name === 'devices-blocked') {
+              document.querySelector('.device-card form button[type="submit"]').click()
+              whenReplied('.device-blocked-setup', checkWidth)
+            } else if (name === 'devices-unlink-narrow') {
+              document.querySelector('.device-actions button:last-child').click()
+              whenReplied('.device-unlink', checkWidth)
+            } else if (name === 'devices-maker') {
+              // The prompt arrives with the first snapshot; no click summons it.
+              whenReplied('.modal', checkWidth)
+            } else {
+              checkWidth()
+            }
+          })
+        }
+      }
       for (const name of [
         'questions-waiting',
         'questions-open',
@@ -6393,10 +7773,14 @@
           return
         hasPlayedScenario = true
         playingScenario = scenario
-        const surface =
-          harnessBundle === 'models'
+        // Each document posts its own ready handshake after subscribing.
+        const surface = scenario.startsWith('devices-')
+          ? '.devices-view'
+          : harnessBundle === 'models'
             ? '.models-panel section'
-            : '.composer textarea, .todo-surface, .schedule-v2-surface'
+            : harnessBundle === 'judgeSetup'
+              ? '.js-panel'
+              : '.composer textarea, .todo-surface, .schedule-v2-surface'
         whenFound(surface, () => steps[scenario]())
       }
       let hasPageLoaded = false
@@ -6615,6 +7999,10 @@
       const scheduleNarrowFits = () =>
         window.innerWidth === 320 && document.documentElement.scrollWidth <= window.innerWidth
       const SCENARIO_READY = {
+        'board-narrow': () =>
+          scheduleNarrowFits() && document.querySelector('#board-listbox') !== null,
+        'bestofn-narrow': () =>
+          scheduleNarrowFits() && document.querySelector('.bestofn-panes') !== null,
         jump: () => document.querySelector('.jump-latest') !== null,
         'resources-throttle': () =>
           document.querySelector('.resource-popover footer') !== null &&
@@ -6645,14 +8033,42 @@
         ),
         'prompt-library': () => document.querySelector('.prompt-library li') !== null,
         'prompt-library-narrow': () => document.querySelector('.prompt-library li') !== null,
+        sequences: () => document.querySelector('.sequences-list li') !== null,
+        'sequences-narrow': () => document.querySelector('.sequences-list li') !== null,
+        'sequences-run': () => document.querySelector('.sequence-run') !== null,
         'chat-sharing': () => document.querySelector('.chat-share-preview') !== null,
         'chat-sharing-narrow': () => document.querySelector('.chat-share-preview') !== null,
+        'session-lists': () => document.querySelector('#session-lists-hooks') !== null,
         'reply-chip': () => document.querySelector('.reference-chip') !== null,
+        // C-M106-3R3: each feedback scene is ready only in its end state, so
+        // a stuck preview or send fails the gate instead of scanning early.
+        feedback: () => document.querySelector('#feedback-title') !== null,
+        'feedback-narrow': () => document.querySelector('#feedback-title') !== null,
+        'feedback-preview': () =>
+          document.querySelector('.feedback-fields .button-secondary') !== null,
+        'feedback-preview-narrow': () =>
+          document.querySelector('.feedback-fields .button-secondary') !== null,
+        'feedback-sent': () => {
+          const status = document.querySelector('[role="dialog"] [role="status"]')
+          return status !== null && status.textContent !== ''
+        },
+        'feedback-sent-narrow': () => {
+          const status = document.querySelector('[role="dialog"] [role="status"]')
+          return status !== null && status.textContent !== ''
+        },
         'quote-chip': () => document.querySelector('.reference-chip') !== null,
         'add-context': () => document.querySelector('.mention-menu [role="option"]') !== null,
         'paid-usage': () => document.querySelector('.usage-facts') !== null,
         help: () => document.querySelector('#reference-search') !== null,
         'help-narrow': () => document.querySelector('#reference-search') !== null,
+        'maker-approval': () => document.querySelector('#maker-approval-title') !== null,
+        'maker-approval-narrow': () => document.querySelector('#maker-approval-title') !== null,
+        'maker-serial-approval': () => document.querySelector('#maker-approval-title') !== null,
+        'maker-devices': () => document.querySelector('#maker-devices-title') !== null,
+        'maker-hardware-off': () => document.querySelector('#maker-devices-title') !== null,
+        'maker-wizard': () => document.querySelector('#maker-wizard-title') !== null,
+        'maker-log': () => document.querySelector('#maker-log-title') !== null,
+        'maker-preview': () => document.querySelector('#maker-canvas[data-rendered]') !== null,
         'schedule-settlements': () => document.querySelectorAll('.schedule-v2-fire').length === 3,
         'schedule-settlements-narrow': () =>
           scheduleNarrowFits() && document.querySelectorAll('.schedule-v2-fire').length === 3,
@@ -6710,6 +8126,9 @@
               animation.playState === 'running' &&
               animation.effect?.getComputedTiming().endTime !== Infinity,
           )
+      for (const name of deviceScenes) {
+        SCENARIO_READY[name] = () => document.querySelector('[data-devices-ready]') !== null
+      }
       const whenReady = async (name) => {
         const deadline = performance.now() + READY_TIMEOUT_MS
         const byDeadline = (promise) =>
@@ -6796,7 +8215,12 @@
               writeAxeResult({ ...result, harnessErrors })
             },
             (error) => {
-              writeAxeResult({ error: String(error) })
+              writeAxeResult({
+                error: [
+                  String(error),
+                  ...webviewSaid.map((said) => `the webview said: ${said}`),
+                ].join('; '),
+              })
             },
           )
       }

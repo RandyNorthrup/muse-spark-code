@@ -55,7 +55,14 @@ const SOURCE_ROOT = 'src'
 const WEBVIEW_ROOT = 'src/webview'
 // Code other hosts load as it is: the engine, the protocol, the React app,
 // and the ACP agent with its process (M63, D62), which run with no VS Code.
-const PORTABLE_ROOTS = ['src/core', 'src/shared', 'src/webview', 'src/acp', 'src/runtime']
+const PORTABLE_ROOTS = [
+  'src/core',
+  'src/shared',
+  'src/webview',
+  'src/acp',
+  'src/runtime',
+  'src/host/devices',
+]
 // Host modules another adapter reuses (D60, M61): the conversation, both
 // backends and their tool harness, the Model API backend's own bundle, which
 // the ACP agent loads as the extension does (M57, D6), the credential store,
@@ -177,9 +184,16 @@ function resolveRelative(fromFile, specifier) {
   throw new Error(`${fromFile}: cannot resolve "${specifier}"`)
 }
 
-/** Each source file's relative imports (resolved) and package or built-in imports. */
+/**
+Each source file's relative imports (resolved) and package or built-in
+imports, plus the webview's host calls. Each parsed file is dropped as
+soon as its facts are out: the type-checked program below parses the
+host files again, and keeping both copies of the whole tree's syntax
+trees outgrew the heap of CI's macOS runners (RLF-CIFIXA).
+*/
 function importGraph(files) {
   const graph = new Map()
+  const hostCalls = new Map()
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
@@ -195,9 +209,18 @@ function importGraph(files) {
         external.add(specifier)
       }
     }
-    graph.set(file, { local, external, sourceFile })
+    if (file.startsWith(`${WEBVIEW_ROOT}/`)) {
+      const visit = (node) => {
+        if (ts.isIdentifier(node) && node.text === WEBVIEW_HOST_CALL) {
+          addTo(hostCalls, WEBVIEW_HOST_CALL, file)
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sourceFile)
+    }
+    graph.set(file, { local, external })
   }
-  return graph
+  return { graph, hostCalls }
 }
 
 /** The import chain from `root` to a file that imports `vscode`, or undefined. */
@@ -466,23 +489,6 @@ function vsCodeApiUses(program, files) {
 
 // --- the webview ---------------------------------------------------------------
 
-function webviewHostCalls(graph) {
-  const calls = new Map()
-  for (const [file, { sourceFile }] of graph) {
-    if (!file.startsWith(`${WEBVIEW_ROOT}/`)) {
-      continue
-    }
-    const visit = (node) => {
-      if (ts.isIdentifier(node) && node.text === WEBVIEW_HOST_CALL) {
-        addTo(calls, WEBVIEW_HOST_CALL, file)
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(sourceFile)
-  }
-  return calls
-}
-
 function themeVariables() {
   return collectThemeVariables([
     ...listFiles(WEBVIEW_ROOT, SCRIPT_FILE),
@@ -629,10 +635,24 @@ function renderRecord({ manifest, apis, adapterFiles, builtins, hostCalls, varia
 // --- main --------------------------------------------------------------------------
 
 const sourceFiles = listFiles(SOURCE_ROOT, SCRIPT_FILE)
-const graph = importGraph(sourceFiles)
+const { graph, hostCalls } = importGraph(sourceFiles)
 const hostFiles = sourceFiles.filter((file) => !file.startsWith(`${WEBVIEW_ROOT}/`))
 
 const problems = []
+// The whole VS Code API boundary lives in src/host/vscode/ and extension.ts
+// (D84, M104 lane A). Type-only imports count too: a module elsewhere in
+// src/host stays loadable by another adapter, and regeneration never
+// excuses a misplaced one.
+for (const [file, node] of graph) {
+  if (
+    file !== 'src/extension.ts' &&
+    node.external.has(VSCODE_MODULE) &&
+    !file.startsWith('src/host/vscode/')
+  ) {
+    problems.push(`${file}: vscode imports belong in src/host/vscode/ or src/extension.ts`)
+  }
+}
+
 const portable = [
   ...sourceFiles.filter((file) => PORTABLE_ROOTS.some((root) => file.startsWith(`${root}/`))),
   ...PORTABLE_HOST,
@@ -675,7 +695,6 @@ for (const file of hostFiles) {
     }
   }
 }
-const hostCalls = webviewHostCalls(graph)
 const variables = themeVariables()
 const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'))
 

@@ -37,29 +37,78 @@ muse-spark-code-acp exec --backend modelApi --allow-contributor-models --model m
 muse-spark-code-acp scan-secrets fix.patch
 ```
 
-| Exec option                         | Default                | Validation                                                                                                                                                                 |
-| ----------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| --backend museCode\|modelApi        | museCode               | Must be an ACP backend.                                                                                                                                                    |
-| --cwd <dir>                         | process.cwd()          | Resolve absolute; existing directory.                                                                                                                                      |
-| <prompt>, --prompt-file, -          | required               | Exactly one; nonempty UTF-8; at most 262,144 bytes. Stdin prompt conflicts with --key-stdin.                                                                               |
-| --untrusted-file <path>, repeatable | none                   | At most 8 files, 1 MiB each, 2 MiB total, 48 chunks total; readable regular files.                                                                                         |
-| --permission-mode plan\|acceptEdits | plan                   | Refuse auto, manual, bypassPermissions and all other modes.                                                                                                                |
-| --model, --effort                   | backend default        | Listed for this run; supported effort. Model API model must also have a known tariff.                                                                                      |
-| --fast                              | off                    | The plan catalogue’s Fast tier (2x speed, increased usage) where the model lists a priority tier; refused elsewhere.                                                       |
-| --allow-contributor-models          | off                    | Explicit permission to select a contributor model; docs name training eligibility (`apidocs/pricing-rate-limits.md:21–29`).                                                |
-| --output text\|json\|jsonl          | text                   | Exact enum.                                                                                                                                                                |
-| --max-budget-usd <usd>              | required for Model API | Finite positive USD decimal (grammar below, no upper bound); must cover the model minimum below before billable dispatch. Refuse on Muse Code.                             |
-| --max-requests <n>                  | none (no limit)        | Any positive safe integer when set; all admitted billable HTTP attempts, including retries, compaction and images. Refuse on Muse Code.                                    |
-| --timeout <seconds>                 | none (no deadline)     | Any positive safe integer when set; without it the run has no deadline of ours. A set deadline counts from process start.                                                  |
-| --image-generation                  | off                    | Model API plus acceptEdits plus budget.                                                                                                                                    |
-| --auto-compaction                   | off                    | Model API plus budget; the summary request is admitted against the run cap like any request and shown in its usage. Without the flag the context-full stop names the flag. |
-| --web-search                        | refused                | Exit 2; no hosted-tool allowance.                                                                                                                                          |
-| --fail-on-denial                    | off                    | First ordinary approval denial stops if enabled.                                                                                                                           |
-| --ephemeral                         | off                    | Model API only; suppress the session store.                                                                                                                                |
-| --key-stdin                         | off                    | Model API only; non-TTY stdin.                                                                                                                                             |
-| --muse-binary, --shell-sandbox      | serve defaults         | Muse Code only.                                                                                                                                                            |
-| --account <id>                      | default                | Pin one run to one account; refused with --key-stdin in CI.                                                                                                                |
-| --verbose                           | off                    | Trace on redacted stderr.                                                                                                                                                  |
+| Exec option                         | Default                | Validation                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --backend museCode\|modelApi        | museCode               | Must be an ACP backend.                                                                                                                                                                                                                                                                                        |
+| --cwd <dir>                         | process.cwd()          | Resolve absolute; existing directory.                                                                                                                                                                                                                                                                          |
+| <prompt>, --prompt-file, -          | required               | Exactly one; nonempty UTF-8; at most 262,144 bytes. Stdin prompt conflicts with --key-stdin.                                                                                                                                                                                                                   |
+| --untrusted-file <path>, repeatable | none                   | At most 8 files, 1 MiB each, 2 MiB total, 48 chunks total; readable regular files.                                                                                                                                                                                                                             |
+| --permission-mode plan\|acceptEdits | plan                   | Refuse auto, manual, bypassPermissions and all other modes.                                                                                                                                                                                                                                                    |
+| --model, --effort                   | backend default        | Listed for this run; supported effort. Model API model must also have a known tariff.                                                                                                                                                                                                                          |
+| --fast                              | off                    | The plan catalogue’s Fast tier (2x speed, increased usage) where the model lists a priority tier; refused elsewhere.                                                                                                                                                                                           |
+| --allow-contributor-models          | off                    | Explicit permission to select a contributor model; docs name training eligibility (`apidocs/pricing-rate-limits.md:21–29`).                                                                                                                                                                                    |
+| --output text\|json\|jsonl          | text                   | Exact enum.                                                                                                                                                                                                                                                                                                    |
+| --max-budget-usd <usd>              | required for Model API | Finite positive USD decimal (grammar below, no upper bound); must cover the model minimum below before billable dispatch. Refuse on Muse Code.                                                                                                                                                                 |
+| --max-requests <n>                  | none (no limit)        | Any positive safe integer when set; all admitted billable HTTP attempts, including retries, compaction and images. Refuse on Muse Code.                                                                                                                                                                        |
+| --timeout <seconds>                 | none (no deadline)     | Any positive safe integer when set; without it the run has no deadline of ours. A set deadline counts from process start.                                                                                                                                                                                      |
+| --image-generation                  | off                    | Model API plus acceptEdits plus budget.                                                                                                                                                                                                                                                                        |
+| --muse-voice                        | off                    | Model API plus acceptEdits plus budget; attached sound is transcribed against the run ledger.                                                                                                                                                                                                                  |
+| --auto-compaction                   | off                    | Model API plus budget; the summary request is admitted against the run cap like any request and shown in its usage. Without the flag the context-full stop names the flag.                                                                                                                                     |
+| --web-search                        | refused                | Exit 2; no hosted-tool allowance.                                                                                                                                                                                                                                                                              |
+| --fail-on-denial                    | off                    | First ordinary approval denial stops if enabled.                                                                                                                                                                                                                                                               |
+| --ephemeral                         | off                    | Model API only; suppress the session store.                                                                                                                                                                                                                                                                    |
+| --key-stdin                         | off                    | Model API only; non-TTY stdin.                                                                                                                                                                                                                                                                                 |
+| --muse-binary, --shell-sandbox      | serve defaults         | Muse Code only.                                                                                                                                                                                                                                                                                                |
+| --account <id>                      | default                | Pin one run to one account; refused with --key-stdin in CI.                                                                                                                                                                                                                                                    |
+| --account-pool                      | off                    | Opt into native Meta stored-key pooling at request boundaries; account caps and shared budgets bind. Refused with --key-stdin.                                                                                                                                                                                 |
+| --team                              | off                    | Needs Model API, acceptEdits and --max-budget-usd, plus a second runnable engine model staffed beside the run's own; runs in-process engine workers, including keyless local models. Every request/retry reserves against the shared run cap; questions deny and ordinary merges land in the run working tree. |
+| --verbose                           | off                    | Trace on redacted stderr.                                                                                                                                                                                                                                                                                      |
+
+With `--team`, the workspace snapshot is `team.json` under
+`<agent data folder>/acp/<workspaceKey>/` (`workspaceKey` is the first 16
+hex characters of SHA-256 of the resolved workspace path). Its shape is
+`TeamSnapshot`: `roles` with ordered `pool` entries and `intensity`.
+Each custom entry names an `engine` agent, its model/provider, `pays`
+(`key` or `local`), concurrency and caps. Default follows this exec run's
+provider and model. A missing snapshot, Solo, or no second runnable engine
+model refuses the run in words: `exec --team` names the two-model rule
+instead of running on as single-model. Muse Code, external and
+subscription workers are refused with a reason; no CLI sign-in is attempted.
+
+The repository's `.muse/team.json` only lowers existing role caps/concurrency,
+turns roles off and lowers `budgets.spendUsd` for all workers together.
+A required `code-review` must be configured and completed before landing;
+an unsupported reviewer requirement refuses. The hard run budget still covers
+orchestrator requests, every worker attempt, retries and enabled images.
+Local requests cost zero and count toward request/concurrency limits.
+The shared daily journal keeps its own existing cap for paid requests.
+
+Mutable board state and isolated task copies live in a private temporary run
+folder. Every created worker clone and owned task ref is recorded in the
+run folder's cleanup ledger before it is created; a normal end discards
+copies, reconciles the ledger and removes the folder with its record, and
+the next headless run sweeps folders and ledger-named refs whose owning
+process is proven gone (never by name shape; held branches are never swept).
+With `--team`, claims are concurrent against the shared run cap (not one
+shared billable slot): a worker reserves its serialized-byte estimate plus
+the output ceiling, which adds the assumption "billed input tokens never
+exceed serialized UTF-8 bytes" to the listed provider facts, and the file's
+spend amount travels through the exact decimal type to the ledger (more than
+six decimals is refused). Engine `/v1/responses` traffic does not pass the
+transport observer, so its size caps, duplicate/mismatched terminal check and
+selected-model pin do not apply there; settlement trusts the engine's parsed
+response while the ledger's own usage checks still run.
+Merge checks run locally (a scan of the task diff for unresolved conflict
+markers: hard breaks, trailing spaces and CRLF pass); landing is serialized
+and repeats the existing path, role and ref fences, and every refusal carries
+the bounded tool output to the model. Protected paths never gain a headless
+approval: a protected or unreviewed merge keeps the finished branch under
+`refs/heads/agents-hold/<role>/<task>` and tells the model the ref, the
+reason and how to retry or discard; only an explicit discard, a later merge
+of the same task, or the documented retention removes a hold. Landed files enter
+M80's existing exact private patch and reviewer-approved apply flow; no push
+or user-branch commit happens in the runner. No CI key enters any Git, shell,
+hook or other child process.
 
 Budget grammar is unsigned ASCII decimal `[0-9]+(?:\.[0-9]{1,6})?`,
 any positive integer number of micro-USD with no upper bound. Signs,
@@ -95,23 +144,24 @@ bindings are certified by M112's integration, not by a headless run.
 
 ## Exits, authoritative completion and output
 
-| Code | Status                              | Meaning                                                                                                                                                |
-| ---- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0    | completed                           | ACP end_turn AND latest Model API response completed at clean EOF with valid usage and priced settlement; or Muse Code tap terminal exactly completed. |
-| 1    | internal                            | Crash, output closed/stalled, duplicate settlement or wrapper failure when exec itself succeeded. Result is best effort.                               |
-| 2    | no result                           | CLI/input usage error; redacted stderr only.                                                                                                           |
-| 3    | auth_required / backend_unavailable | Missing/invalid key, HTTP 401/403, CLI signed out, missing CLI/bundle or unavailable store.                                                            |
-| 4    | failed                              | Ordinary backend/transport/HTTP failure after retry policy; explicit response.failed.                                                                  |
-| 5    | budget_exceeded / request_cap       | Pre-dispatch budget/shape/unpriced refusal, request count limit or observed accounting bound breach.                                                   |
-| 6    | timeout                             | Process deadline.                                                                                                                                      |
-| 7    | denied                              | --fail-on-denial latched.                                                                                                                              |
-| 8    | incomplete                          | response.incomplete, clean EOF without terminal (no_completion), or Muse Code terminal other than completed; preserve its word/reason.                 |
-| 9    | accounting_unverified               | Latest response.completed has missing or invalid usage, or accounting validation explicitly stops the run. Never authorizes comment/patch/apply.       |
-| 130  | cancelled                           | SIGINT.                                                                                                                                                |
-| 143  | cancelled                           | SIGTERM.                                                                                                                                               |
+| Code | Status                              | Meaning                                                                                                                                                                                     |
+| ---- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | completed                           | ACP end_turn AND latest Model API response completed at clean EOF with valid usage and priced settlement; or Muse Code tap terminal exactly completed.                                      |
+| 1    | internal                            | Crash, output closed/stalled, duplicate settlement or wrapper failure when exec itself succeeded. Result is best effort.                                                                    |
+| 2    | no result                           | CLI/input usage error; redacted stderr only.                                                                                                                                                |
+| 3    | auth_required / backend_unavailable | Missing/invalid key, HTTP 401/403, CLI signed out, missing CLI/bundle or unavailable store.                                                                                                 |
+| 4    | failed                              | Ordinary backend/HTTP failure after retry policy; explicit response.failed; refused transport answers (too large, malformed).                                                               |
+| 5    | budget_exceeded / request_cap       | Pre-dispatch budget/shape/unpriced refusal, request count limit or observed accounting bound breach.                                                                                        |
+| 6    | timeout                             | Process deadline.                                                                                                                                                                           |
+| 7    | denied                              | --fail-on-denial latched.                                                                                                                                                                   |
+| 8    | incomplete                          | response.incomplete, clean EOF without terminal (no_completion), a lost model connection (transport_lost, resumable), or Muse Code terminal other than completed; preserve its word/reason. |
+| 9    | accounting_unverified               | Latest response.completed has missing or invalid usage, or accounting validation explicitly stops the run. Never authorizes comment/patch/apply.                                            |
+| 130  | cancelled                           | SIGINT.                                                                                                                                                                                     |
+| 143  | cancelled                           | SIGTERM.                                                                                                                                                                                    |
 
-First latched stop wins. Otherwise auth failure precedes backend/HTTP/transport
-failure, then incomplete response/EOF, then completed-with-unverified-accounting.
+First latched stop wins. Otherwise auth failure precedes backend/HTTP
+failure, then a lost connection or incomplete response/EOF, then
+completed-with-unverified-accounting.
 Only the latest clean completed response with valid priced settlement plus ACP
 end_turn authorizes Model API success. An observed terminal followed by transport
 loss remains cut short. Muse Code requires its tap terminal exactly completed.
@@ -237,10 +287,10 @@ With W=1,048,576 and M=max_output_tokens, context liability is
 then rounds each reservation and priced liability **up** to integer micro-USD
 (EXEC_USD_UNITS=1,000,000; F1 supersedes v4's earlier nanodollar text).
 
-| Tier, M=32,768 | Exact context liability | Admitted reservation/minimum | Minimum with images |
-| -------------- | ----------------------: | ---------------------------: | ------------------: |
-| Contributor    |              $0.1081344 |                    $0.108135 |           $0.118135 |
-| Standard       |               $1.409024 |                    $1.409024 |           $1.419024 |
+| Tier, M=131,072 | Exact context liability | Admitted reservation/minimum | Minimum with images |
+| --------------- | ----------------------: | ---------------------------: | ------------------: |
+| Contributor     |              $0.1179648 |                    $0.117965 |           $0.127965 |
+| Standard        |               $1.703936 |                    $1.703936 |           $1.713936 |
 
 Standard recipes use $2.00; contributor recipes explicitly opt in and use $1.00.
 Cached input is priced at its lower tariff, reasoning is already part of output.
@@ -688,6 +738,11 @@ string in the published outputs. The step summary records the commit, the
 | LA, done 2026-10-05       | reviewed candidate Action + real MUSE_MODEL_API_KEY | exact same-repo PR/dispatch, immutable Action/package digests, run/jobs/comment/artifact/usage links and masking evidence; unsigned, not registry |
 | LR, pending after release | exact published package + npm verified chain        | bundle/lock/registry/subject/certificate hashes, release/action/run/result links; no claim for other/future versions                              |
 
+The home-node LAN installer's checks (`test/unit/nodeInstall.test.mjs`)
+run in CI on Linux with the real POSIX tools; the full install, the `gh`
+attestation success path and the container runbooks still await their PCs
+(`docs/certification/m110a0-hosts.md`).
+
 The LA receipt is
 [run 37249121568](https://github.com/RandyNorthrup/muse-spark-code/actions/runs/37249121568).
 It reviewed the same-repository draft pull request #114 at head `9efcdbce`,
@@ -734,8 +789,11 @@ uses event envelope version 2 with a `resource` variant; nested results use
 M106’s version 2 contract with decimal USD and optional structured output. It validates the entire union, keeps the existing update-egress
 restrictions, monotonic sequence and output backpressure. The M80 runner uses this v2 sink; the Action accepts version 2,
 validates each resource variant and the nested v2 result invariants.
-Active runtime spawn leases and complete resource enforcement remain a named
-integration binding; event validation alone does not certify that enforcement.
+The run's own governed launches share the run's one governor (M107 H–C1):
+the flags govern them, and their deferrals and pause refusals are v2
+`resource` events beside the level changes. Native containment and
+installed-runner receipts remain named; event validation alone does not
+certify them.
 
 Resource events contain levels, reason codes, aggregate counts and numeric
 readings, never PID/birth identity, commands, paths, names or environment.

@@ -1,5 +1,61 @@
-import { readFileSync } from 'node:fs'
+import { transformSync } from 'esbuild'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+
+// M114 C-M114-1: the companion page's static theme sheets, in themeEntry's
+// order. The companion server links this file after the entry CSS because a
+// dynamic JavaScript import never injects extracted CSS, and bundling it
+// through the usage entry would charge the entry's CSS budget instead.
+export const COMPANION_THEME_CSS_SOURCES = [
+  'src/webview/tokens.css',
+  'design/tokens/generated/host-roles.css',
+  'design/tokens/generated/muse.css',
+  'src/webview/bridges/theme/themeSurface.css',
+]
+export const COMPANION_THEME_CSS_FILE = 'theme.css'
+
+// The usage entry the companion page's theme sheets ship beside. This must
+// name the same file as USAGE_WEBVIEW_ENTRY in scripts/build.mjs; the plugin
+// below carries the sheets' watch registration on its load.
+export const COMPANION_THEME_CSS_ENTRY = 'src/webview/usage/usage.tsx'
+
+/**
+The themed sheets as one minified document; byte-identical in every build.
+@returns {string} the minified CSS text
+*/
+export function companionThemeCss() {
+  const combined = COMPANION_THEME_CSS_SOURCES.map((file) => readFileSync(file, 'utf8')).join('\n')
+  return transformSync(combined, { loader: 'css', minify: true }).code
+}
+
+// M114 C-M114-1 R2: the companion page's static theme sheets beside the
+// webview entries, rebuilt with every webview build including watch. The
+// sheets live outside the module graph, and onEnd cannot register watch
+// files, so the usage entry's load carries the sources' registration: an
+// edit to any sheet rebuilds (and rewrites) theme.css under watch.
+export const companionThemeCssPlugin = {
+  name: 'companion-theme-css',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]usage\.tsx$/ }, (args) => {
+      // esbuild hands this hook an absolute path; the entry constant stays
+      // relative to the repository root it runs from.
+      if (!normalPath(args.path).endsWith(`/${COMPANION_THEME_CSS_ENTRY}`)) return null
+      return {
+        contents: readFileSync(args.path, 'utf8'),
+        loader: 'tsx',
+        resolveDir: path.dirname(args.path),
+        watchFiles: [...COMPANION_THEME_CSS_SOURCES],
+      }
+    })
+    build.onEnd((result) => {
+      if (result.errors.length > 0) return
+      writeFileSync(
+        path.join(build.initialOptions.outdir, COMPANION_THEME_CSS_FILE),
+        companionThemeCss(),
+      )
+    })
+  },
+}
 
 const normalPath = (file) => file.replaceAll('\\', '/')
 
@@ -51,6 +107,20 @@ function normalOutputs(meta) {
   )
 }
 
+// U1's strict validators load only for a team payload, outside M95's panel body.
+export const teamPanelBrowserValidation = {
+  name: 'team-panel-browser-validation',
+  setup(build) {
+    build.onResolve({ filter: /[\\/]teamPanel(?:\.[jt]s)?$/ }, (args) => {
+      const source = normalPath(
+        path.resolve(args.resolveDir, `${normalPath(args.path).replace(/\.[jt]s$/, '')}.ts`),
+      )
+      if (source !== normalPath(path.resolve('src/shared/teamPanel.ts'))) return
+      return { path: path.resolve('src/webview/models/teamPanelBrowser.ts') }
+    })
+  },
+}
+
 // Count every eagerly imported JavaScript chunk, once. Dynamic surfaces have
 // their own budget; moving startup code into a static chunk buys no headroom.
 function staticOutputs(meta, roots) {
@@ -74,6 +144,41 @@ export function webviewStartupOutputs(meta, entry = 'dist/webview/main.js') {
   return staticOutputs(meta, [entry])
 }
 
+// M104 lane D: the portable graph's budgets by static closure accounting,
+// the same accounting the VS Code pages use above. Startup is everything
+// the entry loads before the chat mounts: its static imports, the bridge
+// it selects, the theme entry it awaits, and the classic loader. Measured
+// on the first ported build (2026-10-30): startup 844,604 bytes and total
+// JS 1,437,313 bytes; each budget is measured +15%, rounded up to the
+// next 25 KiB (PLAN.md D6). Evidence: docs/certification/rlf-m104d.md.
+const PORTABLE_STARTUP_BUDGET_KIB = 950
+const PORTABLE_TOTAL_BUDGET_KIB = 1625
+
+export function portableWebviewBudgetGroups(meta) {
+  const themeEntry = Object.entries(meta.outputs).find(([, output]) =>
+    Object.keys(output.inputs ?? {}).some((input) =>
+      normalPath(input).endsWith('bridges/theme/themeEntry.ts'),
+    ),
+  )?.[0]
+  if (themeEntry === undefined) throw new Error('Missing portable theme entry output')
+  const startup = [
+    ...new Set([
+      ...webviewStartupOutputs(meta, 'dist/webview/portable/main.js'),
+      ...webviewStartupOutputs(meta, 'dist/webview/portable/bridge.js'),
+      ...webviewStartupOutputs(meta, themeEntry),
+      'dist/webview/portable/loader.js',
+    ]),
+  ]
+  return [
+    { name: 'startup resources', budgetKiB: PORTABLE_STARTUP_BUDGET_KIB, outputs: startup },
+    {
+      name: 'total JS',
+      budgetKiB: PORTABLE_TOTAL_BUDGET_KIB,
+      outputs: Object.keys(normalOutputs(meta)).filter((file) => file.endsWith('.js')),
+    },
+  ]
+}
+
 // Optional panel bodies charge all static dependencies outside their page's bootstrap.
 export function webviewPanelOutputs(meta, entry, source) {
   const eager = new Set(webviewStartupOutputs(meta, entry))
@@ -82,6 +187,26 @@ export function webviewPanelOutputs(meta, entry, source) {
   )
   if (body.length !== 1) throw new Error(`Missing or duplicated panel body: ${source}`)
   return staticOutputs(meta, [body[0][0]]).filter((file) => !eager.has(file))
+}
+
+/** Charge each optional Models surface outside its already-budgeted body. */
+export function webviewTeamPanelOutputs(meta, source) {
+  const base = new Set([
+    ...webviewStartupOutputs(meta, 'dist/webview/models.js'),
+    ...webviewPanelOutputs(meta, 'dist/webview/models.js', 'src/webview/models/panel.tsx'),
+  ])
+  const roots = Object.entries(meta.outputs)
+    .filter(([, output]) =>
+      Object.keys(output.inputs ?? {}).some((input) => normalPath(input) === source),
+    )
+    .map(([file]) => file)
+  if (roots.length !== 1) throw new Error(`Missing or duplicated team surface: ${source}`)
+  const files = staticOutputs(meta, roots).filter((file) => !base.has(file))
+  const outputs = normalOutputs(meta)
+  const css = files.flatMap((file) =>
+    outputs[file]?.cssBundle === undefined ? [] : [outputs[file].cssBundle],
+  )
+  return [...new Set([...files, ...css])]
 }
 
 // Keep each page's full reachable graph, including lazy imports and its CSS.
@@ -117,6 +242,11 @@ export const RESOURCE_WEBVIEW_ENTRIES = {
 }
 
 export const ADDITIONAL_WEBVIEW_BUDGETS = [
+  {
+    name: 'team configuration English',
+    entries: ['browser-team-english:browser-team-english'],
+    budgetKiB: 25,
+  },
   {
     name: 'resource controls',
     entries: [RESOURCE_WEBVIEW_ENTRIES['dist/webview/resourceSurface.js']],
@@ -256,6 +386,57 @@ export const ADDITIONAL_WEBVIEW_BUDGETS = [
     budgetKiB: 25,
   },
   {
+    // RLM100 join: merged shared code grew the closure to 50.1 KiB; measured
+    // +15%, rounded up to 25 KiB.
+    name: 'Devices',
+    entries: ['src/webview/models/sections/agents/DevicesApp.tsx'],
+    budgetKiB: 75,
+  },
+  {
+    // FIXM100P2U: QR figure measures below 1 KiB; approved encoder adds 21,323 B.
+    // D6 rounds the closure plus headroom to 25 KiB, without changing other caps.
+    // Lane W installs the encoder beside the figure, in this same closure.
+    name: 'Devices QR',
+    entries: [
+      'src/webview/models/sections/devices/qr/QrFigure.tsx',
+      'src/webview/models/sections/devices/qr/qrGeneratorEncoder.ts',
+    ],
+    budgetKiB: 25,
+  },
+  {
+    name: 'maker surfaces',
+    entries: [
+      'src/webview/maker/MakerSurface.tsx',
+      'src/webview/maker/StopChip.tsx',
+      'src/webview/maker/DevicePanel.tsx',
+      'src/webview/maker/DeviceLog.tsx',
+    ],
+    budgetKiB: 25,
+  },
+  {
+    name: 'maker review',
+    entries: ['src/webview/maker/reviewEntry.ts'],
+    // REDM103U: separate review closure; measure plus 15%, rounded up to 25 KiB.
+    budgetKiB: 75,
+  },
+  {
+    // FIXM103W2: the companion bridge's lazy validated boundaries. The bridge
+    // awaits makerBoundarySchemas() from startup instead of importing the
+    // maker schemas from it, so maker validation and its Zod copy stay in this
+    // deferred closure and never rejoin the eager chunk (12 findings).
+    name: 'maker boundaries',
+    entries: ['src/webview/maker/boundaries.ts'],
+    budgetKiB: 50,
+  },
+  {
+    // M108 X (CC-INT6 join): the Developer options page is its own lazy page
+    // entry; measured 5.5 KiB with its stylesheet, +15%, rounded up to 25 KiB
+    // (D6), so it no longer counts against the deferred aggregate.
+    name: 'Developer options',
+    entries: ['src/webview/developer/DeveloperOptionsEntry.tsx'],
+    budgetKiB: 25,
+  },
+  {
     name: 'code highlighting',
     entries: ['src/webview/components/HighlightedCode.tsx'],
     budgetKiB: 125,
@@ -263,6 +444,13 @@ export const ADDITIONAL_WEBVIEW_BUDGETS = [
   {
     name: 'tool cards',
     entries: ['src/webview/components/ToolBodies.tsx'],
+    budgetKiB: 25,
+  },
+  {
+    // Native feedback lifecycle is a new first-use owner (C-M106-3R4).
+    // Original startup, deferred aggregate and action-dialog caps stay fixed.
+    name: 'feedback lifecycle',
+    entries: ['src/webview/components/FeedbackSurface.tsx'],
     budgetKiB: 25,
   },
   {
@@ -275,6 +463,7 @@ export const ADDITIONAL_WEBVIEW_BUDGETS = [
       'src/webview/components/PlanUi.tsx',
       'src/webview/components/UsageProviderSections.tsx',
       'src/webview/components/SetupBanner.tsx',
+      'src/webview/components/FeedbackDialog.tsx',
     ],
     budgetKiB: 25,
   },
@@ -285,6 +474,12 @@ export const ADDITIONAL_WEBVIEW_BUDGETS = [
       'src/webview/prompts/PromptLibrary.tsx',
       'src/webview/prompts/PromptLibraryBridge.tsx',
     ],
+    budgetKiB: 25,
+  },
+  {
+    // M88: the prompt sequences dialog gets its own measured closure budget.
+    name: 'prompt sequences',
+    entries: ['src/webview/prompts/SequencesDialog.tsx'],
     budgetKiB: 25,
   },
   {
@@ -542,6 +737,7 @@ export const DEFERRED_WEBVIEW_SURFACES = [
   'BestOfNDialog',
   'ReviewPane',
   'HistoryDialog',
+  'SessionListsDialog',
   'ReportDialog',
   'ServiceStatusRow',
 ]

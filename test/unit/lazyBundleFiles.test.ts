@@ -22,6 +22,8 @@ import {
   COMPUTED_SOURCE_LOADS,
   computedLoadFailures,
   hasIdentifier,
+  knownBundleOutputs,
+  readMetafiles,
   resolveRequest,
   scanRequests,
 } from '../../scripts/lib/lazyRegistry.mjs'
@@ -104,14 +106,27 @@ it('keeps the production media entry in its bundle and its outfile row', () => {
   expect(media?.files).toContain(entry)
 })
 
-it('names the helpers bundle by the method that loads it', () => {
-  expect(LAZY_BUNDLES.find((entry) => entry.file === 'modelApiTools.js')).toEqual({
-    file: 'modelApiTools.js',
+it('names the helpers bundle by the methods that load it', () => {
+  const row = LAZY_BUNDLES.find((entry) => entry.file === 'modelApiTools.js')
+  expect(row?.side).toBe('both')
+  // Every loader, with its sides: the turn's tool assist and RLLIMITS'
+  // paged search and listing calls.
+  expect(
+    row?.requestedBy.map(({ importer, symbol, side }) => [importer, symbol, side.join(' ')]),
+  ).toEqual([
+    ['src/core/backends/modelapi/ModelApiHost.ts', 'ModelApiSession.toolAssist', 'acp vscode'],
+    ['src/core/backends/modelapi/tools.ts', 'loadSearchCalls', 'acp vscode'],
+  ])
+})
+
+it('names the effort catalogue bundle by the spawn that preloads it', () => {
+  expect(LAZY_BUNDLES.find((entry) => entry.file === 'modelEfforts.js')).toEqual({
+    file: 'modelEfforts.js',
     side: 'both',
     requestedBy: [
       {
-        importer: 'src/core/backends/modelapi/ModelApiHost.ts',
-        symbol: 'ModelApiSession.toolAssist',
+        importer: 'src/host/backend/museCodeBackendManager.ts',
+        symbol: 'MuseCodeBackendManager.spawn',
         side: ['acp', 'vscode'],
       },
     ],
@@ -134,6 +149,74 @@ const valuesOf = (files: Record<string, string>) =>
     .requests.map((request) => request.value)
     .toSorted((a, b) => a.localeCompare(b, 'en'))
 
+it('rows only what the build emits: stale records and dist leftovers never count', () => {
+  // RLF-HYGIENE: a leftover another run left in dist/ (dev test bundles,
+  // the traffic harness) and a metafile left by another build (a removed
+  // bundle) broke `npm run build` on three rigs with phantom registry
+  // rows. Rows come from metafile outputs on disk plus the named
+  // non-esbuild files; nothing is discovered by walking dist/.
+  const folder = mkdtempSync(path.join(tmpdir(), 'muse-lazy-known-'))
+  folders.push(folder)
+  const metaDir = path.join(folder, 'dist', 'meta')
+  mkdirSync(metaDir, { recursive: true })
+  mkdirSync(path.join(folder, 'dist', 'test', 'integration'), { recursive: true })
+  mkdirSync(path.join(folder, 'dist', 'traffic-harness'), { recursive: true })
+  mkdirSync(path.join(folder, 'dist', 'chunks'), { recursive: true })
+  writeFileSync(
+    path.join(metaDir, 'current.json'),
+    JSON.stringify({
+      inputs: { 'src/current.ts': { bytes: 10, imports: [] } },
+      outputs: {
+        'dist/current.js': {
+          bytes: 20,
+          inputs: { 'src/current.ts': { bytesInOutput: 10 } },
+          imports: [{ path: './chunks/hashed.js', kind: 'dynamic-import' }],
+        },
+        'dist/chunks/hashed.js': {
+          bytes: 5,
+          inputs: { 'src/chunk.ts': { bytesInOutput: 5 } },
+          imports: [],
+        },
+        'dist/current.js.map': { bytes: 3, inputs: {}, imports: [] },
+      },
+    }),
+  )
+  writeFileSync(
+    path.join(metaDir, 'stale.json'),
+    JSON.stringify({
+      inputs: { 'src/removed.ts': { bytes: 10, imports: [] } },
+      outputs: {
+        'dist/stale.js': {
+          bytes: 20,
+          inputs: { 'src/removed.ts': { bytesInOutput: 10 } },
+          imports: [],
+        },
+      },
+    }),
+  )
+  writeFileSync(path.join(folder, 'dist', 'current.js'), 'current\n')
+  writeFileSync(path.join(folder, 'dist', 'chunks', 'hashed.js'), 'chunk\n')
+  writeFileSync(path.join(folder, 'dist', 'providerCatalog.js'), 'catalog\n')
+  writeFileSync(path.join(folder, 'dist', 'test', 'integration', 'leftover.test.js'), 'test\n')
+  writeFileSync(path.join(folder, 'dist', 'traffic-harness', 'main.js'), 'harness\n')
+  const emitted = new Set<string>()
+  const inputChunks = new Map<string, Set<string>>()
+  const importEdges = new Map<string, Set<string>>()
+  readMetafiles(metaDir, folder, emitted, inputChunks, importEdges)
+  expect([...emitted].toSorted((a, b) => a.localeCompare(b, 'en'))).toEqual([
+    'dist/chunks/hashed.js',
+    'dist/current.js',
+  ])
+  expect(importEdges.get('dist/current.js')).toEqual(new Set(['dist/chunks/hashed.js']))
+  expect(inputChunks.get('src/current.ts')).toEqual(
+    new Set(['dist/chunks/hashed.js', 'dist/current.js']),
+  )
+  expect([...knownBundleOutputs(emitted)].toSorted((a, b) => a.localeCompare(b, 'en'))).toEqual([
+    'dist/current.js',
+    'dist/providerCatalog.js',
+  ])
+})
+
 it('fails a real stray: a lazy import of a file no row covers (R2 drill)', () => {
   const folder = fixtureTree({
     'loader.ts': `export async function load() {\n  return import('./rogueEntry.js')\n}\n`,
@@ -150,6 +233,40 @@ it('fails a real stray: a lazy import of a file no row covers (R2 drill)', () =>
     return [...known].every((file) => file !== distFile && !file.endsWith(`/${distFile}`))
   })
   expect(outside.map((request) => request.value)).toEqual(['./rogueEntry.js'])
+})
+
+it('matches a relative name by its full path, never its basename', () => {
+  // NODE_WORKSPACE_ASSET = './node/files/main.js' used to fall back to its
+  // basename and resolve to the chat bundle webview/main.js (the same
+  // confusion the estimator walk had, fixed there). A relative name with no
+  // source and no redirect keeps its full subpath, so it matches only the
+  // file it names, or nothing the build emits.
+  const folder = fixtureTree({
+    'consts.ts': `export const NODE_WORKSPACE_ASSET = './node/files/main.js'\n`,
+  })
+  const { requests } = scanRequests(folder, GENERATED)
+  expect(requests).toEqual([
+    {
+      importer: 'src/consts.ts',
+      line: 1,
+      symbol: 'NODE_WORKSPACE_ASSET',
+      value: './node/files/main.js',
+    },
+  ])
+  const request = requests[0]!
+  expect(resolveRequest(folder, DEFERRED_OUTFILES, request)).toEqual({
+    file: 'node/files/main.js',
+  })
+  // The generator's candidate rule, as in the R2 drill above: the
+  // same-basename bundle the production build emits is not a match, while
+  // the file the name spells is, where a build emits it.
+  const distFile = 'node/files/main.js'
+  const candidates = (known: readonly string[]) =>
+    known.filter((file) => file === distFile || file.endsWith(`/${distFile}`))
+  expect(candidates(['webview/main.js'])).toEqual([])
+  expect(candidates(['webview/main.js', 'webview/node/files/main.js'])).toEqual([
+    'webview/node/files/main.js',
+  ])
 })
 
 it('catches the shapes the old scan skipped (P2-2 a, b, c)', () => {

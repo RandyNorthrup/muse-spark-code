@@ -1,12 +1,15 @@
 import { teamTreeSchema as teamViewTreeSchema } from './teamView'
 import {
+  AGENT_FILE_MAX_BYTES,
+  AGENT_ID_PATTERN,
   MODEL_API_MIN_OUTPUT_TOKENS,
-  MODEL_API_MODEL_PREFIX,
+  isModelApiModelId,
   TEAM_BRIEF_MAX_CHARS,
   TEAM_EXHAUSTED_POLICIES,
+  TEAM_ROLE_WHEN_TO_USE_MAX_CHARS,
   TEAM_ROLE_IDS,
-  TEAM_RUBRIC_REASON_CODES,
   TEAM_TOOL_GROUPS,
+  TEAM_RUBRIC_REASON_CODES,
   EXEC_CHILD_ENV_DROP,
   GIT_PATH_MAX_DEFAULT,
   HOOK_FORBIDDEN_ENV_NAMES,
@@ -41,6 +44,7 @@ import { isCredentialVariable } from './credentialEnvironment'
 
 import * as z from 'zod/mini'
 import { legacyUsdSchema } from './usdSchema'
+import { teamHandoffRecordSchema } from './teamHandoff'
 
 // Schema builders below are pure construction (no global writes, no I/O),
 // so every `z.` call carries /* @__PURE__ */. A bundle that reads one schema
@@ -77,8 +81,7 @@ function teamOutputMinimum(agent: TeamAgentRef | undefined, selectedModel = agen
   const model = selectedModel?.startsWith('meta/')
     ? selectedModel.slice('meta/'.length)
     : selectedModel
-  return (agent?.provider === undefined || agent.provider === 'meta') &&
-    model?.startsWith(MODEL_API_MODEL_PREFIX)
+  return (agent?.provider === undefined || agent.provider === 'meta') && isModelApiModelId(model)
     ? MODEL_API_MIN_OUTPUT_TOKENS
     : 1
 }
@@ -165,7 +168,10 @@ export type TeamReportShape = z.infer<typeof teamReportShapeSchema>
 
 /** One role of the workspace's team: its pool, policy and role keys. */
 export const teamRoleConfigSchema = /* @__PURE__ */ z.object({
-  role: z.string().check(z.minLength(1)),
+  role: z.string().check(z.minLength(1), z.regex(AGENT_ID_PATTERN)),
+  purpose: z.optional(z.string().check(z.maxLength(TEAM_ROLE_WHEN_TO_USE_MAX_CHARS))),
+  done: z.optional(z.string().check(z.maxLength(TEAM_ROLE_WHEN_TO_USE_MAX_CHARS))),
+  guidance: z.optional(z.string().check(z.maxLength(AGENT_FILE_MAX_BYTES))),
   workspace: z.optional(teamWorkspaceModeSchema),
   tools: z.optional(z.array(z.enum(TEAM_TOOL_GROUPS))),
   writePaths: z.optional(z.array(z.string())),
@@ -190,30 +196,9 @@ export type TeamIntensity = z.infer<typeof teamIntensitySchema>
 export const teamRubricReasonSchema = /* @__PURE__ */ z.enum(TEAM_RUBRIC_REASON_CODES)
 export type TeamRubricReason = z.infer<typeof teamRubricReasonSchema>
 
-// A worker's report status (D75). `unstructured` is assigned by the parser
-// to a last message with no valid block, never sent by a worker.
-export const teamReportStatuses = [
-  'done',
-  'partial',
-  'blocked',
-  'failed',
-  'capped',
-  'unstructured',
-] as const
-export const teamReportStatusSchema = /* @__PURE__ */ z.enum(teamReportStatuses)
-export type TeamReportStatus = z.infer<typeof teamReportStatusSchema>
-
-/** A report in its fenced block, parsed with zod as M70's `muse-review` is. */
-export const teamReportSchema = /* @__PURE__ */ z.object({
-  status: teamReportStatusSchema,
-  summary: z.string().check(z.minLength(1)),
-  files: z.optional(z.array(z.string())),
-  checks: z.optional(z.array(z.string())),
-  sources: z.optional(z.array(z.string())),
-  questions: z.optional(z.array(z.string())),
-  next: z.optional(z.string()),
-})
-export type TeamReport = z.infer<typeof teamReportSchema>
+// The worker report lives beside the worker that writes it (M96b):
+// teamReport.ts holds the single canonical definitions.
+export type { TeamReport, TeamReportStatus } from './teamReport'
 
 // A task's live state (D75, lane K): active while it can still move, idle
 // once finished but still open to `continue`, the rest terminal.
@@ -263,8 +248,8 @@ export const teamTaskSchema = /* @__PURE__ */ z.object({
 export type TeamTask = z.infer<typeof teamTaskSchema>
 
 // Why the runner moved a role to another entry (D75): a spent cap, no free
-// slot, a rate or usage limit, an unavailable entry, or a return after a
-// reset or a new day.
+// slot, a rate or usage limit, an unavailable entry, a return after a
+// reset or a new day, or (D261) the earlier agent refused the task.
 export const teamSwitchReasons = [
   'cap',
   'concurrency',
@@ -272,6 +257,7 @@ export const teamSwitchReasons = [
   'usageLimit',
   'unavailable',
   'reset',
+  'refused',
 ] as const
 export const teamSwitchReasonSchema = /* @__PURE__ */ z.enum(teamSwitchReasons)
 export type TeamSwitchReason = z.infer<typeof teamSwitchReasonSchema>
@@ -590,13 +576,22 @@ export const teamOnStallSchema = /* @__PURE__ */ z.enum(['reassign', 'ask', 'sto
 export const teamSharedFileSchema = /* @__PURE__ */ z.strictObject({
   pattern: path,
   kind: z.enum(['text', 'json-table', 'changelog']),
+  // Named regions (folding markers or anchors) that lease and predict
+  // independently; whole-file work still overlaps every region (M96d).
+  regions: z.optional(
+    z
+      .array(z.string().check(z.minLength(1), z.maxLength(TEAM_SCHED_ID_MAX_CHARS)))
+      .check(z.maxLength(TEAM_BOARD_MAX)),
+  ),
 })
+export type TeamSharedFile = z.infer<typeof teamSharedFileSchema>
 
 // Missing `on` is resolved from the dependency's workspace mode by the board,
-// never guessed as `merged` for every task by the boundary parser.
+// never guessed as `merged` for every task by the boundary parser. `stacked`
+// starts the dependent from its dependency's finished head (M96d).
 export const teamDependencySchema = /* @__PURE__ */ z.strictObject({
   task: id,
-  on: z.optional(z.enum(['merged', 'done'])),
+  on: z.optional(z.enum(['merged', 'done', 'stacked'])),
 })
 export const teamSchedulerFieldsSchema = /* @__PURE__ */ z.strictObject({
   key: z.optional(id),
@@ -605,6 +600,9 @@ export const teamSchedulerFieldsSchema = /* @__PURE__ */ z.strictObject({
   size: z._default(teamSizeSchema, 'M'),
   writes: z.optional(paths),
   overlap: z._default(z.enum(['serialize', 'allow']), 'serialize'),
+  // Roles besides the task's own whose free lanes may steal it, under the
+  // stolen policy both roles admit (M96d cross-role stealing).
+  alt_roles: z.optional(z.array(id).check(z.maxLength(TEAM_BOARD_MAX))),
 })
 export type TeamSchedulerFields = z.infer<typeof teamSchedulerFieldsSchema>
 
@@ -672,6 +670,18 @@ export const teamBoardTaskSchema = /* @__PURE__ */ z
     held: z.boolean(),
     createdAt: count,
     readyAt: z.optional(count),
+    unmetSinceMs: z.optional(count),
+    /** Board-owned loan; authorization pins the assignment, candidate and worker identity. */
+    loan: z.optional(
+      z.strictObject({
+        candidateId: id,
+        mainRole: id,
+        authorization: text,
+        attempt: count.check(z.positive()),
+      }),
+    ),
+    recallAskedAtMs: z.optional(count),
+    handoff: z.optional(teamHandoffRecordSchema),
     blockedReason: z.optional(text),
     branch: z.optional(path),
     currentAttempt: count,
@@ -680,16 +690,47 @@ export const teamBoardTaskSchema = /* @__PURE__ */ z
     // continues until it converges or the person stops it (D121).
     reassignments: count,
     reviewRounds: count,
+    // The stacked dependency heads this task started from; a changed head
+    // refreshes the dependent at its next attempt boundary (M96d).
+    stackBases: z.optional(
+      z
+        .array(
+          z.strictObject({
+            task: id,
+            base: z.string().check(z.minLength(1), z.maxLength(TEAM_SCHED_ID_MAX_CHARS)),
+          }),
+        )
+        .check(z.maxLength(TEAM_BOARD_MAX)),
+    ),
+    // The integration head this task's branch was last based on; a moved
+    // head refreshes the waiting branch at its next attempt boundary,
+    // with review carry-over on exact deltas (M96d). Unrecorded tasks
+    // keep M96c's behaviour: no refresh is ever due.
+    integrationBase: z.optional(
+      z.string().check(z.minLength(1), z.maxLength(TEAM_SCHED_ID_MAX_CHARS)),
+    ),
   })
   .check(
     z.refine(
       (task) =>
         (task.state !== 'blocked' || task.blockedReason !== undefined) &&
+        (task.handoff === undefined ||
+          (task.handoff.taskId === task.id && task.handoff.roleId === task.roleId)) &&
         task.attempts.every((attempt, index) => attempt.number === index + 1) &&
         task.currentAttempt === task.attempts.length,
     ),
   )
 export type TeamBoardTask = z.infer<typeof teamBoardTaskSchema>
+
+/** The window that owns the board: its birth and process lease (M96c). */
+export const teamBoardOwnerSchema = /* @__PURE__ */ z.strictObject({
+  windowInstanceId: id,
+  windowStartedAt: count,
+  pid: z.optional(count),
+  processStart: z.optional(text),
+  released: z._default(z.boolean(), false),
+})
+export type TeamBoardOwner = z.infer<typeof teamBoardOwnerSchema>
 
 const terminalStates: ReadonlySet<string> = new Set([
   'merged',
@@ -704,8 +745,14 @@ export const teamBoardSchema = /* @__PURE__ */ z
   .strictObject({
     workspaceId: id,
     windowInstanceId: id,
+    owner: z.optional(teamBoardOwnerSchema),
     paused: z.boolean(),
     tasks: z.array(teamBoardTaskSchema).check(z.maxLength(TEAM_SCHED_HISTORY_MAX)),
+    borrowCooldowns: z.optional(
+      z
+        .array(z.object({ candidateId: id, endedAtMs: count }))
+        .check(z.maxLength(TEAM_SCHED_HISTORY_MAX)),
+    ),
   })
   .check(
     z.refine(
@@ -824,3 +871,6 @@ export const runnersSchema = /* @__PURE__ */ z.array(runnerSchema).check(
   z.refine((runners) => new Set(runners.map((runner) => runner.id)).size === runners.length),
 )
 // --- End Team scheduler region. ---
+
+/* M96 Roles configuration schemas live here directly: `teamConfig.ts` was
+   folded back in when main's self-contained `team.ts` won the merge. */

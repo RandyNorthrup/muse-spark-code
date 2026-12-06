@@ -121,6 +121,11 @@ export interface StoredSession {
   readonly approvalMode: ApprovalMode
   readonly effort: string
   /**
+  Explicit per-model output caps, keyed by model id so a resume or fork
+  keeps each model's own cap. Absent when none was ever set.
+  */
+  readonly outputCaps?: Readonly<Record<string, number>>
+  /**
   A custom agent's narrowed run (M76): present on a child spawned with an
   agent, so a resume or fork keeps its prompt, tools and ceiling. Absent
   on parents, plain children, and sessions saved before M76's review.
@@ -167,6 +172,13 @@ export interface StoredSession {
   readonly hookTokensAdded?: number
   /** Sticky packing swaps (M101), with originals retained in replay; absent on old files. */
   readonly packedCallIds?: readonly string[]
+  /**
+  The person's pinned side constraints (RLF-PINNED, M101), verbatim and
+  in stated order, like `packedCallIds`: a resume, fork or rewind keeps
+  them, and an accepted compaction re-sends them after its summary.
+  Absent on files saved before pinning and where nothing is pinned.
+  */
+  readonly pinnedConstraints?: readonly string[]
   /** Children are nested in the parent's file; they do not appear in History. */
   readonly children?: readonly StoredChild[]
   /** Completed children whose results have not entered the next model request. */
@@ -234,18 +246,45 @@ const inputImagePartSchema = z.object({
   detail: z.literal('auto'),
 })
 // A PDF the conversation carries (M54): replayed as it went, so its bytes stay with the session.
-const inputFilePartSchema = z.object({
-  type: z.literal('input_file'),
-  filename: z.string(),
-  file_data: z.string(),
+// A file uploaded once and referenced by id (OPENAI-G15, GAPANTH-G16):
+// history keeps the id and metadata, never bytes (D85).
+const inputFilePartSchema = z.union([
+  z.object({
+    type: z.literal('input_file'),
+    filename: z.string(),
+    file_data: z.string(),
+  }),
+  z.object({
+    type: z.literal('input_file'),
+    file_id: z.string(),
+    filename: z.optional(z.string()),
+  }),
+])
+const inputImageIdPartSchema = z.object({
+  type: z.literal('input_image'),
+  file_id: z.string(),
+  detail: z.literal('auto'),
 })
-const outputTextPartSchema = z.object({ type: z.literal('output_text'), text: z.string() })
+// M101-SIGNATURE-PERSISTENCE: a thought signature Gemini attached to this
+// text part survives a resume/fork round trip (schemas.ts reads the same
+// field in memory); every codec but Gemini's ignores it on replay.
+const outputTextPartSchema = z.object({
+  type: z.literal('output_text'),
+  text: z.string(),
+  thoughtSignature: z.optional(z.string()),
+})
 const inputMessageSchema = z.object({
   type: z.literal('message'),
   role: z.enum(['user', 'assistant', 'developer']),
   phase: z.optional(z.nullable(z.string())),
   content: z.array(
-    z.union([inputTextPartSchema, inputImagePartSchema, inputFilePartSchema, outputTextPartSchema]),
+    z.union([
+      inputTextPartSchema,
+      inputImagePartSchema,
+      inputImageIdPartSchema,
+      inputFilePartSchema,
+      outputTextPartSchema,
+    ]),
   ),
 })
 const functionCallOutputSchema = z.object({
@@ -287,6 +326,8 @@ const storedSessionFields = {
   modelId: z.string(),
   approvalMode: z.enum(APPROVAL_MODES),
   effort: z.string(),
+  // Saved before caps existed: absent reads as no explicit cap.
+  outputCaps: z.optional(z.record(z.string(), z.number().check(z.int(), z.gte(1)))),
   // Optional, so a session saved before M76's review still reads.
   agent: z.optional(
     z.object({
@@ -315,7 +356,14 @@ const storedSessionFields = {
       .object({
         turnId: z.string(),
         provenance: z.optional(vaultTaintSchema),
-        producer: z.optional(z.object({ provider: z.string(), model: z.string() })),
+        producer: z.optional(
+          z.object({
+            provider: z.string(),
+            model: z.string(),
+            account: z.optional(z.string()),
+            origin: z.optional(z.string()),
+          }),
+        ),
         item: storedInputItemSchema,
         userMessageId: z.optional(z.string()),
         backgroundTaskId: z.optional(z.string()),
@@ -374,6 +422,7 @@ const storedSessionFields = {
   packedTokensAvoided: z.optional(z.int().check(z.nonnegative())),
   hookTokensAdded: z.optional(z.int().check(z.nonnegative())),
   packedCallIds: z.optional(z.array(z.string())),
+  pinnedConstraints: z.optional(z.array(z.string())),
 } as const
 
 export const storedSessionSchema = z.object({
@@ -544,9 +593,11 @@ export function parseStoredSession(raw: unknown): StoredSessionParse {
     spendSettledOnly,
     unknownChargeCalls,
     agent,
+    outputCaps,
     packedTokensAvoided,
     hookTokensAdded,
     packedCallIds,
+    pinnedConstraints,
     promptDate,
     ...rest
   } = result.data
@@ -619,9 +670,11 @@ export function parseStoredSession(raw: unknown): StoredSessionParse {
       ...(teamRoster !== undefined && { teamRoster }),
       ...(teamCommands !== undefined && { teamCommands }),
       ...(agent !== undefined && { agent }),
+      ...(outputCaps !== undefined && { outputCaps }),
       ...(packedTokensAvoided !== undefined && { packedTokensAvoided }),
       ...(hookTokensAdded !== undefined && { hookTokensAdded }),
       ...(packedCallIds !== undefined && { packedCallIds }),
+      ...(pinnedConstraints !== undefined && { pinnedConstraints }),
       ...(promptDate !== undefined && { promptDate }),
     },
   }

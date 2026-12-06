@@ -12,6 +12,7 @@
   <a href="#install-in-your-editor"><img alt="Total downloads (all channels)" src="https://badgen.net/https/muse-marketplace-hook.objectipy.workers.dev/badgen/downloads"></a>
   <a href="#git-and-pull-requests"><img alt="GitHub app installs" src="https://badgen.net/https/muse-marketplace-hook.objectipy.workers.dev/badgen/app-installs"></a>
   <a href="https://github.com/RandyNorthrup/muse-spark-code/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RandyNorthrup/muse-spark-code/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://www.bestpractices.dev/projects/17538"><img alt="OpenSSF Best Practices" src="https://img.shields.io/cii/summary/17538?label=OpenSSF%20Best%20Practices"></a>
   <a href="#install-in-your-editor"><img alt="Editors: VS Code-based (engine 1.99 or newer) and ACP" src="https://img.shields.io/badge/editors-VS%20Code--based%20%C2%B7%20ACP-2b7de9"></a>
   <img alt="WCAG 2.2 AA checked" src="https://img.shields.io/badge/WCAG%202.2-AA%20checked-2b7de9">
   <a href="#languages"><img alt="15 languages" src="https://img.shields.io/badge/languages-15-2b7de9"></a>
@@ -37,7 +38,8 @@ key to the CLI.
 The [roadmap](ROADMAP.md) shows what is in the next release, what is being
 built, what is planned and what each release shipped.
 
-**Contents:** [What's new](#whats-new-in-0182) · [Roadmap](ROADMAP.md) ·
+**Contents:** [What's new](#whats-new-in-0190) · [Roadmap](ROADMAP.md) ·
+[Governance](GOVERNANCE.md) ·
 [Highlights](#highlights) · [Screenshots](#screenshots) ·
 [Get started](#get-started) · [Backends](#backends) · [Subscriptions](#subscriptions) ·
 [Permission modes](#permission-modes) ·
@@ -127,6 +129,7 @@ visible as unavailable.
 | Estimate             | `/report estimate M113`; `--by <date>` sets the deadline, `--fleet minimum` picks the setup |
 | Engineering Playbook | `/report playbook`                                                                          |
 | Schedules            | `/report schedules`                                                                         |
+| Issues               | `/report issues`; `--repo owner/name` picks one watched repository                          |
 
 Each table shows at most ten rows with an omitted-row count; `--full` retains
 all available rows. Next steps follow the plan's declared delivery order and
@@ -184,11 +187,23 @@ usage.
 
 ## Orchestrator playbook policy (M116)
 
-The CLI `playbook <status|record|settings ...>` and ACP
-`/playbook <status|record|settings ...>` read journal records and settings
-locally without starting a backend or a model turn. Settings changes need a
-reason and record the owner. The reviewer charter ships as the
-`orchestrator-playbook` skill.
+The CLI `playbook <status|record|settings ...>` and
+`/playbook <status|record|settings ...>` in the ACP agent and in the VS Code
+panel's composer read journal records and settings locally without starting
+a backend or a model turn. In VS Code the Agent map also opens the same
+journal's status, record and settings (**Playbook Settings**). Settings
+changes need a reason and record the owner. The CLI also runs one of the
+workspace's check commands (`playbook run <name>`) through the same
+admission, journal and record as the panel, and exits with the check's own
+exit code. The reviewer charter ships as the `orchestrator-playbook` skill.
+
+Muse Code starts subagents without asking; the panel counts their observed
+rounds and reviews their work, and cannot stop a start. A child's first row
+opens its round before the CLI supplies its session id, and each round is
+matched to one of its children by subagent id and item id. Its own ended row,
+the next review or the conversation closing ends it; a history repost ends
+nothing. A window with no playbook folder loads no playbook code for child
+work, including when the optional bundle is absent.
 
 ## Highlights
 
@@ -570,6 +585,35 @@ window runs on. The CLI looks for `muse` through `museSpark.museBinaryPath`,
 then `PATH`, then the platform's install folder (`%LOCALAPPDATA%\Programs\muse`
 on Windows, `~/.local/bin` elsewhere).
 
+### Muse Code subscription
+
+The Model API backend can bill your Muse Code plan instead of a pay-as-you-go
+key. Turn on **Use Muse Code Subscription** (`museSpark.useMuseCodeSubscription`,
+off by default): the extension reads the subscription key the Muse Code CLI
+already holds after a browser or device-code sign-in and uses it for Model
+API calls. A pay-as-you-go `muse auth set` key never counts: it is refused,
+never billed as plan. Those calls count
+against the plan, never the card; **Account & usage** labels them **Muse Code plan**
+with no dollar price. While the setting is on, a missing or unreadable CLI
+sign-in stops Model API calls with the fix instead of billing a stored key.
+The key is held in memory only: it is never shown, logged, copied into
+settings, or stored anywhere. Exact redaction keeps rotated values in memory
+until the process ends. Each attempt binds its billing and credential together;
+a billing-account change during admission stops it before sending. Rotation
+keeps saved sessions visible under the same resolved sign-in path, ignoring
+Windows path casing. Signing out and back in on the same host keeps unrelated
+provider models usable.
+Paid images, enabled hosted search, subagents, Auto review, Best-of-N, hook
+models and Judge require the
+stored Model API key and their normal price, daily-budget and use consent.
+A search response also bills its model tokens to that key, disclosed before
+use; remembered search consent includes the payer kind and token rates.
+Deny keeps chat on the plan. Disabled extras stay quiet. Voice keeps using
+the stored key. Outside VS Code, pass `--subscription` to
+`serve` or `exec` (Model API backend only); a headless subscription run
+still needs `--max-budget-usd` and `--max-requests`, and its receipt reports
+`$0` billed for the plan-covered chat requests.
+
 Conversations on the Model API backend are saved as they go under VS Code's
 workspace storage for the extension, so the History dialog lists them after
 a reload, and a resumed one continues with its transcript and its edit
@@ -592,6 +636,16 @@ signed-in Muse Code CLI available in `auto` mode, the current Model API
 session ends before the next message starts a fresh CLI session.
 
 ## Other editors
+
+The experimental [Thonny plugin](integrations/thonny/README.md) offers
+**Open Muse Spark**, **Stop machine**, **Hand the port to Muse Spark**, and
+**Give the port back to Thonny** in Tools. It reads bounded text already
+shown in Thonny's shell. Hand-over waits for the provider's validated welcome
+and disconnects Thonny before the runtime acquires the serial lease;
+give-back requires confirmed release before
+reconnecting. Both require user clicks. Device bytes go through the runtime's
+serial session only. Runtime wire integration and hosted certification are
+still pending; the plugin has not been published.
 
 The same two backends run outside VS Code as `muse-spark-code-acp`, an
 agent for editors that speak the Agent Client Protocol (Zed, JetBrains IDEs,
@@ -619,6 +673,60 @@ Get it from the
 | **JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, …) | Install the ACP agent (below), then add it to AI Assistant (below). Not yet tested here                                                                                                                                                            |
 | **Zed**                                                  | Install the ACP agent (below), then add it to Zed's settings (below)                                                                                                                                                                               |
 | **Neovim, Emacs, JupyterLab**                            | Install the ACP agent (below), then follow [docs/acp.md](docs/acp.md#configure-the-editor) (CodeCompanion, agent-shell, Jupyter AI)                                                                                                                |
+
+#### Arduino IDE 2.3.x
+
+The experimental Arduino package ends in **`-arduino.vsix`**. It is the same Muse
+Spark Code (Unofficial) product, built for Arduino IDE's VS Code API 1.96,
+Node 20.14 and Chromium 124. Arduino supports themes officially; this full
+extension is an unsupported side-load. There is no extension store in the IDE.
+The macOS qualification run passes **34/34 integration tests** with the explicit
+TypeScript capability expectations described below. JSON diagnostics use a positioned local fallback when the host emits no report;
+VS Code's native reports stay preferred. The fallback also checks Muse permission
+settings using the schemas shipped with the extension, without downloading a
+language server. Verification loads only on first use. Arduino has no TypeScript
+language service: semantic tools explain that limitation and direct the model to
+search and read_file; diagnostics with no report stay explicitly unchecked.
+Run your project's check command before relying on diagnostics in this experimental
+host. See [the JSON completion record](docs/certification/m103-a3.md) and
+[the prior qualification record](docs/certification/m103-a2.md), including its
+explicit host expectations. Machine-scoped settings are read from user/global settings
+even when the IDE accepts a workspace override; a repository cannot enable
+Bypass or paid features, or replace the CLI.
+
+Quit Arduino IDE, unzip the asset, and copy its `extension/` directory to
+`~/.arduinoIDE/plugins/muse-spark-code/` (on Windows,
+`%USERPROFILE%\.arduinoIDE\plugins\muse-spark-code\`). Restart the IDE,
+then open **Muse Spark: Open in New Tab** from its command palette. Updating
+means replacing that directory while the IDE is closed; uninstalling means
+removing it. Keep your normal Muse Code sign-in or Model API key setup.
+
+The IDE's optional `vscode-arduino-api` provider supplies the selected sketch,
+FQBN and port. Reading that selection opens no device. Close the IDE's Serial
+Monitor before using another serial tool: it holds the port, and another
+window may hold it too. Hardware actions retain the shared maker approval
+policy when the maker lanes are integrated.
+
+Build the Arduino asset locally with these commands (Node 22 for tooling):
+
+```sh
+node scripts/typecheck-arduino.mjs
+node scripts/build.mjs --production --arduino
+node scripts/package-arduino.mjs
+```
+
+The typecheck installs pinned `@types/vscode` 1.96.0 into `temp/arduino-types/`
+and checks the shared host and integration sources without changing the
+regular project's declarations. Packaging runs the regular bundle-size,
+split, host-global, notices, localization and VSIX-size gates. The regular
+VS Code and ACP builds retain their existing floors. For offline maintainer
+qualification, the existing Arduino host runner accepts
+`MUSE_ARDUINO_OFFLINE_CACHE` pointing to a prior private test directory's
+public CLI cache. It copies only indexes, libraries and tools, isolates the
+new CLI directories, and denies external requests; it never copies account
+or credential files.
+
+#### ACP agent and editors
 
 **The ACP agent** needs Node.js 22 or later. Install it from npm:
 
@@ -690,6 +798,22 @@ from an interactive desktop session with an unlocked store (Linux also needs
 Secret Service). These commands certify sign-in management; combined M95b
 model dispatch and editor acceptance still await integration certification.
 
+**Grok subscription sign-in (awaiting xAI's registration):** terminal-capable
+ACP editors offer Continue with Grok (browser and device code), Remove and
+Check; other editors show the same commands to run by hand:
+
+```sh
+muse-spark-code-acp providers add grok --client-id <id>
+muse-spark-code-acp providers add grok --device --client-id <id>
+muse-spark-code-acp providers status grok
+muse-spark-code-acp providers remove grok
+```
+
+Add requires SuperGrok or X Premium, prints the subscription notice and the
+browser URL (or the device code and address), and saves only the
+subscription catalogue's models in the user-level providers file. Until xAI
+issues this app a client id, sign-in refuses before any request and says so.
+
 **On Windows**, npm installs `muse-spark-code-acp` as a `.cmd` launcher,
 which some editors cannot start. If the editor says it cannot find or start
 the agent, use `node` as the command and the agent's script as the first
@@ -715,6 +839,44 @@ run in Zed, Emacs (agent-shell), Neovim (CodeCompanion) and JupyterLab
 (Jupyter AI) only against that stand-in, so none of them is yet tried for
 real either.
 
+## Muse Node
+
+Muse Node is Muse Spark Code on your own machine: one home PC holds your
+workspaces and serves them over your home LAN, to a browser on another PC
+and to a terminal UI on the machine itself. The home node is the first
+deliverable (M110a0); the later phases add bare-metal OS images, packs, an
+orchestrator host and team mode.
+
+The home node serves: `serve` starts it on the interface setup chose,
+prints its certificate fingerprint, and answers files, terminal, dashboard
+and sign-in over HTTPS; `stop` shuts it down. `lock` and `unlock` refuse
+with `The node feature is unavailable.` until the control transport lands;
+`init`, `status` and `wipe` run. Writes, repository Git, maker actions and
+vault reads answer unavailable until their peers land.
+
+- [Install on a home PC](docs/node/home.md): native Linux and Docker
+  Desktop on macOS and Windows, firewall rules, wipe and stale-lock
+  recovery.
+- [Serving](docs/node/serve.md): what `serve` owns and what each
+  command refuses today.
+- [The workspace volume and the tool host](docs/node/toolhost.md): what
+  `wipe` destroys and the inert tool-host unit.
+- The LAN installer lives in `deploy/install/`; its proof and the open
+  host runbooks are in
+  [the hosts record](docs/certification/m110a0-hosts.md).
+
+## Muse Desktop
+
+Muse Desktop (M111) is Muse Spark Code as its own desktop: a workbench
+window per folder — chat on the left, editors in the centre, a terminal
+panel and tabbed footer below them, and the rail and sidebar on the
+right — inside the Muse shell. The workbench shell (lane WB) is built
+and runs on the development machines: quick open, VS Code keys, a layout
+remembered per folder, and status items published to the shell's bar.
+The installable desktop arrives with the M111 installer; the guide is
+[the desktop guide](docs/desktop/workbench.md) and the proof is
+[the WB certification record](docs/certification/rlf-m111wb.md).
+
 ## MCP connector for other agents (M124)
 
 **In progress: the local phase.** `muse-spark-code-acp mcp` serves Muse
@@ -725,8 +887,12 @@ deterministic report, within what you grant. A write (for now, saving a new
 prompt) waits for **you** to approve it on Muse Spark Code's own approval
 page in your browser; the other agent's Allow, Auto or Bypass cannot
 approve it. Stop never asks. Fleet status, agent outcomes, lanes, teams and
-new schedules answer `unavailable` until their owners expose them. The
-hosted connector for ChatGPT and claude.ai is not built.
+new schedules answer `unavailable` until their owners expose them.
+`muse-spark-code-acp mcp serve-http` serves the same grant from your own PC
+over HTTPS with OAuth sign-in (nothing runs on a server of ours): loopback
+unless you name a wider address, your own certificate or your own tunnel,
+clients you register with `mcp client add`, and an owner code printed in
+the connector's terminal before anything connects.
 
 If the approval page closes on idle, the next save request opens a fresh
 page. A browser opener failure refuses that request and closes its page;
@@ -766,22 +932,43 @@ section loads. A pending tab indicates loading after 150 ms. Reloads reserve
 the section's last measured height; the first visit estimates from the host's
 rows and can adjust once when the section arrives.
 
-In **Models & Agents → Providers**, choose **Continue With ChatGPT** or
-**Use My Copilot Models**. The same actions are available in the command palette.
-Connecting selects the shared in-process harness and the account's first
-eligible model; the model picker can select another catalogue model.
+In **Models & Agents → Providers**, choose **Continue With ChatGPT**,
+**Continue With Grok** or **Use My Copilot Models**. The same actions are
+available in the command palette. Connecting selects the shared in-process
+harness and the account's first eligible model; the model picker can select
+another catalogue model.
 
 **ChatGPT:** OpenAI's sanctioned Subscription Sharing preview accepts eligible
 **Plus and Pro** accounts. Free and other ineligible accounts cannot use this
 flow. The system browser signs in with OpenAI, with a local loopback callback;
 remote VS Code windows currently require signing in from a local window.
 Models come from your account's catalogue, rather than a fixed example model.
-The conversation, tools and tool results spend your ChatGPT plan. **Manage
+Each model runs with its own documented context window, output cap and
+effort levels. The conversation, tools and tool results spend your ChatGPT plan. **Manage
 usage** opens the provider's limits page. A limit reached inside a successful
-HTTP stream stops the turn and offers usage management. Remove revokes the
+HTTP stream stops the turn and offers usage management. Other plan refusals
+say what to do: an ineligible account names signing in with an eligible
+account or choosing an API-key model, and unavailable usage keeps the
+sign-in and asks for a later retry. Reported plan limit windows appear in
+Plan Usage. Remove revokes the
 grant and deletes this product's secret record.
 The plan notice is remembered for each verified account. Older grants without
 that identity keep showing it until a verified sign-in or refresh supplies it.
+
+**Grok:** a SuperGrok or X Premium subscription signs in with xAI and Grok
+models run on that subscription, no API key. The system browser signs in
+with xAI's OIDC issuer, with a local loopback callback. Remote VS Code
+windows cannot sign in from the panel; sign in from the terminal on that
+host with `muse-spark-code-acp providers add grok --device`, which prints
+a code and address instead of opening a browser. The app's xAI OAuth
+client id lives in the **Muse Spark: Grok Client Id** setting (or
+`--client-id` on the terminal command); until xAI issues this app one,
+sign-in refuses before any request and says so. Models come from your
+subscription's catalogue. The conversation, tools and tool results spend
+your Grok subscription allowance. Remove revokes the grant and deletes
+this product's secret record. Like the ChatGPT grant, the Grok grant
+stays in the credential store under its own lane and never migrates to
+the vault.
 
 **Copilot:** available only in VS Code hosts exposing `vscode.lm`, using the
 host's Copilot consent. Select it again after reloading the window. It spends
@@ -812,9 +999,12 @@ before sending. Configured API-key and local providers share the captured
 Responses, Chat Completions, Anthropic, Gemini and Ollama codecs; redirects
 are refused and each request pins checked DNS answers. ACP reads the same
 user-level `providers.json`, using its own OS credential store. The terminal
-offers `providers list`, `providers add`, `providers test`, `providers remove`,
-`providers models <entry> [--add <model>] [--remove <model>]`
-and `auth set|status|clear --provider <id>`. Free checks use the shared
+offers `providers list`, `providers add`, `providers test`, `providers refresh <id>`,
+`providers remove`, `providers models <entry> [--add <model>] [--remove <model>]`
+and `auth set|status|clear --provider <id>`. A provider's model list freezes at
+`providers add`: `providers refresh <id>` stores every live id the file lacks
+(filed ids the list lacks stay, reported as still configured), and a run asked
+for a model the live list has admits it and files it on use. Free checks use the shared
 transport; keys are entered through stdin and stored with their origin.
 A provider key is never refused for how it looks: any non-blank key is
 sent to the provider's own free key test, and a refusal shows the
@@ -911,6 +1101,11 @@ outcome visible. A budget-only partial save with a fresh snapshot can retry;
 a failed refresh retires that form to prevent retries against stale values.
 Two editor windows saving the same provider at the same moment can overwrite
 fields both changed. Cross-window serialization is a planned follow-up.
+The panel and the terminal agent share the provider list but keep keys
+separately: keys you enter here stay in the editor's secret storage, and
+keys entered through `muse-spark-code-acp` stay in the agent's own OS
+credential store entries — so this panel reads "No Key Stored in the
+Editor" for a provider whose key only the terminal agent holds.
 
 ## Questions
 
@@ -919,8 +1114,9 @@ through the ACP agent on both backends are recorded in
 [M112's certification](docs/certification/m112.md); installed-editor checks
 remain with the release lead.
 The integrated panel pins agent questions in the attention dock above the
-composer, after approvals, and keeps only a compact marker in the transcript. After
-one minute Muse continues work that does not depend on the answer. The card
+composer, after approvals, and keeps only a compact marker in the transcript. Once
+the seconds you set have passed, Muse continues work that does not depend on
+the answer. The card
 becomes an **Open Question**. Its compact transcript marker keeps the icon,
 title and **Answer** button. Answer reopens the pinned card and focuses its first
 control, even after deferral; the open-question chip also opens it. A card with
@@ -935,8 +1131,8 @@ tab title and History marker show the count. Native editors use their own
 bindings: these keys conflict with defaults in JetBrains and Visual Studio.
 
 `museSpark.questions.deferAfterSeconds` is machine-scoped: no limit unless
-you set one (0, the default, waits indefinitely; otherwise 10–3600 seconds,
-and 1–9 are read as 10).
+you set one (0, the default, waits indefinitely; otherwise any whole number
+of seconds, used as set).
 A workspace setting cannot change it. Open questions survive a reload and
 resume, with at most 20 open per session and two reminders per question.
 A late answer is your own message in the current mode and approves nothing.
@@ -962,11 +1158,13 @@ question open, even when interactive deferral is disabled.
 ## Several accounts per provider
 
 Accounts keep separate credentials, labels, order, limit groups and thresholds.
-The terminal manages their metadata and pins a headless run to one account,
-and an ACP session on the Model API backend lists them. Automatic swapping,
-pooled runs, placement on other devices and the editor's Accounts and usage
-pages are not part of this yet; the [roadmap](ROADMAP.md#in-progress) tracks
-them.
+Native Meta Model API requests in VS Code and ACP choose accounts at request
+boundaries. A choice made mid-request queues for the next request; the current
+request keeps its original payer. Automatic swaps and background admission
+respect each account's thresholds, provider terms and the shared budgets.
+`museSpark.accountSwap` and `museSpark.accountParallel` are machine-scoped
+and on by default. Device placement, isolated local profiles, foreign-provider
+billing joins and account usage mounts retain their separate pending owners.
 
 The installed CLI, ACP agent and headless runs share one account service
 over the runtime's providers file and the OS credential store. Meta's Model
@@ -984,14 +1182,34 @@ never an argument or a file):
 - `muse-spark-code-acp auth set --provider <id> --account <id>` (then paste the key)
 - `muse-spark-code-acp exec --account <id> <prompt>` pins one run to one account
 
-ACP's `/accounts` (list, current, thresholds) and the `account` picker read
-the same live metadata on the Model API backend; the Muse Code backend runs
-on its subscription with no account picker. Choosing another account stays
-refused: moving a session credential needs the pooled owner, so the session
-keeps its current account and says so. A pooled headless run stays refused
-until that owner lands too. A vendor limit stops only its own account, and
-the stop names the blocked account and its reset even with no usage page
-bundled.
+ACP's `/accounts` and the `account` picker read the same live metadata on
+the Model API backend. Choosing another native Meta account queues it at the
+next request boundary. `exec --account-pool` explicitly opts a stored-key
+headless run into that pool; CI's `--key-stdin` never pools. The Muse Code
+backend stays on its subscription without a Meta account picker. A vendor
+limit stops its account or shared limit group, and the stop names the blocked
+account and reset even without a usage page.
+Second Muse Code accounts and cross-account native replay/cache evidence
+wait for the Q-M108 captures. The usage-page mount awaits M102's journal;
+it must keep outstanding reservations and uncertain charges across resets.
+The shared paid gate, daily budget and conversation cap never reset on a
+swap, and a different account needs its own first-charge consent. In VS Code
+and in ACP editors, a paid use billed to the default account keeps this
+workspace's consent, unchanged; another account's first paid use asks for
+that account, naming its price and the shared daily budget
+(`museSpark.paidDailyBudgetUsd`, or the agent's own), and its **Allow always**
+lapses with **Ask again** or the feature's price. Revocation in another
+window also ends **Allow once** and refuses an open question's old answer;
+ACP revokes account approval when another agent drops the feature's flag.
+User/machine budget changes keep **Allow always**; the user's daily cap
+still binds. A budget supplied by the repository re-asks with the new amount
+before the next first charge. The VS Code setting is machine-scoped, so a
+normal repository setting cannot change it; the agent's own setting is
+user-owned. The account adapter also checks workspace/folder and language
+override provenance for hosts that expose a repository budget.
+Native Meta VS Code and ACP requests can bill another account after that
+account's own first-charge consent. Headless `exec --account` retains its
+explicit paid flags and hard budget.
 
 ## Developer options
 
@@ -1004,6 +1222,14 @@ Revoking testing authority closes admission immediately and attempts to stop
 recorded profiles before saving. Persistence failures are reported; a durable
 revocation audit prevents restoring the previous enabled grant. Removing an
 unknown profile reports an error without changing the current grant.
+
+The [policy record](docs/certification/m108-policy.md), checked 2026-10-05,
+lists every provider's pooling decision with its clause, source and date.
+“Confirmation required” quotes the restriction and offers Confirm, Only at
+my own caps, or Cancel; one-account-per-person rules also apply at user caps.
+Accounts sharing a vendor limit group add no capacity against that limit.
+These rules hold on every device and in developer mode. Nothing creates
+accounts, changes request identity or moves a credential to another device.
 
 ## Permission modes
 
@@ -1024,6 +1250,41 @@ pass a safety check". It did not: `muse serve` has no approval judge (the
 CLI's LLM judge runs only in its interactive and `exec` commands), so Auto
 skipped only the commands the CLI classifies as simple, and every script
 asked (PLAN.md D69). The menu now says what each mode does on each backend.
+
+### Makers safety (Unreleased)
+
+> The Model API backend asks once for every exact agent shell command in a
+> hardware workspace, with no standing, reviewer or hook grant. Approval binds
+> target identities and expiry, and is spent at native spawn after preparation.
+> The visible conversation panel must have focus when approving. Bypass and
+> unattended hardware commands are refused. OS session-lock presence is not
+> qualified; the focus check does not certify a person at the machine.
+>
+> One context owner supplies both backends, the modes menu, ACP and headless
+> execution. It latches from the planned board/firmware/machine markers,
+> connected serial devices and host-registered targets. Missing or unreadable
+> folders fail closed. Disconnecting a device or removing a marker cannot
+> unlatch a session. Windows inventory currently refuses agent shells
+> until its discovery is qualified; the full maker registry/UI remains
+> in the other M103 lanes.
+>
+> Muse Code's captured MSP has no synchronous process-start binding contract.
+> Hardware turns and approval grants are therefore unavailable on that backend;
+> use the Model API backend. No blind allow frame is sent for hardware commands.
+> This includes steering, child messages/follow-ups and goal wakes after latching.
+> Read-only preflight refuses hardware resume before the CLI can restart queued
+> work; stored history remains readable. Sessions select their actual workspace's
+> shared lease. The hardware Modes menu explains the Model API migration.
+>
+> Registered canonical Stop runs through a trusted host adapter without a card,
+> including unattended runs. HTTP Stop directly executes absolute curl with
+> startup config disabled and no inherited environment; serial Stop writes
+> the registered bytes directly. The CLI copy is rejected, preventing a second
+> ambient-shell execution. Extra staged approval fields cannot gate Stop.
+> Transport failures and uncertain delivery fail the Stop row and report that
+> delivery is unconfirmed; check the machine and use its physical E-stop.
+> Real hardware, USB identity acquisition and the editor matrix are still
+> unqualified. Keep the machine's physical E-stop available.
 
 ### The Auto reviewer on Muse Code
 
@@ -1259,7 +1520,14 @@ binding run passed on 2026-10-12 (receipts in
 `docs/certification/m101-binding-report.json` and
 `docs/certification/m101-binding-report.md`).
 `museSpark.modelApiAutoCompaction` defaults to `true`; set it to `false` to
-turn the mechanism off. The ACP agent uses the same core: compaction is on
+turn the mechanism off. `museSpark.modelApiAutoCompactThresholdTokens` and
+`museSpark.modelApiAutoCompactTailTokens` both default to `0`, which uses the
+selected provider's recommended compaction defaults (`900,000` tokens for Meta
+1M, `150,000` trigger / `50,000` minimum occupancy for Anthropic, `85.5%` of
+context for OpenAI, `50%` trigger / `30%` preserved tail for Gemini, and `90%`
+trigger / `50%` minimum occupancy / up to `20,000` or `8%` tail when a provider
+publishes none); setting any positive integer overrides the default with no
+hardcoded upper cap. The ACP agent uses the same core: compaction is on
 by default and its first paid use asks once through the editor's permission
 request, naming the model, the price and the daily budget; `--no-auto-compaction`
 turns it off, and where the client cannot show the approval it stays off.
@@ -1797,8 +2065,9 @@ hooks from `.muse/hooks.json`. `MCP servers…` and `Hooks…` show configuratio
     the transcript. Their results reach the model as text and pictures;
     audio and files are described instead. MCP servers may request a form:
     review its fields and choose **Send**, **Decline** or **Cancel**, including
-    in Bypass. Only flat primitive forms from MCP 2025-06-18 are supported;
-    unsupported schemas and URL flows are refused. The panel closing, Stop,
+    in Bypass. Only flat primitive forms are supported, on MCP 2025-06-18
+    and 2026-07-28 alike; unsupported schemas and URL flows are refused.
+    The panel closing, Stop,
     or a timeout cancels. Typed values go only to the requesting server,
     never as form answers in logs or saved transcripts. The server’s own
     tool output may repeat submitted values. ACP clients use their form UI;
@@ -2213,10 +2482,11 @@ declared field remain outside that scrubber's contract.
 
 VS Code and interactive ACP use the selected record’s documented output
 maximum (131,072 tokens for Muse Spark), clamped by their budget. Headless
-`exec` requests at most 32,768 output tokens, or the record’s smaller maximum:
-its run ledger reserves the worst case before dispatch, so raising that cap
-would change what existing headless money budgets can run. Headless exec
-records completed tools and does not display live argument previews.
+`exec` requests up to the same record maximum: its run ledger reserves the
+worst case before dispatch, so a money budget must cover the larger worst
+case, and `--max-output-tokens` lowers the request — and its reservation —
+where less is needed. Headless exec records completed tools and does not
+display live argument previews.
 
 <!-- /reference: streamed-argument-previews -->
 
@@ -2347,6 +2617,65 @@ both backends, as Muse Code's `/goal` does.
   its own, so your key pays for nothing you did not ask for. A token budget
   the agent gives a goal stops it once spent.
 
+## Estimates
+
+The composer `/estimate <goal> [--by <date>] [--fleet
+current|minimum|optimum]`, ACP `/estimate`, **Open Estimator**, and standalone
+`muse-spark-code-acp estimate` use one lazy engine. The snapshot reads your
+workspace `PLAN.md` with its git and `gh` evidence: lane hours, Starts
+dependencies, rigs, file affinities, the delivery order and §10 releases.
+Every declared prerequisite and release member must resolve, even those
+outside the selected goal; duplicate lane identities and unknown unfinished rigs
+refuse with all unresolved references named. Completed lanes remain addressable
+with zero remaining work and require no placement. Merge evidence uses origin's
+default branch; a current replacement branch overrides older merged PRs.
+Failed or incomplete enabled evidence collection refuses by source name. Git-only
+forecasts remain available while network reads are disabled; PR goals then refuse.
+Editor network reads follow the current Reports network/sign-in policy and trust
+admission on every estimate. ACP/headless network reads remain disabled.
+ACP, CLI and TUI preserve the named refusal so the plan or source can be repaired.
+`muse-spark-code-acp estimate --help` shows the
+standalone syntax without starting a model or asking for credentials.
+
+- **Verified against real plans.** The engine returns quantile finish dates,
+  critical-path schedules, limiting resources and current/minimum/optimum setups. Figures
+  carry parameter-specific evidence and sample sizes; unknown capacity and
+  approximate placement stay qualified. Below 20 samples, fitted parameters
+  remain priors. Bases older than seven days carry a schedule-risk flag. A goal
+  whose lanes lack hour estimates is refused naming the lanes, instead of a
+  partial forecast; per-lane metered demands the plan never carries are
+  disclosed zero-sample assumptions until calibration replaces them per kind.
+  Issue and label goals resolve once their lane associations land with M113 N.
+- **Owner observations.** Panel and ACP use structured account and machine
+  facts from the existing usage owners, including Model API account balances
+  for every normalized source. Each measurement may independently be unknown.
+  Observations belong to their account and sign-in generation; switching either
+  leaves limits unknown until a new observation arrives. Current request, token,
+  percentage and money allowances constrain work even without a renewal period.
+  Future renewal remains unknown; simultaneous full windows wait for their
+  latest known reset. Corrupt fields refuse naming their source. Explanations
+  and refusals use account labels. Forecasts keep UTC instants and canonical
+  facts; only display adapters format dates and translated explanations.
+  Machine thresholds retain default/configured provenance. Standalone CLI has
+  no running usage feed and names registry-only limits. Scheduling refusals
+  retain their typed reason on every surface; raw I/O details remain hidden.
+- **Existing fleet.** The panel sends an audited, contract-first first-wave
+  request independently of rental readiness. Production dispatch still
+  refuses with `M117-W-M96-board`. Finished-lane history updates and automatic
+  production refresh wait for M115.
+- **Still waiting.** Starting lanes (M96's board), price catalogs (M113's
+  catalogs), finished-lane history (M115) and multi-machine fleets each refuse
+  with their handoff names until those land; the local single-machine forecast
+  from your plan works now.
+- **Rentals remain advice-only.** M109/M110 provider/install/pair bindings
+  and P's internal Slice 2 provisioning lifecycle are still absent. Liability
+  reservation, separate spend confirmation, funded-deadline/idle teardown,
+  Keep and wipe-before-delete are planned, not shipped behavior. No rental
+  creation is enabled.
+- **Settings** (this machine): `museSpark.estimator.optimize` (`cost` or
+  `speed`) and `museSpark.estimator.priceLookup`, which follows the Reports
+  network policy; catalog quotes retain their dates.
+
 ## Review
 
 Review what the agent did before it lands, on both backends.
@@ -2378,7 +2707,7 @@ Review what the agent did before it lands, on both backends.
   operations keep their own filter configuration.
 - **On the Model API** the review is the Reviewer's turn in your
   conversation: its own prompt, and tools that only read (read, search,
-  list files, VS Code's Problems). It cannot edit, run commands or reach
+  list files). IDE tools are withheld from review turns. It cannot edit, run commands or reach
   the network, in any permission mode. It is part of your own turn, so it
   asks nothing extra; the model can also start the Reviewer as a subagent
   (role `reviewer`, with no custom agent named), which is a paid child task
@@ -2710,7 +3039,9 @@ The header's board button lists every conversation open in the window, on
 either backend, and the saved conversations of the backend this window runs
 on (the ones it can resume). Each row names its state (**Running** or **Idle**), branch, changed
 files and waiting approvals, running conversations first. Type to filter,
-press Enter (or click) to resume a conversation. Ephemeral Best-of-N rows
+use Up/Down to select while focus stays in the search box, and press Enter
+(or click) to resume a conversation on its own backend. Escape closes the
+board. Ephemeral Best-of-N rows
 open their owned worktree instead: they have no saved conversation to resume.
 **Best of N…** opens the best-of-N dialog.
 
@@ -2749,11 +3080,16 @@ uncommitted edits. Ignored files are excluded. **Apply and Stage** applies
 the exact selected snapshot to your checkout and stages it; it creates no
 commit. Later edits in an attempt never silently replace the captured
 preview. The base HEAD, clean index and working files, unsaved editors and
-protected or linked targets are checked before application; a changed target
+protected or linked targets are checked before application; Windows junctions,
+symlinks and 8.3 repository aliases are refused too. A changed target
 refuses the action. Failed, cancelled or unreadable attempts cannot be taken.
 An apply failure is reported without claiming success; inspect your checkout
 before retrying. **Open in New Window** opens an attempt's owned worktree,
-its uncommitted work included. Account & usage lists reported attempt tokens and their
+its uncommitted work included. The comparison names each attempt's reported tokens
+and, when the provider reported one, its reported cost; an attempt with responses
+still missing a reported cost says more is pending instead of stating a partial
+total as the price. The take notice names the taken attempt's reported use, with
+its reported cost when complete. Account & usage lists reported attempt tokens and their
 estimated cost separately; requests without usage reports remain unknown,
 even if they failed. They are not claimed as included in the parent estimate.
 **Cancel Run** stops unfinished attempts, including
@@ -2808,6 +3144,30 @@ write, and an image edit's sources right before the request leaves the
 machine. These controls apply to the Model API; Muse Code uses its own
 captured native policy contract.
 
+Two defaults ride with them. A small sensitive set — `.env` and `.env.*`
+(not `.env.example`), `*.pem`, `*.key`, the SSH private-key names
+(`id_rsa`, `id_ed25519` and their kin), `.npmrc`, and `.aws/credentials`,
+in any folder, judged on the resolved path — asks before `read_file`
+sends it to the model: the card names the file and that its contents
+will be sent. Manual, Edit automatically and Auto ask, Plan asks
+instead of reading silently, and Bypass permissions reads as before;
+Allow for This Session answers that one file only, in Auto an allow
+once does too (Auto asks once per file per session), and nothing else —
+no hook, reviewer or command rule — can answer it. `search` leaves
+sensitive files out and says how many; a listing only names them. A
+profile's `denyRead` still refuses outright without asking.
+`museSpark.modelApiSensitiveReads` is yours to set: unset is the
+built-in set, your own workspace-relative glob list replaces it, and
+an empty list turns the ask off; a value that cannot be read keeps the
+built-in set and says so. And in Auto, a memory write (`add_memory` or
+`edit_memory`) in a turn that read the web (`web_fetch`, the browser
+check, hosted search) or an MCP tool result asks first, showing the
+exact text it would save, so words copied from untrusted content do
+not become a standing memory without your word;
+`museSpark.modelApiMemoryAfterUntrustedAsk` turns that off. An
+approved shell can still print any file it is allowed to run over, as
+before: the shell meets its own card in the asking modes.
+
 `museSpark.modelApiAutoReviewer` is on by default as a paid opt-in: nothing is spent before the paid-use popup. Reviews
 run only in Auto. Every eligible review uses the paid-use popup at the
 current model's token rates, with only the popup's workspace permission able
@@ -2855,12 +3215,75 @@ receipt counts as cost unknown. The subscription never pays for a Model API
 call. No paid/live Judge call or production calibration is claimed.
 
 `museSpark.judge.engine` is machine-scoped: `auto` (default) uses the same
-model, `same` keeps that selection explicit, and `off` disables Judge. Set
-it to `off` in Settings to stop future judgments. A measured ready rate below
-the floor disables `auto` on that backend; no production ready-rate or
-precision measurement is claimed here. Status and separate dispatch rows
-show what ran, with missing usage left unknown. See [Judge](docs/judge.md)
+model, `same` keeps that selection explicit, and `off` disables Judge.
+`separate` runs a verified, permitted separate source alone; `both` runs the
+separate source first and asks the conversation model when entropy
+confidence is low or the family is high stakes, and needs recorded fitted
+profiles for both sides. Automatic `both` additionally requires recorded
+held-out paired M75 evidence. Until each input is recorded, `auto` keeps the
+same model and the status line names the gap in the same words: "Same model:
+no separate source is available", "Same model: separate source has not been
+verified", "Same model: fitted profiles are missing", or "Same model:
+held-out paired evaluation evidence is missing"; explicit `separate`/`both`
+stay off with the matching "Off: ..." sentence. `museSpark.judge.separate`
+(CLI `--separate`) holds the source id, without a credential; its default is
+empty. One separate source is buildable today, on the window
+(`src/extension.ts`) and the CLI/MCP (`src/runtime/main.ts`) alike: the
+**experimental, untested** SystemOne route `openrouter-jev:typesafe/jev-1.13`
+(or `~typesafe/jev-latest`), billed to your own OpenRouter key from Models &
+Providers, chosen only by an explicit `separate`/`both` engine and never by
+`auto`, asked about first with its price (at most $0.002688 a request) and the
+shared daily budget, and only ever adding caution. That question is the
+route's own popup, with "Allow in this window" or Deny: its grant covers every
+request on that route until the window closes (as Tab's does), an "always"
+Judge grant never covers it, and "Ask again every time" beside the route in
+Account & usage asks again. The status line and Account & usage name the
+route's own model, price and grant, never the chat model's. A request is
+withdrawn unsent, and its reservation refunded, when the owner, chat model,
+source or the route's grant changes, or the daily budget stops, while it
+waits on the popup, the key, name resolution or the connection; an answer
+whose grant was revoked in flight adds no caution. Each request is a paid
+Judge row in Account & usage from the moment it is sent, so a call that fails
+afterwards still shows as an uncertain paid use; the CLI settles it into the
+same shared daily budget on top of `--budget-usd` (exact to the nano-dollar,
+up to nine decimals) and refuses a missing key before any charge
+(`"gap":"key"`). It works on either backend with only its own engine setting
+and key: the Meta judge's price acceptance is never needed, and an explicit
+`separate` run never shows the Meta judge's popup. Like every paid setting it
+is read from user settings only; set only in workspace settings, it is not
+used and the status line says "Separate judge is set in workspace settings;
+paid settings are read from user settings only". Every other id names its
+gap after the reason: "Separate judge needs its provider key in Models &
+Providers", "...this provider model needs a captured structured or logprob
+judge request first" (bring-your-own models), "...the local judge needs a
+vetted install on a certified platform" (`local:` ids) or "...the configured
+id names no known source". With no buildable side the window keeps its own
+same-model judge. Set it to `off` in Settings to stop future judgments. A measured
+ready rate below the floor disables `auto` on that backend; no production
+ready-rate or precision measurement is claimed here. Status and separate
+dispatch rows show what ran, with missing usage left unknown. One
+request-only runtime serves the window, CLI and MCP surfaces; the
+experimental embedding fast path runs only with a recorded family head on a
+capable transport, with its attempt ceiling published before dispatch, paid
+consent asked once, and verified-local models behind explicit opt-in. With a
+configured transport but no recorded head, the status appends "The embedding
+shortcut needs hundreds of independent labels for this family; none recorded
+yet, so the full judge runs instead", and the full judge runs instead. See [Judge](docs/judge.md)
 for the phase-1 contract and remaining certification.
+
+The **Muse: Set Up Local Judge** command opens the setup wizard: it
+scans the machine, recommends a model with its reasons (or says when
+nothing fits), asks for the model's licence, installs with byte
+progress, and finishes on the timing classes, accuracy checks and
+smoke count the install earned. The Models & Agents Judge section
+manages the install afterwards (open, change, remove), with a status
+item until setup or deferral; the first run is a walkthrough step.
+The same setup runs headless as `muse-spark-code-acp judge
+scan|setup|remove` (setup and removal change nothing without `--yes`).
+`museSpark.judge.fastPathOff` (machine-scoped, default false) stops the
+fast judge's deterministic checks and engine calls, leaving only the
+same-model caution judge. See [Setting up the local judge](docs/judge.md#setting-up-the-local-judge-m125)
+for detail; no model is downloaded without the owner's go.
 
 ## Web fetch
 
@@ -2961,8 +3384,9 @@ backend, `mcp__ide__browserCheck` on Muse Code. It costs nothing.
   page still loading after 15 seconds is read as it stands.
 - **The browser.** Google's Chrome for Testing headless shell, one exact
   version pinned by each extension release (now 156.0.8078.47), on Windows
-  x64, Linux x64 and macOS (Intel and Apple silicon; the Apple silicon build
-  has not yet been run by this project's own checks). The first check asks
+  x64, Linux x64/ARM64 and macOS (Intel and Apple silicon; the Linux ARM64
+  and Apple silicon builds have not yet been run by this project's own
+  browser checks). The first check asks
   before downloading it, about 100 to 120 MB from Google's
   `storage.googleapis.com`, into the extension's own storage; with
   `museSpark.browserCheckRuntime` (machine-scoped) set to `download` it
@@ -2979,29 +3403,32 @@ backend, `mcp__ide__browserCheck` on Muse Code. It costs nothing.
   private profile under the extension's storage that is deleted afterwards,
   never yours, and ends with the check, when you press Stop, when trust or a
   setting withdraws the check, and when the window closes.
-- **Where a page may go.** Everything the browser sends goes to the
-  extension's own proxy, started for that check on 127.0.0.1: the browser's
-  proxy with its usual loopback exception removed, and the same proxy on
-  the page's private browser context. The proxy passes only plain `http` to
-  this computer (`localhost`, `127.x.x.x` and `[::1]`) and to hosts you
-  widened, with sign-in challenges and credentials taken out both ways, so
-  a page cannot sign in as you over plain `http`; anything else gets a fixed
-  refusal. The browser looks up no host names itself; the proxy looks up
-  only a name you widened, once. `https` and WebSockets reach only a host you
-  widened, this computer included (a page on `https://localhost` needs
-  `localhost` in the setting). That traffic is encrypted, so the proxy passes
-  it unread, and a site there may sign in as you with this computer's
-  account (on Windows in particular). Before, between and after the page the
-  check runs its own tests in the same browser (requests that must arrive
-  refused at the proxy, a sign-in challenge that must be taken out, WebRTC
-  and WebTransport that must stay inside the proxy); one that fails stops
-  the check and nothing from the page comes back, and so does a restart of
-  the browser's network service during the check. Every frame and worker
-  the page starts is watched from its first line: a WebSocket beyond the
-  allowed hosts, or an answer that did not come back through the proxy,
-  stops the check too. To let checks reach other hosts, name them in
-  `museSpark.browserCheckExtraHosts` (machine-scoped: plain host names or IP
-  addresses, no ports, paths or wildcards). The model can never widen it.
+- **Where a page may go.** Everything goes through the check's own proxy.
+  Loopback, link-local and private addresses are refused by default, including
+  DNS names resolving to them, redirects, IPv4-mapped IPv6 and a relay on a
+  second port. To use a dev server, explicitly add its exact origin, for
+  example `http://localhost:3000`, to **user-level** `museSpark.browserCheckExtraHosts`.
+  Workspace files and settings cannot add an origin. Editing the setting to add
+  a non-loopback origin opens a separate confirmation naming its address;
+  closing or rejecting it leaves that origin unavailable. Re-edit an existing
+  non-loopback entry to request confirmation after upgrading. Remove the origin
+  to revoke it; adding it again asks anew. Scheme, host and port all matter;
+  allowing that origin does not allow another port. A plain host entry widens only public destinations,
+  and a one-call permission card cannot widen private-address access. Maker
+  companion ports 47830–47839 are always refused, even if listed or their
+  discovery record was removed. The proxy pins each connection to its one
+  DNS answer, strips plain HTTP credentials and sign-in challenges, and
+  applies discovered NAT64 prefixes to the IPv4 address inside an IPv6 answer,
+  and refuses unknown translation. Registered machine hosts and their resolved
+  aliases are refused on every port, in every mode, Bypass included. Known
+  OctoPrint, Mainsail, Fluidd/Moonraker, Duet DWC, PrusaLink, Bambu LAN,
+  Repetier and Snapmaker Luban interfaces remain refused even when listed.
+  Private ports 80, 443, 5000, 7125, 3344, 8080, 8000 and 8888, and private
+  encrypted tunnels, are unavailable. HTTP documents must be uncompressed and
+  at most 64 KiB; known machine UI content is refused before the browser can
+  interact. Public HTTPS and WebSockets remain unread. The check's own canaries
+  have a private nonce-path allowance revoked before the model's page runs. All existing
+  network, sign-in and leak checks still run before and after the page.
 - **The download.** What comes from Google is one archive per platform,
   the version this release pins (156.0.8078.47), checked before use against
   the length and SHA-256 recorded in the extension
@@ -3010,6 +3437,7 @@ backend, `mcp__ide__browserCheck` on Muse Code. It costs nothing.
   | Platform    | Archive bytes | Archive SHA-256                                                    |
   | ----------- | ------------- | ------------------------------------------------------------------ |
   | Linux x64   | 125,799,226   | `0d5acc62c3e213f8c87d3c298d66ffcf9a236d12ea4b9f85318bf85dbc279daa` |
+  | Linux ARM64 | 125,696,256   | `955059fa7020d7be85eb503e21339fd4d718f51f5996d3b60633fbf908bda132` |
   | macOS arm64 | 103,927,850   | `2fd1c09a3e1ebde9e69e6aba92f1dd3f21ad247b55d9bf66e39213ff4205436d` |
   | macOS x64   | 109,256,749   | `5e230044c6ac989597f4a4e301a0a710d257e07d6f7754754da2bf62ea3d272c` |
   | Windows x64 | 126,051,683   | `e0af9b23f8051cca4f37ca49cd425e8055701bfc0383c198d67f8d5cc5884249` |
@@ -3068,6 +3496,16 @@ backend, `mcp__ide__browserCheck` on Muse Code. It costs nothing.
   console, its requests) reaches the model between markers the page cannot
   know, as untrusted data. The row shows the counts and the entries in your
   language; on Muse Code the row shows the tool's English text.
+
+## Makers
+
+Boards, printers and machines stay behind your approval: nothing moves, heats or sends without you.
+
+- **Enable hardware per workspace.** Makers lists devices and machines; enabling hardware asks why, and every physical payload needs your explicit Send once on its exact rendered bytes. A changed preview withdraws the approval.
+- **Stop is never gated.** The status-bar Stop and `stop-machine` work in untrusted, disabled and unattended contexts. A software stop does not replace the machine's physical emergency stop.
+- **Exact-payload review.** Each approval binds the SHA-256 digest of the outgoing bytes; control bytes are shown visibly and dangerous commands need a separate acknowledgement. See [maker payload review](docs/help/maker-payload-review.md).
+- **Serial and machines.** Serial reads and writes go to the identified target only; machine keys stay in the OS store or SecretStorage. Machine registration confirms the target and warns about plain HTTP on the LAN.
+- **Headless.** The agent CLI serves `hardware enable|disable|status`, `machines add|list|remove|panel` and `stop-machine`. Hardware tools need `--hardware` plus the workspace grant; physical actions additionally need your OS sign-in and never run unattended.
 
 ## Design
 
@@ -3143,7 +3581,10 @@ integration owners; editor font settings continue to decide inside editors.
   filenames are refused before any PDF check.
   Images and PDFs also paste and drop. A dismissible banner gives the specific
   size, media, backend, text or private-file refusal; unknown file reasons
-  keep generic unsupported-type guidance. Muse Code's MSP 1.3.0 cannot take a PDF part, so a PDF attachment
+  keep generic unsupported-type guidance. On providers other than Meta the
+  documented image rules apply instead: on xAI, for example, only PNG and
+  JPEG images up to 20 MiB are sent, and anything else is refused before
+  sending. Muse Code's MSP 1.3.0 cannot take a PDF part, so a PDF attachment
   there names the Model API backend instead. The Model API agent can read a
   workspace PDF or image through `read_file`; other workspace files use its
   existing UTF-8 text reader. Excluded text files share only a path mention,
@@ -3283,7 +3724,9 @@ palette with a filter box of its own. Its groups:
   Continue a Claude Code or Codex session (CLI backend).
 - **Git and pull requests:** commit, push, open a pull request, and open a
   pull request in a conversation.
-- **Model:** switch model, effort (Left and Right step it), thinking.
+- **Model:** switch model, effort (Left and Right step it), thinking. Effort dots and
+  keyboard selection follow the served catalogue when present; unfamiliar
+  tiers are disabled. ACP and headless runs admit the same selectable tiers.
 - **Customize:** permission mode, Focus view, Send with Ctrl+Enter, MCP
   servers, hooks, memory, settings, keybindings.
 - **Account & Usage** (with the paid features' toggles where the backend can
@@ -3927,7 +4370,9 @@ started when a session first needs it; the same server also carries the
 code-intelligence tools, web fetch (in a trusted workspace) and, while paid
 images are on, the image tools. On the
 Model API backend it runs inside the extension under the same name
-(`mcp__ide__getDiagnostics`), as a read in every mode. It reports the workspace's files only (the
+(`mcp__ide__getDiagnostics`), as a read in attended ordinary turns. IDE tools
+are withheld from Plan, review, side chats, subagents and scheduled turns,
+including when only static IDE tools were registered. It reports the workspace's files only (the
 first folder), by relative path, each message cut at 1,000 characters, and
 past 200 problems a count instead of the rest. VS Code's language servers
 report only on files an editor shows, so when the agent asks about one file
@@ -4377,6 +4822,24 @@ machine-scoped; values below 1,024 bytes or past the model's window
 are refused with the reason); `exec --max-tool-output-bytes` raises it for
 one headless run.
 
+MCP tool definitions ride every Model API request, so many servers can
+cost tens of thousands of tokens before any work starts. Tools are
+always offered in one sorted order (server, then tool name), and a
+server that changes its tools mid-conversation applies at your next
+message, never mid-turn. Past `museSpark.modelApiMcpDeferTokens`
+estimated definition tokens (0, the default, always loads every schema;
+10,000 is a good starting point; machine-scoped; `exec --mcp-defer-tokens` sets it for one
+headless run), MCP schemas load on demand instead: the model gets a
+Find Tools search over the local catalogue, a tool it finds stays
+loaded for the session, and built-in tools always load. List a server
+in `museSpark.modelApiMcpAlwaysLoad` (by name, machine-scoped, from
+your next message) and its tools stay loaded while the rest wait to be
+found; it is a setting of ours, not a key in the MCP settings file the
+Muse Code CLI also reads, and `exec --mcp-always-load <server>`, repeatable,
+says the same for one headless run. Account &
+usage shows the estimated tool-definition and rules tokens your
+requests sent.
+
 Custom models can declare `modelCapabilities` in their user-level
 `providers.json` entry, keyed by native model id. For example:
 
@@ -4407,6 +4870,21 @@ context limits, sampling, logprobs, completion and hosted services. Yes carries
 a value, no explicitly refuses support, and unknown supplies no evidence.
 User-file parsing stamps known overrides with `source.kind: "user"`; a supplied
 source cannot elevate their priority. See [M95 N's record contract](docs/certification/m95-n.md).
+
+A Hugging Face entry can pin one router upstream (or a routing policy) with
+`upstream`; it is sent as the documented `model:upstream` suffix, and the
+panel prices that upstream instead of the dearest list price. For example:
+
+```json
+{
+  "preset": "huggingface",
+  "upstream": "novita"
+}
+```
+
+`novita` names one provider from the router's live list; `cheapest`,
+`fastest` and `preferred` follow the router's policies. Without `upstream`
+the router chooses and the panel keeps the dearest price as the bound.
 
 | What                             | Limit                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -4552,7 +5030,8 @@ prints the full reference in the installed language without a model call. Each c
 itself: `muse-spark-code-acp help <command>` (or `<command> --help`) prints that
 command's own usage, options with defaults and bounds, and two examples, for
 `serve`, `login`, `auth`, `providers`, `exec`, `scan-secrets`, `report`, `legal`,
-`fonts`, `playbook`, `setup`, `usage`, `resources`, `share` and `prompts`.
+`fonts`, `playbook`, `setup`, `usage`, `resources`, `share`, `prompts`, `judge`,
+`lsp`, `supervise`, `stop`, `watchdog` and `panel`.
 `exec --help`, `report --help` and `scan-secrets --help` print command-local help
 (each command's own options, e.g. the problem report's `--description`,
 `--no-facts` and `--no-events`); `--help` prints concise ACP usage.
@@ -4688,7 +5167,7 @@ when a conversation starts). The settings that choose what runs and what is bill
 (`initialPermissionMode`, `backend`, `shellSandbox`, `sandboxNetwork`,
 `allowDangerouslySkipPermissions`, `museBinaryPath`, `environmentVariables`,
 `modelApiHooks`, `modelApiRepoMap`, `modelApiObservationPacking`,
-`modelApiPromptCacheRetention`, `turnCheckpoints`, `bundledSkills`, `browserCheckExtraHosts`,
+`modelApiPromptCacheRetention`, `modelApiPromptCacheTtl`, `turnCheckpoints`, `bundledSkills`, `browserCheckExtraHosts`,
 `browserCheckRuntime`, `showWhatsNewOnUpdate`,
 the verify loop's `checkCommands`, `formatOnEdit` and `diagnosticsAfterEdits`,
 `modelApiSessionBudgetUsd`, `modelApiCommandRules`,
@@ -4742,6 +5221,7 @@ Bypass at once.
 | `modelApiImageGeneration`         | `true`                                                                                  | Image generation and editing ($0.01 per image). Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `modelApiVoice`                   | `true`                                                                                  | Offers Muse Voice ($0.18 per audio hour); free OS dictation remains the default. Muse Voice reserves bounded recordings against the daily budget and any conversation cap. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `modelApiPromptCacheRetention`    | `in_memory`                                                                             | How long Meta is asked to keep the cached start of Model API requests: `in_memory` by default, or up to `24h` when you choose it. Both have the same cached-input price; longer retention may improve cache hits after a pause. Meta may evict sooner. Machine-scoped, so a repository cannot extend it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `modelApiPromptCacheTtl`          | `default`                                                                               | The minimum lifetime asked of OpenAI’s cache on GPT-5.6 and later (`prompt_cache_options.ttl`), on direct Responses API requests with your own key: the provider default (30 minutes, cache writes at 1.25x input) unless you pick `12h` (cache writes at 2.5x input; reads cost the same either way). Earlier models keep `prompt_cache_retention`. Machine-scoped, so a repository cannot raise your cache-write rate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `modelApiSubagents`               | `true`                                                                                  | Paid child agents: a task runs until done or stopped, billed per request. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `subagentMaxConcurrent`           | `0`                                                                                     | How many subagents work at once on the Model API backend. No limit unless you set one: 0 (the default) starts every subagent at once, and a set number is honoured as set. Later ones queue. Machine-scoped, read when a conversation starts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `modelApiScheduledPrompts`        | `true`                                                                                  | Explicit scheduled Model API runs at the selected model’s token prices. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -4766,11 +5246,15 @@ Bypass at once.
 | `modelApiPermissionProfiles`      | `{}`                                                                                    | Machine-scoped named file-denial globs and explicit additional read roots.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `modelApiPermissionProfile`       | `""`                                                                                    | Machine-scoped selected profile; unknown or malformed selections deny file access.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `modelApiRepositoryRules`         | `{}`                                                                                    | Repository rules may add ask/forbid commands and file denials, never standing allows or extra roots.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `modelApiSensitiveReads`          | `null`                                                                                  | Machine-scoped sensitive files `read_file` asks before sending to the model (and `search` leaves out). Unset is the built-in set (`.env` files, `*.pem`, `*.key`, SSH keys, `.npmrc`, `.aws/credentials`); your glob list replaces it; an empty list turns the ask off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `modelApiMemoryAfterUntrustedAsk` | `true`                                                                                  | Machine-scoped. In Auto, a memory write in a turn that read the web or an MCP result asks first, showing the exact text it would save.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `modelApiAutoReviewer`            | `true`                                                                                  | In Auto, a paid review judges unresolved risky actions; it cannot override forbidden commands, protected writes or required questions. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `museCodeAutoReviewer`            | `true`                                                                                  | Machine-scoped. In Auto on the Muse Code backend, eligible approvals Muse Code raises for the running turn go to [the reviewer](#the-auto-reviewer-on-muse-code) first: one short Muse Code turn per review on your subscription; it allows once or leaves the card to you.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `notifyOnBackgroundTurn`          | `true`                                                                                  | A VS Code notification when a turn of a minute or more ends, or a turn waits for your approval or answer, while the VS Code window is unfocused; never while it is focused                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `modelApiReplyUsage`              | `true`                                                                                  | On by default. Shows tokens and estimated cost under each Model API reply; display only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `modelApiMaxRetries`              | `null`                                                                                  | Retry limit for failed Model API requests, per try after the first (`0` never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries until its own wait or stop answer ends it. [Agent loop guarantees](#agent-loop-guarantees). Machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `modelApiMaxRetries`              | `null`                                                                                  | Retry limit for failed Model API requests, per try after the first (`0` never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries twice, the official SDK default. [Agent loop guarantees](#agent-loop-guarantees). Machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `museCodeMaxRetries`              | `null`                                                                                  | Retry limit for a retryable failed turn on the Muse Code backend: how many times the turn’s own message is resent in the same session (`0` never resends, Retry stays manual). Unset by default: two resends, the official SDK default. [Agent loop guarantees](#agent-loop-guarantees). Machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `museCodeQuotaContinue`           | `false`                                                                                 | Continue a Muse Code turn after its subscription usage window resets: a quota-exhausted turn waits out the provider’s reset instant, however long, then resends its message, with Stop. Off by default: quota failures show with Retry instead, and automatic resends never fire before the reset. [Agent loop guarantees](#agent-loop-guarantees). Machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `modelApiSessionBudgetUsd`        | `0`                                                                                     | A spending limit in dollars you set for each Model API conversation (`0`: none, the default). With none there is no spending check on the request path. With one, a running total from the usage each call reported is saved with the conversation; a request whose estimate would pass what is left is not sent, and nothing is held for a request in flight. A request that ended without its usage counts as cost unknown, never as its estimate; input estimates and published prices may differ from actual billing. Capped web search is unavailable until its billed query bound is verified, and an ambiguous failure cannot retry under the same allowance. Paid subagent requests keep their own consent and request ceiling: their reported cost is counted, but it is not reserved against this cap and can take the conversation past it. Muse Voice reserves the daily budget before connecting; a set conversation cap refuses microphone recordings, and attached audio is transcribed only when its bounded cost still fits the cap. Machine-scoped |
 | `browserCheckExtraHosts`          | `[]`                                                                                    | [Browser check](#browser-check): hosts beyond this computer a checked page may open and reach, as plain host names or IP addresses (no ports, paths or wildcards; one that is not refuses the list); listing a loopback name also lets a local page use `https` and WebSockets. Empty means plain `http` to this computer only, unless you allow a host on a card or in the dialog for one check. `https` and WebSocket traffic to a listed host is encrypted and not inspected, and a site there may sign in as you with this computer's account (on Windows in particular). Only you widen it, never the model. Machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `browserCheckRuntime`             | `'ask'`                                                                                 | [Browser check](#browser-check): how the check gets its browser, Google's Chrome for Testing headless shell pinned to this extension version (about 100 to 120 MB per version, from `storage.googleapis.com` into the extension's storage): `ask` asks before downloading it, `download` downloads it when a check needs it without asking (for every later pinned version too), `off` offers no browser check and downloads nothing. Machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -4784,6 +5268,7 @@ Bypass at once.
 | `screenRecordingMaxSeconds`       | `0`                                                                                     | Screen recording length cap in seconds. No limit unless you set one: 0 (the default) records until stopped, and any other whole number of seconds is used as set; machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `mediaAudioAction`                | `"transcribe"`                                                                          | What attached audio becomes: `transcribe` (paid Muse Voice, consent first) or `sendAudio` (only on a model with captured audio support; otherwise an explicit refusal); machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `mediaConverterPath`              | `""`                                                                                    | Absolute path to the `ffmpeg` that converts attached sound for transcription; empty uses documented installs only, never `PATH`. A set path is the only candidate and must pass the trusted-path check; machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `serialPythonPath`                | `""`                                                                                    | Absolute path to the Python 3 this machine uses for serial access to boards (macOS and Linux), for example the `python3` of a virtual environment that has `pyserial`; empty finds `python3` on `PATH` outside the workspace. A set path is the only candidate: it must be a file that exists and must not be inside the workspace; machine-scoped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `--max-requests <count>`          | 30 / 1–500 (Model API)                                                                  | Uses the remaining allowance, reserves the last model call for a summary without tools, then returns `request_cap`, exit 5, with that summary in `finalMessage`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `--max-budget-usd <usd>`          | Required on Model API                                                                   | Hard spending admission remains separate from the request allowance.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `resourceGovernor`                | `true`                                                                                  | Enable this machine's governor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -4799,6 +5284,7 @@ Bypass at once.
 | `screenRecordingMaxSeconds` | `0` | Screen recording length cap in seconds. No limit unless you set one: 0 (the default) records until stopped, and any other whole number of seconds is used as set; machine-scoped |
 | `mediaAudioAction` | `"transcribe"` | What attached audio becomes: `transcribe` (paid Muse Voice, consent first) or `sendAudio` (only on a model with captured audio support; otherwise an explicit refusal); machine-scoped |
 | `mediaConverterPath` | `""` | Absolute path to the `ffmpeg` that converts attached sound for transcription; empty uses documented installs only, never `PATH`. A set path is the only candidate and must pass the trusted-path check; machine-scoped |
+| `serialPythonPath` | `""` | Absolute path to the Python 3 this machine uses for serial access to boards (macOS and Linux), for example the `python3` of a virtual environment that has `pyserial`; empty finds `python3` on `PATH` outside the workspace. A set path is the only candidate: it must be a file that exists and must not be inside the workspace; machine-scoped |
 | `reportsPlanMaxBytes` | `0` | Largest plan file reports read, in bytes. No limit unless you set one: 0 (the default) reads the whole plan however large, and a plan past a set value is refused with input-size drift naming your limit; machine-scoped |
 
 The Model API backend's shell tool applies `terminal.integrated.env.*` the
@@ -4884,6 +5370,47 @@ stopped and the next message resumes the same session.
   not supported.
 
 ## Privacy and security
+
+### Paired Devices integration in development
+
+Devices is off by default and remains unshipped. The `Muse Spark: Open Devices
+in a Tab` command opens the Devices tab; its code loads only when opened, and
+the document waits for its ready handshake before host observations replay.
+Invitations render as QR codes (with the copyable text as fallback) carrying
+the public certificate, fingerprint, address, protocol version and bounded
+validity — never a private key. Pairing, discovery, remote execution and
+per-action approvals need lane K's owner binding first: those actions refuse
+explicitly with recovery guidance instead of proceeding unchecked. Opening the
+tab starts no listener, discovery, model or remote task. Devices runs in VS
+Code on a local desktop window: in a Remote SSH, Tunnels, WSL, container or web
+window it refuses with recovery guidance before storing anything, and the
+other editors do not offer it yet. If the QR code cannot load, the tab says so;
+the copyable text invitation works on its own, and **Try again** reloads the tab
+(offered only while no action is waiting), keeping any invitation text you
+pasted. See the
+[feature inventory](docs/devices-reference.md) and
+[integration certification](docs/certification/m100.md).
+
+The integration caller must provide local execution and approval authorities.
+A peer receives no credentials, provider settings, consent, remembered approval
+or merge authority. Offers and grants are receiver-local; pairing alone offers
+no work. Pause offers is not a physical Stop. Cancellation starts before journal
+access, and channel corruption starts Stop before reporting, while occupancy and
+spending liability remain held until durable retirement is proved.
+
+QR rendering, mDNS runtime binding, the M95/M96 execution owners, board and Git
+result adapters, native Windows storage protection and concrete printer/CNC/MCU
+action controls remain prerequisites. Generic software simulator receipts do not
+qualify physical hardware or unattended operation. Remote/headless receivers are
+refused. Any later listener setup must name its application, selected interface,
+port and local firewall exposure. A failed route is reported as blocked or
+unavailable; a timeout alone does not identify the firewall as the cause.
+
+The fake-only shared UI keyboard check is `node scripts/devices-keyboard.mjs`.
+Set `CHROME_PATH` to the installed Chrome's absolute path if the launcher name
+is not resolved on your platform.
+Generate the help inventory with `node scripts/gen-reference.mjs`; verify it with
+`npm run check:reference`.
 
 - Model-run shell commands and native helpers do not inherit credential
   variables (`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_PASSPHRASE`, `*_API_KEY`,
@@ -4984,6 +5511,10 @@ stopped and the next message resumes the same session.
   `museSpark.modelApiPromptCacheRetention` setting can request up to 24 hours;
   a repository cannot extend your choice. The cache key is a digest of the
   model, instructions and tools it starts with, not a session or user id.
+  On OpenAI GPT-5.6 and later your machine-scoped
+  `museSpark.modelApiPromptCacheTtl` setting can ask for a 12-hour minimum
+  cache lifetime instead of the 30-minute default; OpenAI bills the longer
+  lifetime's cache writes at 2.5 times the input rate instead of 1.25 times.
 - Behind a corporate network the extension's requests use VS Code's proxy
   and certificate settings, and Muse Code gets the proxy and certificate
   variables described under [Proxies and certificates](#proxies-and-certificates).
@@ -5287,24 +5818,50 @@ without recording your conversation. The panel opens the same dialog from
 the palette's **Support** item **Report an Issue…**, from **Report This** on
 a recorded error notice or failed turn, and from **Report a Problem** on the
 panel's crash screen. With no conversation open, the command opens one and
-shows the dialog there.
+shows the dialog there; if the panel never becomes ready, the editor itself
+offers the same report as **Copy Report**, **Save to a File** and **Open
+Issue Page**, and **Report This** on a recorded row falls back to the same
+editor-native way out when the dialog cannot open.
 
 - **What goes in:** your description, support facts (versions, platform,
   backend and sandbox settings, whether the CLI was found and is signed in,
-  whether a key is stored or `META_API_KEY` is set, the names of Muse Spark
-  settings you changed) and up to the last 50 recorded failures with their
-  ages. Each item has **Remove**. The preview shows the exact, scrubbed text
-  every export uses.
+  whether a key is stored or `META_API_KEY` is set, what the Model API
+  sign-in reads from that, the backend actually running conversations, the
+  names of Muse Spark settings you changed, where you were when the dialog
+  opened, the last notice you were shown, your last sign-in attempt and how
+  the backend
+  choice resolved — all in fixed words, never your text) and up to the last
+  50 recorded failures with their ages, including sign-in, CLI probe and
+  backend-choice events recorded before any conversation exists. The draft
+  carries its build time (the ages' anchor), marks the event a **Report
+  This** meant, and counts the records it left out; a fact its read could
+  not answer reads `unknown` with a fixed reason instead of losing the
+  report. Each item has **Remove**. The preview shows the exact, scrubbed
+  text every export uses.
 - **Where it goes:** **Copy Report**, **Open Issue Page** (this repository's
   new-issue form in your browser, filled in), **Save to a File**, or, where
-  VS Code has it, **Use the VS Code Issue Reporter**. The extension posts
-  nothing itself, makes no network or model call and has no GitHub access.
+  VS Code has it, **Use the VS Code Issue Reporter**. No description is
+  refused: the field asks what you did, what you expected and what happened
+  instead, and every export stays available with an empty one. The extension
+  posts nothing itself, makes no network or model call and has no GitHub
+  access.
+- **When nothing can connect:** the dialog says so above the form and offers
+  the landing screen's own two actions (sign in to Muse Code, add a Model
+  API key). It never blocks the report.
+- **When the draft cannot be rebuilt:** the dialog says so in its own status
+  line and keeps your last draft; your next edit retries.
 - **After a crash:** at its next start the extension offers once, "Muse
   Spark Code stopped unexpectedly last time — report it?". It cannot tell a
   crash from a killed process or a power loss, and it cannot see a crash in
   the moment after the extension starts, before its recorder has loaded.
-- **Other editors:** `muse-spark-code-acp report` prints the same kind of
-  report in a terminal ([docs/acp.md](docs/acp.md#report-a-problem-m93)).
+- **Other editors:** `/report problem <what happened>` in any ACP editor
+  (Zed, JetBrains, Neovim, Emacs) answers the same scrubbed draft in the
+  reply with the issue link, and `muse-spark-code-acp report` prints the
+  same kind of report in a terminal
+  ([docs/acp.md](docs/acp.md#report-a-problem-m93)). The printed report
+  takes an optional `--description` and says why it could not be built
+  (field and fixed reason) on stderr and in the log; `--out <file>` writes
+  the file. A report also builds on `android` (code-server on Termux).
 
 What the recorder keeps, where, for how long, and what each export does:
 [PRIVACY.md](docs/PRIVACY.md#reporting-a-problem).
@@ -5342,7 +5899,10 @@ Accept edits the only other mode; trust, bypass and hosted search are refused.
 Every ordinary approval is denied and questions are declined. A Model API run
 stays untrusted, so it starts no shell, check, hook, MCP, Git or web-fetch tool
 process. Muse Code exec uses the existing sign-in, never starts a login and
-takes no USD budget.
+takes no USD budget. Headless `exec` offers no subagent tools, by design:
+child tasks are paid and headless has no one to consent, so the agent has
+no flag for them — the built-in explore/second-opinion agents and custom
+agents (roles) cannot run headless.
 
 `exec` takes one literal prompt, `--prompt-file <path>` or `-` for stdin, plus
 up to eight `--untrusted-file <path>` resources. `--output` is `text`, `json`
@@ -5356,13 +5916,16 @@ Budgets are positive ASCII decimals with at most six fractional
 digits, parsed straight into integer micro-USD; the person sets the amount
 with no ceiling of ours. Each request reserves its conservative input estimate
 plus the resolved output cap (1024 by default), including cache-write premiums.
-The refusal shows the input and output arithmetic. At 32,768 output tokens the
-minimum reservation is $0.108135 for the contributor model ($0.118135 with
-images) and $1.409024 for standard ($1.419024). The contributor model needs
+The refusal shows the input and output arithmetic. At 131,072 output tokens the
+minimum reservation is $0.117965 for the contributor model ($0.127965 with
+images) and $1.703936 for standard ($1.713936). The contributor model needs
 `--allow-contributor-models`; its content may be used for training under
 Meta's contributor terms. `--image-generation` also needs
 `--permission-mode acceptEdits`; images are off by default and tallied per
-use. Each liability rounds upward. Missing receipts, transport loss,
+use. `--muse-voice` likewise needs acceptEdits: attached sound is then
+transcribed before sending, its bounded cost reserved against the run
+budget before dispatch and settled from the receipt, tallied per use.
+Each liability rounds upward. Missing receipts, transport loss,
 cancellation and HTTP errors keep the full reservation. Only the latest
 verified completed response plus ACP `end_turn` exits 0; unverified accounting
 exits 9. Tool output text never leaves exec, and a cut-short agent message is
@@ -5444,6 +6007,27 @@ See the [ACP guide](docs/acp.md), the [CI guide](docs/ci.md) and the
 [M80 record](docs/certification/m80.md) for tests, deliberate breaks, platform
 results and what is still open.
 
+`exec --team --backend modelApi --permission-mode acceptEdits
+--max-budget-usd <usd>` runs the configured workspace team in-process.
+Teams need two models — the run's own plus a second runnable model —
+so with one model the run refuses and says so.
+Every worker request shares the hard run budget; local engines need no key.
+Questions deny, protected or unreviewed merges are held under a named ref
+instead of discarded, and ordinary merges enter the run's
+working tree after local checks, for M80's exact patch review. The run records
+its board, copies and task refs in a cleanup ledger and removes them on
+shutdown; a later run sweeps what a dead run left. Store the workspace `TeamSnapshot` in the
+agent data folder's `acp/<workspaceKey>/team.json`; Default follows exec's
+provider/model, and `.muse/team.json` can only lower limits. Muse Code and
+external workers cannot run headlessly. See [the headless contract](docs/ci.md)
+for snapshot fields, billing and cleanup.
+
+The same stored team runs in the ACP agent's own sessions with
+`muse-spark-code-acp --team` (either backend): a session is admitted on the
+same two-model rule, its tasks ride the plan and task tool calls, and merges
+ask in the editor carrying the diff. See
+[Teams in ACP sessions](docs/acp.md#teams-in-acp-sessions).
+
 ### Other CI systems
 
 Templates for GitLab, Azure, Jenkins and Bitbucket live under
@@ -5471,29 +6055,40 @@ controls your own terminals, editor or other applications. Model requests,
 Tab, approvals, paid consent and Stop do not wait for it. It does not change
 provider capabilities, permissions, paid consent or budgets.
 
-On macOS, memory headroom is unknown when the runtime's libuv is older than
-1.52 (including Node 22), or its available-memory API is absent. Those older
-readings count only free pages and can falsely pause new ACP sessions despite
-reclaimable memory. Newer runtimes include inactive and purgeable pages.
+On macOS, memory headroom includes free, inactive and purgeable pages. Runtimes
+with libuv 1.52 or newer use Node's available-memory API. Older runtimes
+(including Node 22 and older VS Code extension hosts) use the packaged signed
+helper, with one idle child per governor and one request per sample. It asks
+for no privacy permission and exits when the governor closes. If the helper
+is missing, fails or times out, or a newer runtime has no available-memory
+API, the reading stays unknown; free pages alone never stand in for headroom.
+The shared sampler applies to the extension and ACP/headless hosts, including
+editors that embed an older Node runtime.
 
 These settings are machine-scoped; workspace values are ignored. Settings
 names below start with `museSpark.`.
 
-| Setting                      | Default | Range or meaning                                                                    |
-| ---------------------------- | ------- | ----------------------------------------------------------------------------------- |
-| `resourceGovernor`           | `true`  | Enable this machine's governor                                                      |
-| `resourceCpuMaxPercent`      | `null`  | 0–100%; no CPU limit until configured; sustained for 30 seconds                     |
-| `resourceMemoryMaxPercent`   | `null`  | 0–100% in use; no memory-use limit until configured                                 |
-| `resourceMemoryMinFreeGiB`   | `null`  | 0 GiB or more; no memory floor until configured; effective floor at most 15% of RAM |
-| `resourceGpuMaxPercent`      | `null`  | 1–100%; no GPU probe until configured                                               |
-| `resourceDiskBusyMaxPercent` | `null`  | 1–100%; no disk-busy probe until configured                                         |
-| `resourceDiskMinFreeGiB`     | `null`  | No floor until configured; a set floor of zero or more is honoured as set           |
+| Setting                      | Default  | Range or meaning                                                                                                             |
+| ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `resourceGovernor`           | `true`   | Enable this machine's governor                                                                                               |
+| `resourceCpuMaxPercent`      | `null`   | 0–100%; no CPU limit until configured; sustained for 30 seconds                                                              |
+| `resourceMemoryMaxPercent`   | `null`   | 0–100% in use; no memory-use limit until configured                                                                          |
+| `resourceMemoryMinFreeGiB`   | `null`   | 0 GiB or more; no memory floor until configured; effective floor at most 15% of RAM                                          |
+| `resourceGpuMaxPercent`      | `null`   | 1–100%; no GPU probe until configured                                                                                        |
+| `resourceDiskBusyMaxPercent` | `null`   | 1–100%; no disk-busy probe until configured                                                                                  |
+| `resourceDiskMinFreeGiB`     | `null`   | No floor until configured; a set floor of zero or more is honoured as set                                                    |
+| `resourceRelocate`           | `paired` | `paired`, `ask` or `off`; needs a paired device or runner route, not available yet. Paired-device relocation is unavailable. |
 
 Levels are **normal**, **throttle**, **relocate** and **pause**. At throttle,
 background capacity narrows to one per kind; at pause, new background work
-waits. This release binds no paired-device or runner route, so sustained
-pressure goes from throttle to pause and never to relocate; resource status
-and the pause notice show that work stays on this machine. Foreground work has a twenty-second maximum wait at pause. **Run Now**
+waits. With an active approved runner route, sustained pressure can move queued
+heavy checks to that SSH runner. The check keeps its existing command, repository,
+snapshot and permission guards; the receiver rechecks load while reserving its
+slot. Without an active route, pressure goes directly from throttle to pause,
+and status says that work stays here. **Ask** asks before dispatch; **Keep here**
+withdraws work until the receiver admits it. Lost admission replies retain
+ownership and never trigger a duplicate local check. Paired-device relocation
+remains unavailable. Foreground work has a twenty-second maximum wait at pause. **Run Now**
 releases that wait; **Resume Now** overrides pressure for fifteen minutes,
 without turning on an explicitly disabled governor. Unknown readings are shown
 as unknown: they neither trip nor clear a level. Recovery has hysteresis and a
@@ -5509,13 +6104,17 @@ the integration record names the remaining native delivery and storage qualifica
 
 The CLI accepts `muse-spark-code-acp resources status --json` and
 `muse-spark-code-acp resources resume --json`. Status describes that command
-process, rather than another running session's queue. Resume writes the
+process, rather than another running session's queue. Each
+`muse-spark-code-acp` process has one governor, which the ACP agent, a
+headless run and terminal commands share; the processes it starts are that
+governor's work, so at throttle one background item per kind runs. Resume writes the
 machine's bounded marker, read by loaded runtime hosts on their next refresh.
 `resources history` and `usage resources` print the machine's resource
 history, the same summary the usage page's **Resources** section shows
 (`--json` gives the validated aggregate). The VS Code window's governor and
-the ACP agent record minute readings, level and override events and the
-harness's own CPU time into a local journal under the usage folder, with the
+the ACP agent record minute readings, level and override events and the CPU
+time and peak memory of the processes each started (not yet on macOS) into a
+local journal under the usage folder, with the
 usage-history setting as consent, checked when each reading is collected. It
 keeps seven recorded days of detail (at most 10,080 minute readings and 1,000
 events), shows the open minute as "This minute so far", and keeps one row per
@@ -5565,11 +6164,14 @@ them (M104); none does yet. The usage page (VS Code, the companion page and
 native hosts' embedded page) mounts the usage-history section lazily from the
 usage service's validated state. The actuator lifecycle, runtime spawn
 binding, M96/M96c slots and M100 paired-device dispatch remain explicit
-integration handoffs. Once those routes join, relocation will move only eligible queued
-tasks/checks, or a running check after explicit **Move to** and proven
-retirement. Pairing, offers,
-repository mapping, receiver permissions and paid consent remain required;
-headless relocation is refused. **Keep Here** cancels before receiver admission.
+integration handoffs. The runner factory consumes the scheduler's complete
+approval, ownership and task/Traffic ports; those production ports are not
+joined in an installed editor yet, so no runner route is active and queued
+checks stay on this machine. The [runner binding record](docs/certification/cm1073.md) names the
+adapter contract and checks. Moving team tasks to paired devices, or moving a
+running check after explicit **Move to** and proven retirement, remains with
+the device route. Pairing, offers, repository mapping, receiver permissions and
+paid consent remain required; headless relocation is refused.
 The [M107 integration record](docs/certification/m107.md) and
 [editor resource matrix](docs/ide-compatibility/resources.md) distinguish
 component receipts from installed-editor acceptance.
@@ -5592,6 +6194,12 @@ The unbound features include:
 
 - <a id="estimates"></a>Capacity estimates
 - <a id="the-vault"></a>Credential vault
+
+The M110 base agent toolset layer pins all development tools for amd64 and
+arm64, stages verified artifacts for an offline build, and measures the
+base and separate compiler pack against their budgets. See the
+[toolset build commands and integration limits](deploy/toolset/README.md);
+this layer is groundwork for the node and sandbox editions.
 
 ## Development
 
@@ -5655,6 +6263,28 @@ raw-file link (including a raw gist link) reads the whole prompt at any size
 whole prompt, declared variables and destination scope, and marks the result
 untrusted. A gist web page is HTML, so use its raw-file URL. Publishing secret
 gists is phase 2; node links, team libraries and email are phase 3.
+
+### Prompt sequences
+
+**Prompt Sequences…** in the palette (or `/sequences`) keeps ordered lists
+of prompts. Starting one sends the first step as your own message; each later
+step goes only after the previous turn completes, and the run ends when a
+turn fails or is cancelled, on **Stop**, on a session switch, or when the
+panel closes. A run row above the composer names the step with **Stop**. On
+the Model API each step is an ordinary billed turn under the session budget,
+and the start dialog says so with the conversation and its permission mode.
+Personal sequences live in the agent data folder, workspace ones in
+`.muse/prompts/sequences/`; sequences never sync.
+
+### Bookmarks
+
+The header star bookmarks the open conversation; in History every row has a
+star, and **Alt+B** toggles the highlighted row from the search box. The
+**Bookmarked** group comes first, newest bookmark first; a stored title
+stands in for a session the list has not named yet, marked not available
+here with **Remove** as its only action. A bookmarked Model API session is
+kept past `museSpark.cleanupPeriodDays`. Bookmarks sync only while
+`museSpark.syncPromptsAndBookmarks` is on, per workspace.
 
 ### Sharing a chat
 
@@ -5737,7 +6367,9 @@ what is still open.
 
 The `Vault` command (`museSpark.vault`) opens the vault panel and `Lock vault
 now` (`museSpark.lockVault`, Ctrl+Alt+Shift+L / Cmd+Alt+Shift+L) ends every
-use in every window. The panel host and the native editor ship in
+use in every window. `Undo Retired Vault Entry` (`museSpark.vaultUndoRetired`) brings a retired
+sign-in back as the current value, as does Undo beside it in the vault panel's
+Retired entries. The panel host and the native editor ship in
 `dist/vault.js`, loaded on the first vault command; activation reads no vault
 and starts no broker. The installed POSIX client and broker factory are bound
 behind the reviewed availability switch, and the Models & Agents panel mounts
@@ -5869,13 +6501,9 @@ Workers, schedules, checks and hooks retain the credential and Git-helper
 fence. Approved environment injection cannot restore loader or startup
 variables.
 
-Local headless `exec --vault` requires existing unattended grants and never
-prompts. Missing grants, presence, taint, unavailable bindings or a failed
-vault use end the run with `denied` (exit 7), independently of
-`--fail-on-denial`. `--key-stdin` and CI cannot enable the vault. Ordinary
-headless behavior without the flag is unchanged. Companion and native panel
-routes carry only public state and bound answers; add/edit opens the host's
-local terminal and never sends a value through the bridge.
+Companion and native panel routes carry only public state and bound
+answers; add/edit opens the host's local terminal and never sends a value
+through the bridge.
 
 ## Development
 
@@ -5931,6 +6559,74 @@ skips only requests, for example:
 BADGE_CHECK_SKIP_NETWORK='offline local verification' npm run check:badges
 ```
 
+The replacement MHP 1.6.0 contract for native and companion editor hosts
+(PLAN.md D84, D226) is frozen in the generated
+[service schema](src/shared/hostApi/mhp-v1.schema.json) and
+[panel schema](src/shared/hostApi/mhp-v1.1.schema.json); the
+[panel guide](docs/ide-compatibility/host-api-panel-1.1.md) describes the closed
+input-shape policy. The editor initiates `initialize` with its metadata,
+locale, theme and capabilities; the runtime answers with its capabilities.
+Only 1.6 is supported: MHP 1.6 replaces 1.1 and 1.2, and supersedes 1.3, 1.4 and 1.5; both legacy-named snapshots carry the current 1.6 schemas and reuse the
+shared panel payload validators, and older peers are refused by the version
+handshake. Repeating `--adopt-version=mhp/1.6.0` refuses. The native JVM hosts
+share schema-generated MHP error tables.
+Regenerate with `node scripts/mhp-schema.mjs`; `npm run check:mhp` verifies
+both version locks, both snapshots and the error tables.
+**Local maker emulators (M103 X).** Linux-only development tools live in
+[`scripts/emulators/`](scripts/emulators/). Installation is explicit and uses
+apt plus worktree-local pip, npm, ESP-IDF, Espressif QEMU and Renode caches.
+Stop running targets before setup; preparing images restores the pristine
+Pi disk. The scripts create owner-private socat UARTs and terminate their
+process groups on Stop, exit, or the ten-minute lifetime limit. Child
+processes get a minimal environment. No emulator dependency ships in the
+extension or ACP package.
+
+```bash
+bash scripts/emulators/setup.sh
+bash scripts/emulators/esp32.sh start esp32 temp/m103-x/manual-esp32
+bash scripts/emulators/esp32.sh status esp32 temp/m103-x/manual-esp32
+bash scripts/emulators/esp32.sh stop esp32 temp/m103-x/manual-esp32
+```
+
+`setup.sh` uses `prepare.py` for pinned assets and fixture images, and
+`build-esp32s3.sh` for the IDF application. `supervisor.py` owns the process
+lifetime; `qemu-uart.sh` bridges QEMU's private socket and PTY; `pico.mjs`
+runs the RP2040 CPU and USB CDC. These are development helpers.
+
+Pi 3B and 4B extract matching kernels, device trees and modules from the pinned
+Raspberry Pi OS image. PL011 uses QEMU's first serial backend and Linux
+`ttyAMA0`; the mini-UART's second backend is explicitly discarded. The copied
+device trees give PL011 the `serial0` alias, disable its Bluetooth claim and
+let Linux initialize it. Both guests boot with one CPU and open a development
+root shell through `agetty`; no full desktop or systemd boot is claimed.
+S3 download mode uses the documented `0x00` strap and a disposable QEMU state
+with USB download disabled, keeping the ROM on UART0. This initializes the
+test model; no fuse programming command is run.
+
+Every launcher takes `start|status|stop`, the board name and a private state
+directory. ESP32 and AVR launchers also take `boot|download` as the fourth
+argument; download starts their programming bootloader. The state record's
+`port` is the stable `ttyEMU-<board>-0` alias to a real PTY. Start reports
+process/UART readiness; firmware readiness comes from received UART bytes.
+
+| Launcher    | Targets                         |
+| ----------- | ------------------------------- |
+| `pi.sh`     | `raspi3b`, `raspi4b`, `pi-virt` |
+| `esp32.sh`  | `esp32`, `esp32s3`, `esp32c3`   |
+| `avr.sh`    | `uno`, `mega`                   |
+| `pico.sh`   | `pico`                          |
+| `renode.sh` | `stm32`, `nrf52`                |
+
+The e2e suite is opt-in through `MUSE_MAKER_EMULATORS=1`; missing tools fail
+when enabled. It uses P's actual serial sessions, host-only single-use
+approvals and native cross-process leases. Synthetic USB metadata is test
+input. This base lacks G's classifier and the editor adapters, so it does
+not certify their physical-safety or installed-editor flows. The Pi 3B/4B
+consoles and S3 ROM downloader have dedicated qualification checks, including
+an S3 app upload, reboot and Stop during programming. Run instructions, tools,
+receipts and remaining hardware checks are in
+[`docs/certification/m103-x.md`](docs/certification/m103-x.md).
+
 ```bash
 git clone https://github.com/RandyNorthrup/muse-spark-code.git
 cd muse-spark-code
@@ -5963,8 +6659,43 @@ bash test/native/darwin/check-screen-resources.sh
 bash native/darwin/check-disclaim.sh --screen-only
 ```
 
+A source checkout on a Mac needs that first command before the agent can
+start a session (its output is git-ignored). Without it the agent says which
+helper is missing and names the command; a packaged product that lacks the
+helper says to reinstall.
+
 Recorder entry points and packaging remain under M105 integration; the
 certification record lists the outstanding real-capture/editor checks.
+
+**Muse Judge phase-2 assembly (M98).** Offline calibration, sampling and
+one-call contrastive techniques, and the authenticated loopback boundary
+join the bounded CLI/MCP implementation in the separate `dist/judgeP2.js`
+bundle. An explicit judge command loads it through the shared lazy loader;
+ordinary ACP commands load no phase-2 judge schema; phase 1 loads only at an eligible approval.
+Source selection, paid admission and offline/surface adapters remain required
+before those commands can succeed. The production MCP initialization and
+tool-list smoke runs without inference; available-source support is pending.
+The factory now loads the reviewed lint library and advisory hook adapter as
+separate children. Lint keeps strict pinned config, stable rule/cache binding,
+complete-state batching and visible extraction omissions; real grammar and
+source/admission adapters remain required. Cursor observation rows work
+through this adapter. Its blocking rows **preToolUse, beforeShellExecution,
+beforeMCPExecution, beforeReadFile and beforeSubmitPrompt are never
+registered**: Cursor has no neutral answer for them, and the judge never
+grants a permission. This library delivery adds no installed hook/lint command
+support claim or automatic hook registration.
+The factory also exposes local-source and independently measured use libraries
+in `dist/judgeLocal.js` and `dist/judgeUses.js`. The VSIX and ACP archives carry
+Windows C# and Linux pidfd helper sources and the universal macOS libproc/kqueue
+helper. Explicit helper preparation uses a fixed system compiler with no API
+credentials; local inference still requires opt-in, vetted installation/platform
+proof, a real token counter and captured wording. Every use stays inactive
+without its own paired M75 and borrowed-golden evidence. Identical held review
+actions share one dispatch while retaining each approval's caution lifetime.
+This adds no local setting, automatic source choice or installed-source support
+claim. On macOS, `bash native/darwin/build-local-judge.sh` builds and verifies
+both helper architectures for packaging, as recorded in the macOS receipt.
+See [the integration contract and outstanding evidence](docs/judge.md).
 
 **Bundled workflow package (M89).** `vendor/high-quality-projects-skill/`
 contains the pinned v0.7.0 workflow assets and their MIT licence. To refresh
@@ -6007,11 +6738,43 @@ its own installed-language state. The webview is React 19 bundled to one IIFE wi
 its stylesheet; `zod/mini` validates every host ⇄ webview message; the voice
 helpers are Windows PowerShell and Swift with no dependencies.
 
+Hardware shell policy and approval handling load on first use from
+`dist/hardwareShell.js` and `dist/hardwareGuard.js`; both ship in VSIX and ACP.
 The macOS helper also serves the internal, read-only `proc-identity <pid…>`
 mode. Resource-tree launchers use its exact kernel start microseconds, parent,
 group and exited state before authorizing process actions; this mode runs
 before any audio or privacy setup. Native tests build and sign the production
 helper in private fixtures, so they work in a clean checkout.
+The home node serves from the lazy `dist/node.js` (75 KiB cap), with
+`serve` in `dist/nodeServe.js` (75 KiB cap): it boots the service, loads
+the passkey verifier and the pinned TLS leaf, and listens on the interface
+setup chose, printing the full certificate fingerprint; `stop` shuts it
+down. Its HTTPS listener requires an explicitly
+selected private/loopback address, a pinned non-CA certificate and A1's real
+memory-session verifier; unbound privileged routes refuse. HTTP and terminal
+WebSocket operations use the shared method port in every editor, with strict
+same-origin guards, request limits and an action-bound step-up for each
+physical/maker action. Authenticated Stop requires no step-up. Locking and
+unlocking from the command line still wait on the control transport, and
+writes, repository Git, maker actions and vault reads answer unavailable
+until their peers land, as listed in
+[the node certification](docs/certification/m110-n-node-service.md#named-listener-handoffs).
+
+The passkey verifier and certificate issuance ship in the lazy
+`dist/nodeAuth.js` (550 KiB cap), built by the production build and loaded
+only when serve starts. The browser-pairing page still builds separately
+with `npm run build:node-auth`, under its unchanged 350 KiB cap (the page
+cap includes CSS). Challenges are stateless authenticated tokens,
+so abandoned sign-ins cannot fill an issuance table. Successful proofs alone
+retain one-use nonces until expiry; proof-work limits apply per source.
+Console recovery still requires a fresh setup code, and refused recovery
+preserves healthy sessions. TLS issuance
+publishes the key and certificate together under `node-tls/`; retry after
+a crash discards private uncommitted staging or recovers the same complete
+leaf and fingerprint without overwriting it. Auth audit records distinguish
+`verified` proofs from `allowed` issued access, and record refusal when
+persistence outlasts proof freshness. The page still requires its
+[A1 integration bindings](docs/certification/m110-a1-passkeys-and-the-pinned-certificate.md#integration-bindings).
 
 The session board and best-of-N implementation loads on its first action
 from `dist/sessionBoard.js`. Paid Auto reviewer execution loads only after
@@ -6038,8 +6801,11 @@ recorded in [the M78 certification](docs/certification/m78.md).
 | `npm run build:dev`                       | Dev bundles for the extension, the Model API backend, the review, the search worker, web fetch's page converter worker, the webview and the integration tests, with source maps                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `npm run watch`                           | Rebuild the extension, the Model API backend, the search worker, the page converter worker and the webview on change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `npm run ui:look -- <scene>`              | Renders one webview scene from the built webview into `temp/ui-look/` for a person to look at after a UI change; no baseline, no comparison, no CI. `--theme=light` or `dark` renders one theme (both by default); needs `build:dev`.row`uses a true 320 px viewport. The README's screenshots refresh with`npm run readme:shots`(the mapping in`scripts/readme-shots.json`), captured at the mapped viewport size after the harness readiness scan into `media/readme/`: `tools-open`(as`turn.png`), `agents`, `slash-palette`(as`palette.png`), `slash-commands`, `approval`, `question`, `quote-menu`(as`quote.png`), `rewind`, `modes`, `history`, `usage`, `dictation`(as`voice.png`), `paid`and`paid-always`, the Languages section's is `usage --lang=de`(as`languages.png`), `readme-open-question`(as`open-question.png`), `readme-help`(as`help.png`) and `resources-throttle`(as`resources.png`); the walkthrough's are the harness scenes `empty`, `tools`, `slash-palette`and`signin`, captured at 690 by 760 in the light theme after the harness readiness scan and encoded lossless WebP with `cwebp -lossless -m 6`(as`open.webp`, `welcome.webp`, `chat.webp`and`sign-in.webp`in`resources/walkthrough/`); `--lang=<id>`renders them in a table from`l10n/` (`--lang=pseudo` in the pseudo-locale) |
+| `npm run desktop:harness -- <command>`    | The Muse Desktop test rig (M111 lane QA): `check` the machine, list and `shot` the desktop scenes, `bus` round-trip the private D-Bus test services, `electron` drive a real Electron app, `session` run headless Hyprland on llvmpipe, `verify-config` the generated config. `npm run readme:shots -- --desktop` captures the review screenshots per mode and language (never compared). See `test/desktop/harness/README.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `npm run desktop:qemu -- --help`          | The QEMU desktop boot/install runner: a two-output virtio-gpu machine with an swtpm TPM and UEFI firmware, serial marker, QMP keys and screenshots, and a `result.json` verdict, on amd64 and arm64.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `npm run build:tokens`                    | Regenerate shared CSS and native/desktop/TUI token inputs from `design/tokens/muse.tokens.json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `npm run check:tokens`                    | Reject stale generated outputs, missing contrast coverage and pairs below AA in all four Muse palettes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `npm run build:tokens:desktop`            | Regenerate the desktop theme from the resolved tokens: the QML module, per-mode palette CSS, Rust constants, Hyprland Lua, xterm.js and CodeMirror themes, pointer/icon palettes, wallpapers and boot values.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `npm run check:tokens`                    | Reject stale generated outputs, missing contrast coverage and pairs below AA in all four Muse palettes, including the desktop theme pairs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `npm run harness:pseudo`                  | Write the pseudo-locale (`test/harness/l10n/ui.pseudo.json`): every string accented, bracketed and lengthened by about a third, with its slots kept, so English left outside the table and text that overflows stand out in `ui:look -- <scene> --lang=pseudo`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `npm run test:a11y`                       | The accessibility gate: axe-core checks every harness scenario in VS Code's four default themes against WCAG 2.2 AA and fails on any violation, on anything axe leaves undecided (except the contrast of text it could not see and of glyph-only content, which it counts), and on a page without a result or whose scenario threw; needs a build. `node scripts/capture-themes.mjs` refreshes the theme colours from a real VS Code; `--lang=<id>` checks the scenarios in a table from `l10n/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `npm run images`                          | Render the Marketplace icon, the README banner and the social preview from their SVGs (headless Chrome)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -6066,10 +6832,201 @@ recorded in [the M78 certification](docs/certification/m78.md).
 | `npm run quality:gates`                   | `format:check`, `lint`, `typecheck`, `check:l10n`, `check:host-api`, `deadcode`, `cycles`, `duplication`, `test:unit`, `build`, `security:audit`: what CI runs on all three platforms                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `npm run quality`                         | `quality:gates`, then `test:a11y`, `security:secrets` and `security:sast`; **exits non-zero on any finding**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `npm run quality:ci`                      | `quality:gates`, `test:a11y`, then `test:integration` (no secrets or SAST); CI itself runs these as separate steps, see Releases                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `npm run package`                         | `npm run build`, then `scripts/package-vsix.mjs` stages allowlisted files, minifies JSON, solid-compresses runtime tables and lazy Node bundles with checksum verification, checks the shipped translations and native import/require exports against the unpacked build, and packs `.vsix` (or `-- --target <platform>-<arch>` for one platform's package, PLAN.md D209) with a concise marketplace README and the newest two releases plus Unreleased (complete documentation stays linked). The unchanged compressed-size gate runs on the result; it carries the macOS helper only if `bash native/darwin/build.sh` built it first, on a Mac                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `npm run package`                         | `npm run build`, then `scripts/package-vsix.mjs` stages allowlisted files, minifies JSON, solid-compresses runtime tables and lazy Node bundles with checksum verification, checks the shipped translations and native import/require exports against the unpacked build, and packs `.vsix` (or `-- --target <platform>-<arch>` for one platform's package, PLAN.md D209) with a concise marketplace README and the newest two releases plus Unreleased (complete documentation stays linked). The compressed-size gate (4800 KiB) runs on the result; it carries the macOS helper only if `bash native/darwin/build.sh` built it first, on a Mac                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `npm run package:acp`                     | Production build, the committed exec schemas checked against `execProtocol.ts` (`scripts/exec-schema.mjs --check`), then `scripts/package-acp.mjs` → `dist/muse-spark-code-acp-<version>.tgz` (or `-<target>.tgz` with `-- --target <platform>-<arch>`, PLAN.md D210), the ACP agent's npm package (landing page: `docs/npm-readme.md`; guide: `docs/acp.md`), with the same bounded runtime archive, checked translations, native import/require checks of every Node module in the actual tarball, and its own third-party notices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `npm run clean`                           | Remove `dist/` and `coverage/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+The portable maker engine/surface contract is in `src/shared/makerProtocol.ts`.
+The runtime lane adds host-owned hardware grants, machine registration and
+independent Stop. These are integration commands; the installed shared maker
+page and package assembly remain with lanes U/W. The runtime host, loopback
+transport and fake-CLI receipts are in [M103R certification](docs/certification/m103-r.md).
+
+```text
+muse-spark-code-acp hardware enable --reason "supervised bench" --trust-workspace
+muse-spark-code-acp hardware status
+muse-spark-code-acp hardware disable
+muse-spark-code-acp machines add --registration <secretless-JSON> --trust-workspace
+muse-spark-code-acp machines list
+muse-spark-code-acp machines remove <id> --trust-workspace
+muse-spark-code-acp stop-machine [id|--all]
+muse-spark-code-acp machines panel [--trust-workspace]
+```
+
+`hardware enable`, `machines add`, opening the panel, and every motion, heater,
+power, connect or flash approval require **OS user presence for that exact
+action**. The OS prompt names the machine, action and a short payload digest.
+After authentication the runtime issues a five-second, single-use grant bound
+to the approval id, complete digest and target. An ACP Allow once answer alone
+cannot approve hardware. No terminal ancestry, SSH peer, TTY or multiplexer
+authenticates the person. tmux/screen work under the same presence rule.
+
+- **Linux:** a graphical session polkit agent asks for your account password
+  through the system `pkcheck`, with `auth_self`, without cached approval. An
+  administrator must install the shipped
+  `native/linux/org.muse-spark-code.maker.policy` in
+  `/usr/share/polkit-1/actions/`, replacing `@UID@` with your numeric account
+  id (shown by `id -u`). The root-owned policy must match the shipped file
+  apart from that substitution and be unwritable by other accounts. The
+  owner declaration permits the runtime to pass the action details; it grants
+  no action. Authentication itself runs as your ordinary user. Without the
+  policy, active session or session agent the action refuses. This rig's real
+  approved/denied password paths still await supervised qualification.
+- **macOS:** M109's signed helper uses LocalAuthentication
+  `deviceOwnerAuthentication`, with Touch ID or your account password.
+- **Windows:** M109's helper uses Windows Hello `UserConsentVerifier`, with
+  biometric authentication or a PIN.
+
+This branch has neither native helper yet, so macOS and Windows report presence
+unavailable and refuse. They never fall back to a terminal or editor click.
+If no presence source is available, enable/install the source for your OS and
+retry; **Stop stays available** without it.
+
+Agent-marked shells (including subagent and unattended shell children) refuse
+`hardware enable`, `machines add` and `machines panel` before asking for OS presence.
+These commands belong in the person's terminal. Stop remains available there
+and in agent shells.
+
+The runtime opens the OS browser with a public loopback URL. After OS presence,
+the opened page receives its single-use launch code through a one-shot,
+same-origin loopback exchange. No process argument, URL fragment, stdout,
+stderr or log carries the code. That capability opens a session;
+every physical approval still needs a separate OS presence check. Companion
+ports 47830–47839 are reserved and cannot be allowed by the browser tool.
+
+`--cwd <path>` selects the workspace. Registration JSON contains `machine`
+(`id`, `name`, `kind`, `category`, `endpoint`, `limits`) and `allowPlainHttp`;
+the engine generates the registration identity. Add `--key-stdin` only when
+registering a credential, and provide it privately on standard input. No
+credential belongs in JSON, an argument, the environment or a file.
+
+ACP requires the explicit `--hardware` flag plus a workspace hardware grant.
+The editor offers `/hardware enable <reason>`, `/hardware disable`,
+`/hardware status`, `/machines list`, `/machines add <makerAddMachine JSON>`,
+`/machines remove <id>` and `/stop-machine [id|--all]`. Every physical action
+still requires its own target-bound Allow once or Reject once answer; Plan,
+Bypass and unattended contexts cannot widen that permission. Stop remains
+available when hardware is disabled, trust is absent or an ACP turn is busy,
+including a command with leading whitespace. CLI Stop works from home, root,
+a parent of the data folder, and through a data-folder symlink/junction; it
+reads only user-level registries, without workspace grants, logs or storage.
+All reachable lease owners and HTTP machines are attempted independently.
+A failed Stop names the machine and tells you to use its physical emergency
+stop immediately. PrusaLink has no emergency-stop API; serial controllers
+without a live leased owner also require the physical stop. These are named
+warnings rather than missing-factory errors. Cancelling a turn while a send
+only awaits approval revokes it without sending an emergency stop.
+A software stop does not replace the physical emergency stop.
+
+Exactly one active ACP session per canonical workspace may request physical
+approval. An automatic ACP permission answer still needs the exact action’s
+OS authentication; it cannot mint a presence grant. Model API
+workers retain no physical tools. On this base Muse Code's MCP transport has
+no captured, authenticated caller-turn identity, so `machine_send` and
+`device_serial` are withheld from every MCP caller, including the parent turn.
+Restoring them requires the provenance capture and worker-denial test owned
+by G4/W; observe and Stop remain available during the eligible parent session.
+
+Browser checks refuse published maker companion ports before browser preparation
+and before every connection, including aliases, redirects and tunnels. The
+companion announces its public ports in a shared runtime registry; no credential
+is stored there. An unreadable registry refuses the check. Crash records keep
+their ports blocked conservatively. Reserved companion ports stay refused even
+if that registry is deleted. Workspace settings cannot admit private origins;
+user settings require the separate address confirmation and never admit known
+machine interfaces. A page session supplies no physical approval authority.
+
+The panel binds only a loopback literal. Its launch code is delivered over
+loopback and consumed once; only a successful exchange mints the session cookie.
+Each physical action requires a separate OS presence grant. The host-only HttpOnly
+cookie is bound to its random instance and port,
+so two panels can coexist. Request credentials cannot answer approvals:
+answers require a separate per-approval capability held only in the person's
+page, absent from event streams and tool channels, and consumed once.
+The Thonny v2 transport accepts context and explicit port handover, never
+device payloads or approval answers; its token uses constant-time comparison.
+The legacy stdout startup handoff is withdrawn. A private, person-launched
+Thonny/editor handoff remains T/W integration work; the CLI panel delivers provider connection details only in the single-use
+private page bootstrap, never through ordinary requests or events. The current native handover is an approved,
+bounded read session; serial writes await G4's classifier, persistent serial
+machine sessions await P/W, and PrusaLink digest transport awaits integration.
+
+`node scripts/maker-schema.mjs` regenerates its committed
+[host](docs/schemas/maker-host-v1.schema.json) and
+[surface](docs/schemas/maker-surface-v1.schema.json) JSON Schemas;
+`node scripts/maker-schema.mjs --check` checks for drift. The schemas describe
+the contract for the shared maker surfaces; they do not enable hardware.
+The adapter handoff and remaining qualification are in
+[the integration record](docs/certification/m103-int.md).
+
+The shared maker UI in `src/webview/maker/` is loaded only after a maker host
+message. It provides exact Send once / Reject approvals, device and serial
+controls, a machine wizard and the local device log. Stop controls remain
+available inside every dialog and when hardware, trust or attended admission
+is off. Machine keys are entered through the host's credential UI, never
+through the shared panel. These views await the V/R adapters and W's final
+command/tool wiring; this lane does not claim installed-editor qualification.
+VS Code uses its native approval modal; ACP uses its editor's permission
+prompt; clients without one and native plugins use the same shared dialog
+through the companion page or their HostBridge. All use the same engine's
+single-use target binding.
+
+The person approves this exact outgoing payload by its SHA-256 digest, after
+seeing a faithful canonical rendering and structured summary. Control pictures
+expose CR, LF, TAB, NUL and ESC; byte escapes expose invalid or hidden text.
+The fixed-width rendering wraps to the measured container and mounts only
+visible rows. At most 200 rendered rows require scrolling the real payload
+container to its end once. Larger payloads require summary/digest confirmation;
+highlighted dangers always need an additional acknowledgement. Search and
+Next highlight reach unmounted material. UTF-8 BOMs are escaped wherever they
+occur; safety-sensitive commands including every M302 spelling need additional
+acknowledgement. Approval does not prove that the person
+looked at every byte. Reject and Send once have equal styling and sizing.
+
+Completed review posts `makerPayloadReviewed {id, digest, isComplete}`. The
+portable host independently rehashes the exact frozen outgoing bytes and
+refuses a mismatch. Read-only/native preview paint cannot authorize a send;
+V/R still own installed-editor routing. Stop all occupies a bounded viewport
+region with an internally scrolling per-machine list, including short panes
+and serial-only sessions. Stop uses its own event path and terminates the search Web Worker. Long
+queries stay outside React state and show a bounded prefix with a character
+count and Clear control; search retains the entire query. Unparseable heater values and unknown
+commands/macros need danger acknowledgement, including serial text and hex
+payloads without host analysis.
+Retry saves chat UI position and a maker-open marker, then reloads the document,
+refetching static dependencies too; Close restores chat. Every new approval-panel document
+posts `makerReady` when its listener is installed. Hosts replay current admission,
+previews and pending approvals through `MakerApproval.reopen`, which revokes
+previous review readiness. The static shell shows Stop before storage access
+and keeps it functional immediately after reload, before replay even when
+storage is denied. Payloads and consent never live in browser storage. The review, English
+fallback and validation load in their own second maker chunk.
+
+The [maker review Help reference](docs/reference.md) describes summaries,
+unknown firmware metadata and adapter qualification. Its source entry is in
+`src/shared/featureCatalog.ts`; `node scripts/gen-reference.mjs` regenerates
+it and `npm run check:reference` verifies it.
+
+The separate `dist/webview/makerPreview.js` / `.css` page has a 25 KiB script
+cap. Its host-rendered HTML supplies localized buttons with `data-maker-view`
+values `left`, `right`, `in`, `out` and `reset`, a labelled `#maker-canvas`,
+an initially hidden localized `#maker-preview-unavailable` alert, and the
+host-owned artifact UUID in `body.dataset.artifactId`. After `makerReady`,
+the host sends `makerMesh` with that UUID and bounded triangle positions
+from an inspected STL. No URL, path, key or hardware command reaches the
+viewer. Runtime/native hosts can supply their own HostBridge to
+`wireMakerPreview`; the VS Code page entry supplies its standard bridge.
+While machines are registered, the host also renders Stop buttons with
+`data-maker-stop="<machine id>"` (an empty value stops all). These work before
+geometry arrives and after a WebGL failure, without approval or admission.
+Stop all stays in a bounded fixed viewport region; individual Stop buttons
+scroll inside that region with separate hit areas. Stop all posts the intent for every registered machine.
+Invalid matching geometry clears
+the old view and shows the unavailable alert. Array size is checked before
+validation; accepted geometry is validated in bounded chunks with a deadline,
+and Stop cancels pending validation.
+The shared-view receipts and editor equivalence matrix are in
+[the UI certification](docs/certification/m103-u.md).
 The package localization check also runs directly as
 `node scripts/check-l10n.mjs --packaged-acp dist/acp-package`; it compares every
 decoded ACP language against the source JSON with the strict localization rules.
@@ -6080,7 +7037,7 @@ DEFLATE compression after `vsce` creates the archive. Python 3 (`python3`,
 are skipped, including Windows' Microsoft Store aliases. The step preserves
 entry paths, metadata, every UI JSON value and all other uncompressed bytes.
 Only packaged translation JSON whitespace is compacted; source tables stay
-unchanged and malformed JSON refuses publication. Each platform package keeps the same 3700 KiB VSIX budget (PLAN.md D6, one package per platform: D209); individual bundle caps follow their recorded measurements.
+unchanged and malformed JSON refuses publication. Each platform package meets the same 4800 KiB VSIX budget (PLAN.md D6, one package per platform: D209); individual bundle caps follow their recorded measurements.
 The legal scanner's pinned data is embedded in its lazy bundle, with separate
 notice/provenance files in both packages.
 
@@ -6114,6 +7071,16 @@ arguments its header gives.
 **Quality gates.** Every gate fails the build rather than printing, and each
 was seen to fail on a deliberate break before being trusted; the records are
 in [`docs/certification/`](docs/certification/), one file per milestone.
+The [M98-2j local judge spike](docs/certification/m98-2j-spike.md) contains
+test-only transport/provenance prototypes and free-loopback measurements.
+It adds no local judge setting or runtime selection to the product.
+The [macOS native receipt](docs/certification/m98p2-j.md#macos-native)
+adds libproc/kqueue process binding, APFS/HFS volume checks and signed Ollama
+installation anchors. On a Mac, `bash native/darwin/build-local-judge.sh`
+builds and checks the universal helper; assembly must include that artifact
+before enabling this source in a shipped package. Its captured 812 MB
+`tev1:0.8b-q8_0` smoke model requires explicit selection and calibration
+before automatic use. `tev1:4b` remains the recommendation.
 Accessibility is a gate too: every screen the harness shows passes axe-core's
 WCAG 2.2 AA rules in Light Modern, Dark Modern and both High Contrast themes
 (PLAN.md D32); CI's full tier runs it once, on Linux. So is localization
@@ -6151,7 +7118,9 @@ files. `.env.example` documents `META_API_KEY`, which the Muse Code CLI
 inherits untouched if you export it yourself (and prefers over its sign-in,
 as Meta documents); the extension never sets it. The tooling also reads
 `MUSE_LIVE_E2E`, `MUSE_LIVE_MODEL_API`, `MUSE_EVAL_TASKS`,
-`MUSE_EVAL_REPORT` and `CHROME_PATH`, as described above.
+`MUSE_EVAL_REPORT` and `CHROME_PATH`, as described above. `MUSE_TEST_REAL_CLI=1`
+asks the unit suites to start the real Muse Code CLI they find and to run Meta's
+installer; without it they do neither, whatever the machine holds.
 
 **Deferred-bundle drills.** `test/unit/deferredBundles.test.ts` builds its
 checked Node entries once in memory. It shares the production plugins,
@@ -6508,16 +7477,19 @@ under the session's hooks and budget. Judge uses the selected model's captured
 format. Compaction applies its own summary contract even when a headless final
 answer schema is active. Retry waits follow each provider's documented bounds
 (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), or `museSpark.modelApiMaxRetries`
-when you set it; a provider that documents no maximum retries until its own
-wait or stop answer ends the exchange. Idle deadlines and fan-out pacing are
+when you set it; a provider that documents no maximum retries twice, the
+official SDK default. Idle deadlines and fan-out pacing are
 bounded and Stop aborts the wait.
 
-The SDK is pinned to 1.4.2. Its effort, manual feedback and permanent deletion
-ports are present, but this integration does not yet have the recorded MSP
-feature frames needed to enable them. No receipt or terminal parser is
-inferred from SDK declarations. Until those readers are bound, current model
-effort controls and History archive behavior continue; feedback and permanent
-deletion refuse before dispatch. This release is unofficial.
+The SDK is pinned to 1.4.4. Its effort catalogue and note-only feedback
+receipt are bound from the recorded 1.4.4 frames: the served variants and
+default drive the effort dots, keyboard stepping, the palette and ACP
+admission, with unfamiliar tiers shown and disabled. A reply's actions menu
+offers Send feedback to Muse Code: a note with its classification, previewed
+scrubbed before consent and uploaded without files or session record.
+Permanent deletion has no recorded frame, so it refuses before dispatch;
+a receipt that reports a session record attached is never shown as a
+verified upload. History stays archive-only. This release is unofficial.
 
 ### Models and providers
 
@@ -6525,6 +7497,13 @@ The Models & Agents panel and Start with my own model command are supplied by
 the provider lane. Provider capability records and captured transport bindings
 remain required before an agent-loop enhancement is enabled for a non-Meta
 model. A single-model setup retains its current selection and controls.
+
+### Editor chat
+
+Opt chosen priced or local models into VS Code chat; calls appear in Usage
+& cost. Requires VS Code 1.104+ and a trusted, non-confidential workspace.
+Offering a model asks first and names its rates; all installed extensions
+can then call it on the stored key.
 
 ### Headless runs
 
@@ -6559,6 +7538,8 @@ generated tokens after disconnect. The retained amount is a possible charge,
 never a confirmed spend. `--max-output-tokens` lowers the actual request cap;
 startup no longer prices the model's full context window before building it.
 
+ACP clients receive turn accounting in protocol metadata; see [the ACP guide](docs/acp.md#turn-accounting) for exact USD, token classes and budget availability.
+
 ### Companion dictation certification
 
 The M9/M35 browser microphone implementation remains hidden in this build:
@@ -6568,3 +7549,68 @@ bindings/receipts pass. No companion
 dictation command is advertised as supported. Existing editor dictation is
 unchanged. [The certification record](docs/certification/m35-companion.md)
 tracks the Linux fake-device tests and the remaining platform checks.
+
+Phase-2 integration keeps the repaired SystemOne and BYO adapters behind the
+explicit `judgeP2.js` → `judgeSources.js` loader. Every source replacement or
+revocation advances the assembly generation; the host still supplies M95's
+client and D78's durable claims. Missing captured native codecs refuse a route.
+No separate provider is auto-selected or certified by this merge. The Models
+panel keeps its honest unavailable state until a source port is connected.
+Account & usage receives the current same-model judge status through the shared
+validated bridge; unavailable accounting amounts remain unknown. The shared
+React rows also apply to hosts using that bridge; ACP/headless expose the
+portable assembly but have no Models panel. Installed-editor receipts remain
+required before claiming those source routes are supported.
+
+### Team configuration
+
+Roles and Agents in Models & Agents need two usable models: the
+conversation's own plus a second model for workers. With one model the
+Roles section says how to enable teams instead of saving an unrunnable
+team, and team entry points refuse in words. Setting `museSpark.team` to
+false turns teams off. The saved workspace document is
+`museSpark.team.config`, followed by `TeamHostBinding.reload()`. The per-role
+editor loads on first use, with accessible loading and a retry on chunk failure.
+
+For maintainers, `npm run harness:team` runs the standalone
+Roles and Agents scenes through axe in six themes, all 14 translations and
+320 px layouts. PNGs and the JSON receipts stay under
+`temp/cm962-harness/`; only their reviewed hashes and dimensions are tracked
+in the certification record. See [the U1 record](docs/certification/m96-u1.md)
+for the engine, model-registry and other-editor bindings required before
+these sections can be enabled.
+
+The editor keeps pending settings, caps and tool selections across unrelated
+host replies. Manual Default concurrency stays within the resolved model's
+ceiling. Tool search uses translated labels; pool filters include model
+families and fractional price limits, with prices formatted in the display
+language.
+
+Hidden team configuration preserves each saved role’s purpose, done criteria and
+guidance in the worker charter. Workspace orchestrator overrides apply to new
+conversations; Reset to Default and Save restores the composer’s selection.
+Backend changes and contributor models retain their confirmations. These
+bindings remain behind the team availability gate pending the remaining ports
+and certification.
+
+The hidden Roles panel's paid Try sends the current draft to an isolated
+planning conversation with at most three attempts, a 4,096-token preflight input
+ceiling per attempt and 2,048 output tokens. It asks once before spending, names the model's rates
+and shared daily budget, runs no tools or workers, and displays charged cost
+and retained liability for uncertain responses. Closing the panel cancels it.
+
+The hidden configuration registry uses configured provider models and their captured
+capability records. It offers reasoning effort and output caps where they can be
+carried to an actual session. Unsupported saved settings refuse dispatch. Providers
+without discovery/capability captures, and Muse Code or external agents without a
+worker binding, stay absent. Team lifecycle hooks read ordinary hooks.json sources;
+selected-entry switch and Idle hooks read spark-hooks.json. Idle continuation remains
+within the task's admission and continuation limits.
+
+Containment-helper compilation uses heavy bootstrap admission, a bounded deadline and output, and whole-tree cancellation before its result is used. CLI and ACP process launches share runtime resource admission, including login and browser openers.
+
+The bundled workflow-skills copy/link installer is shared by editor and node
+adapters. It verifies the complete staged copy against the vendored release
+hashes before publication and preserves user-owned skill folders. Node image
+and first-boot integration remains in progress (see
+[the B0 certification record](docs/certification/m110-b0-base-agent-toolset.md)).

@@ -7,23 +7,45 @@ import * as z from 'zod/mini'
 import { createScheduleStore, type ScheduleRunIntent } from '../../core/schedules/store'
 import { createScheduler } from '../../core/schedules/scheduler'
 import { ScheduleDelivery, type ScheduleDeliveryDeps } from '../../core/schedules/delivery'
+import { ScheduleBoardDelivery, type ScheduleTeamBoards } from '../../core/schedules/boardDelivery'
+import { ScheduleReportActionRunner } from '../../core/schedules/reportAction'
+import { createScheduleReportPort } from '../../core/schedules/reportAdapter'
+import { createReportOccurrencePort } from '../../core/schedules/reportOccurrences'
 import type { ScheduleAuthorityStore } from '../../core/schedules/grantAudit'
+import { ScheduleEventEngine } from '../../core/schedules/events/engine'
+import {
+  checkMuseCodeBinding,
+  type MuseCodeBindingPorts,
+} from '../../host/schedules/museCodeBinding'
+import { createEventClaimStore } from '../../core/schedules/events/claimStore'
+import { ScheduleEventIntake } from '../../core/schedules/events/intake'
+import { hostEventHub } from '../../core/schedules/events/hostHub'
+import { ScheduleEventPrivacy } from '../../core/schedules/events/privacy'
+import { localGitRefs, ScheduleGitSource } from '../../core/schedules/events/git'
+import { ScheduleFilesSource } from '../../core/schedules/events/files'
+import { ScheduleManualSource } from '../../core/schedules/events/signals'
+import { scheduleDependencySources } from '../../core/schedules/events/dependencies'
+import type { ScheduleEventSource } from '../../shared/scheduleEvents'
+import { createNodeFileWatcher } from './fileWatcher'
 import { RuntimeScheduleHost } from './host'
 import { ScheduleRuntime } from './runtime'
-import { ScheduleSurface } from './surface'
+import { ScheduleSurface, museCodeBindingChannel } from './surface'
 import { ScheduleBackgroundCoordinator } from './background'
 import { NativeScheduleBackground } from './nativeBackground'
 import { nodeBackgroundFiles, backgroundProcessRunner } from './nodeBackgroundIo'
 import type { ScheduleFsPort } from '../../core/schedules/journal'
 import type { ScheduleQueuePort } from '../../core/schedules/store'
 import {
+  SCHEDULE_DEFERRED_EVENT_MAX_ATTEMPTS,
+  SCHEDULE_DEFERRED_EVENT_RETRY_CAP_MS,
   SCHEDULE_ENGINE_ERROR_MAX,
   SCHEDULE_POLL_INTERVAL_MS,
   SCHEDULE_RULE_MAX_CHARS,
   UI_TEXT,
 } from '../../shared/constants'
 import { failureForLog } from '../../core/backends/musecode/logText'
-import { fill } from '../../shared/l10n/text'
+import type { CoreLogger } from '../../core/logging'
+import { fill, plural } from '../../shared/l10n/text'
 import {
   scheduleEventRunId,
   scheduleEventSchema,
@@ -66,6 +88,18 @@ export interface ScheduleEngineOptions {
   ) =>
     | Pick<ScheduleDeliveryDeps, 'targets' | 'runs' | 'prompt'>
     | Promise<Pick<ScheduleDeliveryDeps, 'targets' | 'runs' | 'prompt'>>
+  /**
+  The host's team core for role/team targets (C-M115-8). Absent, those
+  targets refuse targetUnavailable; the certification switch drops the
+  whole delivery, boards with it.
+  */
+  readonly boards?: ScheduleTeamBoards
+  /**
+  The board prompt's event fence. Required with boards; the delivery
+  bundle supplies it beside the schedule model text, so this bundle
+  never carries that text.
+  */
+  readonly eventFence?: string
   readonly fs: ScheduleFsPort
   /**
   D121: the person's pause-after-failures count (0 never pauses), read
@@ -89,6 +123,15 @@ export interface ScheduleEngineOptions {
   readonly uid?: number
   /** Tests substitute the native OS entry; production always uses the real one. */
   readonly backgroundEntry?: ScheduleBackgroundPort
+  /** Hosts whose workspace trust can refuse git observation (VS Code).
+  Absent trusts the process's own machine (the CLI, ACP). */
+  readonly isWorkspaceTrusted?: (root: string) => boolean
+  /** The installed locale for report documents. Absent reads English. */
+  readonly locale?: string
+  /** Failures the person gets as fixed sentences keep their kind here. */
+  readonly log: CoreLogger
+  /** The window's Muse Code timed-send binding (M88 lane C); absent stays unbound. */
+  readonly museCodeBinding?: MuseCodeBindingPorts
 }
 
 /** The conservative failed accounting for a delivery round that produced no
@@ -126,39 +169,62 @@ const deferredEventSchema = z.strictObject({
   scheduleId: z.string(),
   event: scheduleEventSchema,
   dueMs: z.int(),
+  // Rows written before the bounded retry carry no count and read as a first attempt.
+  failures: z.optional(z.int().check(z.gte(0))),
 })
 const deferredFileSchema = z.array(deferredEventSchema)
+/** Capped exponential backoff after a failed deferred event: the base
+doubles per failure, never past the cap (AWS Architecture Blog,
+"Exponential Backoff And Jitter": wait = min(cap, base * 2^failures)). */
+function deferredEventRetryDelayMs(failures: number): number {
+  return Math.min(
+    SCHEDULE_POLL_INTERVAL_MS * 2 ** (failures - 1),
+    SCHEDULE_DEFERRED_EVENT_RETRY_CAP_MS,
+  )
+}
 
 function unavailableTarget(): Promise<never> {
   throw new Error(UI_TEXT.scheduleV2.messages.targetUnavailable)
+}
+
+function missingBoardEventFence(): never {
+  throw new Error('schedule board delivery needs its event fence')
 }
 
 /** Production composition of S admission/claims/polling with D/U delivery ledgers. */
 export async function createScheduleEngine(options: ScheduleEngineOptions) {
   const closeSignal = new AbortController()
   const now = options.now ?? Date.now
-  const store = createScheduleStore(
-    options.fs,
-    options.pauseAfterFailures === undefined
-      ? undefined
-      : { pauseAfterFailures: options.pauseAfterFailures },
-  )
-  const authority = createAuthorityStore(store, options.fs, 'runtime/grant-audits.json')
-  const registry = createWorkspaceRegistry(options.fs, 'runtime/workspaces.json')
+  // The person's stop for engine waits: close or the delivery stop. The
+  // store itself binds only the delivery stop, so close-time settlement
+  // still runs; calls that must end at close name this combined stop.
+  const combined = AbortSignal.any([closeSignal.signal, options.signal ?? closeSignal.signal])
+  const store = createScheduleStore(options.fs, {
+    ...(options.pauseAfterFailures !== undefined && {
+      pauseAfterFailures: options.pauseAfterFailures,
+    }),
+    ...(options.signal !== undefined && { signal: options.signal }),
+  })
+  const authority = createAuthorityStore(store, options.fs, 'runtime/grant-audits.json', {
+    signal: combined,
+  })
+  const registry = createWorkspaceRegistry(options.fs, 'runtime/workspaces.json', {
+    signal: combined,
+  })
   const runtimeDelivery =
-    options.runtimeDelivery !== undefined && options.runtimeDeliveryFactory !== undefined
-      ? options.runtimeDeliveryFactory(options.runtimeDelivery, authority, registry)
-      : undefined
+    options.runtimeDelivery === undefined || options.runtimeDeliveryFactory === undefined
+      ? undefined
+      : options.runtimeDeliveryFactory(options.runtimeDelivery, authority, registry)
   if (runtimeDelivery === undefined && options.runtimeDelivery !== undefined)
     throw new Error(UI_TEXT.scheduleV2.runtime.unavailable)
   const late: { delivery?: ScheduleDelivery } = {}
   const host: RuntimeScheduleHost = new RuntimeScheduleHost({
     isAvailable: () => options.delivery !== undefined || runtimeDelivery !== undefined,
     now,
-    signal: AbortSignal.any([closeSignal.signal, options.signal ?? closeSignal.signal]),
+    signal: combined,
     lookupRun: (workspace, runId) => store.lookupRun(workspace, runId),
     monotonicNow: () => performance.now(),
-    deliver: (
+    deliver: async (
       schedule: ScheduleV2,
       context: ScheduleRunContext,
       occurrenceMs: number,
@@ -172,31 +238,81 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
         'backend' in schedule.target &&
         schedule.target.backend === 'modelApi'
       )
-        return Promise.resolve(
-          scheduleFireRecordSchema.parse({
-            runId: context.runId,
-            scheduleId: schedule.id,
-            workspaceKey: schedule.workspaceKey,
-            occurrenceMs,
-            observedAtMs: now(),
-            target: schedule.target,
-            delivery: schedule.delivery,
-            outcome: 'refused',
-            reason: UI_TEXT.schedulePaidOff,
-            refusedActions: [],
-            cost: noScheduleCost(),
-            ...(event !== undefined && { event }),
-          }),
-        )
+        return scheduleFireRecordSchema.parse({
+          runId: context.runId,
+          scheduleId: schedule.id,
+          workspaceKey: schedule.workspaceKey,
+          occurrenceMs,
+          observedAtMs: now(),
+          target: schedule.target,
+          delivery: schedule.delivery,
+          outcome: 'refused',
+          reason: UI_TEXT.schedulePaidOff,
+          refusedActions: [],
+          cost: noScheduleCost(),
+          ...(event !== undefined && { event }),
+        })
       const delivery = late.delivery
       if (delivery === undefined) throw new Error(UI_TEXT.scheduleV2.runtime.unavailable)
-      return delivery.deliver(schedule, context, occurrenceMs, event)
+      const result = await delivery.deliver(schedule, context, occurrenceMs, event)
+      // A turn that ran (or failed trying) is observable as an event, so one
+      // schedule can follow another. Refused, missed and skipped fires ran no
+      // turn and publish nothing. A publish failure never fails the delivery.
+      if (result.outcome === 'ran' || result.outcome === 'failed') {
+        const occurrence = scheduleEventSchema.parse({
+          source: 'agents',
+          eventKey: `turn:${result.runId}`,
+          kind: 'turnFinished',
+          fields: { scheduleId: schedule.id, status: result.outcome },
+          observedAt: now(),
+        })
+        try {
+          await intakes.get(schedule.workspaceKey)?.offerPublished(occurrence)
+        } catch (error: unknown) {
+          report(error)
+        }
+        try {
+          hostEventHub(schedule.workspaceKey, 'agents', ['turnFinished']).publish(occurrence)
+        } catch (error: unknown) {
+          report(error)
+        }
+      }
+      return result
     },
+  })
+  // RA's report lane: the delivery runner with M115's authority and
+  // occurrences. M113's backend binds with its lane; until then every
+  // report fire refuses with the pending sentence.
+  const reportRunner = new ScheduleReportActionRunner({
+    store,
+    log: options.log,
+    reports: createScheduleReportPort({
+      store,
+      authorityStore: authority,
+      occurrences: createReportOccurrencePort(options.fs),
+      locale: options.locale ?? 'en',
+      roots: (workspace) => registry.root(workspace),
+    }),
+    audit: (entry) => authority.append(entry),
+    now,
   })
   const delivery = new ScheduleDelivery({
     now,
     monotonicNow: () => performance.now(),
     holds: (workspace: string) => host.holds(workspace),
+    reports: {
+      deliver: (schedule, context, occurrenceMs, event) =>
+        reportRunner.run(schedule, context, occurrenceMs, event),
+    },
+    ...(options.boards !== undefined && {
+      board: new ScheduleBoardDelivery({
+        boards: options.boards,
+        authority,
+        log: options.log,
+        now,
+        eventFence: options.eventFence ?? missingBoardEventFence(),
+      }),
+    }),
     ...((await options.delivery?.(authority)) ??
       runtimeDelivery?.delivery ?? {
         targets: {
@@ -233,44 +349,24 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
         }
       : fire
   const coreScheduler = createScheduler({
-    store: { ...store, record: (fire) => store.record(terminalReason(fire)) },
+    store: {
+      ...store,
+      record: (fire, callOptions) => store.record(terminalReason(fire), callOptions),
+    },
     runs: {
       ...store,
-      advance: (intent) => store.advance(intent),
-      startDispatch: (intent, liabilityUsd) => store.startDispatch(intent, liabilityUsd),
-      lookupRun: (workspace, runId) => store.lookupRun(workspace, runId),
-      acknowledge: (fire) => store.acknowledge(terminalReason(fire)),
+      advance: (intent, callOptions) => store.advance(intent, callOptions),
+      startDispatch: (intent, liabilityUsd, callOptions) =>
+        store.startDispatch(intent, liabilityUsd, callOptions),
+      lookupRun: (workspace, runId, callOptions) => store.lookupRun(workspace, runId, callOptions),
+      acknowledge: (fire, callOptions) => store.acknowledge(terminalReason(fire), callOptions),
     },
     queue: options.queue,
     host,
     time: { plan: (schedule, clock) => scheduleTimePlan(schedule, clock) },
     failureSettlement: (intent: ScheduleRunIntent, error: unknown) =>
       Promise.resolve(scheduleFailedSettlement(intent, error, now())),
-    deferEvent: async (schedule: ScheduleV2, event: ScheduleEvent) => {
-      const dueMs = nextScheduleTime(
-        {
-          trigger: schedule.trigger,
-          zone: schedule.zone,
-          ...(schedule.end !== undefined && { end: schedule.end }),
-          fireCount: schedule.fireCount,
-        },
-        event.observedAt,
-        event.observedAt,
-      )
-      if (dueMs === undefined) throw new Error(UI_TEXT.scheduleV2.runtime.invalidRequest)
-      if (dueMs <= now()) {
-        await scheduler.fireEvent(schedule.workspaceKey, schedule.id, event, dueMs)
-        return
-      }
-      const pending = await readDeferred()
-      await options.fs.replace(
-        'runtime/deferred-events.json',
-        JSON.stringify([
-          ...pending,
-          { workspaceKey: schedule.workspaceKey, scheduleId: schedule.id, event, dueMs },
-        ]),
-      )
-    },
+    deferEvent: (schedule: ScheduleV2, event: ScheduleEvent) => deferComposedEvent(schedule, event),
   })
   const activeDispatches = new Set<Promise<unknown>>()
   const trackDispatch = async <T>(work: Promise<T>): Promise<T> => {
@@ -293,7 +389,7 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
             source: 'manual',
             eventKey: args[1],
           })
-          const fires = await store.fires(request.workspaceKey)
+          const fires = await store.fires(request.workspaceKey, { signal: combined })
           const fire = fires.find((fire) => fire.runId === runId)
           return fire?.outcome === 'ran'
             ? response
@@ -309,7 +405,9 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
       trackDispatch(coreScheduler.fireEvent(...args)),
     recover: (workspace: string) => trackDispatch(coreScheduler.recover(workspace)),
   }
-  const consent = createBackgroundConsentStore(options.fs, 'runtime/background-consent.json')
+  const consent = createBackgroundConsentStore(options.fs, 'runtime/background-consent.json', {
+    signal: combined,
+  })
   const platform = options.platform ?? process.platform
   const homeDir = options.homeDir ?? homedir()
   const dataDir = options.dataDir ?? agentDataFolder({ platform, env: process.env, homeDir })
@@ -334,9 +432,9 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
     now,
     nextWakeAtMs: async () => {
       let next: number | undefined
-      const workspaces = await registry.list()
+      const workspaces = await registry.list({ signal: combined })
       for (const workspace of workspaces) {
-        const jobs = await store.list(workspace)
+        const jobs = await store.list(workspace, { signal: combined })
         for (const job of jobs) {
           if (job.paused || job.nextFireAtMs === undefined) continue
           if (next === undefined || job.nextFireAtMs < next) next = job.nextFireAtMs
@@ -346,24 +444,120 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
     },
   })
   const controls = new Map<string, ScheduleControlPort>()
-  const readDeferred = async (): Promise<z.infer<typeof deferredFileSchema>> => {
-    const raw = await options.fs.read('runtime/deferred-events.json')
+  type DeferredEvent = Omit<z.infer<typeof deferredEventSchema>, 'failures'> & {
+    readonly failures: number
+  }
+  const readDeferred = async (): Promise<DeferredEvent[]> => {
+    const raw = await options.fs.read('runtime/deferred-events.json', { signal: combined })
     if (raw === undefined) return []
     try {
-      return deferredFileSchema.parse(JSON.parse(raw))
+      return deferredFileSchema.parse(JSON.parse(raw)).map((entry) => ({
+        ...entry,
+        failures: entry.failures ?? 0,
+      }))
     } catch {
       throw new Error('scheduleStoredJsonInvalid')
     }
   }
+  // E persists a composed event until its time is due; the intake and the
+  // scheduler share this one deferral.
+  const deferComposedEvent = async (schedule: ScheduleV2, event: ScheduleEvent): Promise<void> => {
+    const dueMs = nextScheduleTime(
+      {
+        trigger: schedule.trigger,
+        zone: schedule.zone,
+        ...(schedule.end !== undefined && { end: schedule.end }),
+        fireCount: schedule.fireCount,
+      },
+      event.observedAt,
+      event.observedAt,
+    )
+    if (dueMs === undefined) throw new Error(UI_TEXT.scheduleV2.runtime.invalidRequest)
+    if (dueMs <= now()) {
+      await scheduler.fireEvent(schedule.workspaceKey, schedule.id, event, dueMs)
+      return
+    }
+    const pending = await readDeferred()
+    await options.fs.replace(
+      'runtime/deferred-events.json',
+      JSON.stringify([
+        ...pending,
+        { workspaceKey: schedule.workspaceKey, scheduleId: schedule.id, event, dueMs, failures: 0 },
+      ]),
+      undefined,
+      { signal: combined },
+    )
+  }
+  // C-M115-4's production event set per workspace: local git, files, the
+  // agents hub this engine publishes to, and manual. Milestone sources
+  // arrive with their ports; until then each names its owner as the reason.
+  const intakes = new Map<string, ScheduleEventIntake>()
+  const isWorkspaceTrusted = options.isWorkspaceTrusted ?? (() => true)
+  const intakeFor = (cwd: string): ScheduleEventIntake => {
+    const root = path.resolve(cwd)
+    const key = workspaceKey(root)
+    const existing = intakes.get(key)
+    if (existing !== undefined) return existing
+    const rejected = (id: string): void => {
+      report(new Error(`scheduleEventRejected:${id}`))
+    }
+    const sources: ScheduleEventSource[] = [
+      new ScheduleManualSource(key, now),
+      new ScheduleGitSource(
+        localGitRefs(root, () => isWorkspaceTrusted(root)),
+        now,
+      ),
+      new ScheduleFilesSource(['**'], createNodeFileWatcher({ root, now, report }), rejected),
+      hostEventHub(key, 'agents', ['turnFinished']),
+      ...scheduleDependencySources({}, now, rejected),
+    ]
+    const intake = new ScheduleEventIntake({
+      store,
+      workspaceKey: key,
+      sources,
+      engine: new ScheduleEventEngine(
+        now,
+        createEventClaimStore(options.fs, key),
+        new ScheduleEventPrivacy(
+          [root],
+          {
+            // No taint observer is wired here; admission still scrubs before use.
+            mark: (block) => block,
+          },
+          UI_TEXT.scheduleV2.messages.eventUntrusted,
+        ),
+      ),
+      fire: async (schedule, event, occurrenceMs) => {
+        if (schedule.trigger.kind === 'afterEvent') await deferComposedEvent(schedule, event)
+        else await scheduler.fireEvent(schedule.workspaceKey, schedule.id, event, occurrenceMs)
+      },
+      now,
+      report,
+    })
+    intakes.set(key, intake)
+    return intake
+  }
+  const pollIntake = async (workspace: string): Promise<void> => {
+    const held = intakes.get(workspace)
+    if (held !== undefined) {
+      await held.poll()
+      return
+    }
+    const root = await registry.root(workspace)
+    if (root === undefined) return
+    await intakeFor(root).poll()
+  }
   const scanDeferred = async (): Promise<void> => {
-    let pending: z.infer<typeof deferredFileSchema>
+    let pending: DeferredEvent[]
     try {
       pending = await readDeferred()
     } catch (error: unknown) {
+      // The stop ends the scan quietly: close already owns the outcome.
+      if (combined.aborted) return
       report(error)
       return
     }
-    const remaining: z.infer<typeof deferredFileSchema> = []
+    const remaining: DeferredEvent[] = []
     let isChanged = false
     for (const deferred of pending) {
       if (deferred.dueMs > now()) {
@@ -378,12 +572,38 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
           deferred.event,
           deferred.dueMs,
         )
-      } catch {
-        remaining.push(deferred)
+      } catch (error: unknown) {
+        // Every failure lands in the host record; the bounded retry below
+        // requeues with backoff, and the last attempt stops and says why.
+        report(error)
+        const failures = deferred.failures + 1
+        if (failures < SCHEDULE_DEFERRED_EVENT_MAX_ATTEMPTS) {
+          remaining.push({
+            ...deferred,
+            failures,
+            dueMs: now() + deferredEventRetryDelayMs(failures),
+          })
+          continue
+        }
+        report(
+          new Error(
+            plural(UI_TEXT.scheduleV2.messages.deferredEventGaveUp, failures, {
+              scheduleId: deferred.scheduleId,
+              reason: failureForLog(error),
+            }).slice(0, SCHEDULE_RULE_MAX_CHARS),
+          ),
+        )
       }
     }
     if (isChanged)
-      await options.fs.replace('runtime/deferred-events.json', JSON.stringify(remaining))
+      await options.fs.replace(
+        'runtime/deferred-events.json',
+        JSON.stringify(remaining),
+        undefined,
+        {
+          signal: combined,
+        },
+      )
   }
   const controlFor = async (cwd: string): Promise<ScheduleControlPort> => {
     const key = workspaceKey(path.resolve(cwd))
@@ -393,7 +613,9 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
     // retries it; receipts keep every retry idempotent. The v1 jobs stay
     // until one retry verifies and removes each of them.
     if (options.migration !== undefined)
-      await migrateSchedules(options.migration.source, store, key, options.migration.zone)
+      await migrateSchedules(options.migration.source, store, key, options.migration.zone, {
+        signal: combined,
+      })
     let consent: ScheduleControlDeps['consent'] = options.consent
     if (
       consent === undefined &&
@@ -401,6 +623,7 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
       options.runtimeDelivery?.billing !== undefined
     )
       consent = (schedule, caller) => runtimeDelivery.consent(schedule, path.resolve(cwd), caller)
+    const intake = intakeFor(cwd)
     const control = createScheduleControl({
       ...(consent !== undefined && { consent }),
       store,
@@ -413,6 +636,9 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
       workspaces: () => registry.list(),
       onCreate: (createdKey: string) => registry.add(createdKey, path.resolve(cwd)),
       scanDeferred,
+      eventSources: intake.sources(),
+      pollEvents: (workspace) => pollIntake(workspace),
+      discardEvents: (scheduleId) => intake.discard(scheduleId),
     })
     controls.set(key, control)
     return control
@@ -438,6 +664,8 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
     notice: (reason: string) => {
       process.stderr.write(`${reason}\n`)
     },
+    ...(options.museCodeBinding !== undefined && { museCode: options.museCodeBinding }),
+    reportError: report,
   })
   const watched = new Map<string, number>()
   const polling = new Map<string, Promise<void>>()
@@ -448,6 +676,7 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
       try {
         await scheduler.recover(workspace)
         await scheduler.poll(workspace)
+        await pollIntake(workspace)
       } finally {
         polling.delete(workspace)
       }
@@ -464,7 +693,29 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
   const watchWorkspace = async (cwd: string): Promise<() => Promise<void>> => {
     const key = workspaceKey(path.resolve(cwd))
     await registry.add(key, path.resolve(cwd))
+    // At start, a seen sign-out or sign-in clears the workspace's Muse
+    // Code once-schedules (M88 lane C). A failed sweep never fails the
+    // hold: admission guards every dispatch, and the report keeps why.
+    if (options.museCodeBinding !== undefined) {
+      const binding = options.museCodeBinding
+      try {
+        const control = await controlFor(cwd)
+        await checkMuseCodeBinding({
+          workspaceKey: key,
+          currentSignIn: binding.currentSignIn,
+          seen: binding.seen,
+          notice: binding.notice,
+          nowMs: now(),
+          ...museCodeBindingChannel((input) => control.request(input)),
+        })
+      } catch (error: unknown) {
+        report(error)
+      }
+    }
     watched.set(key, (watched.get(key) ?? 0) + 1)
+    // The tick below polls this workspace's intake; subscribed sources
+    // stay subscribed while the workspace is watched.
+    intakeFor(cwd)
     if (engineTimer === undefined) {
       const tick = () => {
         for (const workspace of watched.keys()) {
@@ -501,6 +752,7 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
     return release
   }
   const runtime = new ScheduleRuntime({
+    log: options.log,
     controlFor: (cwd, _caller) => controlFor(cwd),
     host,
     surface,
@@ -512,6 +764,7 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
     dueWorkspaces: () => registry.list(),
     close: async () => {
       closeSignal.abort()
+      for (const intake of intakes.values()) intake.close()
       // A throw from one stage never skips the rest of close: every dispatch
       // and tick is still joined before the first error is rethrown. The
       // settled reasons below keep their identity, as in the drain loop.
@@ -519,6 +772,7 @@ export async function createScheduleEngine(options: ScheduleEngineOptions) {
       await Promise.allSettled(activeDispatches)
       await Promise.allSettled(activeTicks)
       controls.clear()
+      intakes.clear()
       for (const stage of stages) if (stage.status === 'rejected') throw stage.reason
     },
     verifyWake: options.verifyWake ?? (() => Promise.resolve({ scheduledPrompts: false })),

@@ -42,9 +42,9 @@ export async function windowsProcessIdentity(
     // An unprovable process is no host: identity needs proof, never a guess.
     return null
   }
-  return answer.result !== 'ok' || answer.process?.userId !== answer.ownerSid
-    ? null
-    : { process: answer.process, ownerSid: answer.ownerSid }
+  return answer.result === 'ok' && answer.process?.userId === answer.ownerSid
+    ? { process: answer.process, ownerSid: answer.ownerSid }
+    : null
 }
 
 /** This process's own native identity, shaped like the POSIX peer answer. */
@@ -216,6 +216,11 @@ export interface WindowsBrokerPlatform {
   readonly files: VaultPrivateFilesPort
   readonly ownerSid: string
   identify(pid: number): Promise<VaultProcessIdentity | null>
+  /**
+  D243: the parent process's identity, only when `pid` still has
+  `expectedStartedAt` after the parent is read.
+  */
+  parentIdentify(pid: number, expectedStartedAt: number): Promise<VaultProcessIdentity | null>
   isHost(
     runDirectory: string,
     identity: VaultProcessIdentity,
@@ -299,6 +304,18 @@ export async function bumpWindowsVaultEpoch(
   )
 }
 
+/** The relay's process record in the broker's identity shape. */
+function windowsIdentityShape(
+  found: NonNullable<Awaited<ReturnType<typeof windowsProcessIdentity>>>,
+): VaultProcessIdentity {
+  return {
+    processId: found.process.processId,
+    userId: found.process.userId,
+    startedAt: found.process.startedAt,
+    executable: found.process.executable,
+  }
+}
+
 export function windowsBrokerPlatform(
   relay: PipeRelay,
   ownerSid: string,
@@ -308,14 +325,22 @@ export function windowsBrokerPlatform(
   const files: VaultPrivateFilesPort = new WindowsVaultPrivateFiles(guard, helperFile)
   const identify = async (pid: number): Promise<VaultProcessIdentity | null> => {
     const found = await windowsProcessIdentity(relay, pid)
-    return found === null
-      ? null
-      : {
-          processId: found.process.processId,
-          userId: found.process.userId,
-          startedAt: found.process.startedAt,
-          executable: found.process.executable,
-        }
+    return found === null ? null : windowsIdentityShape(found)
+  }
+  const parentIdentify = async (
+    pid: number,
+    expectedStartedAt: number,
+  ): Promise<VaultProcessIdentity | null> => {
+    const found = await windowsProcessIdentity(relay, pid)
+    const parentPid = found?.process.parentProcessId
+    if (!parentPid || found.process.startedAt !== expectedStartedAt) return null
+    const parent = await windowsProcessIdentity(relay, parentPid)
+    const again = await windowsProcessIdentity(relay, pid)
+    return parent !== null &&
+      again?.process.startedAt === expectedStartedAt &&
+      again.process.parentProcessId === parentPid
+      ? windowsIdentityShape(parent)
+      : null
   }
   return {
     relay,
@@ -323,6 +348,7 @@ export function windowsBrokerPlatform(
     files,
     ownerSid,
     identify,
+    parentIdentify,
     isHost: (runDirectory, identity, hostId, hostSession) =>
       isWindowsVaultHost(runDirectory, files, identity, hostId, hostSession),
     withAuditLock: (dataDir, work) =>

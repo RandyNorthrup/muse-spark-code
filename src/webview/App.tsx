@@ -2,6 +2,7 @@ import type { EstimateDiagnostic, EstimateViewState } from '../shared/estimateDi
 import { loadDeferredEnglish } from '../shared/l10n/deferredEnglish'
 import { JudgeStatusLine } from './components/JudgeStatusLine'
 import { retrySurface } from './surfaceRetry'
+import { selectedTranscriptQuote } from './selectionQuote'
 import {
   type ReactNode,
   Suspense,
@@ -37,6 +38,7 @@ import {
   type SubagentAction,
   UI_TEXT,
   SLASH_COMMAND_NAMES,
+  type WorkflowControl,
 } from '../shared/constants'
 import {
   parseReviewPrompt,
@@ -48,12 +50,14 @@ import { isLegalPrompt, parseLegalPrompt } from '../shared/legalCommand'
 import type { LegalScanRequestMessage, LegalFinding } from '../shared/legal'
 import { editorContextLabel } from '../shared/editorContext'
 
-import { effortAt, effortIndex, effortLabel, effortLevelsFor } from '../shared/effort'
+import { effortAt, effortIndex, effortLabel, servedEffortLevels } from '../shared/effort'
 import { parseGoalPrompt, requiresObjective } from '../shared/goalCommand'
 import { parseHandoffPrompt } from '../shared/handoff'
 import { parsePlaybackPrompt } from '../shared/playbackCommand'
 import { parseLoopPrompt } from '../core/backends/modelapi/schedules'
+import { reportPanelStateOf } from '../core/support/reportContext'
 import { fill, formatNumber, plural, templateParts } from '../shared/l10n/text'
+
 import type { EstimateRequest, EstimateSection } from '../shared/estimate'
 import type { EstimatorPanelPort } from './estimator/EstimatorPanel'
 import { isEstimateCommandText } from './estimator/commandPrefix'
@@ -67,6 +71,7 @@ import { MoneyUnavailable, usePriceOf } from './money'
 import { usePaidFeaturePrices } from './moneyHooks'
 import type * as PaletteRegistryModule from '../shared/paletteRegistry'
 import type * as SchedulePromptModule from './schedules/prompt'
+import { seedScheduleDraft } from './schedules/seedDraft'
 import type { PaletteAction } from '../shared/palette'
 import type { scheduleChannel } from './schedules/channel'
 import type { ScheduleRequest } from '../shared/scheduleV2'
@@ -109,8 +114,8 @@ const DiffTally = deferred(
 // announces loading and retries a failed chunk.
 const EffortSlider = deferred(
   async () => {
-    const { EffortSlider } = await import('./components/EffortSlider')
-    return { default: EffortSlider }
+    const { EffortMenuFooter } = await import('./components/EffortSlider')
+    return { default: EffortMenuFooter }
   },
   false,
   () => (
@@ -121,6 +126,7 @@ const EffortSlider = deferred(
 )
 import { EmptyState } from './components/EmptyState'
 import { Header } from './components/Header'
+import { SequenceRunRow } from './prompts/SequenceRunRow'
 import { DeferredReportDialog } from './components/DeferredReportDialog'
 import { AddContextIcon, ExpandChevron, UploadIcon } from './components/icons'
 import { modeIcon } from './components/modeIcons'
@@ -210,6 +216,25 @@ const PopoverMenu = deferred(async () => {
 const HistoryDialog = deferred(async () => {
   const module = await import('./components/HistoryDialog')
   return { default: module.HistoryDialog }
+})
+const DeveloperOptionsEntry = deferred(async () => {
+  // The page reads the deferred developer English, loaded beside it.
+  await loadDeferredEnglish()
+  return await import('./developer/DeveloperOptionsEntry')
+})
+// "Send feedback" on a reply's actions menu (C-M106-3R2): the dialog and its
+// strings load here, on first open, never with first paint.
+const FeedbackDialog = deferred(async () => {
+  const module = await import('./components/FeedbackSurface')
+  return { default: module.FeedbackSurface }
+}, true)
+const SequencesDialog = deferred(async () => {
+  const module = await import('./prompts/SequencesDialog')
+  return { default: module.SequencesDialog }
+}, true)
+const SessionListsDialog = deferred(async () => {
+  const module = await import('./components/SessionListsDialog')
+  return { default: module.SessionListsDialog }
 })
 const AgentMap = deferred(async () => {
   const module = await import('./components/AgentMap')
@@ -368,21 +393,6 @@ const ScheduleSurfaceView = deferred(async () => {
   const { ScheduleSurfaceView } = await import('./schedules/ScheduleSurfaceView')
   return { default: ScheduleSurfaceView }
 })
-
-/** What floats above the composer: a palette view, a menu, the History dialog or a modal. */
-type Overlay =
-  | PaletteView
-  | 'modes'
-  | 'attach'
-  | 'history'
-  | 'board'
-  | 'bestOfN'
-  | 'usage'
-  | 'agents'
-  | 'review'
-  | 'prompts'
-  | 'chatShare'
-  | 'help'
 
 // The palette rows that leave it open (a value changes in place); run from
 // the prompt's "/" palette they keep the `/` too, so it stays (M38).
@@ -565,6 +575,23 @@ export function App({
   resources,
   planNoticePort,
 }: AppProps) {
+  /** What floats above the composer: a palette view, a menu, the History dialog or a modal. */
+  type Overlay =
+    | PaletteView
+    | 'modes'
+    | 'attach'
+    | 'history'
+    | 'board'
+    | 'sessionLists'
+    | 'bestOfN'
+    | 'usage'
+    | 'agents'
+    | 'review'
+    | 'prompts'
+    | 'sequences'
+    | 'chatShare'
+    | 'help'
+    | 'developer'
   const resourceSnapshot = resources?.port.getSnapshot()
   // Callbacks read the store's current state when they run instead of
   // closing over it, so they keep their identity across renders and the
@@ -602,6 +629,13 @@ export function App({
     },
     [sharingAction],
   )
+  // The playbook's own channel (M116): the Agent map's lazy chunk speaks it.
+  const postPlaybook = useCallback(
+    (message: unknown) => {
+      postMessage({ type: 'playbook', message })
+    },
+    [postMessage],
+  )
   useEffect(() => {
     const receive = (event: MessageEvent<unknown>) => {
       const parsed = parseHostToWebviewMessage(event.data)
@@ -619,7 +653,8 @@ export function App({
     chosenOverlay === 'review' && state.reviewPane === undefined ? undefined : chosenOverlay
   const [isInstallConfirmOpen, setIsInstallConfirmOpen] = useState(false)
   const [selectedAgentId, setSelectedAgentId] = useState<string | undefined>(undefined)
-  const canBypass = state.settings?.allowDangerouslySkipPermissions ?? false
+  const canBypass =
+    (state.settings?.allowDangerouslySkipPermissions ?? false) && !state.isHardwareWorkspace
   // The Auto reviewer on Muse Code (M90), as its setting says, and the paid
   // one on the Model API (M78), on with its price accepted.
   const hasMuseCodeReviewer =
@@ -673,10 +708,24 @@ export function App({
     }
     const stop = isOwnStore ? listenToHost(store, window, now, report) : undefined
     postMessage({ type: 'ready', attachmentEpoch: store.getState().attachmentEpoch })
+    // The header's Developer mode badge reads the pushed snapshot; later
+    // changes arrive unasked.
+    postMessage({ type: 'developerRequest', request: { type: 'developer/read' } })
     return () => {
       stop?.()
     }
   }, [store, isOwnStore, postMessage, now])
+
+  // Resume after a spent window without typed detail (M88, D67 item
+  // 16): a failed turn the goal left usage-limited asks the host to
+  // read the usage its offer rests on.
+  useEffect(() => {
+    for (const [turnId, stage] of Object.entries(state.usageResume)) {
+      if (stage !== 'pending') continue
+      postMessage({ type: 'usageForResume', turnId })
+      dispatch({ type: 'usageResumeSent', turnId })
+    }
+  }, [state.usageResume, postMessage, dispatch])
 
   // Scheduled prompts v2 (M115): the panel's versioned channel over the
   // host bridge. It owns its window listener beside the store's; the store
@@ -781,11 +830,14 @@ export function App({
   // (M25): New Conversation clears the conversation the user was looking at.
   useEffect(() => {
     const onFocus = () => {
-      postMessage({ type: 'surfaceFocused' })
+      postMessage({ type: 'surfaceFocused', focused: document.hasFocus() })
     }
     window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onFocus)
+    onFocus()
     return () => {
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onFocus)
     }
   }, [postMessage])
 
@@ -1133,6 +1185,7 @@ export function App({
   }, [store, dispatch, estimatorRequests])
   // `/review …` and the palette's review rows (M70): the card first, then the
   // host's word on it, as for a message. False when the request is refused here.
+  // eslint-disable-next-line unicorn/consistent-boolean-name -- on* event-handler convention (cf. onClick); the boolean is an incidental submitted flag, not a predicate (PLAN §8, RLF-UNICORN79).
   const onReview = useCallback(
     (request: ReviewRequest, text: string): boolean => {
       const parsed = reviewRequestSchema.safeParse(request)
@@ -1155,6 +1208,7 @@ export function App({
   // `/playback` and the palette's playback row (D203): the card first, then
   // the host's word on it, as for a message. The turn answers from working
   // memory only, with no tools.
+  // eslint-disable-next-line unicorn/consistent-boolean-name -- on* event-handler convention (cf. onClick); the boolean is an incidental submitted flag, not a predicate (PLAN §8, RLF-UNICORN79).
   const onPlayback = useCallback((): boolean => {
     const text = `/${SLASH_COMMAND_NAMES.playback}`
     const localId = newLocalId()
@@ -1167,6 +1221,7 @@ export function App({
   // deterministic scan and answers with the report (lane W renders it), so
   // no card is submitted. The parse is total over the schema, so the input
   // always posts as parsed.
+  // eslint-disable-next-line unicorn/consistent-boolean-name -- on* event-handler convention (cf. onClick); the boolean is an incidental submitted flag, not a predicate (PLAN §8, RLF-UNICORN79).
   const onLegalScan = useCallback(
     (text: string): boolean => {
       if (!isLegalPrompt(text)) return false
@@ -1541,6 +1596,33 @@ export function App({
   >(undefined)
   // A clear can come from another panel. A saved selection from its rows is inert.
   const quoteMenu = quoteMenuState?.epoch === state.attachmentEpoch ? quoteMenuState : undefined
+  // The dialog owns its first-use bridge. A changed session discards the
+  // state during this render, so returning cannot revive a closed port.
+  const [feedback, setFeedback] = useState<{
+    sessionId: string
+    opener: HTMLElement | null
+  } | null>(null)
+  const openFeedback = useCallback(
+    (opener: HTMLElement | null) => {
+      const snapshot = store.getState()
+      if (snapshot.sessionId === undefined || snapshot.auth.backend !== 'museCode') return
+      setFeedback({ sessionId: snapshot.sessionId, opener })
+    },
+    [store],
+  )
+  const closeFeedback = useCallback(() => {
+    setFeedback(null)
+  }, [])
+  if (feedback !== null && feedback.sessionId !== state.sessionId) setFeedback(null)
+  const feedbackDialog =
+    feedback !== null && feedback.sessionId === state.sessionId ? (
+      <FeedbackDialog
+        sessionId={feedback.sessionId}
+        opener={feedback.opener}
+        postMessage={postMessage}
+        onClose={closeFeedback}
+      />
+    ) : null
   const onDismissReference = useCallback(() => {
     dispatch({ type: 'referenceCleared' })
   }, [dispatch])
@@ -1560,33 +1642,14 @@ export function App({
   )
   const onTranscriptContextMenu = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
-      const selection = window.getSelection()
-      const text = selection?.toString().trim() ?? ''
-      const anchor = selection?.anchorNode ?? null
-      const element = anchor instanceof Element ? anchor : anchor?.parentElement
-      const row = element?.closest<HTMLElement>('[data-entry-id]') ?? null
-      const entryId = row?.dataset['entryId']
-      // A right-click on another row than the one holding the text is not a
-      // quote of it (the review of F2, P1); the gaps between rows still are.
-      const target = event.target instanceof Element ? event.target : null
-      const clickedRow = target?.closest('[data-entry-id]') ?? null
-      if (
-        text === '' ||
-        row === null ||
-        entryId === undefined ||
-        (clickedRow !== null && clickedRow !== row)
-      ) {
-        return
-      }
+      const quote = selectedTranscriptQuote(window.getSelection(), event.target, {
+        x: event.clientX,
+        y: event.clientY,
+      })
+      if (quote === undefined) return
       event.preventDefault()
-      // Highlighted-text actions fan from this row's “…” button too.
-      const button = row.querySelector<HTMLElement>('.row-actions-button')
-      const origin = button ?? { x: event.clientX, y: event.clientY }
       setQuoteMenu({
-        entryId,
-        role: row.dataset['role'] ?? 'assistant',
-        origin,
-        text,
+        ...quote,
         epoch: store.getState().attachmentEpoch,
       })
     },
@@ -1841,6 +1904,9 @@ export function App({
       onStopTask: (taskId) => {
         postMessage({ type: 'stopTeamTask', taskId })
       },
+      onMoveTask: (taskId, roleId) => {
+        postMessage({ type: 'moveTeamTask', taskId, role: roleId })
+      },
       onReviewDiff: (taskId) => {
         postMessage({ type: 'reviewTeamDiff', taskId })
       },
@@ -1930,7 +1996,8 @@ export function App({
       type: 'setPermissionMode',
       mode: nextPermissionMode(
         current.permissionMode,
-        current.settings?.allowDangerouslySkipPermissions ?? false,
+        (current.settings?.allowDangerouslySkipPermissions ?? false) &&
+          !current.isHardwareWorkspace,
       ),
     })
   }, [store, postMessage])
@@ -1945,10 +2012,20 @@ export function App({
           postMessage({ type: 'listSessions' })
           break
         }
+        case 'sequences': {
+          // Always re-list: the library changes while the dialog is closed.
+          postMessage({ type: 'requestSequences' })
+          break
+        }
         case 'board': {
           // The board re-reads too: conversations change while it is closed.
           postMessage({ type: 'listSessions' })
           postMessage({ type: 'requestSessionBoard' })
+          break
+        }
+        case 'sessionLists': {
+          // Always re-read: the lists are live while the dialog is closed.
+          postMessage({ type: 'requestSessionLists' })
           break
         }
         case 'usage':
@@ -1956,6 +2033,12 @@ export function App({
           // The Agent map notes Muse Code's delegation and workflow settings
           // from the same account facts (M47), read fresh as the dialog's are.
           postMessage({ type: 'readUsage' })
+          break
+        }
+        case 'developer': {
+          // Always re-read: the grant expires and other hosts change it
+          // while the page is closed.
+          postMessage({ type: 'developerRequest', request: { type: 'developer/read' } })
           break
         }
         default: {
@@ -2069,6 +2152,9 @@ export function App({
   const onOpenBoard = useCallback(() => {
     toggleOverlay('board')
   }, [toggleOverlay])
+  const onOpenSessionLists = useCallback(() => {
+    toggleOverlay('sessionLists')
+  }, [toggleOverlay])
   const onOpenBestOfN = useCallback(() => {
     setOverlay('bestOfN')
   }, [])
@@ -2134,6 +2220,18 @@ export function App({
     },
     [postMessage],
   )
+  const onWorkflowControl = useCallback(
+    (workflowRunId: string, control: WorkflowControl, childId?: string, childLabel?: string) => {
+      postMessage({
+        type: 'workflowControl',
+        workflowRunId,
+        control,
+        ...(childId !== undefined && { childId }),
+        ...(childLabel !== undefined && { childLabel }),
+      })
+    },
+    [postMessage],
+  )
   const onMessageAgent = useCallback(
     (subagentId: string, body: string, isFollowup: boolean) => {
       postMessage({ type: 'subagentMessage', subagentId, body, isFollowup })
@@ -2146,6 +2244,12 @@ export function App({
   const onCompact = useCallback(() => {
     postMessage({ type: 'compact' })
   }, [postMessage])
+  const onUnpinConstraint = useCallback(
+    (text: string) => {
+      postMessage({ type: 'unpinConstraint', text })
+    },
+    [postMessage],
+  )
   const onDismissBanner = useCallback(() => {
     dispatch({ type: 'bannerDismissed' })
   }, [dispatch])
@@ -2181,6 +2285,39 @@ export function App({
     },
     [postMessage],
   )
+  // Bookmarks (M88, PLAN.md D67): History's rows and the header star toggle
+  // through the host, which answers the workspace's records.
+  const onToggleBookmark = useCallback(
+    (sessionId: string, isBookmarked: boolean, title: string) => {
+      if (state.auth.backend === undefined) {
+        return
+      }
+      postMessage({
+        type: 'bookmarkSet',
+        backend: state.auth.backend,
+        sessionId,
+        title,
+        isBookmarked,
+      })
+    },
+    [postMessage, state.auth.backend],
+  )
+  const onToggleCurrentBookmark = useCallback(() => {
+    if (state.sessionId === undefined || state.auth.backend === undefined) {
+      return
+    }
+    const isBookmarked =
+      state.bookmarks?.some(
+        (record) => record.backend === state.auth.backend && record.sessionId === state.sessionId,
+      ) === true
+    postMessage({
+      type: 'bookmarkSet',
+      backend: state.auth.backend,
+      sessionId: state.sessionId,
+      title: state.title ?? UI_TEXT.untitledConversation,
+      isBookmarked: !isBookmarked,
+    })
+  }, [postMessage, state.auth.backend, state.sessionId, state.title, state.bookmarks])
   const onRename = useCallback(
     (name: string) => {
       postMessage({ type: 'renameSession', name })
@@ -2298,12 +2435,117 @@ export function App({
   )
   // "Report This" on a recorded failure (M93 lane W): the row's
   // sanitized event reference opens the report workflow, never its text.
+  // Where the person was when the dialog opened (lane REPORTFLOW): the
+  // panel's own state in fixed words, for the report's facts. Every entry
+  // point (rows, notices, palette, crash screen) opens through this.
+  const postOpenReport = useCallback(
+    (ref?: ReportEventRef) => {
+      const last = state.transcript.at(-1)
+      // The dialog opens working while the host gathers (lane REPORTFLOW
+      // R2): bounded by the snapshot's deadline, cleared by the draft or
+      // its failure.
+      dispatch({ type: 'reportOpening' })
+      postMessage({
+        type: 'openReport',
+        ...(ref !== undefined && { ref }),
+        panelState: reportPanelStateOf({
+          status: state.auth.status,
+          isRunning: state.activeTurnId !== undefined,
+          hasWaitingQuestion: state.openQuestions.some((question) => question.state === 'waiting'),
+          lastIsErrorNotice: last?.kind === 'notice' && last.level === 'error',
+        }),
+      })
+    },
+    [dispatch, postMessage, state],
+  )
   const onReportProblem = useCallback(
     (_entryId: string, ref: ReportEventRef) => {
-      postMessage({ type: 'openReport', ref })
+      postOpenReport(ref)
+    },
+    [postOpenReport],
+  )
+  // A failed turn's user card goes again under a fresh id, shared by
+  // Retry and Continue: the host resubmits that turn's own parts, and
+  // the composer is untouched. Without the card there is nothing to
+  // resend: the row hides its press then, so this only answers the
+  // press with the card in hand (a cleared conversation meanwhile
+  // answers it by doing nothing).
+  const resendTurnCard = useCallback(
+    (turnId: string, type: 'retryTurn' | 'continueTurn') => {
+      const current = store.getState()
+      // The turn's first card is its starter: a steered message joins the
+      // turn but is never what a resend sends (the host remembers the
+      // starter's parts, never a steer's).
+      const source = current.transcript.find(
+        (entry) => entry.kind === 'user' && entry.turnId === turnId,
+      )
+      if (source?.kind !== 'user') {
+        return
+      }
+      const localId = newLocalId()
+      dispatch({
+        type: 'retried',
+        localId,
+        text: source.text,
+        attachments: source.attachments,
+        contextLabel: source.contextLabel,
+        referenceLabel: source.referenceLabel,
+        at: now(),
+      })
+      postMessage(
+        type === 'retryTurn'
+          ? { type: 'retryTurn', localId, turnId }
+          : { type: 'continueTurn', localId, turnId },
+      )
+      setIsPinnedToEnd(true)
+    },
+    [store, dispatch, newLocalId, now, postMessage],
+  )
+  // Retry on a failed turn the backend judged retryable (RLF-ACPTURNS).
+  const onRetryTurn = useCallback(
+    (_entryId: string, turnId: string) => {
+      resendTurnCard(turnId, 'retryTurn')
+    },
+    [resendTurnCard],
+  )
+  // Continue after a spent session budget (M88, D67 item 16): the
+  // error row resends the turn's own message, as a retry does, for the
+  // budget the person just raised.
+  const onContinueTurn = useCallback(
+    (_entryId: string, turnId: string) => {
+      resendTurnCard(turnId, 'continueTurn')
+    },
+    [resendTurnCard],
+  )
+  // Resume later after a limit (M88, D67 item 16): the error row's press
+  // opens the schedule editor with the fixed resume prompt seeded at
+  // the offer's default minute. No optimistic card: the editor answers.
+  const onResumeLater = useCallback(
+    (_entryId: string, turnId: string, defaultAtMs: number) => {
+      postMessage({ type: 'resumeLater', turnId, defaultAtMs })
     },
     [postMessage],
   )
+  // The budget setting, offered beside Continue on a budget failure: it
+  // deep-links to the setting itself, not our whole section.
+  const onOpenBudgetSetting = useCallback(() => {
+    postMessage({
+      type: 'hostAction',
+      action: 'openSettings',
+      query: '@id:museSpark.modelApiSessionBudgetUsd',
+    })
+  }, [postMessage])
+  // The turns whose user card this panel holds, so an error row offers
+  // Retry only where pressing it has a message to resend.
+  const resendableTurnIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const entry of state.transcript) {
+      if (entry.kind === 'user' && entry.turnId !== undefined) {
+        ids.add(entry.turnId)
+      }
+    }
+    return ids
+  }, [state.transcript])
   const onReportClosed = useCallback(() => {
     dispatch({ type: 'reportClosed' })
   }, [dispatch])
@@ -2314,6 +2556,16 @@ export function App({
       dispatch({ type: 'noticeActionRequested', entryId })
       if (action === 'newConversation') {
         onNewConversation()
+        return
+      }
+      // M125 lane C (D107): the stuck chip runs in the panel: Stop
+      // cancels the running turn, Steer focuses the composer.
+      if (action === 'stopTurn') {
+        postMessage({ type: 'cancelTurn' })
+        return
+      }
+      if (action === 'steerTurn') {
+        dispatch({ type: 'steerRequested' })
         return
       }
       postMessage({ type: 'hostAction', action })
@@ -2442,6 +2694,10 @@ export function App({
           openOverlay('history')
           break
         }
+        case 'openSequences': {
+          openOverlay('sequences')
+          break
+        }
         case 'openUsage': {
           openOverlay('usage')
           break
@@ -2492,7 +2748,7 @@ export function App({
         case 'openReport': {
           // The same dialog every entry point opens (M93): the host builds it.
           closeOverlay()
-          postMessage({ type: 'openReport' })
+          postOpenReport()
           break
         }
         case 'signOut': {
@@ -2642,6 +2898,7 @@ export function App({
       onReview,
       onPlayback,
       openReviewPane,
+      postOpenReport,
       sharingAction,
     ],
   )
@@ -2736,6 +2993,13 @@ export function App({
     seenHelpRequests.current = helpRequests
     openOverlay('help')
   }, [helpRequests, openOverlay])
+  const developerRequests = state.developerRequests
+  const seenDeveloperRequests = useRef(developerRequests)
+  useEffect(() => {
+    if (developerRequests === seenDeveloperRequests.current) return
+    seenDeveloperRequests.current = developerRequests
+    openOverlay('developer')
+  }, [developerRequests, openOverlay])
   // The prompt's "/" menus (M38). A row chosen there takes the `/` with it,
   // unless it leaves the palette open; a skill becomes `/selector ` for its
   // arguments.
@@ -2807,14 +3071,24 @@ export function App({
       availablePermissionModes(canBypass).map((mode) => ({
         id: mode,
         label: UI_TEXT.permissionModes[mode],
-        detail: permissionModeDetail(mode, state.auth.backend, {
-          museCode: hasMuseCodeReviewer,
-          modelApi: hasModelApiReviewer,
-        }),
+        detail:
+          state.isHardwareWorkspace && state.auth.backend === 'museCode'
+            ? UI_TEXT.hardwareBindingUnavailable
+            : permissionModeDetail(mode, state.auth.backend, {
+                museCode: hasMuseCodeReviewer,
+                modelApi: hasModelApiReviewer,
+              }),
         icon: modeIcon(mode),
         isChecked: mode === state.permissionMode,
       })),
-    [canBypass, state.permissionMode, state.auth.backend, hasMuseCodeReviewer, hasModelApiReviewer],
+    [
+      canBypass,
+      state.isHardwareWorkspace,
+      state.permissionMode,
+      state.auth.backend,
+      hasMuseCodeReviewer,
+      hasModelApiReviewer,
+    ],
   )
   const agents = agentsOf(state)
   // The approvals waiting, docked above the composer (D26).
@@ -2829,10 +3103,18 @@ export function App({
   const runningAgentCount =
     agents.filter((agent) => agent.status === 'inProgress').length +
     workflowAgents.filter((child) => isChildRunning(child)).length
-  const effortLevels =
-    state.models.find((model) => model.modelId === state.model?.modelId)?.effortLevels ??
-    effortLevelsFor(state.model?.modelId)
+  // The served catalogue rides the model list the controller sends
+  // (C-M106-3R3): its tiers render the dots with the catalogue's names, and
+  // the pressed dot is the session's running effort (the catalogue default
+  // takes it whenever the session runs it). A tier outside the extension's
+  // vocabulary renders with its catalogue name but cannot travel the
+  // EffortLevel-typed setEffort path, so only known tiers select.
+  const effortModel = state.models.find((model) => model.modelId === state.model?.modelId)
+  // The dots and keyboard stepping offer what the served catalogue admits,
+  // through the one shared function (RVCM1063D cause 1).
+  const effortLevels = servedEffortLevels(state.models, state.model?.modelId, state.auth.backend)
   const fastTier = state.models.find((model) => model.modelId === state.model?.modelId)?.fastTier
+  // eslint-disable-next-line unicorn/consistent-boolean-name -- on* event-handler convention (cf. onClick); the boolean is an incidental stepped flag, not a predicate (PLAN §8, RLF-UNICORN79).
   const onStepEffort = useCallback(
     (direction: -1 | 1) => {
       if (effortLevels.length === 0) return false
@@ -2990,13 +3272,33 @@ export function App({
           onRedo={state.checkpoints.canRestore ? onRedo : undefined}
           onNoticeAction={onNoticeAction}
           onReportProblem={onReportProblem}
+          onRetryTurn={state.isImported || state.sessionId === undefined ? undefined : onRetryTurn}
+          onUnpinConstraint={
+            state.isImported || state.sessionId === undefined ? undefined : onUnpinConstraint
+          }
+          onStopRetry={state.isImported || state.sessionId === undefined ? undefined : onStop}
+          onResumeLater={
+            state.isImported || state.sessionId === undefined ? undefined : onResumeLater
+          }
+          onContinueTurn={
+            state.isImported || state.sessionId === undefined ? undefined : onContinueTurn
+          }
+          onOpenBudgetSetting={
+            state.isImported || state.sessionId === undefined ? undefined : onOpenBudgetSetting
+          }
+          resendableTurnIds={resendableTurnIds}
           restoreNote={restoreNoteOf(state)}
           conversationNote={
-            state.sessionId !== undefined && !state.canEditSessions
-              ? UI_TEXT.conversationRewindUnavailable
-              : undefined
+            state.sessionId === undefined || state.canEditSessions
+              ? undefined
+              : UI_TEXT.conversationRewindUnavailable
           }
           onReply={onReply}
+          onSendFeedback={
+            state.sessionId !== undefined && state.auth.backend === 'museCode'
+              ? openFeedback
+              : undefined
+          }
           showReplyUsage={state.settings.modelApiReplyUsage}
           planReplyId={planReplyIdOf(state)}
           onSavePlan={onSavePlan}
@@ -3068,6 +3370,7 @@ export function App({
                       levels={effortLevels}
                       current={state.effort}
                       onSelect={onSelectEffort}
+                      catalogue={effortModel}
                     />
                   </div>
                 )}
@@ -3115,9 +3418,11 @@ export function App({
     }
     case 'history':
     case 'help':
+    case 'developer':
     case 'usage':
     case 'agents':
     case 'review':
+    case 'sessionLists':
     case undefined: {
       // History hangs from the header; usage, the Agent map and the review pane are modals.
       floating = null
@@ -3158,8 +3463,10 @@ export function App({
         onStopTask={onStopTask}
         onStopAllTasks={onStopAllTasks}
         onOpenMuseSettings={onOpenMuseSettings}
+        onPlaybook={postPlaybook}
         onClose={closeOverlay}
         workflows={workflows}
+        onWorkflowControl={onWorkflowControl}
         workflowTriggerMode={state.usageReport?.account?.workflowTriggerMode}
         team={state.teamTree}
         teamActions={teamTreeActions}
@@ -3180,6 +3487,29 @@ export function App({
         onResume={onResumeSession}
         onSetArchived={onSetSessionArchived}
         onDelete={state.canDeleteSessions ? onDeleteSession : undefined}
+        bookmarks={(state.bookmarks ?? []).filter(
+          (record) => record.backend === state.auth.backend,
+        )}
+        onToggleBookmark={onToggleBookmark}
+        onRecap={
+          state.canRecapSessions
+            ? (sessionId) => {
+                postMessage({ type: 'recapSession', sessionId })
+              }
+            : undefined
+        }
+        recaps={state.recaps}
+        onClose={closeOverlay}
+      />
+    ) : null
+  const sessionLists =
+    overlay === 'sessionLists' ? (
+      <SessionListsDialog
+        lists={state.sessionLists}
+        now={now}
+        onRefresh={() => {
+          postMessage({ type: 'requestSessionLists' })
+        }}
         onClose={closeOverlay}
       />
     ) : null
@@ -3235,9 +3565,12 @@ export function App({
   // map, review pane, a share file or the install confirmation is open waits for it to close, then
   // opens, so its Start is never reachable under a dialog that hides it.
   const isOtherModalOpen =
+    feedbackDialog !== null ||
     overlay === 'prompts' ||
+    overlay === 'sequences' ||
     overlay === 'chatShare' ||
     overlay === 'help' ||
+    overlay === 'developer' ||
     overlay === 'usage' ||
     overlay === 'agents' ||
     overlay === 'bestOfN' ||
@@ -3247,9 +3580,12 @@ export function App({
   // The legal report opens over the transcript when its scan answers, like
   // the handoff brief: it waits while another modal owns the panel (M74),
   // and closes with Escape, the × button or the backdrop (M97 lane W).
+  // The report dialog counts as open while its draft is on its way (lane
+  // REPORTFLOW R2): one modal at a time, working state included.
+  const isReportOpen = state.report !== undefined || state.reportLoading
   const legalReport =
     isOtherModalOpen ||
-    state.report !== undefined ||
+    isReportOpen ||
     state.secretPrompt !== undefined ||
     state.legalReport === undefined ? null : (
       <LegalReport
@@ -3277,7 +3613,7 @@ export function App({
   const handoffDialog =
     isOtherModalOpen ||
     legalReport !== null ||
-    state.report !== undefined ||
+    isReportOpen ||
     state.handoff === undefined ? null : (
       <HandoffDialog
         goal={state.handoff.goal}
@@ -3290,15 +3626,16 @@ export function App({
         onClose={onHandoffCancel}
       />
     )
-  // The report-a-problem preview (M93 lane W): the sealed draft the host
-  // built, shown byte-identical, one modal at a time (above), and over the
-  // crash screen too (main.tsx renders the same host there, so a render
+  // The report-a-problem preview (M93 lane W, lane REPORTFLOW R2): the
+  // working state while the draft is on its way, then the sealed draft the
+  // host built, shown byte-identical, one modal at a time (above), and over
+  // the crash screen too (main.tsx renders the same host there, so a render
   // failure keeps its way on). Keyed by the host's session: a new dialog
   // starts its own count of choices.
   const reportDialog =
-    isOtherModalOpen || state.report === undefined ? null : (
+    isOtherModalOpen || !isReportOpen ? null : (
       <DeferredReportDialog
-        key={state.report.session}
+        key={state.report?.session ?? 'report-loading'}
         report={state.report}
         postMessage={postMessage}
         onClose={onReportClosed}
@@ -3308,7 +3645,7 @@ export function App({
   // dialog does), and holds the composer inert while it shows; it and the
   // report dialog never share the panel either (M93).
   const secretPromptDialog =
-    isOtherModalOpen || state.report !== undefined || state.secretPrompt === undefined ? null : (
+    isOtherModalOpen || isReportOpen || state.secretPrompt === undefined ? null : (
       <SecretPromptDialog
         redactedText={state.secretPrompt.redactedText}
         onSendAnyway={onSecretPromptSendAnyway}
@@ -3324,7 +3661,7 @@ export function App({
     legalReport !== null ||
     state.handoff !== undefined ||
     state.secretPrompt !== undefined ||
-    state.report !== undefined ||
+    isReportOpen ||
     isPlanDialogOpen
 
   return (
@@ -3347,6 +3684,7 @@ export function App({
             onNewConversation={onNewConversation}
             onOpenHistory={onOpenHistory}
             onOpenBoard={onOpenBoard}
+            onOpenSessionLists={onOpenSessionLists}
             onRename={
               state.sessionId === undefined || !state.canEditSessions ? undefined : onRename
             }
@@ -3357,32 +3695,81 @@ export function App({
             runningTeamTaskCount={
               state.teamTree === undefined ? 0 : teamRunningTaskCount(state.teamTree)
             }
+            developerBadge={state.developerReply?.badge ?? null}
             onOpenAgents={onOpenAgents}
             onOpenSideChat={canOpenSideChat ? onOpenSideChat : undefined}
+            isBookmarked={
+              state.sessionId !== undefined &&
+              (state.bookmarks ?? []).some(
+                (record) =>
+                  record.backend === state.auth.backend && record.sessionId === state.sessionId,
+              )
+            }
+            onToggleBookmark={state.sessionId === undefined ? undefined : onToggleCurrentBookmark}
           />
           {history}
           {board}
+          {sessionLists}
         </div>
-        <>
-          {overlay === 'help' ? (
-            <ReferencePage
-              postMessage={postMessage}
-              values={state.referenceValues}
-              settings={state.settings}
-              onClose={closeOverlay}
-            />
-          ) : null}
-          {overlay === 'prompts' ? (
-            <PromptLibraryBridge post={postMessage} onClose={closeOverlay} />
-          ) : null}
-          {overlay === 'chatShare' ? (
-            <ChatShareBridge key={state.sessionId} post={postMessage} onClose={closeOverlay} />
-          ) : null}
-          {usageDialog}
-          {agentMap}
-          {reviewPane}
-          {bestOfN}
-        </>
+        {/* One modal at a time (RVCM1063D cause 2): while feedback owns the
+            panel no host-opened overlay mounts, and a feedback request while
+            one is open mounts alone while the overlay's state waits — the
+            pending surface appears when the open dialog closes. Modals behind
+            this gate keep their own mount state, so nothing is lost. */}
+        {feedbackDialog === null ? (
+          <>
+            {overlay === 'help' ? (
+              <ReferencePage
+                postMessage={postMessage}
+                values={state.referenceValues}
+                settings={state.settings}
+                onClose={closeOverlay}
+              />
+            ) : null}
+            {overlay === 'developer' ? (
+              <DeveloperOptionsEntry
+                message={state.developerReply?.reply}
+                version={state.developerReply?.version ?? ''}
+                post={(request) => {
+                  postMessage({ type: 'developerRequest', request })
+                }}
+                onClose={closeOverlay}
+              />
+            ) : null}
+            {overlay === 'prompts' ? (
+              <PromptLibraryBridge post={postMessage} onClose={closeOverlay} />
+            ) : null}
+            {overlay === 'sequences' ? (
+              <SequencesDialog
+                sequences={state.sequences ?? []}
+                hasWorkspace={state.sequenceHasWorkspace}
+                conversationTitle={title}
+                permissionMode={state.permissionMode}
+                backend={state.auth.backend}
+                port={{
+                  save: (sequence) => {
+                    postMessage({ type: 'sequenceSave', sequence })
+                  },
+                  remove: (sequence) => {
+                    postMessage({ type: 'sequenceDelete', scope: sequence.scope, id: sequence.id })
+                  },
+                  start: (sequence) => {
+                    postMessage({ type: 'sequenceStart', scope: sequence.scope, id: sequence.id })
+                  },
+                }}
+                onClose={closeOverlay}
+              />
+            ) : null}
+            {overlay === 'chatShare' ? (
+              <ChatShareBridge key={state.sessionId} post={postMessage} onClose={closeOverlay} />
+            ) : null}
+            {usageDialog}
+            {agentMap}
+            {reviewPane}
+            {bestOfN}
+          </>
+        ) : null}
+        {feedbackDialog}
         {handoffDialog}
         {secretPromptDialog}
         {reportDialog}
@@ -3395,7 +3782,7 @@ export function App({
               providerId={selectedProvider}
               isOtherModalOpen={
                 isOtherModalOpen ||
-                state.report !== undefined ||
+                isReportOpen ||
                 state.secretPrompt !== undefined ||
                 state.handoff !== undefined
               }
@@ -3407,7 +3794,7 @@ export function App({
             />
           ) : null}
         </Suspense>
-        {state.share === undefined ? null : (
+        {feedbackDialog !== null || state.share === undefined ? null : (
           <>
             <ShareView
               title={state.share.title}
@@ -3447,7 +3834,9 @@ export function App({
         </main>
         {/* Review opens M70's pane on the same edits (D66 item 10). Mounted
         only with edits to show, so the chunk loads on first use. */}
-        {tally === undefined ? null : <DiffTally counts={tally} onReview={openReviewPane} />}
+        {tally === undefined ? null : (
+          <DiffTally counts={tally} onReview={openReviewPane} isInert={isModalOpen} />
+        )}
         {state.git.form === undefined &&
         state.git.state.worktree === undefined &&
         state.git.state.pullRequest === undefined &&
@@ -3497,22 +3886,23 @@ export function App({
         )}
         {/* Scheduled prompts v2 (M115): the deferred surface over this
             workspace. A new view remounts it; `/schedule add` pre-fills the
-            opening editor once, then the stash clears. */}
+            opening editor once, then the stash clears. Schedule This Prompt
+            (M88, D67 item 15) seeds the composer's own draft the same way,
+            read live at render: the editor snapshots its draft on mount. */}
         {state.schedulesSurface === undefined ? null : (
           <ScheduleSurfaceView
             key={`${state.schedulesSurface.workspaceKey}:${state.schedulesSurface.initialView}`}
             surface={{
               workspaceKey: state.schedulesSurface.workspaceKey,
               targets: state.schedulesSurface.targets,
-              defaultDraft:
-                pendingSchedulePrompt === undefined
-                  ? state.schedulesSurface.defaultDraft
-                  : {
-                      ...state.schedulesSurface.defaultDraft,
-                      action: { kind: 'prompt', prompt: pendingSchedulePrompt.prompt },
-                    },
+              defaultDraft: seedScheduleDraft(
+                state.schedulesSurface.defaultDraft,
+                pendingSchedulePrompt?.prompt,
+                state.schedulesSurface.seedFromComposer === true ? state.draft : undefined,
+              ),
               nowMs: state.schedulesSurface.nowMs,
               initialView: state.schedulesSurface.initialView,
+              isInert: isModalOpen,
             }}
             request={schedulePortRequest}
             subscribeChanges={schedulePortSubscribe}
@@ -3596,6 +3986,14 @@ export function App({
             </Suspense>
           ) : null}
           {accounts?.pill}
+          {state.sequenceRun === undefined ? null : (
+            <SequenceRunRow
+              run={state.sequenceRun}
+              onStop={() => {
+                postMessage({ type: 'sequenceStop' })
+              }}
+            />
+          )}
           <Composer
             onSavePrompt={savePrompt}
             onSharePrompt={sharePrompt}

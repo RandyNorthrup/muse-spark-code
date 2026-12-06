@@ -19,8 +19,15 @@ import {
   connectorKillSwitchSchema,
   type ConnectorGrant,
 } from '../../shared/connector'
+import {
+  connectorOAuthStateSchema,
+  connectorOwnerClientsSchema,
+  type ConnectorOAuthState,
+  type ConnectorOwnerClients,
+} from '../../shared/connectorRemote'
 import type { AuditPort } from '../../core/connector/audit'
 import type { AuthorityPort, AuthorityState } from '../../core/connector/registry'
+import type { ConnectorStorageGuard } from './storageGuardPort'
 
 const AUDIT_KEY_BYTES = 32
 
@@ -32,21 +39,103 @@ function isMissing(error: unknown): boolean {
   return codeOf(error) === 'ENOENT'
 }
 
+/** The stored OAuth state exists but cannot be read (D240): serve nothing. */
+export class OAuthStateUnreadable extends Error {
+  public constructor(options?: { readonly cause?: unknown }) {
+    super(
+      'connector OAuth state unreadable',
+      options?.cause === undefined ? undefined : { cause: options.cause },
+    )
+    this.name = 'OAuthStateUnreadable'
+  }
+}
+
+export function isOAuthStateUnreadable(error: unknown): error is OAuthStateUnreadable {
+  return error instanceof OAuthStateUnreadable
+}
+
 export class ConnectorStore {
   private readonly root: string
 
-  public constructor(dataFolder: string) {
+  /**
+  The store, with its storage guard (RVM124 finding 15): every file and
+  folder created below is made private to the current account when the
+  guard is bound. Production always binds it (the entry requires it in
+  its dependencies); unbound stores keep the legacy mode-flag behavior.
+  */
+  public constructor(
+    dataFolder: string,
+    private readonly guard?: ConnectorStorageGuard,
+  ) {
     this.root = path.join(dataFolder, CONNECTOR_FOLDER)
   }
 
   private async folder(...segments: string[]): Promise<string> {
     const folder = path.join(this.root, ...segments)
+    // Every level this call makes is secured, top down: a recursive mkdir
+    // below an absent root would otherwise leave the root itself behind.
+    let parent = this.root
+    const chain = [parent]
+    for (const segment of segments) {
+      parent = path.join(parent, segment)
+      chain.push(parent)
+    }
+    const missing = new Set<string>()
+    for (const level of chain) {
+      try {
+        await stat(level)
+      } catch (error: unknown) {
+        if (!isMissing(error)) throw error
+        missing.add(level)
+      }
+    }
     await mkdir(folder, { recursive: true, mode: CONNECTOR_FOLDER_MODE })
+    for (const level of chain) if (missing.has(level)) await this.guard?.secure(level, 'directory')
     return folder
   }
 
   private grantFile(connectionId: string): string {
     return path.join(this.root, 'grants', `${connectionId}.json`)
+  }
+
+  /** Written whole (temporary file, then rename), owner-only. */
+  private async saveJson(folder: string, target: string, value: unknown): Promise<void> {
+    await this.folder(folder)
+    const temp = `${target}.${randomBytes(CONNECTOR_LIMITS.idBytes).toString('hex')}.tmp`
+    try {
+      await writeFile(temp, `${JSON.stringify(value, undefined, 2)}\n`, {
+        mode: CONNECTOR_FILE_MODE,
+        flag: 'wx',
+      })
+      await this.guard?.secure(temp, 'file')
+      await rename(temp, target)
+    } finally {
+      await rm(temp, { force: true })
+    }
+  }
+
+  private oauthFile(connectionId: string): string {
+    return path.join(this.root, 'oauth', `${connectionId}.json`)
+  }
+
+  /** A stored JSON file's value; undefined when there is none, `OAuthStateUnreadable` when it cannot be read. */
+  private async readStored(file: string): Promise<unknown> {
+    let text: string
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (error: unknown) {
+      if (isMissing(error)) return undefined
+      throw new OAuthStateUnreadable({ cause: error })
+    }
+    try {
+      return JSON.parse(text)
+    } catch (error: unknown) {
+      throw new OAuthStateUnreadable({ cause: error })
+    }
+  }
+
+  private ownerClientsFile(connectionId: string): string {
+    return path.join(this.root, 'oauth', `${connectionId}.clients.json`)
   }
 
   /** The current grant, or undefined: missing, malformed or unreadable grants grant nothing. */
@@ -79,18 +168,49 @@ export class ConnectorStore {
   /** Written whole (temporary file, then rename), owner-only. */
   public async saveGrant(grant: ConnectorGrant): Promise<void> {
     const parsed = connectorGrantSchema.parse(grant)
-    await this.folder('grants')
-    const target = this.grantFile(parsed.connectionId)
-    const temp = `${target}.${randomBytes(CONNECTOR_LIMITS.idBytes).toString('hex')}.tmp`
-    try {
-      await writeFile(temp, `${JSON.stringify(parsed, undefined, 2)}\n`, {
-        mode: CONNECTOR_FILE_MODE,
-        flag: 'wx',
-      })
-      await rename(temp, target)
-    } finally {
-      await rm(temp, { force: true })
+    await this.saveJson('grants', this.grantFile(parsed.connectionId), parsed)
+  }
+
+  /**
+  The connection's OAuth state (D240), or undefined when none was ever
+  saved. A file that exists but cannot be parsed throws
+  `OAuthStateUnreadable`: silently minting a fresh signing key would
+  drop every registered client without the owner being told.
+  */
+  public async oauthState(connectionId: string): Promise<ConnectorOAuthState | undefined> {
+    const value = await this.readStored(this.oauthFile(connectionId))
+    if (value === undefined) return undefined
+    const parsed = connectorOAuthStateSchema.safeParse(value)
+    if (!parsed.success || parsed.data.connectionId !== connectionId) {
+      throw new OAuthStateUnreadable()
     }
+    return parsed.data
+  }
+
+  public async saveOAuthState(state: ConnectorOAuthState): Promise<void> {
+    const parsed = connectorOAuthStateSchema.parse(state)
+    await this.saveJson('oauth', this.oauthFile(parsed.connectionId), parsed)
+  }
+
+  /**
+  The owner's registered clients and revocations (D240), or undefined when
+  the owner never registered or revoked one. A file that exists but cannot
+  be read throws `OAuthStateUnreadable`: serving without it would let a
+  client the owner ended sign in again.
+  */
+  public async ownerClients(connectionId: string): Promise<ConnectorOwnerClients | undefined> {
+    const value = await this.readStored(this.ownerClientsFile(connectionId))
+    if (value === undefined) return undefined
+    const parsed = connectorOwnerClientsSchema.safeParse(value)
+    if (!parsed.success || parsed.data.connectionId !== connectionId) {
+      throw new OAuthStateUnreadable()
+    }
+    return parsed.data
+  }
+
+  public async saveOwnerClients(state: ConnectorOwnerClients): Promise<void> {
+    const parsed = connectorOwnerClientsSchema.parse(state)
+    await this.saveJson('oauth', this.ownerClientsFile(parsed.connectionId), parsed)
   }
 
   /**
@@ -153,11 +273,30 @@ export class ConnectorStore {
 
   public async setKilled(isOn: boolean, nowIso: string): Promise<void> {
     await this.folder()
-    await writeFile(
-      path.join(this.root, 'kill-switch.json'),
-      `${JSON.stringify({ on: isOn, at: nowIso })}\n`,
-      { mode: CONNECTOR_FILE_MODE },
-    )
+    const target = path.join(this.root, 'kill-switch.json')
+    await writeFile(target, `${JSON.stringify({ on: isOn, at: nowIso })}\n`, {
+      mode: CONNECTOR_FILE_MODE,
+    })
+    await this.guard?.secure(target, 'file')
+  }
+
+  /**
+  Creates and secures the connection's audit storage before serving: the
+  folders, the audit key and the live journal. The storage guard's OS
+  scripts then run at startup, never inside a call's receipt timeout (on
+  Windows each is a PowerShell start).
+  */
+  public async prepareAudit(connectionId: string): Promise<void> {
+    await this.audit(connectionId, Date.now).key()
+    const live = path.join(await this.folder('audit'), `${connectionId}.jsonl`)
+    try {
+      const handle = await open(live, 'wx', CONNECTOR_FILE_MODE)
+      await handle.close()
+    } catch (error: unknown) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return
+      throw error
+    }
+    await this.guard?.secure(live, 'file')
   }
 
   /** Bounded JSONL: one live segment and one older one, pruned after the retention. */
@@ -172,6 +311,7 @@ export class ConnectorStore {
           } finally {
             await handle.close()
           }
+          await this.guard?.secure(file, 'file')
         } catch (error: unknown) {
           if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
         }
@@ -184,11 +324,13 @@ export class ConnectorStore {
         const live = path.join(folder, `${connectionId}.jsonl`)
         const older = path.join(folder, `${connectionId}.1.jsonl`)
         let size = 0
+        let didExist = true
         try {
           const info = await stat(live)
           size = info.size
         } catch (error: unknown) {
           if (!isMissing(error)) throw error
+          didExist = false
         }
         if (size + Buffer.byteLength(line) > CONNECTOR_LIMITS.auditSegmentBytes) {
           // Windows `rename` does not replace an existing destination: clear
@@ -196,6 +338,7 @@ export class ConnectorStore {
           // PR #227). `force` keeps the first rollover a single rename.
           await rm(older, { force: true })
           await rename(live, older)
+          didExist = false
         }
         try {
           const info = await stat(older)
@@ -208,6 +351,7 @@ export class ConnectorStore {
         try {
           await handle.appendFile(line, 'utf8')
           await handle.sync()
+          if (!didExist) await this.guard?.secure(live, 'file')
         } finally {
           await handle.close()
         }

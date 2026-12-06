@@ -21,8 +21,14 @@ export function cliCommands(shouldIncludeHeld = false) {
     providersList: [['providers', 'list']],
     providersAdd: [['providers', 'add']],
     providersTest: [['providers', 'test']],
+    providersRefresh: [['providers', 'refresh']],
     providersRemove: [['providers', 'remove']],
+    providersHeaders: [['providers', 'headers']],
+    // The bare form's own row (RLTESTDRIVE2 14): its invocation is the
+    // command a person types, never the route's name.
+    providersUsageTargets: [['providers', 'usage']],
     chatGptProvider: ['add', 'remove', 'status'].map((action) => ['providers', action, 'chatgpt']),
+    grokProvider: ['add', 'remove', 'status'].map((action) => ['providers', action, 'grok']),
     serve: [[]],
     login: [['login']],
     setup: [['setup']],
@@ -47,7 +53,7 @@ export function cliCommands(shouldIncludeHeld = false) {
       ['schedule', 'background', 'off'],
       ['schedule', 'background', 'status'],
     ],
-    accounts: ['list', 'add', 'remove', 'order', 'thresholds'].map((action) => [
+    accounts: ['list', 'add', 'remove', 'order', 'thresholds', 'place'].map((action) => [
       'providers',
       'accounts',
       action,
@@ -56,8 +62,26 @@ export function cliCommands(shouldIncludeHeld = false) {
       'developer',
       action,
     ]),
-    playbook: ['status', 'record', 'settings'].map((action) => ['playbook', action]),
+    playbook: ['status', 'record', 'settings', 'run'].map((action) => ['playbook', action]),
+    watchdog: [
+      'list',
+      'status',
+      'pause',
+      'resume',
+      'poll',
+      'policy',
+      'evidence',
+      'apply',
+      'decide',
+      'resolve',
+    ].map((action) => ['watchdog', action]),
+    maker: [['hardware'], ['machines'], ['stop-machine']],
     estimate: [['estimate']],
+    judgeSetup: [
+      ['judge', 'scan'],
+      ['judge', 'setup'],
+      ['judge', 'remove'],
+    ],
     report: [['report'], ['report', 'problem']],
     reports: [
       ...REPORT_KINDS.map((kind) => ['report', kind]),
@@ -87,6 +111,13 @@ export function cliCommands(shouldIncludeHeld = false) {
       'watch',
     ].map((action) => ['vault', action]),
     vaultHelp: [['vault']],
+    node: [
+      ['node'],
+      ...['init', 'serve', 'status', 'stop', 'lock', 'unlock', 'wipe'].map((action) => [
+        'node',
+        action,
+      ]),
+    ],
     acp: [],
     version: [],
   }
@@ -107,6 +138,18 @@ export function cliCommands(shouldIncludeHeld = false) {
           },
         ]
       : []),
+    {
+      route: 'judge',
+      name: 'judge ask|calibrate|report|mcp|serve|lint',
+      description: UI_TEXT.judgeCliDescription,
+      text: { ui: 'judgeCliDescription' },
+    },
+    {
+      route: 'judgeSetup',
+      name: 'judge scan|setup|remove',
+      description: UI_TEXT.referenceJudgeSetup,
+      text: { ui: 'referenceJudgeSetup' },
+    },
     {
       route: 'usage',
       name: 'usage [summary|daily|models|limits|export|open|serve] [options] / --usage --json',
@@ -132,12 +175,6 @@ export function cliCommands(shouldIncludeHeld = false) {
       text: { ui: 'providerOpenRouterServices' },
     },
     {
-      route: 'providerKeyUsage',
-      name: 'providers usage <id>',
-      description: UI_TEXT.usageKeyUsage,
-      text: { ui: 'usageKeyUsage' },
-    },
-    {
       route: 'providersAdd',
       name: 'providers add --preset <preset> [--as <id>] [--address <url>] [--model <model>] [--privacy <policy>] [--private-ok] [--key-stdin]',
       description: UI_TEXT.startWithOwnModelDetail,
@@ -150,8 +187,20 @@ export function cliCommands(shouldIncludeHeld = false) {
       text: { ui: 'referenceProviders' },
     },
     {
+      route: 'providersRefresh',
+      name: 'providers refresh <id>',
+      description: UI_TEXT.referenceProviders,
+      text: { ui: 'referenceProviders' },
+    },
+    {
       route: 'providersRemove',
       name: 'providers remove <id>',
+      description: UI_TEXT.referenceProviders,
+      text: { ui: 'referenceProviders' },
+    },
+    {
+      route: 'providersHeaders',
+      name: 'providers headers <id> [set|unset <name>]',
       description: UI_TEXT.referenceProviders,
       text: { ui: 'referenceProviders' },
     },
@@ -162,6 +211,20 @@ export function cliCommands(shouldIncludeHeld = false) {
       text: { ui: 'referenceProviders' },
     },
     {
+      route: 'providersUsage',
+      name: 'providers usage <id> [--days <n>] [--output json]',
+      description: UI_TEXT.referenceProvidersUsage,
+      text: { ui: 'referenceProvidersUsage' },
+    },
+    {
+      // Bare `providers usage` names the missing id and lists the configured
+      // ids (RLTESTDRIVE2 14).
+      route: 'providersUsageTargets',
+      name: 'providers usage',
+      description: UI_TEXT.referenceProvidersUsage,
+      text: { ui: 'referenceProvidersUsage' },
+    },
+    {
       route: 'helpTopic',
       name: 'help <command>',
       description: UI_TEXT.referenceBriefHelp,
@@ -170,6 +233,12 @@ export function cliCommands(shouldIncludeHeld = false) {
     {
       route: 'chatGptProvider',
       name: 'providers add|remove|status chatgpt [--new-account]',
+      description: UI_TEXT.referenceProviders,
+      text: { ui: 'referenceProviders' },
+    },
+    {
+      route: 'grokProvider',
+      name: 'providers add|remove|status grok [--device] [--client-id <id>] [--scopes <scopes>]',
       description: UI_TEXT.referenceProviders,
       text: { ui: 'referenceProviders' },
     },
@@ -220,6 +289,26 @@ export function cliCommands(shouldIncludeHeld = false) {
       name: 'exec',
       description: UI_TEXT.referenceExecContract,
       text: { ui: 'referenceExecContract' },
+    },
+    {
+      route: 'lsp',
+      name: 'lsp [--trust-workspace] [--tab] [options]',
+      description: UI_TEXT.cliHelp.purposeLsp,
+    },
+    {
+      route: 'supervise',
+      name: 'supervise [<command> [options]]',
+      description: UI_TEXT.cliHelp.purposeSupervise,
+    },
+    {
+      route: 'stop',
+      name: 'stop',
+      description: UI_TEXT.cliHelp.purposeStop,
+    },
+    {
+      route: 'panel',
+      name: 'panel (--stdio | --companion) [--workspace <directory>]',
+      description: UI_TEXT.cliHelp.purposePanel,
     },
     {
       route: 'scan-secrets',
@@ -276,9 +365,15 @@ export function cliCommands(shouldIncludeHeld = false) {
     },
     {
       route: 'playbook',
-      name: 'playbook [status|record|settings]',
+      name: 'playbook [status|record|settings|run <name>]',
       description: UI_TEXT.playbookCommandUsage,
       text: { ui: 'playbookCommandUsage' },
+    },
+    {
+      route: 'watchdog',
+      name: 'watchdog [list|status|pause|resume|poll|policy|evidence|apply|decide|resolve]',
+      description: UI_TEXT.referenceWatchdog,
+      text: { ui: 'referenceWatchdog' },
     },
     {
       route: 'fontsInstall',
@@ -360,6 +455,30 @@ export function cliCommands(shouldIncludeHeld = false) {
       text: { ui: 'referenceVersion' },
     },
     {
+      route: 'maker',
+      name: 'hardware enable|disable|status',
+      description: UI_TEXT.makerEnableHardware,
+      text: { ui: 'makerEnableHardware' },
+    },
+    {
+      route: 'maker',
+      name: 'machines list|add|remove',
+      description: UI_TEXT.makerDevicesTitle,
+      text: { ui: 'makerDevicesTitle' },
+    },
+    {
+      route: 'maker',
+      name: 'stop-machine [id|--all]',
+      description: UI_TEXT.makerSoftwareStopWarning,
+      text: { ui: 'makerSoftwareStopWarning' },
+    },
+    {
+      route: 'maker',
+      name: 'machines panel',
+      description: UI_TEXT.makerLaunchConnect,
+      text: { ui: 'makerLaunchConnect' },
+    },
+    {
       route: 'vault',
       name: 'vault',
       description: UI_TEXT.referenceVault,
@@ -370,6 +489,12 @@ export function cliCommands(shouldIncludeHeld = false) {
       name: 'vault --help',
       description: UI_TEXT.referenceVaultHelp,
       text: { ui: 'referenceVaultHelp' },
+    },
+    {
+      route: 'node',
+      name: 'node <init|serve|status|stop|lock|unlock|wipe>',
+      description: UI_TEXT.referenceNode,
+      text: { ui: 'referenceNode' },
     },
   ].map((entry) => ({ ...entry, invocations: invocations[entry.route] ?? [[entry.route]] }))
 }

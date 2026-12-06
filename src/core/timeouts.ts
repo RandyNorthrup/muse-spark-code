@@ -95,13 +95,16 @@ export async function waitForAnswer<T>(
   tell: (elapsedMs: number) => void,
   everyMs: number = STILL_WAITING_NOTICE_MS,
 ): Promise<T> {
-  if (signal.aborted) throw stopError()
   let onAbort: (() => void) | undefined
   const stopped = new Promise<never>((_resolve, reject) => {
     onAbort = () => {
       reject(stopError())
     }
-    signal.addEventListener('abort', onAbort, { once: true })
+    // A signal already aborted stops the wait at once, but through the race
+    // below: `answer` is still read there, so its later failure (a process
+    // that died after its stop) is never an unhandled rejection.
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
   })
   const stopNoticing = startStillWaiting(tell, everyMs)
   try {
@@ -197,4 +200,31 @@ export async function unlessAborted<T>(
   } finally {
     signal.removeEventListener('abort', onAbort)
   }
+}
+
+/**
+Production `TransportDeps.sleep` (lane PR225FIX2): a real timer cleared
+the moment `signal` aborts, so a retry wait a Stop abandons leaves no
+timer behind (deliberately still referenced while it runs: an unaborted
+wait holds the process exactly as before, only an abandoned one is
+gone). Resolves early on abort; the caller observes the abort itself
+(`pause`'s race rejects with the turn's cancellation, registered before
+this listener).
+*/
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((done) => {
+    if (signal?.aborted === true) {
+      done()
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      done()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      done()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }

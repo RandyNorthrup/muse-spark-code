@@ -1,6 +1,7 @@
 // Real child processes in tests: whether one still runs, the id a test
-// process recorded, and waiting for one to end.
+// process recorded, waiting for one to end, and reading one's output.
 
+import type { ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { expect, vi } from 'vitest'
 
@@ -34,6 +35,29 @@ export async function markedPid(marker: string, timeout = 15_000): Promise<numbe
   return Number(readFileSync(marker, 'utf8'))
 }
 
+/** Kills any launched child still running and waits for its close, then empties the list. */
+export async function killLaunched(
+  launched: {
+    child: {
+      exitCode: number | null
+      signalCode: NodeJS.Signals | null
+      kill(): boolean
+      once(event: 'close', listener: () => void): unknown
+    }
+  }[],
+): Promise<void> {
+  for (const launch of launched.splice(0)) {
+    if (launch.child.exitCode !== null || launch.child.signalCode !== null) continue
+    const closed = new Promise<void>((resolve) => {
+      launch.child.once('close', () => {
+        resolve()
+      })
+    })
+    launch.child.kill()
+    await closed
+  }
+}
+
 /** Waits until `pid` has ended. */
 export async function expectEnded(pid: number, timeout = 5000): Promise<void> {
   await vi.waitFor(
@@ -42,4 +66,19 @@ export async function expectEnded(pid: number, timeout = 5000): Promise<void> {
     },
     { timeout },
   )
+}
+
+/** A real child's exit code and standard output text, once it exits. */
+export async function childExitText(child: ChildProcess): Promise<{
+  exit: number | null
+  text: string
+}> {
+  const chunks: Buffer[] = []
+  child.stdout?.on('data', (chunk: Buffer) => {
+    chunks.push(chunk)
+  })
+  const exit = await new Promise<number | null>((resolve) => {
+    child.once('exit', resolve)
+  })
+  return { exit, text: Buffer.concat(chunks).toString('utf8') }
 }

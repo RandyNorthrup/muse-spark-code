@@ -7,6 +7,7 @@
 
 import { WEBVIEW_STATE_SAVE_MS } from '../../shared/constants'
 import { isEstimatorHostMessage, parseHostToWebviewMessage } from '../../shared/protocol'
+import { wireWordForLog } from '../../core/logging'
 import type { ErrorReporter } from '../errorReport'
 import type { MessageSource } from '../hostBridge'
 import { webviewStateOf, type WebviewState } from './snapshot'
@@ -55,6 +56,19 @@ export function createUiStore(initial: UiState): UiStore {
 }
 
 /**
+What was dropped: the message's `type` when it names one, else its shape.
+Never content: only the protocol word (a non-word becomes the fixed phrase)
+or the top-level key names (RLWINFIX).
+*/
+function describeDroppedMessage(input: unknown): string {
+  if (input === null || typeof input !== 'object') return `a ${typeof input} body`
+  const type = 'type' in input && typeof input.type === 'string' ? input.type : undefined
+  return type === undefined
+    ? `keys ${Object.keys(input).join(',')}`
+    : `type ${wireWordForLog(type)}`
+}
+
+/**
 Reduce every message the host posts to `target` into the store. One that
 fails validation is dropped, and one the reducer throws on is lost; both
 are reported to the host's log (M39). Returns the unsubscribe.
@@ -69,6 +83,17 @@ export function listenToHost(
   let isActive = true
   const isCurrent = (owner: number) => isActive && owner === generation
   const onMessage = (event: MessageEvent<unknown>) => {
+    // M103 U: makerEntry routes this namespace to its own lazy schema/store.
+    // Chat must not load those schemas or report valid maker traffic as a fault.
+    const raw = event.data
+    if (
+      typeof raw === 'object' &&
+      raw !== null &&
+      'type' in raw &&
+      typeof raw.type === 'string' &&
+      raw.type.startsWith('maker')
+    )
+      return
     if (isEstimatorHostMessage(event.data)) {
       const owner = generation
       void import('../../shared/estimatorProtocol')
@@ -106,7 +131,7 @@ export function listenToHost(
     }
     const parsed = parseHostToWebviewMessage(event.data)
     if (!parsed.ok) {
-      const reason = `Dropped malformed host message: ${parsed.error}`
+      const reason = `Dropped malformed host message (${describeDroppedMessage(event.data)}): ${parsed.error}`
       console.warn(reason)
       report('hostMessage', reason)
       // M107: a refused resource status replaces the shown one with "unavailable".

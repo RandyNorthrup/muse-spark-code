@@ -3,10 +3,13 @@ import {
   estimateDiagnostic,
   estimateFailureText,
 } from '../../shared/estimateDiagnostic'
+import { payerCredentialSchema } from '../../core/backends/modelapi/billingRoute'
 import type { UsageRecording } from '../../core/usage/recording'
 import type { ProviderUsageRow, AccountFacts, SubscriptionUsage } from '../../shared/usage'
 import type { ChatShareSource } from '../../core/sharing/chatShare'
 import { panelRecoveryRefusal } from '../../shared/agentRecovery'
+import { workflowChildSchema } from '../../shared/workflowChild'
+import { markedDamagedIds } from './damagedSessions'
 import type { ReportQuestionsReader } from '../../core/reporting/sources/questions'
 import type { SessionHistoryInput } from '../../runtime/reporting/reportInputs'
 import { QuestionRegistry } from '../../core/questions/registry'
@@ -19,6 +22,7 @@ import type {
   QuestionDeliveryOutcome,
   QuestionStore,
 } from '../../shared/questions'
+import { approvalHardwareAction } from '../../core/agent/approvalHardware'
 import { modelApiStatusSchema } from '../../shared/serviceStatus'
 import { Usd, type UsdAmount } from '../../shared/usd'
 import type {
@@ -30,15 +34,18 @@ import type {
 
 import { startApprovalJudge, type JudgeAdvisory, type JudgeFence } from '../../core/judge/use'
 import { reportCommandArguments } from '../reporting/reportCommand'
+import { answerPlaybookCommand, type PlaybookSource } from '../playbook/playbookAnswer'
 // One conversation per surface: owns the MSP session for that surface, turns
 // webview requests into backend calls, and streams AgentEvents back. Also the
 // source of truth for the composer settings that outlive a webview reload
 // (permission mode, effort, thinking) and for the images waiting to be sent.
 
 import type { EstimateSection } from '../../shared/estimate'
+import { presentEstimate } from '../../runtime/estimator/command'
 import path from 'node:path'
 import { Buffer } from 'node:buffer'
 import { AttachmentStore } from '../../core/attachments'
+import { compactResultText } from '../../core/compactResult'
 import type { MediaAttachmentPort } from '../media/mediaAttach'
 import type { RecordingCommandDeps } from '../media/screenRecordBundle'
 import type { ScreenRecordingPreview } from '../../core/media/record/driver'
@@ -54,6 +61,7 @@ import {
   type HostExit,
   isDecisionNotAppliedError,
   isGoalRefusedError,
+  pageSessionsUntilFound,
   isModeKeptError,
   isMuseCodeFaultError,
   isPermissionReviewerError,
@@ -61,6 +69,7 @@ import {
   isSessionNotLoadedError,
   isSteerRefusedError,
   type LoadedSession,
+  type ModelSummary,
   type MuseCodeFaultError,
   type OutputPage,
   type OutputPageRequest,
@@ -105,7 +114,13 @@ import { type BestOfNError, isBestOfNError } from '../../core/bestOfN/bestOfNErr
 import type { BestOfNCoordinator } from '../../core/bestOfN/bestOfNCoordinator'
 import type { BoardSession, PendingPrompts } from '../../core/sessionBoard'
 import { failureForLog, isMspFailure, stderrForLog } from '../../core/backends/musecode/logText'
+import { feedbackClassificationSchema } from '../../core/backends/musecode/feedback'
 import { resolveResumedModel } from '../../core/backends/musecode/resumedModel'
+import {
+  emptyCatalogueMaxRetries,
+  emptyCatalogueRetryDelayMs,
+  isEmptyCatalogueEpisode,
+} from '../../core/backends/musecode/emptyCatalogue'
 import { signInLossText } from '../../core/backends/musecode/signInLoss'
 import { chatReferenceText } from '../../core/chatReference'
 import type {
@@ -114,7 +129,7 @@ import type {
   PlanModeRestore,
 } from '../../core/review/planModeHold'
 import type { ReviewMaterial } from '../../core/review/reviewMaterial'
-import type { PanelPlaybookPort, PanelPlaybookReview } from '../../core/orchestration/panelPlaybook'
+import type { PlaybookConversation, PlaybookConversationHost } from '../playbook/playbookEntry'
 import { isPrivateFileName } from '../../shared/privateFiles'
 import { isGitReview, type ReviewRequest } from '../../shared/reviewCommand'
 import type {
@@ -138,8 +153,8 @@ import {
   ALLOWED_LINK_SCHEMES,
   AUTH_REQUIRED_ERROR_KIND,
   AUTO_REVIEWER_RECENT_CALLS,
+  MODEL_API_BUDGET_ERROR_KIND,
   CONTRIBUTOR_MODEL_SUFFIX,
-  DAMAGED_SESSIONS_KEPT,
   DEFAULT_EFFORT,
   DEFAULT_MODEL_ID,
   DELTA_BATCH_MS,
@@ -152,10 +167,13 @@ import {
   HANDOFF_OPEN_TODO_STATUSES,
   IDE_MCP_SERVER_NAME,
   IMAGE_EXTENSIONS,
+  INDUSTRY_RETRY_MAX_RETRIES,
   MEDIA_READ_MAX_BYTES,
+  MODEL_API_RETRY_JITTER_MS,
   PDF_EXTENSION,
   PLAN_BRIEF_LOCAL_ID_PREFIX,
   PLAN_TODO_PENDING_STATUS,
+  SEQUENCE_STEP_LOCAL_ID_PREFIX,
   MENTION_RESULT_LIMIT,
   CONVERSATION_MODEL_TEXT,
   MSP_READ_OUTPUT_CONCURRENCY,
@@ -179,8 +197,11 @@ import {
   CHOICE_STEERING_NOTE,
   SESSION_RESTORE_WINDOW_MS,
   SHELL_TOOLS,
+  SUBAGENT_RUNNING_STATUSES,
   type SubagentAction,
   TEXT_ATTACHMENT_EXTENSIONS,
+  WORKFLOW_CHILD_RUNNING_STATUSES,
+  type WorkflowControl,
   TEXT_FILE_DISPLAY_MARKER,
   UNSUPPORTED_BINARY_ATTACHMENT_EXTENSIONS,
   REPORT_UNKNOWN_ERROR_CODE,
@@ -188,22 +209,29 @@ import {
   LEGAL_MARKDOWN_EXPORT_FILE,
   UI_TEXT,
   QUESTION_DEFER_DEFAULT_SECONDS,
+  THINKING_OFF_EFFORT,
   USER_SHELL_ITEM_KIND,
   USER_SHELL_SANDBOX_FAILURE_MARKER,
   TEAM_MCP_SERVER_NAME,
+  RETRYABLE_TURNS_KEPT,
+  CLAUDE_AGENT_LABEL,
 } from '../../shared/constants'
 // M96 lane T (LANE-T-SEAM, lane 0): from shared constants at integration.
 
-import { effortForThinking, effortLevelsFor, isEffortLevel } from '../../shared/effort'
+import { effortForThinking, isEffortLevel, servedEffortLevels } from '../../shared/effort'
+import type { FastPathAudit } from '../../shared/fastPathAudit'
 import {
   isChildTurn,
   type AgentEvent,
   type ApprovalChoice,
   type ItemSnapshot,
+  type SubagentOrigin,
   type TodoItem,
 } from '../../shared/agentEvents'
-import { fill, plural, uiLocale } from '../../shared/l10n/text'
+import { fill, formatProviderDate, plural, uiLocale } from '../../shared/l10n/text'
+import { INDUSTRY_RETRY_LIMITS, retryDelayMs } from '../../shared/retryPolicy'
 import { sessionTitle } from '../../shared/sessions'
+import { bestOfNTakenNotice } from '../../shared/bestOfNAttemptText'
 import type { GitDraftOutputPort } from '../../core/git/gitText'
 import type { GitAction, GitDraftKind } from '../../shared/git'
 import { backendLabel } from '../../shared/paletteFormatting'
@@ -220,11 +248,13 @@ import {
   approvalModeFor,
   composerModeForApprovalMode,
   mspPermissionProfile,
+  availablePermissionModes,
   untrustedStartMode,
 } from '../../shared/permissionModes'
 import type { MuseCodeReviewerPort } from '../review/museCodeReviewerBundle'
 
 import type { ReviewedApprovals } from '../review/reviewedApprovals'
+import type { JudgeReviewUses } from '../judge/uses'
 import type {
   AttachmentSummary,
   ChatReference,
@@ -242,7 +272,7 @@ import type {
   WebviewToHostMessage,
 } from '../../shared/protocol'
 
-import type { UsageInsightsReport } from '../../runtime/usage/traceLogs'
+import type { TraceInsights } from '../../runtime/usage/traceLogs'
 import type { EstimateInputs } from '../../shared/estimate'
 import type { EstimatorRun } from '../estimator/estimatorBundle'
 import { uploadedFilesReportSchema } from '../../shared/media'
@@ -255,7 +285,14 @@ import type { ReviewCollection } from '../review/reviewCollector'
 import type { ReviewTurnFeatures } from '../review/reviewBundle'
 import type { Logger } from '../logger'
 import type { ChatSurface, ConversationMessage } from '../views/chatSurface'
+import type { TeamSurfacePort } from '../teamHostBinding'
+import type { TeamCardItem } from '../../core/team/teamHostService'
+import type { TeamTreeData } from '../../shared/teamView'
 import type { TasksTabPort, TasksTabView } from '../views/tasksTabPort'
+import type { BookmarkPort, SequencePort } from './featurePorts'
+import { safeBookmarkFailure, safeSequenceFailure } from './featurePorts'
+import { SequenceRunner } from '../prompts/sequenceRunner'
+import type { DeferredSend, DeferredSendVerdict, TurnSettled } from './deferredSend'
 
 /** The controller's Git adapter contract, portable to hosts without VS Code. */
 export interface ConversationGitPort {
@@ -309,8 +346,10 @@ import { type AttentionNotice, attentionNotice, notifyOpenQuestions } from './tu
 import type { SessionExport } from '../../core/export/sessionTransfer'
 import type { PickedTransferFile, SessionTransferFiles } from './sessionImport'
 import type { ReportDataSource, ReportProblemMessage } from './reportProblemHandler'
+import type { ReportFallbackWindow } from '../support/reportFallback'
 import type { ReportEditorIo } from '../support/reportProblem'
 import type * as ReportBundle from '../support/reportEntry'
+import type * as ReportFallbackBundle from '../support/reportFallbackEntry'
 
 /**
 Report a problem (M93, PLAN.md D72) as a surface sees it: the dialog's
@@ -321,6 +360,8 @@ export interface ConversationReports {
   readonly source: ReportDataSource
   /** The editor's clipboard, browser, save picker and issue reporter for the exports. */
   readonly io: ReportEditorIo
+  /** The editor's pick and messages for the fallback (lane REPORTFLOW R2). */
+  readonly window: ReportFallbackWindow
   /** Journals the webview's scrubbed failure (the recorder bounds how many). */
   readonly recordWebviewError: (error: ReportWebviewError) => void
   /**
@@ -329,6 +370,8 @@ export interface ConversationReports {
   carries, or undefined when nothing was recorded.
   */
   readonly record: (kind: ReportEventKind, code: string) => ReportEventRef | undefined
+  /** Journals a fast-path allow's audit facts (M125, D107 §9.6) from the audit's own budget. */
+  readonly recordAudit: (audit: FastPathAudit) => void
 }
 
 /**
@@ -446,6 +489,33 @@ export interface ConversationDeps {
   readonly usageRecording?: UsageRecording | undefined
   /** Local reports: native hosts inject the same operation; absent means unavailable. */
   readonly showDeterministicReport?: (argumentsText: string) => Promise<void>
+  /**
+  A portable carrier binds one immutable surface to one session: it learns of
+  every session this conversation takes before anything of it is shown, and
+  retires the previous binding first. A refusal ends the attach.
+  */
+  readonly onSessionAttached?: (session: AgentSession) => Promise<void>
+  /** M98 FU: optional until the independent use's B/M75 evidence is certified. */
+  readonly judgeUses?: JudgeReviewUses
+  /**
+  `/playbook` (M116, M126 F9): the workspace journal source the composer
+  answers from without a model turn; absent keeps the previous model-bound
+  behaviour (other hosts).
+  */
+  readonly playbookSource?: PlaybookSource | undefined
+  /**
+  The playbook's own channel (M116): the Agent map's page and rows, parsed
+  and answered in the window's lazy playbook bundle; absent on a host
+  without one, whose map then shows no playbook.
+  */
+  readonly playbookPanel?:
+    | ((
+        message: unknown,
+        reply: (answer: unknown) => void,
+        /** Whether this conversation is owed the line about unasked subagents (D96.17). */
+        hasSpawnGap: () => Promise<boolean> | undefined,
+      ) => void)
+    | undefined
   readonly surface: ChatSurface
   readonly auth: AuthPort
   readonly ensureHost: () => Promise<AgentHost>
@@ -466,6 +536,8 @@ export interface ConversationDeps {
   readonly recordingCommandDeps?: () => Promise<RecordingCommandDeps>
   /** The `allowDangerouslySkipPermissions` setting: whether Bypass is offered. */
   readonly isBypassAllowed: () => boolean
+  readonly isHardwareWorkspace?: () => boolean
+  readonly isHardwareApprovalPresent?: () => boolean
   /**
   A remote window (`vscode.env.remoteName`): a dev container's settings can
   switch Bypass on there, so it needs one explicit yes (PLAN.md D24).
@@ -476,7 +548,7 @@ export interface ConversationDeps {
   readonly isConfidentialWorkspace: () => boolean
   /** One explicit yes before a contributor-tier model is used (M7). */
   readonly confirmContributor: (modelId: string) => Promise<boolean>
-  readonly runHostAction: (action: HostAction) => Promise<void>
+  readonly runHostAction: (action: HostAction, query?: string) => Promise<void>
   /** Code block "Copy": the system clipboard. */
   readonly copyText: (text: string) => Promise<void>
   /** Code block "Insert at Cursor"; false when no text editor is active. */
@@ -531,9 +603,17 @@ export interface ConversationDeps {
   readonly createLegalHold?: ((holdDeps: PlanModeHoldDeps) => PlanModeHold) | undefined
   /** M116 I/W binding: lazy shared-core policy plus the trusted host registry.
   Absent until the host installs the integration; a configured factory fails closed. */
-  readonly playbook?: (() => PanelPlaybookPort) | undefined
+  readonly playbook?:
+    ((host: PlaybookConversationHost) => PlaybookConversation | undefined) | undefined
   /** `/estimate` (M117, PLAN.md D97): the run, from the estimator's own bundle. */
   readonly estimator?: EstimatorRun
+  /**
+  Edge 4: the credential-identity generation the estimate was read under.
+  When the generation moves, a forecast computed under the replaced
+  credential is withdrawn, never delivered, displayed or spun up. Absent,
+  an unbound held estimate still spins up: only a proven change withdraws.
+  */
+  readonly estimatorGeneration?: () => string
   /** A tool output as a read-only editor tab named `title` (M15). */
   readonly openDocument: (title: string, content: string) => Promise<void>
   /** A file in an editor, `path` absolute or workspace-relative, the lines (1-based) selected (M16). */
@@ -570,6 +650,11 @@ export interface ConversationDeps {
       }
     | undefined
   /**
+  M96 lane X: the window's team host service, as the tree and the cards
+  reach it. Absent, the team's messages are refused and no tree is shown.
+  */
+  readonly team?: TeamSurfacePort | undefined
+  /**
   M96 lane T: the orchestrator slot. A new conversation starts on the
   workspace override, or the picker's model; the pill then shows the
   resolved model (lanes R/U1 own the Roles section; M95's lane U owns the
@@ -577,7 +662,20 @@ export interface ConversationDeps {
   */
   readonly orchestratorSlot?:
     | {
-        readonly modelForNewConversation: (pickerModelId: string) => string
+        readonly modelForNewConversation?: (pickerModelId: string) => string
+        readonly resolveForNewConversation?: (
+          pickerModelId: string,
+          host: AgentHost,
+        ) => Promise<
+          | {
+              readonly host: AgentHost
+              readonly modelId: string
+              readonly settings?:
+                | { readonly effort?: string | undefined; readonly outputCap?: number | undefined }
+                | undefined
+            }
+          | undefined
+        >
       }
     | undefined
   readonly newAttachmentId: () => string
@@ -589,7 +687,7 @@ export interface ConversationDeps {
   /** Lazy media account bridge, also bound by the runtime/companion integration. */
   readonly uploadedFiles?: ConversationUploadedFilesPort
   /** The usage modal's insights from the CLI's trace logs (M14); undefined without logs. */
-  readonly usageInsights: () => Promise<UsageInsightsReport | undefined>
+  readonly usageInsights: () => Promise<TraceInsights>
   readonly readProviderKeyUsage?: () => Promise<readonly ProviderUsageRow[]>
   /** Whether this surface resumes its last session when it reopens (the sidebar). */
   readonly isRestorable: boolean
@@ -656,6 +754,34 @@ export interface ConversationDeps {
   readonly confirmFileAction: (title: string, detail: string, action: string) => Promise<boolean>
   /** Account & usage's "Ask again": every paid feature asks again in this workspace (M58). */
   readonly forgetPaidUse: () => Promise<void>
+  /**
+  The person's Muse Code resend limit (D228), read live per resend
+  decision; undefined leaves the industry default in force. The window
+  reads the setting through it, the rig its own limit.
+  */
+  readonly museCodeMaxRetries?: () => number | undefined
+  /**
+  The person's quota-continue opt-in (D252), read live per continue
+  decision; absent or false shows a quota failure at once with Retry.
+  The window reads the setting through it, the rig its own flag.
+  */
+  readonly museCodeQuotaContinue?: () => boolean
+  /**
+  The resend wait's clock (D228): resolves after the wait unless the
+  signal aborts first. Production sleeps for real; tests record the
+  asked waits and resolve at once.
+  */
+  readonly resendSleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** The resend wait's jitter draw, 0 ≤ n < 1 (D228); Math.random in production. */
+  readonly resendRandom?: () => number
+  /**
+  The empty-catalogue retry's clock (RLF-EMPTYCAT): resolves after the
+  wait unless the signal aborts first. Production sleeps for real; tests
+  record the asked waits and resolve at once.
+  */
+  readonly catalogueRetrySleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** The empty-catalogue retry's jitter draw, 0 ≤ n < 1; Math.random in production. */
+  readonly catalogueRetryRandom?: () => number
   /** Approvals and questions waiting on the user, shared by every surface (M77). */
   readonly pendingPrompts: PendingPrompts
   readonly boardSessions?: () => readonly BoardSession[]
@@ -739,6 +865,13 @@ export interface ConversationDeps {
   */
   readonly judge?: JudgeAdvisory | undefined
   readonly museCodeReviewer?: MuseCodeReviewerPort
+  /**
+  This workspace's bookmarks and the prompt sequence library (M88, PLAN.md
+  D67): the panel's bookmark and sequence messages are answered through
+  them, and refused with an explicit error while one is missing.
+  */
+  readonly bookmarks?: BookmarkPort
+  readonly sequences?: SequencePort
   readonly now: () => number
   readonly log: Logger
 }
@@ -809,6 +942,7 @@ const AUTH_REQUIRED_SESSION_ACTIONS: ReadonlySet<ConversationMessage['type']> = 
   'setThinking',
   'setPermissionMode',
   'compact',
+  'unpinConstraint',
   'goalCommand',
   'scheduleCreate',
   'scheduleList',
@@ -825,6 +959,7 @@ const AUTH_REQUIRED_SESSION_ACTIONS: ReadonlySet<ConversationMessage['type']> = 
   'readChildSession',
   'subagentControl',
   'subagentMessage',
+  'workflowControl',
   'resumeSession',
   'setSessionArchived',
   'deleteSession',
@@ -837,17 +972,40 @@ const AUTH_REQUIRED_SESSION_ACTIONS: ReadonlySet<ConversationMessage['type']> = 
   'importSession',
   'savePlan',
   'implementPlan',
+  'previewFeedback',
+  'submitFeedback',
   // A handoff's Cancel is not here (M74): releasing an operation the panel
   // owns needs no admission, and the panel has already closed its dialog.
   'requestHandoff',
   'confirmHandoff',
   'withdrawQueued',
+  'retryTurn',
+  // Continue resubmits a turn and Resume later seeds a schedule for one
+  // (M88, D67 item 16); both need an admitted session.
+  'continueTurn',
+  'resumeLater',
+  // The usage read for a failed turn's resume offer (M88, D67 item 16)
+  // runs on the turn's own session.
+  'usageForResume',
+  // A sequence's first step is a turn (M88); its stop and library are local.
+  'sequenceStart',
 ])
 const QUEUED_DISPOSITION = 'queued'
 const COMPLETED_STATUS = 'completed'
 const TOOL_CALL_KIND = 'toolCall'
 const SUBAGENT_ITEM_KIND = 'subagent'
 const IN_PROGRESS_STATUS = 'inProgress'
+/**
+The Agent map's actions that start or resume a child's work. Each is a
+dispatch, admitted by the window's playbook before the backend is asked
+(M116, PLAN.md D96.17); Interrupt, Stop, Close and Read result start nothing.
+*/
+const CHILD_WORK_ACTIONS: ReadonlySet<SubagentAction> = new Set([
+  'continue',
+  'retry',
+  'resume',
+  'reopen',
+])
 // The unsaved files a warning names before it counts the rest (D27).
 const UNSAVED_FILES_NAMED = 3
 // How a notice the user saw reads in the log (M39).
@@ -857,11 +1015,6 @@ const NOTICE_PREFIX = 'Shown in the panel: '
 // CLI output) is redacted first, since it can carry a secret-shaped value.
 function describe(error: unknown): string {
   return redactSecrets(error instanceof Error ? error.message : String(error))
-}
-
-/** CLI errors are logged by kind/code; their message is for the redacted panel only. */
-function describeForLog(error: unknown): string {
-  return isMspFailure(error) ? failureForLog(error) : describe(error)
 }
 
 // The ledger's explicit deletion failure, read by its fixed name: the ledger
@@ -878,6 +1031,52 @@ export function isUploadDeleteFailed(error: unknown): error is Error & { fileNam
 
 // The two tables below are built when used, never at module load: the
 // display language's table is installed at activation, after this loads.
+
+/**
+A workflow child's in-flight attempt from served history, for a skip or
+retry (RLF-M47): the highest attempt still running in the latest
+revision that names the child (captured live 2026-10-23, an accepted
+retry schedules N+1 beside terminal N, and a resumed run re-emits the
+item childless). `gone` when no row names the child, `idle` when none
+runs: a scheduled or ended child has no attempt to drive.
+*/
+/** Exported for the RLF-M47 capture tests: re-keys the in-flight attempt. */
+export function workflowChildAttempt(
+  items: readonly ItemSnapshot[],
+  workflowRunId: string,
+  childId: string,
+): number | 'gone' | 'idle' {
+  let hasRow = false
+  let attempt = 0
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]
+    if (item?.kind !== 'workflow' || item.workflowRunId !== workflowRunId) {
+      continue
+    }
+    const rows = item.children ?? []
+    for (const raw of rows) {
+      const child = workflowChildSchema.safeParse(raw).data
+      if (child?.childId !== childId) {
+        continue
+      }
+      hasRow = true
+      if (
+        typeof child.terminal === 'string' ||
+        !WORKFLOW_CHILD_RUNNING_STATUSES.has(child.status)
+      ) {
+        continue
+      }
+      attempt = Math.max(attempt, child.attempt)
+    }
+    if (hasRow) {
+      break
+    }
+  }
+  if (!hasRow) {
+    return 'gone'
+  }
+  return attempt > 0 ? attempt : 'idle'
+}
 
 /** A decision or answer that arrived after its prompt had moved (PLAN.md D26). */
 function promptSettledText(reason: PromptSettledReason): string {
@@ -1003,6 +1202,123 @@ function isContributorModel(modelId: string): boolean {
   return modelId.endsWith(CONTRIBUTOR_MODEL_SUFFIX)
 }
 
+/** The account provider a validated model reference reads its limits from. */
+function providerOfModel(modelId: string): string {
+  const slash = modelId.indexOf('/')
+  return slash === -1 ? 'meta' : modelId.slice(0, slash)
+}
+
+/**
+The webview's model row for one host summary (C-M106-3R3): everything the
+picker shows plus the served catalogue's tiers, so the sliders render the
+catalogue the host sent instead of the static family table (RVCM1063 #3).
+*/
+/**
+A row's lifecycle and reroute marks (PROV-HONEST), composed where the
+record lives: the shutdown day where one is announced (else the
+lifecycle word; retired reads as deprecated), the beta mark, and the
+serving or upcoming reroute. Nothing here blocks selecting the model.
+*/
+function pickerMarks(model: ModelSummary): string[] {
+  const marks: string[] = []
+  if (model.retiresAt !== undefined) {
+    marks.push(fill(UI_TEXT.pickerRetiresOn, { date: formatProviderDate(model.retiresAt) }))
+  } else if (model.lifecycle !== undefined) {
+    marks.push(UI_TEXT.modelBadges.deprecated)
+  }
+  if (model.beta === true) marks.push(UI_TEXT.modelBadges.beta)
+  const reroute = model.reroute
+  if (reroute !== undefined) {
+    if (reroute.active) {
+      // The row is labelled as the serving model; the mark names the
+      // configured native id it serves requests for.
+      marks.push(fill(UI_TEXT.pickerRerouteServes, { id: reroute.requested }))
+    } else if (reroute.from !== undefined) {
+      marks.push(
+        fill(UI_TEXT.modelReroutesOn, {
+          model: reroute.servesLabel,
+          date: formatProviderDate(reroute.from),
+        }),
+      )
+    }
+  }
+  return marks
+}
+
+export function toModelOption(model: ModelSummary): ModelOption {
+  const marks = pickerMarks(model)
+  return {
+    modelId: model.modelId,
+    displayLabel: model.displayLabel,
+    ...(model.contextLimit !== undefined && { contextLimit: model.contextLimit }),
+    // Muse Code's per-model tiers light the slider (META-G05); the
+    // static family table applies where the host reports none. Only a
+    // non-empty known list is posted, so the slider never hides behind
+    // an unusable row.
+    ...(model.effortLevels !== undefined &&
+      model.effortLevels.some((level) => isEffortLevel(level)) && {
+        effortLevels: model.effortLevels.filter((level) => isEffortLevel(level)),
+      }),
+    ...(model.defaultEffort !== undefined &&
+      isEffortLevel(model.defaultEffort) && { defaultEffort: model.defaultEffort }),
+    ...(model.fastTier !== undefined && {
+      fastTier: {
+        id: model.fastTier.id,
+        name: model.fastTier.name,
+        description: model.fastTier.description,
+      },
+    }),
+    isDefault: model.isDefault,
+    ...(model.providerId !== undefined && { providerId: model.providerId }),
+    ...(model.providerLabel !== undefined && { providerLabel: model.providerLabel }),
+    ...(model.pricing !== undefined && { pricing: model.pricing }),
+    ...(model.inputUsdPerMTokens !== undefined && {
+      inputUsdPerMTokens: model.inputUsdPerMTokens,
+    }),
+    ...(model.outputUsdPerMTokens !== undefined && {
+      outputUsdPerMTokens: model.outputUsdPerMTokens,
+    }),
+    ...(model.isPinned === true && { isPinned: model.isPinned }),
+    ...(model.planLimitsUrl !== undefined && { planLimitsUrl: model.planLimitsUrl }),
+    ...(model.agentLimit !== undefined && { agentLimit: model.agentLimit }),
+    // The contributor state travels with the model (F62): the CLI's list
+    // names no tier, but a `-contributor` id trains on what it is sent by
+    // definition, so the picker's tier mark and the contributor switch
+    // (F8 lane) read the same fact from `trainsOnContent`.
+    ...((model.trainsOnContent === true || isContributorModel(model.modelId)) && {
+      trainsOnContent: true,
+    }),
+    ...(model.variants !== undefined && {
+      variants: model.variants === 'unknown' ? 'unknown' : [...model.variants],
+    }),
+    ...(model.reasoningEffortVariants !== undefined && {
+      reasoningEffortVariants: model.reasoningEffortVariants.map((variant) => ({ ...variant })),
+    }),
+    ...(model.defaultReasoningEffort !== undefined && {
+      defaultReasoningEffort: model.defaultReasoningEffort,
+    }),
+    ...(marks.length > 0 && { marks }),
+  }
+}
+
+/**
+The child the CLI's own reviewer decided for, when the frame says so. The
+mapper keeps the captured origin on the event; the shared schema leaves it
+off so no bundle carries it, so this reads the wider wire shape the mapper
+validated (PLAN.md §8: the origin lives on the mapped event only).
+*/
+function childDecision(
+  event: Extract<AgentEvent, { type: 'approvalResolved' }>,
+): SubagentOrigin | undefined {
+  const origin = (event as AgentEvent & { subagentOrigin?: SubagentOrigin }).subagentOrigin
+  if (origin === undefined) return undefined
+  return origin.subagentId === undefined &&
+    origin.childSessionId === undefined &&
+    origin.childRunId === undefined
+    ? undefined
+    : origin
+}
+
 /**
 A new conversation that starts from a brief (M79's "Implement in a fresh
 conversation"; M74's `/handoff` is to reuse it). The old conversation is
@@ -1067,6 +1383,53 @@ const AGENT_MESSAGE_KIND = 'agentMessage'
 const USER_MESSAGE_KIND = 'userMessage'
 const STEERED_DISPOSITION = 'steered'
 const PLAN_MODE: PermissionMode = 'plan'
+
+/**
+Retry's admission (RLF-ACPTURNS): which refusal a press earns, if any.
+`unavailable` is nothing remembered (a send this panel did not make, a
+non-plain send, one forgotten past the bound), another conversation now,
+or a turn that did not fail retryably; `busy` is a turn still running
+(the row disables Retry then, so it answers only the race). Undefined
+admits the resubmit.
+*/
+export function retryTurnRefusal(input: {
+  readonly sessionId: string | undefined
+  readonly rememberedSessionId: string | undefined
+  readonly failedRetryable: boolean | undefined
+  readonly turnRunning: boolean
+}): 'unavailable' | 'busy' | undefined {
+  if (
+    input.sessionId === undefined ||
+    input.rememberedSessionId === undefined ||
+    input.rememberedSessionId !== input.sessionId ||
+    input.failedRetryable !== true
+  ) {
+    return 'unavailable'
+  }
+  return input.turnRunning ? 'busy' : undefined
+}
+
+/**
+Whether Continue may resubmit a budget-failed turn (M88, D67 item 16):
+only in the turn's own session, only when its failure named the spent
+session budget, and only while no turn runs.
+*/
+export function continueTurnRefusal(input: {
+  readonly sessionId: string | undefined
+  readonly rememberedSessionId: string | undefined
+  readonly failedBudget: boolean | undefined
+  readonly turnRunning: boolean
+}): 'unavailable' | 'busy' | undefined {
+  if (
+    input.sessionId === undefined ||
+    input.rememberedSessionId === undefined ||
+    input.rememberedSessionId !== input.sessionId ||
+    input.failedBudget !== true
+  ) {
+    return 'unavailable'
+  }
+  return input.turnRunning ? 'busy' : undefined
+}
 
 /**
 A plan as a conversation's brief (M79): the plan file attached, what to do
@@ -1205,7 +1568,7 @@ function errorKind(error: unknown): string {
   return error instanceof Error ? error.name : typeof error
 }
 
-export class ConversationController {
+export class ConversationController implements DeferredSend {
   // Revert owns turn admission until file I/O settles; pending sends own it
   // even before their turnStarted event or acknowledgement reaches the panel.
   private revertsInFlight = 0
@@ -1214,6 +1577,7 @@ export class ConversationController {
   private gitDraftSubmission:
     { readonly session: AgentSession; readonly port: GitDraftOutputPort } | undefined
   private session: AgentSession | undefined
+  private sessionHost: AgentHost | undefined
   private readonly questionApprovals = new Set<string>()
   private unsubscribe: (() => void) | undefined
   private models: readonly ModelOption[] | undefined
@@ -1232,6 +1596,18 @@ export class ConversationController {
   private modelListingStop: AbortController | undefined
   /** The backend the model catalogue was listed from; a new backend or sign-in starts a new one. */
   private modelGeneration = 0
+  /**
+  The last non-empty Muse Code listing, unfiltered (RLF-EMPTYCAT): what
+  the panel shows while Meta's list comes back empty. Outlives the
+  forgotten generation (a backend restart mid-fault still shows it);
+  only an account boundary clears it. Re-filtered on every post, so a
+  confidential workspace never shows rows it refuses.
+  */
+  private lastGoodModels: readonly ModelSummary[] | undefined
+  /** The empty-catalogue episode is open: the sentence is said, the burst or later listings own recovery. */
+  private catalogueEmpty = false
+  /** Stops the empty-catalogue burst: a forgotten generation, a recovered list, the chat closing. */
+  private catalogueRetryStop: AbortController | undefined
   private skills: readonly SkillOption[] | undefined
   private skillsRefresh: Promise<void> | undefined
   private readonly attachments: AttachmentStore
@@ -1248,6 +1624,7 @@ export class ConversationController {
   /** The last estimate's inputs on this surface: what Spin it up submits. */
   private lastEstimateInputs: EstimateInputs | undefined
   private lastEstimateSection: EstimateSection | undefined
+  private lastEstimateGeneration: string | undefined
   private estimatePending: AbortController | undefined
 
   /** User cards whose file bytes rewind cannot restore across every backend/history path. */
@@ -1259,6 +1636,49 @@ export class ConversationController {
     string,
     { readonly turnId: string; readonly text: string }
   >()
+  /**
+  Plain sends kept for Retry (RLF-ACPTURNS), by their turn: a failed turn
+  the backend judged retryable resubmits these parts. `failedRetryable`
+  arms once the turn ends failed; `failedBudget` arms when the failure
+  named the spent session budget, for Continue (M88, D67 item 16);
+  steers never replace their starter.
+  */
+  private readonly retryableTurns = new Map<
+    string,
+    {
+      readonly sessionId: string
+      readonly parts: readonly TurnPart[]
+      readonly displayText: string | undefined
+      readonly shownText: string
+      readonly localId: string
+      readonly resendsUsed: number
+      failedRetryable: boolean | undefined
+      failedBudget: boolean | undefined
+    }
+  >()
+  /**
+  A retryable failed turn waiting out its resend (D228): the held
+  failure shows only if the wait ends without resending (Stop, a new
+  turn, the last attempt). One wait per conversation: a new send aborts
+  it, and the error row it leaves keeps Retry. The wait carries its own
+  copies of the resubmission (a crash's drop clears the map meanwhile),
+  and the session id it waits in; at fire time the live session still
+  being that one (or none, the crash's drop) is what admits the resend —
+  never a hold-time epoch, which the crash's own drop already moved.
+  */
+  private resendWait:
+    | {
+        readonly turnId: string
+        readonly held: Extract<AgentEvent, { type: 'turnCompleted' }>
+        readonly localId: string
+        readonly sessionId: string
+        readonly parts: readonly TurnPart[]
+        readonly displayText: string | undefined
+        readonly shownText: string
+        readonly resendsUsed: number
+        readonly abort: AbortController
+      }
+    | undefined
   private modelId: string
   private permissionMode: PermissionMode
   private isSideChat: boolean
@@ -1330,6 +1750,8 @@ export class ConversationController {
   private voiceContextRevision = 0
   /** Approvals "Edit Automatically" answered itself (D24): their resolution is labelled so. */
   private readonly autoApproved = new Set<string>()
+  private readonly hardwareCards = new Set<string>()
+  private readonly approvalChoices = new Map<string, ReadonlySet<string>>()
   /**
   A Muse Code side chat's cards (M53, C-M53-3): kept so an approving click
   on a card the host left to the user can be refused. A card the policy
@@ -1438,6 +1860,8 @@ export class ConversationController {
   private canEditSessions = true
   /** Whether the listed sessions' host deletes (D26: no Muse Code CLI from 1.4.4 on). */
   private canDeleteSessions = true
+  /** Whether the listed sessions' host recaps (M127: the Muse Code backend only). */
+  private canRecapSessions = true
   /** The unsaved files last warned about, so the same set is not repeated (D27). */
   private unsavedNoticeKey = ''
   /** A transcript reload after a delivery gap, and the gaps heard so far. */
@@ -1499,8 +1923,17 @@ export class ConversationController {
   private legalScanStop: AbortController | undefined
   private legalScanSequence = 0
   /** Preparation and acknowledgement still belong to a model send before activeTurnId is set. */
-  private playbookPort: PanelPlaybookPort | undefined
-  private readonly playbookReviews = new Map<PanelPlaybookReview, () => void>()
+  private playbookPort: PlaybookConversation | undefined
+  /** Child sessions, each with the subagent the host recorded it under (M116). */
+  private readonly childAgents = new Map<string, string>()
+  /**
+  The subagents whose own row, as the host last saw it, says they are at
+  work (M116, D96.17): in progress, and running or about to. A message to
+  one of these is a note; to any other child it would be new work.
+  */
+  private readonly childrenAtWork = new Set<string>()
+  /** Every subagent row's last seen status, by row: terminal states are final. */
+  private readonly childRowStates = new Map<string, string>()
   /** Mode choices and revocation wait for the outstanding owned request; the newest wins. */
   private reviewModeSettling: Promise<void> | undefined
   private permissionModeSelection = 0
@@ -1561,6 +1994,10 @@ export class ConversationController {
   private readonly admittedEarly = new Set<string>()
   /** Cards whose withdrawal is in flight: a second Edit leaves the answer to the first. */
   private readonly withdrawals = new Set<string>()
+  /** Deferred send's turn-end listeners (M88): the sequence runner waits on them. */
+  private readonly turnSettledListeners = new Set<(settled: TurnSettled) => void>()
+  /** This conversation's prompt sequence runner (M88, lane A): at most one run. */
+  private readonly runner: SequenceRunner
   /** The conversation's name as the surface shows it; undefined while untitled. */
   private conversationName: string | undefined
   /** The last todo list a session's events or history gave (M87: the tasks tab's list). */
@@ -1619,7 +2056,23 @@ export class ConversationController {
       this.permissionMode = FALLBACK_MODE
       this.startupNotice = UI_TEXT.bypassRemoteStartedManual
     }
+    this.runner = new SequenceRunner({
+      deferred: this,
+      postState: (run) => {
+        this.post(run === undefined ? { type: 'sequenceState' } : { type: 'sequenceState', run })
+      },
+      notice: (level, text) => {
+        this.notice(level, text)
+      },
+      log: (failure) => {
+        this.deps.log.warn(`Sequence runner failed: ${failure}`)
+      },
+    })
     this.attachments = new AttachmentStore(deps.newAttachmentId)
+    if (this.permissionMode === BYPASS_MODE && deps.isHardwareWorkspace?.()) {
+      this.permissionMode = 'auto'
+      this.startupNotice = UI_TEXT.hardwareBypassNotice
+    }
     this.checkpoints = new ConversationCheckpoints({
       backend: (sessionId) =>
         this.session !== undefined && this.session.sessionId === sessionId
@@ -1798,7 +2251,9 @@ export class ConversationController {
   A Muse Code fault (D26), said once per session in plain words with the
   way on: the replay fault refuses every message, so it offers a restart
   (after which the session runs again) and a new conversation; the ledger
-  fault only spoils each decision's reply, so it offers a new conversation.
+  fault only spoils each decision's reply, so it offers a new conversation;
+  the persistence fault spoils one decision's reply while the decision
+  itself took effect, so it needs no way on.
   */
   private noteMuseCodeFault(error: MuseCodeFaultError): void {
     const key = this.faultKey(error.fault)
@@ -1808,6 +2263,7 @@ export class ConversationController {
     }
     this.shownFaults.add(key)
     const isReplay = error.fault === 'approvalReplay'
+    const isPersistence = error.fault === 'approvalPersistence'
     let text = UI_TEXT.approvalLedgerFault
     if (this.needsApprovalLedgerUpdate) {
       text = fill(UI_TEXT.approvalLedgerFaultUpdate, {
@@ -1817,9 +2273,15 @@ export class ConversationController {
     if (isReplay) {
       text = UI_TEXT.approvalReplayRefused
     }
-    const actions: readonly NoticeAction[] = isReplay
-      ? ['restartMuseCode', 'newConversation']
-      : ['newConversation']
+    if (isPersistence) {
+      text = UI_TEXT.approvalPersistenceFault
+    }
+    let actions: readonly NoticeAction[] = ['newConversation']
+    if (isReplay) {
+      actions = ['restartMuseCode', 'newConversation']
+    } else if (isPersistence) {
+      actions = []
+    }
     const level: NoticeLevel = isReplay ? 'error' : 'warning'
     this.deps.log[isReplay ? 'error' : 'warn'](`${NOTICE_PREFIX}${text}`)
     this.post({ type: 'notice', level, text, actions: [...actions] })
@@ -1836,9 +2298,10 @@ export class ConversationController {
   /**
   Muse Code said this session's event log failed (CLI recovery): Muse Code
   1.4.2 then failed every message of it (the owner's session of
-  2026-10-02/03). It is kept as damaged in this workspace, the newest
-  `DAMAGED_SESSIONS_KEPT`: never resumed by itself again, and a message to
-  it is refused before Muse Code hears of it. It stays in History.
+  2026-10-02/03). It is kept as damaged in this workspace: never resumed by
+  itself again, and a message to it is refused before Muse Code hears of
+  it. It stays in History. The person is told at that moment, naming the
+  session: a damaged log shows nowhere else.
   */
   private markDamaged(sessionId: string, how: string): void {
     const damaged = this.deps.sessions.damagedIds()
@@ -1849,10 +2312,11 @@ export class ConversationController {
       `Session ${sessionId}'s Muse Code event log failed (${how}); it takes no new message`,
     )
     void this.deps.sessions
-      .setDamagedIds([...damaged, sessionId].slice(-DAMAGED_SESSIONS_KEPT))
+      .setDamagedIds(markedDamagedIds(damaged, sessionId))
       .catch((error: unknown) => {
         this.deps.log.warn(`The damaged session list could not be saved: ${errorKind(error)}`)
       })
+    this.notice('warning', UI_TEXT.sessionLogDamaged)
   }
 
   /** The session this panel's next message would go to, when its log is damaged. */
@@ -2037,7 +2501,149 @@ export class ConversationController {
       openQuestionCounts: Object.fromEntries(this.historyQuestionCounts),
       // Said only where it is so (D26): the panel then offers no Delete.
       ...(!this.canDeleteSessions && { canDeleteSessions: false }),
+      ...(!this.canRecapSessions && { canRecapSessions: false }),
     })
+    this.postBookmarks()
+  }
+
+  /** This workspace's bookmarks, with titles refreshed from the listed rows (M88). */
+  private postBookmarks(): void {
+    const port = this.deps.bookmarks
+    if (port === undefined || this.sessionRecords === undefined) {
+      return
+    }
+    const rows = Array.from(this.sessionRecords.values(), (record) => ({
+      sessionId: record.sessionId,
+      title: sessionTitle(record),
+    }))
+    void port
+      .refreshTitles(rows)
+      .then((bookmarks) => {
+        if (!this.isDisposed) {
+          this.post({ type: 'bookmarks', bookmarks: [...bookmarks] })
+        }
+      })
+      .catch((error: unknown) => {
+        this.notice('warning', UI_TEXT.bookmarksUnavailable, undefined, error)
+        this.deps.log.info(`Bookmarks refused: ${failureForLog(error)}`)
+      })
+  }
+
+  /** Set or remove one bookmark in this workspace (M88). */
+  private async setBookmark(
+    message: Extract<ConversationMessage, { type: 'bookmarkSet' }>,
+  ): Promise<void> {
+    const port = this.deps.bookmarks
+    if (port === undefined) {
+      this.notice('error', UI_TEXT.bookmarksUnavailable)
+      return
+    }
+    try {
+      const bookmarks = await port.set({
+        backend: message.backend,
+        sessionId: message.sessionId,
+        title: message.title,
+        isBookmarked: message.isBookmarked,
+      })
+      this.post({ type: 'bookmarks', bookmarks: [...bookmarks] })
+    } catch (error: unknown) {
+      // Only the boundary's fixed words cross to the panel (M88); the kind is logged.
+      this.notice('warning', safeBookmarkFailure(error).message)
+      this.deps.log.info(`Bookmark refused: ${failureForLog(error)}`)
+    }
+  }
+
+  /** The prompt sequence library both scopes keep (M88, lane A). */
+  private async postSequenceLibrary(): Promise<void> {
+    const port = this.deps.sequences
+    if (port === undefined) {
+      this.notice('error', UI_TEXT.sequencesUnavailable)
+      return
+    }
+    try {
+      this.post({
+        type: 'sequenceLibrary',
+        sequences: [...(await port.library())],
+        hasWorkspace: port.hasWorkspace,
+      })
+    } catch (error: unknown) {
+      this.notice('warning', safeSequenceFailure(error).message)
+      this.deps.log.info(`Sequence refused: ${failureForLog(error)}`)
+    }
+  }
+
+  /** Save a new or edited sequence, then re-post the library (M88, lane A). */
+  private async saveSequence(
+    message: Extract<ConversationMessage, { type: 'sequenceSave' }>,
+  ): Promise<void> {
+    const port = this.deps.sequences
+    if (port === undefined) {
+      this.notice('error', UI_TEXT.sequencesUnavailable)
+      return
+    }
+    try {
+      await port.save(message.sequence)
+      await this.postSequenceLibrary()
+    } catch (error: unknown) {
+      this.notice('warning', safeSequenceFailure(error).message)
+      this.deps.log.info(`Sequence refused: ${failureForLog(error)}`)
+    }
+  }
+
+  /** Remove one sequence, then re-post the library (M88, lane A). */
+  private async deleteSequence(
+    message: Extract<ConversationMessage, { type: 'sequenceDelete' }>,
+  ): Promise<void> {
+    const port = this.deps.sequences
+    if (port === undefined) {
+      this.notice('error', UI_TEXT.sequencesUnavailable)
+      return
+    }
+    try {
+      await port.remove(message.scope, message.id)
+      await this.postSequenceLibrary()
+    } catch (error: unknown) {
+      this.notice('warning', safeSequenceFailure(error).message)
+      this.deps.log.info(`Sequence refused: ${failureForLog(error)}`)
+    }
+  }
+
+  /** Start a run of the sequence in this conversation (M88, lane A). */
+  private async startSequence(
+    message: Extract<ConversationMessage, { type: 'sequenceStart' }>,
+  ): Promise<void> {
+    const port = this.deps.sequences
+    if (port === undefined) {
+      this.notice('error', UI_TEXT.sequencesUnavailable)
+      return
+    }
+    const sessionId = this.session?.sessionId
+    if (sessionId === undefined) {
+      this.notice('warning', UI_TEXT.sequenceNoSession)
+      return
+    }
+    let library: Awaited<ReturnType<SequencePort['library']>>
+    try {
+      library = await port.library()
+    } catch (error: unknown) {
+      this.notice('warning', safeSequenceFailure(error).message)
+      this.deps.log.info(`Sequence refused: ${failureForLog(error)}`)
+      return
+    }
+    const sequence = library.find((row) => row.scope === message.scope && row.id === message.id)
+    if (sequence === undefined) {
+      // Removed meanwhile: the dialog re-lists what is there.
+      await this.postSequenceLibrary()
+      this.notice('warning', UI_TEXT.sequencesUnavailable)
+      return
+    }
+    try {
+      this.runner.start(sequence, sessionId)
+    } catch (error: unknown) {
+      // A second run, or blanks a hand edit got in: the fixed words say so.
+      this.notice('warning', safeSequenceFailure(error).message)
+      this.deps.log.info(`Sequence run refused: ${failureForLog(error)}`)
+    }
   }
 
   /** Remember when this surface's session was last active (the restore rule). */
@@ -2128,6 +2734,7 @@ export class ConversationController {
   private postComposerState(): void {
     this.post({
       type: 'composerState',
+      ...(this.deps.isHardwareWorkspace?.() === true && { isHardwareWorkspace: true }),
       effort: this.effort,
       isThinkingEnabled: this.isThinkingEnabled,
       isFastEnabled: this.fast,
@@ -2156,13 +2763,20 @@ export class ConversationController {
   a dropped turn would otherwise run on, unwatched and billed.
   */
   private dropSession(isTurnCancelled = true, isOwnedRecovery = false): void {
+    // The conversation changed under a sequence run: it ends, saying so
+    // (M88, lane A); on dispose the runner's own end stays silent.
+    this.runner.endOnSessionSwitch()
     this.shareDiffs.clear()
     this.shareDecisions.clear()
     this.invalidateEstimate()
     this.attachmentGeneration += 1
     this.mediaAttachments?.clear()
     this.sessionOpening = undefined
-    for (const stop of this.playbookReviews.values()) stop()
+    this.playbookPort?.dispose()
+    this.playbookPort = undefined
+    this.childAgents.clear()
+    this.childrenAtWork.clear()
+    this.childRowStates.clear()
     // A review's Plan mode goes with its session (M70): the next session
     // starts, resumes or is adopted in the mode the user had.
     this.releasePlanHold(true)
@@ -2238,10 +2852,12 @@ export class ConversationController {
     session?.dispose()
     this.session = undefined
     this.attachedHost = undefined
+    this.sessionHost = undefined
     this.activeTurnId = undefined
     this.hasSaidOutputFailure = false
     this.fileMessageIds.clear()
     this.acceptedUserCards.clear()
+    this.retryableTurns.clear()
     this.queuedMessages.clear()
     this.admittedEarly.clear()
     this.forgetReviews(isOwnedRecovery)
@@ -2262,17 +2878,34 @@ export class ConversationController {
   more (it stopped, restarted or closed the session, D25): the reply stops
   streaming and its cards go, as for a turn the host completed.
   */
-  private endTurnLocally(terminal: 'cancelled' | 'failed', reason: string): void {
+  private endTurnLocally(
+    terminal: 'cancelled' | 'failed',
+    reason: string,
+    isRetryable = false,
+  ): void {
     const turnId = this.activeTurnId
     if (turnId === undefined) {
       return
     }
     this.activeTurnId = undefined
-    const event = { type: 'turnCompleted', turnId, terminal, reason } as const
+    const event = {
+      type: 'turnCompleted',
+      turnId,
+      terminal,
+      reason,
+      ...(isRetryable && { retryable: true }),
+    } as const
     // The same end line and clock as a turn the host ended (the review of PR #20).
     this.endTurnClock(event)
     this.checkpoints.turnCompleted(turnId)
-    this.forward(event)
+    // The runner ends the run on it, as on any other end (M88). A later
+    // duplicate event for the turn notifies again; the runner drops it.
+    this.noteTurnSettled(turnId, terminal)
+    // D228: a dead host's retryable turn waits out its resend like a
+    // failure the host reported; the resubmit restarts the host on send.
+    if (!this.holdForResend(event)) {
+      this.forward(event)
+    }
     // A draft asked for in this turn (M71) will not come: its form's button comes back.
     this.git.onEvent(event)
   }
@@ -2339,6 +2972,12 @@ export class ConversationController {
         requirementId: event.requirementId,
       })
     } catch (error: unknown) {
+      // A Muse Code fault means the approval took effect while its
+      // reply was spoiled: no card, the session follows the host.
+      if (isMuseCodeFaultError(error)) {
+        this.noteMuseCodeFault(error)
+        return
+      }
       this.autoApproved.delete(event.approvalId)
       this.deps.log.warn(`Edit automatically could not approve: ${failureForLog(error)}`)
       this.forward(event)
@@ -2373,8 +3012,14 @@ export class ConversationController {
         requirementId: event.requirementId,
       })
     } catch (error: unknown) {
+      // A Muse Code fault means the refusal took effect while its
+      // reply was spoiled: the policy's refusal stands, with no card.
+      if (isMuseCodeFaultError(error)) {
+        this.noteMuseCodeFault(error)
+        return
+      }
       this.sideRefused.delete(event.approvalId)
-      this.deps.log.warn(`The side-chat policy could not refuse: ${describeForLog(error)}`)
+      this.deps.log.warn(`The side-chat policy could not refuse: ${failureForLog(error)}`)
       // The session may have ended while the refusal waited: its card does
       // not belong in whatever conversation this surface shows now.
       if (this.session === session) {
@@ -2398,7 +3043,12 @@ export class ConversationController {
       this.session !== undefined &&
       sessionSurfaces.get(this.session)?.size === 1 &&
       port.isOn() &&
-      isReviewableApproval(event, this.permissionMode, this.activeTurnId)
+      isReviewableApproval(
+        event,
+        this.permissionMode,
+        this.activeTurnId,
+        this.deps.isHardwareWorkspace?.(),
+      )
     )
   }
 
@@ -2414,6 +3064,7 @@ export class ConversationController {
     }
     try {
       this.reviews ??= port.reviewer().conversation({
+        ...(this.deps.judgeUses !== undefined && { judgeUses: this.deps.judgeUses }),
         showCard: (held, note) => {
           const card = scrubSecretApproval(note === undefined ? held : { ...held, note })
           this.forward(card)
@@ -2439,7 +3090,7 @@ export class ConversationController {
     }
     this.reviews.hold(event, {
       session,
-      host: () => this.deps.ensureHost(),
+      host: () => this.ensureHost(),
       modelId: this.modelId,
       request: {
         userRequest: this.reviewUserText,
@@ -2551,6 +3202,7 @@ export class ConversationController {
       return
     }
     const reportRef = this.observeFailure(event)
+    if (event.type === 'judgeFastSkip') this.deps.reports?.recordAudit(event.audit)
     if (
       (event.type === 'approvalRequested' || event.type === 'questionRequested') &&
       event.isReplayed !== undefined
@@ -2586,7 +3238,7 @@ export class ConversationController {
       }
       const goalEventsAtStart = this.goalEventCount
       try {
-        const host = await this.deps.ensureHost()
+        const host = await this.ensureHost()
         if (generation !== this.sendInvalidationEpoch || this.session !== session) {
           break
         }
@@ -2702,6 +3354,17 @@ export class ConversationController {
     // Draft parsing reads the original reply before asynchronous display hooks;
     // its turn can finish while the presentation rewrite is still waiting.
     this.git.onEvent(event)
+    // D228: a new turn started while a resend waited (a fresh send, not
+    // the resend itself): the wait ends, and the held failure shows with
+    // Retry above the new turn's rows. A child's turn is the child's.
+    if (
+      event.type === 'turnStarted' &&
+      this.resendWait !== undefined &&
+      event.turnId !== this.resendWait.turnId &&
+      !this.isChildTurn(event.turnId)
+    ) {
+      this.abortResend()
+    }
     if (event.type === 'itemCompleted' && this.holdForMessageDisplay(event)) {
       return
     }
@@ -2720,6 +3383,8 @@ export class ConversationController {
       this.notice(event.level, event.text)
       return
     }
+    if (event.type === 'approvalRequested' || event.type === 'approvalUpdated')
+      this.trackHardwareApproval(event)
     switch (event.type) {
       case 'approvalRequested': {
         this.questionApprovals.add(event.approvalId)
@@ -2784,9 +3449,28 @@ export class ConversationController {
         break
       }
       case 'approvalResolved': {
+        // The CLI's own reviewer decided for its child without asking the
+        // person (M116, PLAN.md D96.17): its decision for that child, never
+        // a waiting card. The wire's own word for who decided stays out of
+        // the transcript.
+        const origin = childDecision(event)
+        if (origin !== undefined && !this.questionApprovals.has(event.approvalId)) {
+          this.forward({
+            ...event,
+            resolvedBy: fill(UI_TEXT.cliReviewerDecision, {
+              child: origin.subagentId ?? origin.childSessionId ?? event.approvalId,
+            }),
+          })
+          return
+        }
         this.questionApprovals.delete(event.approvalId)
+        if (this.judgeCards.get(event.approvalId)?.dropped() === true) {
+          this.notice('warning', UI_TEXT.judgeAdvisoryMissing)
+        }
         this.judgeCards.get(event.approvalId)?.discard()
         this.judgeCards.delete(event.approvalId)
+        this.hardwareCards.delete(event.approvalId)
+        this.approvalChoices.delete(event.approvalId)
         this.noteShellApprovalResolved(event)
         if (this.session !== undefined) {
           this.deps.pendingPrompts.resolve(this.session.sessionId, event.approvalId)
@@ -2887,6 +3571,23 @@ export class ConversationController {
         }
         break
       }
+      case 'judgeStuck': {
+        // D107 (lane C): the stuck chip with its way on: Stop ends the
+        // turn, Steer focuses the composer for a steering message.
+        this.notice('warning', UI_TEXT.judgeLooksStuck, undefined, undefined, [
+          'stopTurn',
+          'steerTurn',
+        ])
+        break
+      }
+      case 'judgeFastTurn': {
+        // D107 (M125 lane U): the turn's fast-decision record joins the
+        // window's rolls, and the usage dialog shows the fresh snapshot.
+        this.deps.judge?.observeFastTurn?.(event)
+        const usage = this.deps.judge?.readPanelSnapshot?.()
+        if (usage !== undefined) this.postJudge({ type: 'judgeUsage', usage })
+        break
+      }
       default: {
         break
       }
@@ -2899,6 +3600,12 @@ export class ConversationController {
       event.type === 'approvalRequested' || event.type === 'approvalUpdated'
         ? scrubSecretApproval(event)
         : event
+    // D228: a retryable Muse Code failure waits out its resend instead of
+    // showing the error now; the bookkeeping below still runs for it.
+    if (shown.type === 'turnCompleted' && this.holdForResend(shown)) {
+      this.track(shown)
+      return
+    }
     this.forward(shown)
     this.track(shown)
   }
@@ -2927,11 +3634,52 @@ export class ConversationController {
     return isChildTurn(turnId, this.childSessionIds)
   }
 
-  /** Remember a subagent row's child session, live or from a loaded history. */
-  private noteSubagentRow(item: ItemSnapshot): void {
-    if (item.kind === SUBAGENT_ITEM_KIND && item.childSessionId !== undefined) {
-      this.childSessionIds.add(item.childSessionId)
+  /**
+  Remember a subagent row's child session, live or from a loaded history.
+  Live rows reach the binding even before childSessionId arrives;
+  a history repost updates identity only and ends no round (D96.17).
+  Rows are ordered and a terminal state is final: an arrival older than
+  what was seen (a running row for a row already ended) is ignored, so
+  replayed rows never classify new work as an ungated note.
+  */
+  private noteSubagentRow(item: ItemSnapshot, isLive = false): void {
+    if (item.kind !== SUBAGENT_ITEM_KIND) {
+      return
     }
+    if (item.subagentId !== undefined) {
+      const key = `${item.subagentId}:${item.itemId}`
+      const prior = this.childRowStates.get(key)
+      if (
+        prior !== undefined &&
+        prior !== IN_PROGRESS_STATUS &&
+        item.status === IN_PROGRESS_STATUS
+      ) {
+        return
+      }
+      this.childRowStates.set(key, item.status)
+      const isAtWork =
+        item.status === IN_PROGRESS_STATUS &&
+        (item.controlStatus === undefined || SUBAGENT_RUNNING_STATUSES.has(item.controlStatus))
+      this.childrenAtWork[isAtWork ? 'add' : 'delete'](item.subagentId)
+    }
+    if (isLive && this.sessionKind === 'museCode') {
+      try {
+        void this.playbook()?.observed(this.session?.sessionId, item)
+      } catch (error: unknown) {
+        this.deps.log.error(
+          `A playbook observation was lost (shown already): ${failureForLog(error)}`,
+        )
+        this.say('error', UI_TEXT.playbookUnavailable)
+      }
+    }
+    if (item.childSessionId === undefined) {
+      return
+    }
+    this.childSessionIds.add(item.childSessionId)
+    if (item.subagentId === undefined) {
+      return
+    }
+    this.childAgents.set(item.childSessionId, item.subagentId)
   }
 
   private track(event: AgentEvent): void {
@@ -3029,6 +3777,17 @@ export class ConversationController {
         if (event.turnId === this.activeTurnId) this.clearJudgeCards()
         this.endTurnClock(event)
         this.finishedTurns.add(event.turnId)
+        // A failure the backend judged retryable arms this turn's Retry
+        // (RLF-ACPTURNS): only then may the error row's press resubmit.
+        // A failure that named the spent session budget arms Continue
+        // instead (M88, D67 item 16): raising the budget may admit it.
+        if (event.terminal === 'failed') {
+          const remembered = this.retryableTurns.get(event.turnId)
+          if (remembered !== undefined) {
+            remembered.failedRetryable = event.retryable === true
+            remembered.failedBudget = event.errorKind === MODEL_API_BUDGET_ERROR_KIND
+          }
+        }
         // A review turn's end puts the user's mode back (M70).
         this.planHold?.hold.turnEnded(event.turnId)
         // A Plan-mode turn that finished with the panel in Plan mode throughout (M79).
@@ -3085,6 +3844,11 @@ export class ConversationController {
         ) {
           this.markDamaged(this.session.sessionId, 'a turn ended on it')
         }
+        // A waiting sequence step goes on its own turn's end (M88); a
+        // child's turn is the child's, never this conversation's.
+        if (!this.isChildTurn(event.turnId)) {
+          this.noteTurnSettled(event.turnId, event.terminal)
+        }
         break
       }
       case 'sessionNamed': {
@@ -3116,7 +3880,7 @@ export class ConversationController {
       case 'itemStarted': {
         this.noteFileCard(event.item)
         this.noteForegroundShell(event.item)
-        this.noteSubagentRow(event.item)
+        this.noteSubagentRow(event.item, true)
         break
       }
       case 'itemUpdated':
@@ -3130,7 +3894,7 @@ export class ConversationController {
           this.noteReviewCall(event.item)
         }
         this.noteForegroundShell(event.item)
-        this.noteSubagentRow(event.item)
+        this.noteSubagentRow(event.item, true)
         this.noteSandboxFailure(event.item.failureReason)
         // A `!` command says it in its output (captured 2026-09-25, M46).
         if (event.item.kind === USER_SHELL_ITEM_KIND) {
@@ -3309,10 +4073,35 @@ export class ConversationController {
     this.deps.openExternal(url)
   }
 
+  private trackHardwareApproval(
+    event: Extract<AgentEvent, { type: 'approvalRequested' | 'approvalUpdated' }>,
+  ): void {
+    this.approvalChoices.set(
+      event.approvalId,
+      new Set(
+        event.availableChoices
+          .filter((choice) => choice.decision !== 'abort' && choice.decision !== 'deny')
+          .map((choice) => choice.choiceId),
+      ),
+    )
+    if (this.deps.isHardwareWorkspace?.()) this.postComposerState()
+    if (this.deps.isHardwareWorkspace?.() || approvalHardwareAction(event.subject) !== undefined)
+      this.hardwareCards.add(event.approvalId)
+  }
+
   private async decideApproval(
     message: Extract<ConversationMessage, { type: 'decideApproval' }>,
   ): Promise<void> {
     if (this.session === undefined) {
+      return
+    }
+    if (
+      (this.hardwareCards.has(message.approvalId) || this.deps.isHardwareWorkspace?.()) &&
+      (this.approvalChoices.get(message.approvalId)?.has(message.choiceId) ??
+        message.choiceId !== 'abort') &&
+      this.deps.isHardwareApprovalPresent?.() !== true
+    ) {
+      this.notice('warning', UI_TEXT.hardwarePresenceRequired)
       return
     }
     // A Muse Code side chat never approves (M53, C-M53-3): an approving click
@@ -3422,7 +4211,10 @@ export class ConversationController {
   /** One registry per shared session handle, with publication to every attached surface. */
   private async attachQuestions(session: BackendSession, backend: BackendKind): Promise<void> {
     const binding = this.deps.questions
-    if (binding === undefined) return
+    // The question store serves our two backends' ask surfaces; an external
+    // orchestrator (D250) asks through its own ACP surface, never this one,
+    // so nothing is registered for it.
+    if (binding === undefined || backend === 'external') return
     let registry = sessionQuestions.get(session)
     if (registry === undefined) {
       registry = new QuestionRegistry(session.sessionId, backend, {
@@ -3455,6 +4247,17 @@ export class ConversationController {
               snapshot.questions.filter((entry) => entry.state === 'open').length,
             )
             surface.post({ type: 'openQuestions', snapshot })
+          }
+        },
+        // Crowded out past the open cap: one warning naming the count;
+        // the expired cards keep their text below.
+        onExpired: (expired, max) => {
+          const text = plural(UI_TEXT.questionsExpiredNotice, expired.length, {
+            max,
+          })
+          const surfaces = sessionSurfaces.get(session) ?? []
+          for (const surface of surfaces) {
+            if (!surface.isDisposed) surface.notice('warning', text)
           }
         },
         failed: () => {
@@ -3682,7 +4485,7 @@ export class ConversationController {
       if (!this.isCurrentSessionAction(session, generation)) {
         return
       }
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (!this.isCurrentSessionAction(session, generation)) {
         return
       }
@@ -4103,6 +4906,14 @@ export class ConversationController {
     const didHaveModels = this.models !== undefined
     this.modelGeneration += 1
     this.models = undefined
+    // The empty-catalogue episode belongs to the forgotten generation: a
+    // new generation lists afresh and starts its own episode when that
+    // list comes back empty. The last good rows outlive it (only an
+    // account boundary clears them): they are what the next episode
+    // shows (RLF-EMPTYCAT).
+    this.catalogueEmpty = false
+    this.catalogueRetryStop?.abort()
+    this.catalogueRetryStop = undefined
     this.trainingModelIds.clear()
     this.modelListing = undefined
     if (didHaveModels && !this.isDisposed) {
@@ -4110,9 +4921,14 @@ export class ConversationController {
     }
   }
 
-  /** One `model/list` at a time: the warm-up and the first send may overlap (M15). */
+  /**
+  One `model/list` at a time: the warm-up and the first send may overlap (M15).
+  While the empty-catalogue episode is open the listing runs again instead
+  of short-circuiting: a later listing is what recovers without a restart
+  (RLF-EMPTYCAT).
+  */
   private async ensureModels(host: AgentHost): Promise<void> {
-    if (this.models !== undefined) {
+    if (this.models !== undefined && !this.catalogueEmpty) {
       return
     }
     const stop = (this.modelListingStop ??= new AbortController())
@@ -4137,14 +4953,97 @@ export class ConversationController {
     this.modelListingStop = undefined
   }
 
+  /**
+  RLF-EMPTYCAT: the empty list asked again at once, on Meta's documented
+  backoff (500 ms doubling, jitter, five listings). One burst per
+  episode: only the false-to-true transition starts it. The burst stops
+  after the last attempt with the sentence staying — later listings
+  still recover — and ends quietly on a forgotten generation, a
+  recovered list, a sign-out, a failed re-list, or the chat closing.
+  */
+  private async retryCatalogue(host: AgentHost, generation: number): Promise<void> {
+    const stop = (this.catalogueRetryStop ??= new AbortController())
+    const max = emptyCatalogueMaxRetries()
+    for (let attempt = 0; attempt < max; attempt += 1) {
+      const delayMs = emptyCatalogueRetryDelayMs(
+        attempt,
+        (this.deps.catalogueRetryRandom ?? Math.random)(),
+      )
+      try {
+        await this.catalogueSleep(delayMs, stop.signal)
+      } catch (error: unknown) {
+        // The wait ends without re-listing. An abort (a forgotten
+        // generation, a recovered list, the chat closing) is the
+        // ordinary end; anything else is a clock fault worth one line.
+        // NARROW: only a non-abort rejection is reported.
+        if (!stop.signal.aborted) {
+          this.deps.log.warn(`The catalogue retry wait failed: ${failureForLog(error)}`)
+        }
+        return
+      }
+      // No episode check before the listing: when the episode ended
+      // meanwhile the shared listing short-circuits (models set) or the
+      // generation moved (forgotten), and the check below ends the burst.
+      if (this.isDisposed || this.modelGeneration !== generation || !this.isAuthAdmitted()) {
+        return
+      }
+      try {
+        // Joins the one shared listing (M15): a demand re-list already
+        // running answers this retry too.
+        await this.ensureModels(host)
+      } catch (error: unknown) {
+        // A failed re-list stops the burst with one line: the sentence
+        // stays, and later listings still recover.
+        this.deps.log.warn(`The catalogue re-list failed: ${failureForLog(error)}`)
+        return
+      }
+      if (this.modelGeneration !== generation || !this.catalogueEmpty) {
+        return
+      }
+    }
+  }
+
   private async listModels(
     host: AgentHost,
     generation: number,
     signal: AbortSignal,
   ): Promise<void> {
-    const listed = await host.listModels(undefined, signal)
+    const served = await host.listModels(undefined, signal)
     if (this.isDisposed || this.modelGeneration !== generation) {
       return
+    }
+    // RLF-EMPTYCAT: a signed-in host that serves zero models is said, not
+    // obeyed. The empty list never reaches the picker as truth: the last
+    // good rows stay on display (or nothing posts when none exist yet),
+    // one sentence says the list came back empty and is asked again, and
+    // a bounded burst asks again at once. A list that comes back ends the
+    // episode: later listings recover without a restart.
+    let listed = served
+    if (
+      isEmptyCatalogueEpisode({
+        servedCount: served.length,
+        backendKind: host.info.kind,
+        signedIn: this.isAuthAdmitted(),
+      })
+    ) {
+      if (!this.catalogueEmpty) {
+        this.catalogueEmpty = true
+        this.notice('warning', UI_TEXT.metaCatalogueEmptyRetrying)
+        void this.retryCatalogue(host, generation)
+      }
+      if (this.lastGoodModels === undefined) {
+        return
+      }
+      listed = this.lastGoodModels
+    } else {
+      if (host.info.kind === 'museCode' && served.length > 0) {
+        this.lastGoodModels = served
+      }
+      if (this.catalogueEmpty) {
+        this.catalogueEmpty = false
+        this.catalogueRetryStop?.abort()
+        this.catalogueRetryStop = undefined
+      }
     }
     // A confidential workspace hides the contributor tier and any BYO model
     // whose provider or route may train on the content (M95, PLAN.md D74).
@@ -4160,58 +5059,14 @@ export class ConversationController {
           (model) => !isContributorModel(model.modelId) && model.trainsOnContent !== true,
         )
       : listed
-    this.models = models.map((model) => ({
-      modelId: model.modelId,
-      displayLabel: model.displayLabel,
-      ...(model.contextLimit !== undefined && { contextLimit: model.contextLimit }),
-      ...(model.effortLevels !== undefined && { effortLevels: [...model.effortLevels] }),
-      ...(model.defaultEffort !== undefined && { defaultEffort: model.defaultEffort }),
-      ...(model.fastTier !== undefined && {
-        fastTier: {
-          id: model.fastTier.id,
-          name: model.fastTier.name,
-          description: model.fastTier.description,
-        },
-      }),
-      isDefault: model.isDefault,
-      ...(model.providerId !== undefined && { providerId: model.providerId }),
-      ...(model.providerLabel !== undefined && { providerLabel: model.providerLabel }),
-      ...(model.pricing !== undefined && { pricing: model.pricing }),
-      ...(model.inputUsdPerMTokens !== undefined && {
-        inputUsdPerMTokens: model.inputUsdPerMTokens,
-      }),
-      ...(model.outputUsdPerMTokens !== undefined && {
-        outputUsdPerMTokens: model.outputUsdPerMTokens,
-      }),
-      ...(model.isPinned === true && { isPinned: model.isPinned }),
-      ...(model.planLimitsUrl !== undefined && { planLimitsUrl: model.planLimitsUrl }),
-      // The tool-calling limit travels with the model (F83): a configured
-      // model without confirmed tool calling is listed with its limit stated.
-      ...(model.agentLimit !== undefined && { agentLimit: model.agentLimit }),
-      // The contributor state travels with the model (F62): the CLI's list
-      // names no tier, but a `-contributor` id trains on what it is sent by
-      // definition, so the picker's tier mark and the contributor switch
-      // (F8 lane) read the same fact from `trainsOnContent`.
-      ...((model.trainsOnContent === true || isContributorModel(model.modelId)) && {
-        trainsOnContent: true,
-      }),
-      // Muse Code's per-model tiers light the slider (META-G05); the
-      // static family table applies where the host reports none. Only a
-      // non-empty known list is posted, so the slider never hides behind
-      // an unusable row.
-      ...(model.effortLevels !== undefined &&
-        model.effortLevels.some((level) => isEffortLevel(level)) && {
-          effortLevels: model.effortLevels.filter((level) => isEffortLevel(level)),
-        }),
-      ...(model.defaultEffort !== undefined &&
-        isEffortLevel(model.defaultEffort) && { defaultEffort: model.defaultEffort }),
-    }))
+    this.models = models.map((model) => toModelOption(model))
     this.post({ type: 'modelList', models: [...this.models] })
     // Before any session exists the composer already shows the level the
     // first turn will run at; a live session keeps the level it was given.
     if (this.session === undefined) this.startOnCatalogueEffort(this.modelId)
   }
 
+  /**
   /**
   The composer's effort for the session; a refusal is said, and the turn
   still goes. One `session/setReasoningEffort` per session is in flight
@@ -4221,6 +5076,14 @@ export class ConversationController {
   this burst. Resolves to undefined when the newest value applied, else to
   the composer state the session still holds.
   */
+  /**
+  What a model may be asked for (RVCM1063D cause 1): the served catalogue's
+  tiers for one model id, through the one shared function. Every admission
+  site in this controller calls this, never the static table.
+  */
+  private servedLevels(modelId: string | undefined): readonly EffortLevel[] {
+    return servedEffortLevels(this.models, modelId, this.sessionKind ?? 'museCode')
+  }
   private applyEffort(
     session: AgentSession,
     kept: ComposerEffort,
@@ -4248,17 +5111,22 @@ export class ConversationController {
       const sent = sync.wanted
       const sentState = sync.wantedState
       let isApplied = true
-      try {
-        await session.setReasoningEffort(sent)
+      // A default the model does not serve is simply not sent, never refused
+      // into a warning: the session keeps its host default.
+      if (session.servesReasoningEffort?.(sent) === false) {
         sync.kept = sentState
-      } catch (error: unknown) {
-        isApplied = false
-        this.deps.log.warn(`session/setReasoningEffort failed: ${failureForLog(error)}`)
-        if (!hasWarned) {
-          hasWarned = true
-          this.say('warning', `${UI_TEXT.effortNotApplied}: ${describe(error)}`)
+      } else
+        try {
+          await session.setReasoningEffort(sent)
+          sync.kept = sentState
+        } catch (error: unknown) {
+          isApplied = false
+          this.deps.log.warn(`session/setReasoningEffort failed: ${failureForLog(error)}`)
+          if (!hasWarned) {
+            hasWarned = true
+            this.say('warning', `${UI_TEXT.effortNotApplied}: ${describe(error)}`)
+          }
         }
-      }
       // Ended in the same step that saw nothing newer: a change after this
       // starts a burst of its own.
       if (sync.wanted === sent) {
@@ -4311,8 +5179,10 @@ export class ConversationController {
     resumeSessionId?: string,
   ): Promise<Readonly<Record<string, SessionMcpHttpServer>> | undefined> {
     // The `team` server rides beside the `ide` server on team conversations
-    // only; single-model sessions carry today's set, byte for byte.
-    if (host.info.kind === 'museCode') {
+    // only; single-model sessions carry today's set, byte for byte. An
+    // external orchestrator (D250) is a subprocess agent like Muse Code
+    // here: its servers arrive in `session/new`, never as engine tools.
+    if (host.info.kind !== 'modelApi') {
       if (resumeSessionId === undefined) {
         this.teamServerAttached =
           !this.isSideChat && this.deps.teamMcp?.modeForNewConversation() === 'team'
@@ -4324,7 +5194,7 @@ export class ConversationController {
       }
     }
     if (!host.info.grantedCapabilities.includes(IDE_MCP_CAPABILITY)) {
-      if (host.info.kind === 'museCode' && this.teamServerAttached === true)
+      if (host.info.kind !== 'modelApi' && this.teamServerAttached === true)
         throw new Error(fill(UI_TEXT.teamRunnerUnavailable, { tool: TEAM_MCP_SERVER_NAME }))
       return undefined
     }
@@ -4362,7 +5232,7 @@ export class ConversationController {
     if (ideEndpoint !== undefined) {
       servers[IDE_MCP_SERVER_NAME] = ideEndpoint
     }
-    if (host.info.kind === 'museCode' && this.teamServerAttached) {
+    if (host.info.kind !== 'modelApi' && this.teamServerAttached) {
       const team = await this.deps.teamMcp?.endpointForConversation(resumeSessionId)
       if (team === undefined)
         throw new Error(fill(UI_TEXT.teamRunnerUnavailable, { tool: TEAM_MCP_SERVER_NAME }))
@@ -4390,6 +5260,18 @@ export class ConversationController {
       throw error
     }
     const generation = this.attachmentGeneration
+    if (this.deps.onSessionAttached !== undefined) {
+      try {
+        await this.deps.onSessionAttached(session)
+      } catch (error: unknown) {
+        session.dispose()
+        throw error
+      }
+      if (generation !== this.attachmentGeneration) {
+        session.dispose()
+        return
+      }
+    }
     if (origin === 'started' && this.deps.surface.isSideChat === true) {
       this.sideSessionIds.add(session.sessionId)
     }
@@ -4400,6 +5282,7 @@ export class ConversationController {
     this.session = session
     // A conversation is open here again: an earlier failed opening no longer refuses.
     this.unopenedReason = undefined
+    this.sessionHost = host
     this.sessionKind = host.info.kind
     this.attachedHost = host
     // MSP serves 1.4.3; installed build labels such as 1.4.3-R5018.1 name
@@ -4460,10 +5343,24 @@ export class ConversationController {
     this.noteActivity()
     this.git.sessionChanged(session.sessionId)
     this.startOnCatalogueEffort(this.modelId)
-    await this.applyEffort(session, {
-      effort: this.effort,
-      isThinkingEnabled: this.isThinkingEnabled,
-    })
+    // The first write obeys the served catalogue like every later one: a
+    // composer tier the session's model does not serve is clamped to the
+    // highest tier it does, and a catalogue with no selectable tier sends
+    // nothing instead of a fabricated tier (RVCM1063C #1). The model is the
+    // announced active one, never the resumed handle's requested id: a
+    // session resumed on another model admits against the learnt row
+    // (RVCM1063D #1).
+    const served = this.servedLevels(this.modelId)
+    if (served.length > 0) {
+      if (!served.includes(this.effort)) {
+        this.effort = served.at(-1) ?? DEFAULT_EFFORT
+        this.postComposerState()
+      }
+      await this.applyEffort(session, {
+        effort: this.effort,
+        isThinkingEnabled: this.isThinkingEnabled,
+      })
+    }
     // Fast starts off on every session this surface takes, new or resumed,
     // unless the person chose it before any session existed: that pre-session
     // choice applies to the first session, while a flag left by an earlier
@@ -4516,6 +5413,11 @@ export class ConversationController {
     }
   }
 
+  private async ensureHost(): Promise<AgentHost> {
+    const selected = await this.deps.ensureHost()
+    return this.sessionHost ?? selected
+  }
+
   private async openSession(workspaceRoot: string, generation: number): Promise<AgentSession> {
     // The conversation this panel was asked to show could not be opened:
     // the message is refused with that failure's own words (its card keeps
@@ -4524,7 +5426,7 @@ export class ConversationController {
     if (this.unopenedReason !== undefined) {
       throw new Error(this.unopenedReason)
     }
-    const host = await this.deps.ensureHost()
+    let host = await this.ensureHost()
     this.requireCurrentOpening(generation)
     await this.ensureModels(host)
     this.requireCurrentOpening(generation)
@@ -4533,15 +5435,29 @@ export class ConversationController {
     if (resumed !== undefined) {
       return resumed
     }
-    const mcpServers = await this.mcpServersFor(host)
+    const initialHost = host
+    const resolved = await this.deps.orchestratorSlot?.resolveForNewConversation?.(
+      this.modelId,
+      host,
+    )
     this.requireCurrentOpening(generation)
+    if (resolved !== undefined) host = resolved.host
     // M96 lane T: the orchestrator slot. A new conversation starts on the
     // workspace override, or the picker's model; the pill then shows the
     // resolved model through postSessionInfo.
-    let modelId = this.deps.orchestratorSlot?.modelForNewConversation(this.modelId) ?? this.modelId
-    if (modelId !== this.modelId && !(await this.allowsModel(modelId))) {
+    let modelId =
+      resolved?.modelId ??
+      this.deps.orchestratorSlot?.modelForNewConversation?.(this.modelId) ??
+      this.modelId
+    if (modelId !== this.modelId && !(await this.allowsModel(modelId, host))) {
       modelId = this.modelId
+      host = initialHost
     }
+    if (host !== initialHost) {
+      this.forgetModels()
+      await this.ensureModels(host)
+    }
+    const mcpServers = await this.mcpServersFor(host)
     this.requireCurrentOpening(generation)
     this.requireNonConfidentialModel(modelId)
     const approvalMode = approvalModeFor(this.permissionMode, this.deps.hasApprovalUi)
@@ -4549,6 +5465,15 @@ export class ConversationController {
     // instead of Muse Code's judge (Muse Code 1.4.7); Auto keeps the judge
     // its words describe. Omitted profiles keep the host default.
     const permissionProfile = mspPermissionProfile(approvalMode)
+    // The complete saved settings are checked against the selected model's
+    // current capabilities before the session exists: unsupported values
+    // refuse with their reason instead of starting a session that silently
+    // changes or ignores them.
+    if (resolved?.modelId === modelId) {
+      const { validateOrchestratorSettings } = await import('../../core/team/teamEntry')
+      const unsupported = validateOrchestratorSettings(resolved.settings, modelId)
+      if (unsupported !== undefined) throw new Error(unsupported)
+    }
     const session = await host.startSession({
       workspaceRoot,
       modelId,
@@ -4557,6 +5482,14 @@ export class ConversationController {
       ...(this.isSideChat && { sideChat: true }),
       ...(mcpServers !== undefined && { mcpServers }),
     })
+    // A saved setting is applied last and stays: a valid saved effort becomes
+    // the composer's before attach, so the attach sync carries the saved value
+    // instead of overwriting it with the default, and the pill shows it.
+    const savedEffort = resolved?.modelId === modelId ? resolved.settings?.effort : undefined
+    if (savedEffort !== undefined && isEffortLevel(savedEffort)) {
+      this.effort = savedEffort
+      this.postComposerState()
+    }
     if (mcpServers !== undefined) {
       this.ideSessions.add(session)
     }
@@ -4566,7 +5499,7 @@ export class ConversationController {
       this.requireCurrentOpening(generation)
     }
     this.modelId = session.modelId
-    if (host.info.kind === 'museCode') {
+    if (host.info.kind !== 'modelApi') {
       this.teamServerSessionId = session.sessionId
       try {
         await this.deps.teamMcp?.rememberMode?.(
@@ -4584,9 +5517,37 @@ export class ConversationController {
     this.requireCurrentOpening(generation)
     if (host.info.kind === 'modelApi') {
       this.notice('info', UI_TEXT.modelApiBackendNotice)
+    } else if (host.info.kind === 'external') {
+      // Who pays for the orchestrator, said where the person reads it (D75, D250).
+      // D262: Claude's preset is paid by a key or a Console account only.
+      this.notice(
+        'info',
+        fill(
+          host.info.serverName === CLAUDE_AGENT_LABEL
+            ? UI_TEXT.teamExternalLeaderNoticeClaude
+            : UI_TEXT.teamExternalLeaderNotice,
+          { agent: host.info.serverName },
+        ),
+      )
     } else {
       this.noteShellSandbox()
       void this.offerBundledSkills()
+    }
+    if (resolved?.modelId === modelId) {
+      try {
+        // What the composer sync does not carry is applied last: an exotic
+        // provider tier, and the session's output cap. A failure after the
+        // session exists disposes it instead of leaking it to the host.
+        if (savedEffort !== undefined && !isEffortLevel(savedEffort))
+          await session.setReasoningEffort(savedEffort)
+        if (resolved.settings?.outputCap !== undefined) {
+          if (session.setOutputCap === undefined) throw new Error(UI_TEXT.teamEditor.invalid)
+          await session.setOutputCap(resolved.settings.outputCap)
+        }
+      } catch (error: unknown) {
+        session.dispose()
+        throw error
+      }
     }
     return session
   }
@@ -4736,11 +5697,17 @@ export class ConversationController {
       this.importedSessionIds.add(loaded.session.sessionId)
     }
     this.activeTurnId = loaded.activeTurnId
+    // A resumed conversation keeps its stored effort, Thinking switch and
+    // provider tier: the composer takes the session's own settings before
+    // attach, so the attach sync does not overwrite them with the default
+    // (the cap rides the session snapshot).
+    const restoredTier = this.restoreSessionEffort(loaded.session)
     await this.attach(host, loaded.session, 'continued after a restart')
     this.requireCurrentOpening(generation)
     // A conversation continued after a restart never passed the new-session
     // path: it gets the shell-sandbox notice here instead.
     this.noteShellSandbox()
+    await this.applyRestoredTier(loaded.session, restoredTier)
     try {
       await loaded.session.setApprovalMode(
         approvalModeFor(this.permissionMode, this.deps.hasApprovalUi),
@@ -4937,13 +5904,14 @@ export class ConversationController {
     }
     const generation = this.sendInvalidationEpoch
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (generation !== this.sendInvalidationEpoch || this.isDisposed) {
         return
       }
       // Absent on a Muse Code host (its delete gate stays out of the
       // activation bundle): History offers no Delete there.
       this.canDeleteSessions = host.info.canDeleteSessions ?? false
+      this.canRecapSessions = host.requestSessionRecap !== undefined
       this.watchList(host)
       const records: SessionRecord[] = []
       let cursor: string | undefined
@@ -4960,6 +5928,47 @@ export class ConversationController {
         cursor = result.nextCursor
         if (cursor === undefined) {
           break
+        }
+      }
+      // Bookmarked sessions older than the loaded pages (M88, D67): further
+      // pages until every bookmarked id is found or the list ends. A
+      // bookmark failure never breaks History: the stored titles stand in.
+      if (cursor !== undefined && this.deps.bookmarks !== undefined) {
+        const port = this.deps.bookmarks
+        const workspaceRoot = this.deps.workspaceRoot
+        const missing = new Set<string>()
+        try {
+          const known = new Set(records.map((record) => record.sessionId))
+          const bookmarks = await port.list()
+          for (const bookmark of bookmarks) {
+            if (bookmark.backend === host.info.kind && !known.has(bookmark.sessionId)) {
+              missing.add(bookmark.sessionId)
+            }
+          }
+        } catch (error: unknown) {
+          this.deps.log.info(`Bookmarks refused: ${failureForLog(error)}`)
+        }
+        if (missing.size > 0) {
+          try {
+            records.push(
+              ...(await pageSessionsUntilFound(
+                (next) =>
+                  host.listSessions({
+                    workspaceRoot,
+                    limit: SESSION_LIST_LIMIT,
+                    ...(next !== undefined && { cursor: next }),
+                  }),
+                missing,
+                cursor,
+                () => generation !== this.sendInvalidationEpoch || this.isDisposed,
+              )),
+            )
+          } catch (error: unknown) {
+            this.deps.log.info(`Bookmark pages refused: ${failureForLog(error)}`)
+          }
+          if (generation !== this.sendInvalidationEpoch) {
+            return
+          }
         }
       }
       this.sessionRecords = new Map(records.map((record) => [record.sessionId, record]))
@@ -5019,7 +6028,10 @@ export class ConversationController {
     this.bestOfNManager ??= createBestOfNManager(
       {
         coordinator: this.deps.bestOfNCoordinator,
-        getAccountId: this.deps.modelApiAccountId,
+        getAccountId: async () => {
+          const payer = await this.deps.modelApiAccountId()
+          return payer === undefined ? undefined : payerCredentialSchema.parse(payer)
+        },
         getBudgetScope: async () => await this.deps.bestOfNBudgetScope?.(this.session?.sessionId),
         openWorktree: this.deps.openBestOfNWorktree,
         noteAttemptRequest: this.deps.noteBestOfNRequest,
@@ -5052,6 +6064,9 @@ export class ConversationController {
         onUpdate: (run) => {
           this.lastBestOfNRun = run
           this.post({ type: 'bestOfNUpdate', run })
+          if (run.status !== 'running') {
+            this.playbookPort?.ended(this.session?.sessionId, undefined)
+          }
         },
         log: this.deps.log,
       },
@@ -5145,7 +6160,7 @@ export class ConversationController {
       if (!isCurrent()) return
       const rows = await readSessionBoard(
         {
-          ensureHost: () => this.deps.ensureHost(),
+          ensureHost: () => this.ensureHost(),
           backendOf: (host) => host.info.kind,
           workspaceRoot: this.deps.workspaceRoot,
           isWorkspaceTrusted: () => this.isProjectTrusted(),
@@ -5180,20 +6195,15 @@ export class ConversationController {
   ): Promise<void> {
     const generation = this.sendInvalidationEpoch
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (generation !== this.sendInvalidationEpoch || this.isDisposed) {
         return
       }
       const manager = await this.bestOfN()
       const start = async () =>
         await manager.start({ prompt, attempts, requestCeilingPerAttempt }, host.info.kind)
-      const playbook = this.playbook()
-      if (playbook) {
-        await playbook.dispatch('bestOfN', this.session?.sessionId, undefined, async (signal) => {
-          signal.throwIfAborted()
-          return await start()
-        })
-      } else await start()
+      await (this.playbook()?.dispatch('bestOfN', this.session?.sessionId, undefined, start) ??
+        start())
     } catch (error: unknown) {
       this.deps.log.warn(`A best-of-N run could not be started: ${failureForLog(error)}`)
       if (generation !== this.sendInvalidationEpoch || this.isDisposed) {
@@ -5214,8 +6224,12 @@ export class ConversationController {
       if (generation !== this.sendInvalidationEpoch || this.isDisposed) {
         return
       }
-      if (run.takenBranch !== undefined) {
-        this.notice('info', fill(UI_TEXT.bestOfNTaken, { branch: run.takenBranch }))
+      // The taken attempt's reported spend folds into the originating
+      // conversation's view (C-M77-2): the shared notice names reported
+      // tokens always and a complete reported cost only.
+      const takenNotice = bestOfNTakenNotice(run)
+      if (takenNotice !== undefined) {
+        this.notice('info', takenNotice)
       }
     } catch (error: unknown) {
       this.deps.log.warn(`A best-of-N attempt could not be taken: ${failureForLog(error)}`)
@@ -5301,7 +6315,51 @@ export class ConversationController {
   composer settings are applied to it. A resumed conversation then has
   that standing model applied and read back, and a mismatch refuses
   instead of sending on the wrong model.
+  The session's own effort, Thinking switch and provider tier become the
+  composer's before attach, on every path that adopts a stored session
+  (restart reconnect, History resume, fork): the attach sync then carries
+  the stored values instead of overwriting them with the panel default.
+  Thinking off restores as off, and a stored level brings Thinking back
+  on: restoring it while Thinking stays off would send `none` at attach
+  and lose the level. A provider tier the slider never offers cannot ride
+  the composer, so it is returned pending: the caller re-applies it to
+  the session after attach. A tier the model does not serve is simply not
+  sent, and the session keeps what it holds. One function, called by
+  every path that adopts a stored session.
   */
+  private restoreSessionEffort(session: AgentSession): string | undefined {
+    const resumedEffort = session.currentEffort
+    if (resumedEffort === undefined || resumedEffort === '') return undefined
+    if (resumedEffort === THINKING_OFF_EFFORT) {
+      this.isThinkingEnabled = false
+      this.postComposerState()
+      return undefined
+    }
+    this.isThinkingEnabled = true
+    if (isEffortLevel(resumedEffort)) {
+      this.effort = resumedEffort
+      this.postComposerState()
+      return undefined
+    }
+    this.postComposerState()
+    return resumedEffort
+  }
+
+  /**
+  Re-apply a restored provider tier after attach: the attach sync carries
+  the composer's level, so the stored tier goes back on the session last.
+  A refusal warns like any unapplied effort instead of failing the
+  adoption: the session keeps what the sync carried.
+  */
+  private async applyRestoredTier(session: AgentSession, tier: string | undefined): Promise<void> {
+    if (tier === undefined) return
+    try {
+      await session.setReasoningEffort(tier)
+    } catch (error: unknown) {
+      this.say('warning', `${UI_TEXT.effortNotApplied}: ${describe(error)}`)
+    }
+  }
+
   private async adopt(
     host: AgentHost,
     loaded: LoadedSession,
@@ -5394,6 +6452,18 @@ export class ConversationController {
     // The panel shows this conversation from here on: a session an earlier
     // restart left to resume is not the one a message typed here goes to.
     this.resumeTarget = undefined
+    if (this.deps.onSessionAttached !== undefined) {
+      try {
+        await this.deps.onSessionAttached(loaded.session)
+      } catch (error: unknown) {
+        loaded.session.dispose()
+        throw error
+      }
+      if (generation !== this.sendInvalidationEpoch) {
+        loaded.session.dispose()
+        return false
+      }
+    }
     this.postHistory(loaded.session.sessionId, loaded.history, loaded.activeTurnId)
     this.setTitle(loaded.history.name)
     this.notice('info', `${notice} ${loaded.history.name ?? toSessionRow(loaded.record).title}`)
@@ -5408,6 +6478,11 @@ export class ConversationController {
     }
     // Before attaching: the events held for this surface may end that turn (D26).
     this.activeTurnId = loaded.activeTurnId
+    // History resume and fork restore the session's own effort, Thinking
+    // switch and provider tier before attach, the same restoration a
+    // restart reconnect uses. An imported file never sets the effort: the
+    // panel default stays, as before the restoration (P3-5).
+    const restoredTier = isImported ? undefined : this.restoreSessionEffort(loaded.session)
     await this.attach(host, loaded.session, origin)
     if (generation !== this.sendInvalidationEpoch) {
       return false
@@ -5415,6 +6490,7 @@ export class ConversationController {
     // A resumed, forked or imported session is a new conversation here too:
     // it gets the shell-sandbox notice a brand-new one would have shown.
     this.noteShellSandbox()
+    await this.applyRestoredTier(loaded.session, restoredTier)
     const target = approvalModeFor(this.permissionMode, this.deps.hasApprovalUi)
     try {
       await loaded.session.setApprovalMode(target)
@@ -5498,7 +6574,7 @@ export class ConversationController {
     session: AgentSession,
     generation: number,
   ): Promise<AgentHost | undefined> {
-    const host = await this.deps.ensureHost()
+    const host = await this.ensureHost()
     if (generation !== this.sendInvalidationEpoch || this.session !== session) {
       return undefined
     }
@@ -5546,7 +6622,7 @@ export class ConversationController {
     if (!this.isCurrentSessionAction(source, generation) || source.sessionId !== sourceSessionId) {
       return undefined
     }
-    const host = await this.deps.ensureHost()
+    const host = await this.ensureHost()
     if (!this.isCurrentSessionAction(source, generation)) {
       return undefined
     }
@@ -5826,7 +6902,7 @@ export class ConversationController {
     if (session === undefined) {
       return undefined
     }
-    const host = await this.deps.ensureHost()
+    const host = await this.ensureHost()
     if (!this.isCurrentSessionAction(session, generation)) {
       return undefined
     }
@@ -5908,10 +6984,7 @@ export class ConversationController {
       return undefined
     }
     const { plans } = this.deps
-    if (plans === undefined) {
-      return undefined
-    }
-    if (!this.canUsePlans()) {
+    if (plans === undefined || !this.canUsePlans()) {
       return undefined
     }
     if (this.activeTurnId !== undefined) {
@@ -5948,10 +7021,7 @@ export class ConversationController {
       return { saved: { ...known, isNew: false }, text, markdown, isImported: reply.isImported }
     }
     // `.agents/` is a protected path (D24): the save asks, as a protected write does.
-    if (!(await plans.confirmSave())) {
-      return undefined
-    }
-    if (!this.canUsePlans()) {
+    if (!(await plans.confirmSave()) || !this.canUsePlans()) {
       return undefined
     }
     const saved = await plans.save(content, reply.ownerRecorder)
@@ -6039,9 +7109,10 @@ export class ConversationController {
       return PLAN_MODE
     }
     const mode = this.deps.initialPermissionMode
+    const safeMode = mode === BYPASS_MODE && this.deps.isHardwareWorkspace?.() ? 'auto' : mode
     const isBypassRefused =
       mode === BYPASS_MODE && (!this.deps.isBypassAllowed() || this.deps.isRemoteWindow)
-    return mode === PLAN_MODE || isBypassRefused ? FALLBACK_MODE : mode
+    return mode === PLAN_MODE || isBypassRefused ? FALLBACK_MODE : safeMode
   }
 
   /**
@@ -6082,7 +7153,7 @@ export class ConversationController {
     if (this.refuseAction() !== undefined) {
       return { status: 'refused' }
     }
-    const host = await this.deps.ensureHost()
+    const host = await this.ensureHost()
     if (generation !== this.sendInvalidationEpoch || this.isDisposed || !canStart()) {
       return { status: 'changed' }
     }
@@ -6405,7 +7476,7 @@ export class ConversationController {
     // This operation owns the slot before host/session/history preparation can yield.
     this.pendingHandoff = pending
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (!this.canDistilHandoff(pending)) {
         return false
       }
@@ -6501,7 +7572,7 @@ export class ConversationController {
       if (!this.isStillCurrent(pending)) {
         return
       }
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       const hasConversationToResume = this.session !== undefined || this.resumeTarget !== undefined
       let session = pending.session
       if (hasConversationToResume && session === undefined) {
@@ -6878,11 +7949,11 @@ export class ConversationController {
       this.notice('info', UI_TEXT.restoreTurnRunning)
       return
     }
-    if (!(await this.checkpoints.confirmRestore(rewind !== undefined))) {
-      return
-    }
     // A turn may have started while the confirmation was open.
-    if (this.session !== session) {
+    if (
+      !(await this.checkpoints.confirmRestore(rewind !== undefined)) ||
+      this.session !== session
+    ) {
       return
     }
     if (this.isTurnRunning()) {
@@ -6901,7 +7972,7 @@ export class ConversationController {
     let turnIds: readonly string[] | undefined
     try {
       turnIds = await this.transcriptTurnIds(
-        await this.deps.ensureHost(),
+        await this.ensureHost(),
         session.sessionId,
         message.turnId,
       )
@@ -6938,6 +8009,12 @@ export class ConversationController {
     return this.activeTurnId !== undefined || this.turnSubmissionsInFlight > 0
   }
 
+  private noteTurnSettled(turnId: string, terminal: string): void {
+    for (const listener of this.turnSettledListeners) {
+      listener({ turnId, terminal })
+    }
+  }
+
   /**
   A restore's Redo (M72, M86): never while a turn runs here, and only for
   the conversation shown, which the request names (the store also checks
@@ -6965,7 +8042,7 @@ export class ConversationController {
     await this.checkpoints.redo(restoreId, sourceSessionId, async (fromTurnId) => {
       try {
         const ids = await this.transcriptTurnIds(
-          await this.deps.ensureHost(),
+          await this.ensureHost(),
           sourceSessionId,
           fromTurnId,
         )
@@ -7303,7 +8380,7 @@ export class ConversationController {
       requireCurrent(session)
       // The CLI backend also gets the choice-steering note (M14); the Model
       // API backend carries it in its system prompt.
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       requireCurrent(session)
       if (this.sessionKind !== host.info.kind) {
         throw new Error(UI_TEXT.turnStoppedByRestart)
@@ -7428,34 +8505,37 @@ export class ConversationController {
       if (sandboxNote.length > 0) {
         this.hasToldModelSandboxCannotStart = true
       }
-      this.checkpoints.accepted(
+      this.acceptResubmission(
+        submittedSession,
+        localId,
+        shownText,
+        parts,
+        submission,
         checkpoint,
-        turnId,
-        submission.disposition !== QUEUED_DISPOSITION &&
-          submission.disposition !== STEERED_DISPOSITION,
+        isPlanModeSend,
       )
       if (gitGeneration !== undefined) {
         this.git.generationSubmitted(turnId, gitGeneration)
       }
-      // acceptSubmission below records the card; the Auto reviewer sees the message now (M90).
-      this.noteReviewMessage(shownText)
-      if (typed.some((part) => part.type === 'file' || part.type === 'textFile')) {
-        this.fileMessageIds.add(submission.userMessageId ?? localId)
-      }
+      // Only a plain composer send is retryable by resubmission: a brief,
+      // review card, handoff, git draft or answered question carries state
+      // a replay must not redo.
       if (
-        isPlanModeSend &&
-        this.permissionMode === PLAN_MODE &&
-        submission.disposition !== STEERED_DISPOSITION
+        brief === undefined &&
+        cardText === undefined &&
+        handoff === undefined &&
+        gitDraft === undefined &&
+        question === undefined
       ) {
-        // An ack can land after its own turn completed (D26).
-        if (this.finishedTurns.has(turnId)) {
-          this.planTurnIds.add(turnId)
-        } else {
-          this.pendingPlanTurnIds.add(turnId)
-        }
+        this.rememberRetryableTurn(
+          submittedSession.sessionId,
+          parts,
+          displayText,
+          shownText,
+          submission,
+          localId,
+        )
       }
-      this.noteQueuedMessage(submittedSession, localId, submission)
-      this.acceptSubmission(localId, shownText, submission)
       isGitSubmitted = true
       return { isAccepted: true, hasSetTodos: seededSession !== undefined, turnId }
     } catch (error: unknown) {
@@ -7589,6 +8669,526 @@ export class ConversationController {
     }
   }
 
+  /**
+  Retry on a failed turn the backend judged retryable (RLF-ACPTURNS):
+  resubmits the turn's own remembered parts as a new turn, answered
+  `turnAccepted` or `sendFailed` for the webview's optimistic card. The
+  failed turn's work stays: nothing is taken back. Every refusal is said.
+  Never an automatic resubmit: only this press sends it. The host may have
+  died under the turn and dropped the session: the resubmit re-establishes
+  it like any send (restarts on send, D25), but only for a press that can
+  send — nothing remembered restarts no host.
+  */
+  private async retryTurn(localId: string, turnId: string): Promise<void> {
+    await this.resubmitFailedTurn(localId, turnId, {
+      flag: 'failedRetryable',
+      unavailableReason: UI_TEXT.turnRetryUnavailable,
+      busyReason: UI_TEXT.turnRetryBusy,
+      verb: 'Retrying',
+    })
+  }
+
+  /**
+  Continue after a spent session budget (M88, D67 item 16): the error
+  row's press resubmits the budget-failed turn's own parts, as a retry
+  does, for the budget the person just raised. Only a turn whose
+  failure named the budget may continue; every refusal is said.
+  */
+  private async continueTurn(localId: string, turnId: string): Promise<void> {
+    await this.resubmitFailedTurn(localId, turnId, {
+      flag: 'failedBudget',
+      unavailableReason: UI_TEXT.turnContinueUnavailable,
+      busyReason: UI_TEXT.turnContinueBusy,
+      verb: 'Continuing',
+    })
+  }
+
+  /**
+  A failed turn's manual resubmit, shared by Retry and Continue: only a
+  turn the backend's judgment (or the named budget failure) admits, in
+  its own session, while no turn runs. Answered `turnAccepted` or
+  `sendFailed` for the webview's optimistic card; every refusal is
+  said. The host may have died under the turn and dropped the session:
+  the resubmit re-establishes it like any send (restarts on send,
+  D25), but only for a press that can send — nothing remembered
+  restarts no host.
+  */
+  private async resubmitFailedTurn(
+    localId: string,
+    turnId: string,
+    script: {
+      readonly flag: 'failedRetryable' | 'failedBudget'
+      readonly unavailableReason: string
+      readonly busyReason: string
+      readonly verb: 'Retrying' | 'Continuing'
+    },
+  ): Promise<void> {
+    const remembered = this.retryableTurns.get(turnId)
+    if (remembered?.[script.flag] !== true) {
+      this.post({ type: 'sendFailed', localId, reason: script.unavailableReason })
+      return
+    }
+    if (this.activeTurnId !== undefined) {
+      this.post({ type: 'sendFailed', localId, reason: script.busyReason })
+      return
+    }
+    let session = this.session
+    if (session === undefined) {
+      session = await this.sessionForAction(localId)
+      if (session === undefined) {
+        // That step refused with its own reason already.
+        return
+      }
+    }
+    // A turn may have started while the session re-established above,
+    // so the live read is load-bearing; the rule sees only the
+    // pre-await narrowing (PLAN.md §8).
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- activeTurnId is reassigned by concurrent sends across the await above
+    const isTurnRunning = this.activeTurnId !== undefined
+    const refusal =
+      script.flag === 'failedRetryable'
+        ? retryTurnRefusal({
+            sessionId: session.sessionId,
+            rememberedSessionId: remembered.sessionId,
+            failedRetryable: remembered.failedRetryable,
+            turnRunning: isTurnRunning,
+          })
+        : continueTurnRefusal({
+            sessionId: session.sessionId,
+            rememberedSessionId: remembered.sessionId,
+            failedBudget: remembered.failedBudget,
+            turnRunning: isTurnRunning,
+          })
+    if (refusal === 'unavailable') {
+      this.post({ type: 'sendFailed', localId, reason: script.unavailableReason })
+      return
+    }
+    if (refusal === 'busy') {
+      this.post({ type: 'sendFailed', localId, reason: script.busyReason })
+      return
+    }
+    await this.resubmitRememberedTurn(
+      session,
+      {
+        parts: remembered.parts,
+        displayText: remembered.displayText,
+        shownText: remembered.shownText,
+        localId,
+        // A manual resubmit starts its chain over at zero.
+        resendsUsed: 0,
+      },
+      (error) => {
+        this.deps.log.warn(`${script.verb} turn ${turnId} failed: ${failureForLog(error)}`)
+        this.post({ type: 'sendFailed', localId, reason: describe(error) })
+      },
+    )
+  }
+
+  /**
+  Resume later after a limit (M88, D67 item 16): the failed turn's row
+  offers it at the offer's default minute, and the press opens the
+  schedule editor with the fixed resume prompt seeded at that minute in
+  the turn's own session. A turn the host no longer remembers, or a
+  session that moved on, is said instead of seeded.
+  */
+  private async resumeLater(turnId: string, defaultAtMs: number): Promise<void> {
+    const remembered = this.retryableTurns.get(turnId)
+    const session = this.session
+    if (
+      remembered?.sessionId === undefined ||
+      remembered.sessionId !== session?.sessionId ||
+      !Number.isFinite(defaultAtMs)
+    ) {
+      this.notice('warning', UI_TEXT.turnResumeUnavailable)
+      return
+    }
+    const surfaces = await this.scheduleSurfaces()
+    surfaces.openResumeScheduleOf(
+      this.scheduleSnapshot(),
+      defaultAtMs,
+      CONVERSATION_MODEL_TEXT.resumePrompt,
+    )
+  }
+
+  /**
+  Reads the subscription usage for one failed turn's resume offer (M88,
+  D67 item 16): only on Muse Code, where the spent window lives. Always
+  answers, with or without usage, so the webview's wait ends; a failed
+  read leaves the row ordinary, as if no offer path existed.
+  */
+  private async answerUsageForResume(turnId: string): Promise<void> {
+    if (this.isDisposed) return
+    if (this.sessionKind !== 'museCode') {
+      this.post({ type: 'resumeUsage', turnId })
+      return
+    }
+    try {
+      const host = await this.ensureHost()
+      const usage = await host.readUsage()
+      this.post({ type: 'resumeUsage', turnId, ...(usage !== undefined && { usage }) })
+    } catch (error: unknown) {
+      this.deps.log.warn(`The usage for resuming could not be read: ${failureForLog(error)}`)
+      this.post({ type: 'resumeUsage', turnId })
+    }
+  }
+
+  /**
+  Resubmits a remembered turn's own message in its session (RLF-ACPTURNS,
+  D228): a Retry press and the automatic resend share these steps, and
+  only their failure answers differ. The resubmission's own turn may
+  fail retryably in its turn, continuing from `resendsUsed`.
+  */
+  private async resubmitRememberedTurn(
+    session: AgentSession,
+    resubmission: {
+      readonly parts: readonly TurnPart[]
+      readonly displayText: string | undefined
+      readonly shownText: string
+      readonly localId: string
+      readonly resendsUsed: number
+    },
+    report: (error: unknown) => void,
+  ): Promise<void> {
+    const generation = this.sendInvalidationEpoch
+    const isCurrent = () => this.isCurrentSessionAction(session, generation)
+    let checkpoint: PendingMark | undefined
+    try {
+      await this.autosave()
+      if (!isCurrent()) {
+        throw new Error(UI_TEXT.turnStoppedByRestart)
+      }
+      if (!this.isSideChat) {
+        checkpoint = await this.checkpoints.beforeTurn(session.sessionId)
+        if (!isCurrent()) {
+          this.checkpoints.dropPending(checkpoint)
+          throw new Error(UI_TEXT.turnStoppedByRestart)
+        }
+      }
+      const submission = await this.submit(
+        session,
+        resubmission.parts,
+        resubmission.displayText,
+        false,
+        isCurrent,
+      )
+      if (!isCurrent()) {
+        this.checkpoints.dropPending(checkpoint)
+        throw new Error(UI_TEXT.turnStoppedByRestart)
+      }
+      this.acceptResubmission(
+        session,
+        resubmission.localId,
+        resubmission.shownText,
+        resubmission.parts,
+        submission,
+        checkpoint,
+        this.permissionMode === PLAN_MODE,
+      )
+      this.rememberRetryableTurn(
+        session.sessionId,
+        resubmission.parts,
+        resubmission.displayText,
+        resubmission.shownText,
+        submission,
+        resubmission.localId,
+        resubmission.resendsUsed,
+      )
+    } catch (error: unknown) {
+      this.checkpoints.dropPending(checkpoint)
+      report(error)
+    }
+  }
+
+  /**
+  Whether a failed turn waits out an automatic resend (D228): only a
+  failure the backend judged retryable, on the Muse Code backend (the
+  CLI owns its loop, so our layer resends a continue in the same
+  session), with the send's own parts still remembered and resends left.
+  A duplicate end for the waiting turn is swallowed — it already waits.
+  A spent subscription window (D252) never resends this way: it waits
+  only for the reset, only with the person's opt-in, in
+  `holdForQuotaReset` below.
+  */
+  private holdForResend(event: Extract<AgentEvent, { type: 'turnCompleted' }>): boolean {
+    if (event.quota !== undefined) {
+      return this.holdForQuotaReset(event)
+    }
+    const isTransientFailure = event.terminal === 'failed' && event.retryable === true
+    return isTransientFailure && this.armResendWait(event)
+  }
+
+  /**
+  Whether a quota-exhausted turn waits until the window resets (D252):
+  only a failed quota turn, and only with the person's opt-in
+  (`museCodeQuotaContinue`). The wait honours the provider's reset
+  instant whole, however long; the resend count still bounds the chain
+  (D228, D121). Off by default, and never before the reset: without the
+  opt-in the failure shows at once with Retry.
+  */
+  private holdForQuotaReset(event: Extract<AgentEvent, { type: 'turnCompleted' }>): boolean {
+    const isContinuableQuota =
+      event.terminal === 'failed' &&
+      event.quota !== undefined &&
+      this.deps.museCodeQuotaContinue?.() === true
+    return isContinuableQuota && this.armResendWait(event)
+  }
+
+  /**
+  Arms the shared resend wait both holds run through: on the Muse Code
+  backend, with the send's own parts still remembered and resends left.
+  A duplicate end for the waiting turn is swallowed — it already waits.
+  */
+  private armResendWait(event: Extract<AgentEvent, { type: 'turnCompleted' }>): boolean {
+    const waiting = this.resendWait
+    if (waiting !== undefined) {
+      return waiting.turnId === event.turnId
+    }
+    if (this.isDisposed || this.sessionKind !== 'museCode') {
+      return false
+    }
+    const remembered = this.retryableTurns.get(event.turnId)
+    if (remembered === undefined) {
+      return false
+    }
+    const maxResends = this.deps.museCodeMaxRetries?.() ?? INDUSTRY_RETRY_MAX_RETRIES
+    if (remembered.resendsUsed >= maxResends) {
+      return false
+    }
+    this.resendWait = {
+      turnId: event.turnId,
+      held: event,
+      localId: remembered.localId,
+      sessionId: remembered.sessionId,
+      parts: remembered.parts,
+      displayText: remembered.displayText,
+      shownText: remembered.shownText,
+      resendsUsed: remembered.resendsUsed,
+      abort: new AbortController(),
+    }
+    void this.runResendWait()
+    return true
+  }
+
+  /** Shows the held failure with Retry; the wait is over without resending. */
+  private finalizeResend(): void {
+    const waiting = this.resendWait
+    this.resendWait = undefined
+    if (waiting === undefined || this.isDisposed) {
+      return
+    }
+    this.forward(waiting.held)
+  }
+
+  /**
+  Stops the resend wait (Stop, a new turn): the waiter shows the held
+  failure with Retry. Past the wait (the resend already firing), the
+  turn's own Stop ends the new turn instead.
+  */
+  private abortResend(): void {
+    this.resendWait?.abort.abort()
+  }
+
+  /**
+  Shows the held failure when the wait ended while the session
+  re-established (Stop, a new turn); nothing is left to show once the
+  controller went away. True when the resend must not fire. Decided here,
+  past the awaits above, so no narrowing crosses them.
+  */
+  private abandonResendIfAborted(waiting: {
+    readonly abort: AbortController
+    readonly held: Extract<AgentEvent, { type: 'turnCompleted' }>
+  }): boolean {
+    if (!waiting.abort.signal.aborted && !this.isDisposed) {
+      return false
+    }
+    if (!this.isDisposed) {
+      this.forward(waiting.held)
+    }
+    return true
+  }
+
+  /**
+  The resend wait: names it ("Retrying in Ns (attempt K of N)"), waits
+  it out, resubmits the turn's own message in the same session, through
+  the same steps as a Retry press. Stop, a new turn, the controller
+  going away, or the last attempt shows the held failure with Retry.
+  */
+  private async runResendWait(): Promise<void> {
+    const waiting = this.resendWait
+    if (waiting === undefined) {
+      return
+    }
+    const quota = waiting.held.quota
+    const maxResends = this.deps.museCodeMaxRetries?.() ?? INDUSTRY_RETRY_MAX_RETRIES
+    // A quota wait honours the provider's reset instant whole, however
+    // long (D252): no wait of ours refuses it, as with Retry-After. A
+    // reset already past resubmits at once.
+    const delayMs =
+      quota === undefined
+        ? retryDelayMs(
+            waiting.resendsUsed,
+            INDUSTRY_RETRY_LIMITS,
+            undefined,
+            (this.deps.resendRandom ?? Math.random)(),
+            MODEL_API_RETRY_JITTER_MS,
+          )
+        : Math.max(0, quota.resetsAtMs - this.deps.now())
+    this.deps.log.info(
+      quota === undefined
+        ? `Turn ${waiting.turnId} failed retryably; resending in ${String(delayMs)} ms (attempt ${String(waiting.resendsUsed + 1)} of ${String(maxResends + 1)})`
+        : `Turn ${waiting.turnId} hit a spent subscription window; continuing at the reset (${new Date(quota.resetsAtMs).toISOString()})`,
+    )
+    this.forward({
+      type: 'turnRetry',
+      turnId: waiting.turnId,
+      attempt: waiting.resendsUsed + 1,
+      maxAttempts: maxResends + 1,
+      nextAttempt: waiting.resendsUsed + 2,
+      retryDelayMs: delayMs,
+      reason: waiting.held.reason ?? waiting.held.errorKind ?? waiting.held.terminal,
+      ...(waiting.held.errorKind !== undefined && { errorKind: waiting.held.errorKind }),
+      ...(quota !== undefined && { quota }),
+    })
+    try {
+      await this.resendSleep(delayMs, waiting.abort.signal)
+    } catch (error: unknown) {
+      // The wait ends without resending. An abort (Stop, a new turn, the
+      // controller going away) is the ordinary end; anything else is a
+      // clock fault that must still show the held failure, never swallow
+      // it. NARROW: only a non-abort rejection is reported.
+      if (!waiting.abort.signal.aborted) {
+        this.deps.log.warn(`The resend wait failed: ${failureForLog(error)}`)
+      }
+      if (this.resendWait === waiting) {
+        this.finalizeResend()
+      }
+      return
+    }
+    if (this.resendWait !== waiting) {
+      return
+    }
+    this.resendWait = undefined
+    if (waiting.abort.signal.aborted || this.isDisposed) {
+      if (!this.isDisposed) {
+        this.forward(waiting.held)
+      }
+      return
+    }
+    // The person's limit is live: a change mid-wait refuses the resend
+    // the pre-wait check accepted (lane PR225W1's rule, kept here).
+    const liveMax = this.deps.museCodeMaxRetries?.() ?? INDUSTRY_RETRY_MAX_RETRIES
+    if (waiting.resendsUsed >= liveMax || this.activeTurnId !== undefined) {
+      this.forward(waiting.held)
+      return
+    }
+    // The quota opt-in is live too: turned off mid-wait, the held
+    // failure shows instead of continuing at the reset (D252).
+    if (quota !== undefined && this.deps.museCodeQuotaContinue?.() !== true) {
+      this.forward(waiting.held)
+      return
+    }
+    // The wait fires only in its own conversation: no session is the
+    // crash's drop (re-established below, restarting the host on send),
+    // while another session means the panel moved on, and the held end
+    // belongs to a transcript nothing shows now — bookkeeping ran at
+    // hold time, so there is nothing left to display.
+    const live = this.session
+    if (live !== undefined && live.sessionId !== waiting.sessionId) {
+      this.deps.log.info(
+        `Turn ${waiting.turnId}'s resend ends with its conversation: the panel moved on`,
+      )
+      return
+    }
+    let session = live
+    if (session === undefined) {
+      // No card to mark: a refusal posts its notice, and the held error
+      // below keeps Retry.
+      session = await this.sessionForAction()
+      if (session === undefined) {
+        this.forward(waiting.held)
+        return
+      }
+    }
+    if (this.abandonResendIfAborted(waiting)) {
+      return
+    }
+    const refusal = retryTurnRefusal({
+      sessionId: session.sessionId,
+      rememberedSessionId: waiting.sessionId,
+      // At the reset the quota cause cleared, so the resubmit is
+      // admitted whatever the failure's own judgment said (D252).
+      failedRetryable: true,
+      // A turn may have started while the session re-established above,
+      // so the live read is load-bearing; the rule sees only the
+      // pre-await narrowing (PLAN.md §8).
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- activeTurnId is reassigned by concurrent sends across the await above
+      turnRunning: this.activeTurnId !== undefined,
+    })
+    if (refusal !== undefined) {
+      this.forward(waiting.held)
+      return
+    }
+    // Fresh, not held: whatever the wait's own span moved (the crash's
+    // drop above all) is settled by now, and only a move from here —
+    // another conversation, another send — overtakes the resend.
+    // The resend's own turn may fail retryably in its turn: its chain
+    // continues where this one left off.
+    await this.resubmitRememberedTurn(
+      session,
+      {
+        parts: waiting.parts,
+        displayText: waiting.displayText,
+        shownText: waiting.shownText,
+        localId: waiting.localId,
+        resendsUsed: waiting.resendsUsed + 1,
+      },
+      (error) => {
+        this.deps.log.warn(`Resending turn ${waiting.turnId} failed: ${failureForLog(error)}`)
+        this.forward(waiting.held)
+      },
+    )
+  }
+
+  /** The resend wait's clock: the injected one in tests, a real abortable wait in production. */
+  private resendSleep(ms: number, signal: AbortSignal): Promise<void> {
+    return this.injectedSleep(this.deps.resendSleep, ms, signal)
+  }
+
+  /** The empty-catalogue retry's clock (RLF-EMPTYCAT): the injected one in tests, a real abortable wait in production. */
+  private catalogueSleep(ms: number, signal: AbortSignal): Promise<void> {
+    return this.injectedSleep(this.deps.catalogueRetrySleep, ms, signal)
+  }
+
+  /**
+  An abortable wait on the injected clock, or a real timer in
+  production. Waits stay under one timer (8 s ceiling with jitter), so
+  a single timer holds them.
+  */
+  private injectedSleep(
+    injected: ((ms: number, signal: AbortSignal) => Promise<void>) | undefined,
+    ms: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (injected !== undefined) {
+      return injected(ms, signal)
+    }
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new Error(UI_TEXT.turnStoppedByRestart))
+        return
+      }
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, ms)
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(new Error(UI_TEXT.turnStoppedByRestart))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
   /** A brief that failed leaves no todo list behind (M79): its steps were never sent. */
   private takeBackTodos(session: AgentSession): void {
     try {
@@ -7596,6 +9196,89 @@ export class ConversationController {
     } catch (error: unknown) {
       this.deps.log.warn(`The brief's todo list could not be taken back: ${errorKind(error)}`)
     }
+  }
+
+  /**
+  A plain send's parts, kept for Retry (RLF-ACPTURNS): a failed turn the
+  backend judged retryable resubmits these. A steer joins another turn,
+  so it never replaces that turn's starter; oldest forgotten past the
+  bound. The card's local id and the resends the chain already used ride
+  along for the automatic resend (D228): a manual retry starts its chain
+  over at zero.
+  */
+  private rememberRetryableTurn(
+    sessionId: string,
+    parts: readonly TurnPart[],
+    displayText: string | undefined,
+    shownText: string,
+    submission: TurnSubmission,
+    localId: string,
+    resendsUsed = 0,
+  ): void {
+    if (submission.disposition === STEERED_DISPOSITION) {
+      return
+    }
+    this.retryableTurns.set(submission.turnId, {
+      sessionId,
+      parts,
+      displayText,
+      shownText,
+      localId,
+      resendsUsed,
+      failedRetryable: undefined,
+      failedBudget: undefined,
+    })
+    if (this.retryableTurns.size <= RETRYABLE_TURNS_KEPT) {
+      return
+    }
+    const [oldest] = this.retryableTurns.keys()
+    if (oldest === undefined) {
+      return
+    }
+    this.retryableTurns.delete(oldest)
+  }
+
+  /**
+  An accepted send's tail, shared by the composer send and a turn retry
+  (RLF-ACPTURNS): the checkpoint, the review note, the file marks, the
+  Plan-mode mark and the card's accept. Both call it once per accepted
+  submission; the git generation stays the composer's own.
+  */
+  private acceptResubmission(
+    session: AgentSession,
+    localId: string,
+    shownText: string,
+    parts: readonly TurnPart[],
+    submission: TurnSubmission,
+    checkpoint: PendingMark | undefined,
+    isPlanModeSend: boolean,
+  ): void {
+    const { turnId } = submission
+    this.checkpoints.accepted(
+      checkpoint,
+      turnId,
+      submission.disposition !== QUEUED_DISPOSITION &&
+        submission.disposition !== STEERED_DISPOSITION,
+    )
+    // acceptSubmission below records the card; the Auto reviewer sees the message now (M90).
+    this.noteReviewMessage(shownText)
+    if (parts.some((part) => part.type === 'file' || part.type === 'textFile')) {
+      this.fileMessageIds.add(submission.userMessageId ?? localId)
+    }
+    if (
+      isPlanModeSend &&
+      this.permissionMode === PLAN_MODE &&
+      submission.disposition !== STEERED_DISPOSITION
+    ) {
+      // An ack can land after its own turn completed (D26).
+      if (this.finishedTurns.has(turnId)) {
+        this.planTurnIds.add(turnId)
+      } else {
+        this.pendingPlanTurnIds.add(turnId)
+      }
+    }
+    this.noteQueuedMessage(session, localId, submission)
+    this.acceptSubmission(localId, shownText, submission)
   }
 
   /** The host took the card's turn: the card is sent, and its turn runs unless it queued. */
@@ -7814,7 +9497,7 @@ export class ConversationController {
       if (isMaterialCurrent?.() === false) {
         throw new Error(UI_TEXT.turnStoppedByRestart)
       }
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (
         !this.isCurrentSessionAction(session, generation) ||
         this.sessionKind !== host.info.kind ||
@@ -8028,60 +9711,51 @@ export class ConversationController {
     }
   }
 
-  /** The review turn on the session: the Reviewer's where the backend has one, else in Plan mode. */
-  private playbook(): PanelPlaybookPort | undefined {
-    this.playbookPort ??= this.deps.playbook?.()
+  /**
+  This conversation's playbook (M116), from the window's lazy bundle on
+  first use. What it does lives there; the conversation lends it a notice,
+  its backend and who admits a subagent in that backend's mode now.
+  */
+  private playbook(): PlaybookConversation | undefined {
+    this.playbookPort ??= this.deps.playbook?.({
+      notice: (level, text, hasAction) => {
+        this.deps.log.info(`${NOTICE_PREFIX}${text}`)
+        this.post({ type: 'notice', level, text, ...(hasAction && { actions: ['openPlaybook'] }) })
+      },
+      backend: this.deps.ensureHost,
+      log: this.deps.log,
+    })
     return this.playbookPort
   }
 
+  /**
+  A review of files no child agent of this conversation changed is sent
+  exactly as it is, and the playbook's bundle is not even loaded for it.
+  Otherwise the review turn goes through the playbook (M116, D96.16).
+  */
   private async withPlaybookReview(
     session: AgentSession,
     parts: readonly TurnPart[],
     files: readonly string[],
     submit: (parts: readonly TurnPart[]) => Promise<TurnSubmission>,
   ): Promise<TurnSubmission> {
-    const ticket = this.playbook()?.review(session.sessionId, files)
-    if (!ticket) return await submit(parts)
-    let unsubscribe: (() => void) | undefined
-    const stop = () => {
-      unsubscribe?.()
-      this.playbookReviews.delete(ticket)
-      try {
-        ticket.cancel()
-      } catch (error) {
-        this.deps.log.warn(`Cancelling a playbook review failed: ${failureForLog(error)}`)
-        this.notice('error', UI_TEXT.playbookUnavailable, undefined, error)
-      }
+    const bestOfN = this.lastBestOfNRun
+    const playbook =
+      files.length === 0 || (this.childAgents.size === 0 && bestOfN?.takenBranch === undefined)
+        ? undefined
+        : this.playbook()
+    if (playbook === undefined) {
+      return await submit(parts)
     }
-    const failed = (error: unknown) => {
-      stop()
-      this.notice('error', UI_TEXT.playbookUnavailable, undefined, error)
-    }
-    this.playbookReviews.set(ticket, stop)
-    try {
-      unsubscribe = session.onEvent((event) => {
-        try {
-          ticket.observe(event)
-          if (ticket.isClosed) stop()
-        } catch (error) {
-          this.deps.log.warn(`A playbook review event could not be read: ${failureForLog(error)}`)
-          failed(error)
-        }
-      })
-      const submission = await submit(ticket.parts(parts))
-      // An accepted turn still belongs in the transcript even if its result cannot certify.
-      try {
-        ticket.bind(submission.turnId)
-        if (ticket.isClosed) stop()
-      } catch (error) {
-        this.deps.log.warn(`A playbook review turn could not be bound: ${failureForLog(error)}`)
-        failed(error)
-      }
-      return submission
-    } catch (error) {
-      stop()
-      throw error
-    }
+    return await playbook.review({
+      sessionId: session.sessionId,
+      files,
+      agents: Array.from(this.childAgents, ([sessionId, agentId]) => ({ agentId, sessionId })),
+      bestOfN,
+      parts,
+      listen: (listener) => session.onEvent(listener),
+      submit,
+    })
   }
 
   /** The review turn on the session: the Reviewer's where the backend has one, else in Plan mode. */
@@ -8230,10 +9904,11 @@ export class ConversationController {
 
   /** The mode a review hands back: Bypass only while its setting still allows it (D24). */
   private restorableMode(mode: PermissionMode, bypassEpoch: number): PermissionMode {
+    const safeMode = mode === BYPASS_MODE && this.deps.isHardwareWorkspace?.() ? 'auto' : mode
     return mode === BYPASS_MODE &&
       (!this.deps.isBypassAllowed() || bypassEpoch !== this.bypassRevocationEpoch)
       ? FALLBACK_MODE
-      : mode
+      : safeMode
   }
 
   // --- Playback (D203) ---
@@ -8798,7 +10473,7 @@ export class ConversationController {
         return
       }
       targetSessionId = session.sessionId
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (this.accountStopEpoch > generation || this.accountStopsInFlight > 0) {
         // The conversation ended with the account: nothing to say in it.
         result(false)
@@ -8898,7 +10573,7 @@ export class ConversationController {
   private async refreshGoal(session: AgentSession, generation: number): Promise<void> {
     const goalEventsAtStart = this.goalEventCount
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (!this.isCurrentSessionAction(session, generation)) {
         return
       }
@@ -8946,9 +10621,12 @@ export class ConversationController {
   }
 
   /** A schedule command's panel: the v2 surface over this workspace. */
-  private async openSchedules(initialView: 'list' | 'timeline' | 'editor'): Promise<void> {
+  private async openSchedules(
+    initialView: 'list' | 'timeline' | 'editor',
+    seed?: 'composer',
+  ): Promise<void> {
     const surfaces = await this.scheduleSurfaces()
-    surfaces.openSchedulesOf(this.scheduleSnapshot(), initialView)
+    surfaces.openSchedulesOf(this.scheduleSnapshot(), initialView, seed)
   }
 
   private async runSchedule(id: string, occurrenceMs: number): Promise<void> {
@@ -8958,6 +10636,10 @@ export class ConversationController {
 
   private async cancel(): Promise<void> {
     this.legalScanStop?.abort()
+    // D228: Stop ends the resend wait first — even with no session (a
+    // dead host's wait) — and the waiter shows the held failure with
+    // Retry. Past the wait, the turn's own cancel below ends the resend.
+    this.abortResend()
     if (this.session === undefined) {
       return
     }
@@ -8985,7 +10667,7 @@ export class ConversationController {
   Confidential BYO selection resolves current host privacy facts, even
   before the wizard's first save or after a saved route changes.
   */
-  private async allowsModel(modelId: string): Promise<boolean> {
+  private async allowsModel(modelId: string, selectedHost?: AgentHost): Promise<boolean> {
     if (this.deps.isConfidentialWorkspace() && isContributorModel(modelId)) {
       this.notice('warning', UI_TEXT.contributorBlocked)
       return false
@@ -8994,7 +10676,7 @@ export class ConversationController {
       const generation = this.modelGeneration
       const actionGeneration = this.sendInvalidationEpoch
       try {
-        const host = await this.deps.ensureHost()
+        const host = selectedHost ?? (await this.ensureHost())
         const listed = await host.listModels()
         if (
           this.isDisposed ||
@@ -9064,6 +10746,7 @@ export class ConversationController {
         if (appliedModel !== modelId && this.session.fireExtensionHook !== undefined) {
           this.modelId = appliedModel
           this.postSessionInfo(appliedModel)
+          this.invalidateEstimateOnProviderSwitch(previous)
           return
         }
       } catch (error: unknown) {
@@ -9073,29 +10756,22 @@ export class ConversationController {
         return
       }
     }
+    this.invalidateEstimateOnProviderSwitch(previous)
     this.postSessionInfo(modelId)
     // A tier the new model does not serve would fail its turns with a 400
     // (muse-spark-1.2 has no `max`); drop to the model's own default where
     // the backend knows it, else the highest tier it does serve.
-    const levels = this.modelEffortLevels(modelId)
+    const levels = this.servedLevels(modelId)
     const startEffort = this.unchosenEffort(modelId)
     if (startEffort !== undefined && startEffort !== this.effort) {
       await this.updateEffort(startEffort, this.isThinkingEnabled)
-    } else if (!levels.includes(this.effort)) {
+    } else if (levels.length > 0 && !levels.includes(this.effort)) {
       await this.updateEffort(this.modelDefaultEffort(modelId, levels), this.isThinkingEnabled)
     }
     // Fast never survives a model change: it is off by default, and the
     // new model may list no priority tier at all. Off is sent even when the
     // panel already shows it off, so the session never keeps an old tier.
     await this.updateFast(false)
-  }
-
-  /** The tiers a model serves: its own list where the backend knows it. */
-  private modelEffortLevels(modelId: string): readonly EffortLevel[] {
-    return effortLevelsFor(
-      modelId,
-      this.models?.find((model) => model.modelId === modelId)?.effortLevels,
-    )
   }
 
   /**
@@ -9118,7 +10794,7 @@ export class ConversationController {
   private unchosenEffort(modelId: string): EffortLevel | undefined {
     if (this.isEffortChosen) return undefined
     const fallback = this.models?.find((model) => model.modelId === modelId)?.defaultEffort
-    return fallback !== undefined && this.modelEffortLevels(modelId).includes(fallback)
+    return fallback !== undefined && this.servedLevels(modelId).includes(fallback)
       ? fallback
       : undefined
   }
@@ -9137,13 +10813,26 @@ export class ConversationController {
     this.effort = effort
     this.isThinkingEnabled = isThinkingEnabled
     const { session } = this
-    const kept = session === undefined ? undefined : await this.applyEffort(session, previous)
+    // A catalogue with no selectable tier sends nothing instead of a
+    // fabricated tier (RVCM1063D #2): Thinking toggling back on restores no
+    // wire value where none is served. Thinking off still sends its
+    // supported `none`. The refusal is said, and the turn still goes.
+    const served = this.servedLevels(this.modelId)
+    let kept: ComposerEffort | undefined
+    if (session === undefined) {
+      kept = undefined
+    } else if (isThinkingEnabled && served.length === 0) {
+      kept = undefined
+      this.notice('warning', UI_TEXT.execEffortUnavailable)
+    } else {
+      kept = await this.applyEffort(session, previous)
+    }
     // The session kept its effort, so the composer shows it again, unless
     // the model no longer serves it (a model switch dropped the tier).
     if (
       kept !== undefined &&
       this.session === session &&
-      this.modelEffortLevels(this.modelId).includes(kept.effort)
+      this.servedLevels(this.modelId).includes(kept.effort)
     ) {
       this.effort = kept.effort
       this.isThinkingEnabled = kept.isThinkingEnabled
@@ -9232,6 +10921,14 @@ export class ConversationController {
   private async setPermissionMode(mode: PermissionMode): Promise<void> {
     if (this.session !== undefined) this.deps.judge?.discardSession(this.session.sessionId)
     this.clearJudgeCards()
+    if (
+      this.deps.isHardwareWorkspace?.() &&
+      !availablePermissionModes(this.deps.isBypassAllowed(), true).includes(mode)
+    ) {
+      this.notice('info', UI_TEXT.hardwareBypassNotice)
+      this.postComposerState()
+      return
+    }
     this.legalFixPreviews?.invalidate()
     if (mode !== 'plan' && this.isSideChat) {
       this.notice('info', UI_TEXT.sideChatPlanOnly)
@@ -9402,6 +11099,33 @@ export class ConversationController {
     this.post({ type: 'attachmentsCleared' })
   }
 
+  /**
+  The compaction card's Unpin (RLF-PINNED): the session drops the pin and
+  re-shows its card; a backend without pins says so instead of agreeing.
+  */
+  private async unpinConstraint(text: string): Promise<void> {
+    const generation = this.sendInvalidationEpoch
+    const session = await this.sessionForAction()
+    if (!this.isCurrentSessionAction(session, generation)) {
+      return
+    }
+    try {
+      if (session.unpinConstraint === undefined) {
+        this.notice('info', UI_TEXT.pinnedConstraintsUnsupported)
+        return
+      }
+      if (session.unpinConstraint(text)) {
+        this.notice('info', fill(UI_TEXT.pinnedConstraintRemoved, { constraint: text }))
+      }
+    } catch (error: unknown) {
+      this.deps.log.warn(`A pinned constraint could not be removed: ${failureForLog(error)}`)
+      if (!this.isCurrentSessionAction(session, generation)) {
+        return
+      }
+      this.notice('error', describe(error), undefined, error)
+    }
+  }
+
   private async compact(): Promise<void> {
     const generation = this.sendInvalidationEpoch
     const session = await this.sessionForAction()
@@ -9420,6 +11144,8 @@ export class ConversationController {
         )
       } else if (outcome.status === CANCELLED_STATUS) {
         this.notice('info', UI_TEXT.compactionStoppedNotice)
+      } else {
+        this.notice('info', compactResultText(outcome))
       }
     } catch (error: unknown) {
       this.deps.log.warn(`A conversation could not be compacted: ${failureForLog(error)}`)
@@ -9457,6 +11183,66 @@ export class ConversationController {
     }
   }
 
+  /**
+  The feedback dialog's scrubbed preview (C-M106-3R2): registered literals
+  stay in the host, so the dialog approves exactly what would be sent. A
+  session without the port previews the note unchanged; the dialog still
+  applies the shared credential-pattern detector locally.
+  */
+  private previewFeedback(requestId: number, note: string): void {
+    const preview = this.session?.previewFeedbackNote?.(note) ?? note
+    this.post({ type: 'feedbackPreview', requestId, note: preview })
+  }
+
+  /**
+  The dialog's confirmed note with its classification. Refused before
+  dispatch without a session, without the port (the Model API backend has
+  no `feedback/submit`), for another session, or for a classification
+  outside the client-selected vocabulary; the host reader refuses
+  record-attached receipts, which this dialog never offers.
+  */
+  private async submitSessionFeedback(
+    message: Extract<ConversationMessage, { type: 'submitFeedback' }>,
+  ): Promise<void> {
+    const session = this.session
+    const classification = feedbackClassificationSchema.safeParse(message.classification)
+    const submit = session?.submitFeedback
+    if (
+      session === undefined ||
+      submit === undefined ||
+      message.sessionId !== session.sessionId ||
+      !classification.success
+    ) {
+      this.post({
+        type: 'feedbackOutcome',
+        requestId: message.requestId,
+        error: UI_TEXT.feedbackFailed,
+      })
+      return
+    }
+    try {
+      const outcome = await submit({
+        sessionId: message.sessionId,
+        classification: classification.data,
+        note: message.note,
+        withFiles: false,
+        attachSessionRecord: false,
+      })
+      this.post({ type: 'feedbackOutcome', requestId: message.requestId, outcome })
+    } catch (error: unknown) {
+      // The dialog carries the reason; the log keeps only its kind (never a
+      // note), like any other refused webview promise.
+      this.deps.log.warn(
+        `Feedback submit refused (${errorKind(error)}); the dialog carries the reason`,
+      )
+      this.post({
+        type: 'feedbackOutcome',
+        requestId: message.requestId,
+        error: error instanceof Error ? error.message : UI_TEXT.feedbackFailed,
+      })
+    }
+  }
+
   private async searchMentions(requestId: number, query: string): Promise<void> {
     try {
       const items = await this.deps.mentions.search(query, MENTION_RESULT_LIMIT)
@@ -9481,7 +11267,7 @@ export class ConversationController {
     }
     let host: AgentHost
     try {
-      host = await this.deps.ensureHost()
+      host = await this.ensureHost()
     } catch (error: unknown) {
       this.deps.log.warn(`An attachment could not be admitted: ${failureForLog(error)}`)
       if (
@@ -9785,7 +11571,7 @@ export class ConversationController {
     }
     if (!isCurrent()) return undefined
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (!isCurrent()) return undefined
       if (host.info.kind !== 'modelApi') {
         rejected(UI_TEXT.media.museCodeRefusal)
@@ -10007,7 +11793,7 @@ export class ConversationController {
     }
   }
 
-  private async runHostAction(action: HostAction): Promise<void> {
+  private async runHostAction(action: HostAction, query?: string): Promise<void> {
     if (action === 'reload') {
       // The webview's error boundary asked for a fresh document (M11).
       this.deps.surface.reload()
@@ -10018,12 +11804,28 @@ export class ConversationController {
       this.openTasksTab()
       return
     }
+    if (action === 'showPlans') {
+      // The portable presentation pages' opener (M104 lane D): the same
+      // saved-plans list the showPlans message opens, the controller's own.
+      await this.onePlanAction(() => this.showPlans())
+      return
+    }
+    if (action === 'openPlaybook') {
+      // A why-note's button (M116): asked and answered in the lazy bundle.
+      try {
+        await this.playbook()?.act(this.session?.sessionId)
+      } catch (error: unknown) {
+        this.deps.log.error(`A playbook action failed (shown already): ${failureForLog(error)}`)
+        this.say('error', UI_TEXT.playbookUnavailable)
+      }
+      return
+    }
     // A restart asked for from a fault's notice: the session it names is
     // said again should the fault outlive the restart.
     const restartedFault =
       action === 'restartMuseCode' ? this.faultKey('approvalReplay') : undefined
     try {
-      await this.deps.runHostAction(action)
+      await this.deps.runHostAction(action, query)
     } catch (error: unknown) {
       this.deps.log.warn(`A host action failed: ${failureForLog(error)}`)
       this.notice(
@@ -10050,7 +11852,7 @@ export class ConversationController {
   */
   private async readUsage(): Promise<void> {
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (this.usageHost !== host) {
         this.usageHost = host
         this.latestUsage = undefined
@@ -10062,7 +11864,11 @@ export class ConversationController {
           if (this.usageHost === watched) {
             this.usageEventRevision += 1
           }
-          void this.postUsage(watched, usage)
+          // Owned: a refresh failure goes to the log, never an unhandled
+          // rejection in the extension host.
+          void this.postUsage(watched, usage).catch(() => {
+            this.deps.log.warn('Usage refresh could not be read')
+          })
         }),
       )
       const subscription = await host.readUsage()
@@ -10142,7 +11948,6 @@ export class ConversationController {
         // The recording port logs its fixed diagnostic once; live sources still render.
       }
     }
-    const insights = host.info.kind === 'museCode' ? await this.deps.usageInsights() : undefined
     if (this.deps.readProviderKeyUsage !== undefined) {
       try {
         const observations = await this.deps.readProviderKeyUsage()
@@ -10161,10 +11966,29 @@ export class ConversationController {
         this.deps.log.warn('Provider key usage could not be read')
       }
     }
+    // Trace failure is disclosed without hiding subscription or provider usage.
+    let chatInsights: TraceInsights | undefined
+    if (host.info.kind === 'museCode') {
+      try {
+        chatInsights = await this.deps.usageInsights()
+      } catch {
+        this.deps.log.warn('Usage insights could not be read')
+      }
+    }
     // An older read or a stopped host must not replace a newer observation.
     if (!this.canPostUsage(host) || this.latestUsage !== shown) {
       return
     }
+    // The "no trace logs" sentence is reachable only through `empty` (the
+    // listing succeeded and found no file): never from an error, which
+    // reads `unavailable`, and never from a stale stand-in.
+    const insightsState =
+      chatInsights === undefined
+        ? ('unavailable' as const)
+        : (chatInsights.notice ??
+          (chatInsights.report === undefined && chatInsights.empty
+            ? ('empty' as const)
+            : undefined))
     this.post({
       type: 'usageReport',
       ...(serviceStatus !== undefined && { serviceStatus }),
@@ -10172,7 +11996,8 @@ export class ConversationController {
       account,
       ...(providers.length > 0 && { providers }),
       ...(shown !== undefined && { subscription: shown }),
-      ...(insights !== undefined && { insights }),
+      ...(chatInsights?.report !== undefined && { insights: chatInsights.report }),
+      ...(host.info.kind === 'museCode' && insightsState !== undefined && { insightsState }),
       ...(host.readPlanUsage !== undefined && { plans: [...host.readPlanUsage()] }),
     })
   }
@@ -10192,7 +12017,7 @@ export class ConversationController {
     }
     try {
       if (action === 'continue' || action === 'retry') {
-        const host = await this.deps.ensureHost()
+        const host = await this.ensureHost()
         const history = await host.readSession(session.sessionId)
         if (!this.isCurrentSessionAction(session, generation)) return
         const agent = history.items.findLast((item) => item.subagentId === subagentId)
@@ -10215,13 +12040,42 @@ export class ConversationController {
         const refusal = panelRecoveryRefusal(agent, current)
         if (refusal !== undefined) throw new Error(refusal)
       }
-      await session.controlSubagent(subagentId, action)
+      const isChildWork = CHILD_WORK_ACTIONS.has(action)
+      if (!isChildWork) {
+        // The child's state is about to change in the backend, and its row
+        // says so only afterwards: until then nothing says it is at work.
+        this.childrenAtWork.delete(subagentId)
+      }
+      await this.onChild(isChildWork, session, subagentId, () =>
+        session.controlSubagent(subagentId, action),
+      )
     } catch (error: unknown) {
       this.deps.log.warn(`A subagent could not be controlled: ${failureForLog(error)}`)
       if (this.isCurrentSessionAction(session, generation)) {
         this.notice('error', `${UI_TEXT.agentControlFailed}: ${describe(error)}`, undefined, error)
       }
     }
+  }
+
+  /**
+  The person's own action on a child. One that starts or resumes the
+  child's work is a dispatch: the window's playbook admits it first, as a
+  `delegate` round, and a refusal sends the backend nothing (M116, PLAN.md
+  D96.17). Anything else, and every action in a window with no playbook,
+  goes to the backend as it is.
+  */
+  private async onChild(
+    isChildWork: boolean,
+    session: AgentSession,
+    subagentId: string,
+    act: () => Promise<void>,
+  ): Promise<void> {
+    await ((isChildWork ? this.playbook() : undefined)?.dispatch(
+      'delegate',
+      session.sessionId,
+      subagentId,
+      act,
+    ) ?? act())
   }
 
   private async messageSubagent(
@@ -10235,22 +12089,134 @@ export class ConversationController {
       return
     }
     try {
-      const send = async () => {
-        await session.messageSubagent(subagentId, body.trim(), isFollowup)
-      }
-      const playbook = isFollowup ? this.playbook() : undefined
-      if (playbook) {
-        await playbook.dispatch('delegate', session.sessionId, subagentId, async (signal) => {
-          signal.throwIfAborted()
-          await send()
-        })
-      } else await send()
+      // Whether the message would be new work is the host's to say, from the
+      // child's own row: a note only to a child that row says is at work.
+      // What the webview believed when it drew the row can add to that, and
+      // never take from it.
+      await this.onChild(
+        isFollowup || !this.childrenAtWork.has(subagentId),
+        session,
+        subagentId,
+        () => session.messageSubagent(subagentId, body.trim(), isFollowup),
+      )
     } catch (error: unknown) {
       this.deps.log.warn(`A subagent message could not be sent: ${failureForLog(error)}`)
       if (this.isCurrentSessionAction(session, generation)) {
         this.notice('error', `${UI_TEXT.agentControlFailed}: ${describe(error)}`, undefined, error)
       }
     }
+  }
+
+  /**
+  An owner control on a workflow run from its card (RLF-M47): cancel,
+  pause and resume drive the run, skip and retry its in-flight attempt.
+  The run's item updates carry the outcome. Retry re-runs the agent, so
+  it confirms first, like a subagent recovery; the rest go at once, like
+  a task stop.
+  */
+  private async controlWorkflow(
+    workflowRunId: string,
+    control: WorkflowControl,
+    childId: string | undefined,
+    childLabel: string | undefined,
+  ): Promise<void> {
+    const session = this.session
+    const generation = this.sendInvalidationEpoch
+    if (!this.isCurrentSessionAction(session, generation)) {
+      return
+    }
+    try {
+      switch (control) {
+        case 'skip':
+        case 'retry': {
+          await this.controlWorkflowChild(
+            session,
+            generation,
+            workflowRunId,
+            control,
+            childId,
+            childLabel,
+          )
+          break
+        }
+        case 'cancel': {
+          if (session.cancelWorkflowRun === undefined) throw new Error(UI_TEXT.workflowUnsupported)
+          await session.cancelWorkflowRun(workflowRunId)
+          break
+        }
+        case 'pause': {
+          if (session.pauseWorkflowRun === undefined) throw new Error(UI_TEXT.workflowUnsupported)
+          await session.pauseWorkflowRun(workflowRunId)
+          if (this.isCurrentSessionAction(session, generation)) {
+            this.post({ type: 'workflowPaused', workflowRunId, paused: true })
+          }
+          break
+        }
+        case 'resume': {
+          if (session.resumeWorkflowRun === undefined) throw new Error(UI_TEXT.workflowUnsupported)
+          await session.resumeWorkflowRun(workflowRunId)
+          if (this.isCurrentSessionAction(session, generation)) {
+            this.post({ type: 'workflowPaused', workflowRunId, paused: false })
+          }
+          break
+        }
+      }
+    } catch (error: unknown) {
+      this.deps.log.warn(`A workflow could not be controlled: ${failureForLog(error)}`)
+      if (this.isCurrentSessionAction(session, generation)) {
+        this.notice(
+          'error',
+          `${UI_TEXT.workflowControlFailed}: ${describe(error)}`,
+          undefined,
+          error,
+        )
+      }
+    }
+  }
+
+  /**
+  Skip or retry one workflow agent (RLF-M47): the host re-reads the run
+  and keys the in-flight attempt itself, never trusting the panel's,
+  and re-keys once more past the retry's confirmation.
+  */
+  private async controlWorkflowChild(
+    session: AgentSession,
+    generation: number,
+    workflowRunId: string,
+    control: 'skip' | 'retry',
+    childId: string | undefined,
+    childLabel: string | undefined,
+  ): Promise<void> {
+    if (session.controlWorkflowChild === undefined) throw new Error(UI_TEXT.workflowUnsupported)
+    if (childId === undefined) throw new Error(UI_TEXT.agentGone)
+    const host = await this.ensureHost()
+    const readAttempt = async (): Promise<number> => {
+      const history = await host.readSession(session.sessionId)
+      const attempt = workflowChildAttempt(history.items, workflowRunId, childId)
+      if (attempt === 'gone') throw new Error(UI_TEXT.agentGone)
+      if (attempt === 'idle') throw new Error(UI_TEXT.workflowChildNotRunning)
+      return attempt
+    }
+    let attempt = await readAttempt()
+    if (!this.isCurrentSessionAction(session, generation)) return
+    if (control === 'retry') {
+      const title = UI_TEXT.agentRetry
+      if (
+        !(await this.deps.confirmFileAction(
+          title,
+          fill(UI_TEXT.agentRecoveryConfirm, {
+            action: title,
+            objective: childLabel ?? childId,
+          }),
+          title,
+        )) ||
+        !this.isCurrentSessionAction(session, generation)
+      )
+        return
+      attempt = await readAttempt()
+      if (!this.isCurrentSessionAction(session, generation)) return
+    }
+    await session.controlWorkflowChild({ workflowRunId, childId, attempt, action: control })
   }
 
   /** "Export conversation…" (M30): nothing to export before the first message. */
@@ -10343,6 +12309,34 @@ export class ConversationController {
     this.estimatePending = undefined
     this.lastEstimateInputs = undefined
     this.lastEstimateSection = undefined
+    this.lastEstimateGeneration = undefined
+  }
+
+  /**
+  Edge 4: what was computed under a generation dies with it. A forecast
+  read under a replaced credential is withdrawn with a true sentence and
+  can never be delivered, displayed or spun up here.
+  */
+  private withdrawEstimate(correlation: { readonly requestId?: string } = {}): void {
+    this.lastEstimateInputs = undefined
+    this.lastEstimateSection = undefined
+    this.lastEstimateGeneration = undefined
+    this.post({
+      type: 'estimatorFailure',
+      ...correlation,
+      diagnostic: { estimateDiagnostic: 'estimate-credential-changed' },
+    })
+    this.notice('warning', UI_TEXT.estimateCredentialChanged)
+  }
+
+  /**
+  A provider switch retires the pending and the displayed estimate: the
+  old forecast was read under another owner and must never be delivered
+  here.
+  */
+  private invalidateEstimateOnProviderSwitch(previousModelId: string): void {
+    if (providerOfModel(this.modelId) !== providerOfModel(previousModelId))
+      this.invalidateEstimate()
   }
 
   private async handleEstimateMessage(
@@ -10353,6 +12347,12 @@ export class ConversationController {
   ): Promise<void> {
     const estimator = this.deps.estimator
     const generation = this.sendInvalidationEpoch
+    // The owner this request was read under: a provider switch meanwhile
+    // retires it, so a late forecast is never delivered to another owner.
+    const provider = this.estimateProviderId
+    // Edge 4: the credential-identity generation this request reads under.
+    // A replaced credential meanwhile withdraws the forecast below.
+    const estimateGeneration = this.deps.estimatorGeneration?.()
     const correlation = message.requestId === undefined ? {} : { requestId: message.requestId }
     if (message.type !== 'estimateSpinUp') {
       this.invalidateEstimate()
@@ -10363,14 +12363,27 @@ export class ConversationController {
         const request =
           message.type === 'estimateRun'
             ? message.request
-            : estimator.parseCommand?.(message.command, message.context)
+            : await estimator.parseCommand?.(message.command, message.context)
         if (request === undefined) throw new EstimateDiagnosticError('estimate-unavailable')
         const section = await estimator.estimate(request, pending.signal)
-        if (pending.signal.aborted || generation !== this.sendInvalidationEpoch || this.isDisposed)
+        if (
+          pending.signal.aborted ||
+          generation !== this.sendInvalidationEpoch ||
+          provider !== this.estimateProviderId ||
+          this.isDisposed
+        )
           return
+        if (
+          estimateGeneration !== undefined &&
+          estimateGeneration !== this.deps.estimatorGeneration?.()
+        ) {
+          this.withdrawEstimate(correlation)
+          return
+        }
         this.lastEstimateInputs = section.inputs
         this.lastEstimateSection = section
-        this.post({ type: 'estimatorSection', ...correlation, section })
+        this.lastEstimateGeneration = estimateGeneration
+        this.post({ type: 'estimatorSection', ...correlation, section: presentEstimate(section) })
       } catch (error: unknown) {
         this.deps.log.error(`The estimate failed: ${failureForLog(error)}`)
         if (pending.signal.aborted || generation !== this.sendInvalidationEpoch || this.isDisposed)
@@ -10387,6 +12400,16 @@ export class ConversationController {
     }
     try {
       if (estimator === undefined) throw new EstimateDiagnosticError('estimate-unavailable')
+      // Edge 4: a held forecast cannot be spun up under a replaced
+      // credential. An unbound held estimate (no generation reader) still
+      // spins up: only a proven change withdraws.
+      if (
+        this.lastEstimateGeneration !== undefined &&
+        this.lastEstimateGeneration !== this.deps.estimatorGeneration?.()
+      ) {
+        this.withdrawEstimate(correlation)
+        return
+      }
       const section = this.lastEstimateSection
       const kind = message.setup ?? 'current'
       const setup = section?.setups.find((setup) => setup.kind === kind)
@@ -10429,9 +12452,12 @@ export class ConversationController {
     try {
       handler = await this.reportProblemHandler(reports)
     } catch (error: unknown) {
+      // The report bundle cannot load: the editor itself is the way out
+      // (lane REPORTFLOW R2). A failed import never circles back into the
+      // same bundle: the fallback needs neither the webview nor it.
       this.reportHandler = undefined
       this.deps.log.error(`The report bundle could not be loaded: ${failureForLog(error)}`)
-      this.notice('error', UI_TEXT.actionFailed)
+      await this.runReportFallback(reports, message)
       return
     }
     await handler.handle(message)
@@ -10477,6 +12503,34 @@ export class ConversationController {
       this.deps.log.error(`The transfer bundle could not be loaded: ${failureForLog(error)}`)
       this.notice('error', failure)
       return undefined
+    }
+  }
+
+  /**
+  The editor-native fallback for a report message the dialog cannot open
+  (lane REPORTFLOW R2): the sealed draft behind Copy, Save and the issue
+  page. A fallback that itself fails says so once, in fixed words.
+  */
+  private async runReportFallback(
+    reports: ConversationReports,
+    message: ReportProblemMessage,
+  ): Promise<void> {
+    const ref = message.type === 'openReport' ? message.ref : undefined
+    const panelState = message.type === 'openReport' ? message.panelState : undefined
+    try {
+      const bundle: typeof ReportFallbackBundle = await import('../support/reportFallbackEntry')
+      if (typeof bundle.createReportFallback !== 'function') {
+        throw new TypeError('The report fallback bundle does not export its factory')
+      }
+      const fallback = bundle.createReportFallback(
+        { source: reports.source, io: reports.io, window: reports.window, log: this.deps.log },
+        UI_TEXT,
+        uiLocale(),
+      )
+      await fallback.run(ref, panelState)
+    } catch (error: unknown) {
+      this.deps.log.error(`The report fallback failed: ${failureForLog(error)}`)
+      this.notice('error', UI_TEXT.actionFailed)
     }
   }
 
@@ -10530,7 +12584,7 @@ export class ConversationController {
     // imported conversation, and its failure is said as an opening's.
     let choice: number | undefined
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (generation !== this.sendInvalidationEpoch) {
         return
       }
@@ -10627,7 +12681,7 @@ export class ConversationController {
   private async readChildSession(sessionId: string): Promise<void> {
     const generation = this.sendInvalidationEpoch
     try {
-      const host = await this.deps.ensureHost()
+      const host = await this.ensureHost()
       if (generation !== this.sendInvalidationEpoch) {
         return
       }
@@ -10655,6 +12709,89 @@ export class ConversationController {
         this.notice(
           'warning',
           `${UI_TEXT.agentTranscriptFailed}: ${describe(error)}`,
+          undefined,
+          error,
+        )
+      }
+    }
+  }
+
+  /** History's "while you were away" recap for one stored session (M127). */
+  private async recapSession(sessionId: string): Promise<void> {
+    const generation = this.sendInvalidationEpoch
+    try {
+      const host = await this.deps.ensureHost()
+      if (generation !== this.sendInvalidationEpoch) {
+        return
+      }
+      if (host.requestSessionRecap === undefined) {
+        this.notice('warning', UI_TEXT.recapUnsupported)
+        return
+      }
+      const recap = await host.requestSessionRecap(sessionId)
+      if (generation !== this.sendInvalidationEpoch || this.isDisposed) {
+        return
+      }
+      this.post({
+        type: 'sessionRecap',
+        sessionId,
+        outcome: recap.outcome,
+        ...(recap.title !== undefined && { title: recap.title }),
+        ...(recap.text !== undefined && { text: recap.text }),
+        ...(recap.reason !== undefined && { reason: recap.reason }),
+      })
+    } catch (error: unknown) {
+      this.deps.log.warn(`A session recap could not be read: ${failureForLog(error)}`)
+      if (generation === this.sendInvalidationEpoch && !this.isDisposed) {
+        // History shows the failure inline, under the row that asked.
+        this.post({
+          type: 'sessionRecap',
+          sessionId,
+          outcome: 'failed',
+          reason: `${UI_TEXT.recapFailed}: ${describe(error)}`,
+        })
+      }
+    }
+  }
+
+  /** The current session's live lists for the session-lists dialog (M127). */
+  private async requestSessionLists(): Promise<void> {
+    if (this.deps.workspaceRoot === undefined) {
+      this.notice('warning', UI_TEXT.noWorkspaceReason)
+      return
+    }
+    const generation = this.sendInvalidationEpoch
+    try {
+      const session = await this.ensureSession(this.deps.workspaceRoot)
+      if (generation !== this.sendInvalidationEpoch) {
+        return
+      }
+      const tasks = await session.listBackgroundTasks?.()
+      const hooks = await session.listSessionHooks?.()
+      const plugins = await session.listSessionPlugins?.()
+      if (generation !== this.sendInvalidationEpoch || this.isDisposed) {
+        return
+      }
+      this.post({
+        type: 'sessionLists',
+        ...(tasks !== undefined && { tasks: [...tasks] }),
+        ...(hooks !== undefined && { hooks: [...hooks] }),
+        ...(plugins !== undefined && {
+          plugins: plugins.map((plugin) => ({
+            id: plugin.id,
+            version: plugin.version,
+            enabled: plugin.enabled,
+            source:
+              typeof plugin.source === 'string' ? plugin.source : JSON.stringify(plugin.source),
+          })),
+        }),
+      })
+    } catch (error: unknown) {
+      this.deps.log.warn(`The session lists could not be read: ${failureForLog(error)}`)
+      if (generation === this.sendInvalidationEpoch) {
+        this.notice(
+          'warning',
+          `${UI_TEXT.sessionListsFailed}: ${describe(error)}`,
           undefined,
           error,
         )
@@ -10724,7 +12861,9 @@ export class ConversationController {
               this.sessionKind === 'modelApi' &&
               choice.engine === 'museVoice' &&
               choice.setup.isAvailable &&
-              scope.isStillAllowed(keyDigest)
+              scope.isStillAllowed(
+                keyDigest === undefined ? undefined : payerCredentialSchema.parse(keyDigest),
+              )
             )
           },
         })
@@ -10884,26 +13023,18 @@ export class ConversationController {
           throw new Error(UI_TEXT.sessionBudgetVoiceContextChanged)
         }
       }
-      // A press a newer one superseded stays quiet; a dead scope never
-      // does: the press had consent and a key, so it hears why it stopped.
-      if (!isCurrent()) {
-        this.postDictationState()
-        return
-      }
-      if (scope?.isStillAllowed(accountId) === false) {
-        this.notice('warning', UI_TEXT.sessionBudgetVoiceContextChanged)
+      if (!isCurrent() || scope?.isStillAllowed(payerCredentialSchema.parse(accountId)) === false) {
         this.postDictationState()
         return
       }
       consentFence(accountId, true)
       // Every paid recording asks; Allow once covers one recording (CM352).
       const isAllowed = (await this.deps.allowsPaidUse({ feature: 'voice' })) === true
-      if (!isAllowed || !isCurrent()) {
-        this.postDictationState()
-        return
-      }
-      if (scope?.isStillAllowed(accountId) === false) {
-        this.notice('warning', UI_TEXT.sessionBudgetVoiceContextChanged)
+      if (
+        !isAllowed ||
+        !isCurrent() ||
+        scope?.isStillAllowed(payerCredentialSchema.parse(accountId)) === false
+      ) {
         this.postDictationState()
         return
       }
@@ -10937,7 +13068,7 @@ export class ConversationController {
     }
     try {
       if (this.models === undefined) {
-        const host = await this.deps.ensureHost()
+        const host = await this.ensureHost()
         await this.ensureModels(host)
       }
       // The pill reads the session's model; before any session it reads the
@@ -10994,6 +13125,25 @@ export class ConversationController {
         await this.showDeterministicReport(argumentsText)
         return
       }
+      // `/playbook` is answered from the journal, even while signed out or
+      // while a model turn is running: it never starts a turn (M126 F9).
+      // Attachments stay in the composer, so nothing the answer did not read
+      // is lost.
+      const playbook = await answerPlaybookCommand(this.deps.playbookSource, message.text)
+      if (playbook !== undefined) {
+        // A governed conversation in a mode that starts subagents unasked is told so (D96.17).
+        const gap =
+          playbook.ok && (this.sessionKind ?? this.deps.auth.backend) === 'museCode'
+            ? UI_TEXT.playbookMuseCodeStarts
+            : undefined
+        this.post({
+          type: 'sendFailed',
+          localId: message.localId,
+          reason: gap === undefined ? playbook.text : `${playbook.text}\n\n${gap}`,
+          attachmentsKept: true,
+        })
+        return
+      }
     }
     if (!this.isAuthAdmitted() && AUTH_REQUIRED_SESSION_ACTIONS.has(message.type)) {
       this.notice('warning', UI_TEXT.notSignedInReason)
@@ -11016,6 +13166,36 @@ export class ConversationController {
             type: 'withdrawRefused',
             localId: message.localId,
             reason: UI_TEXT.notSignedInReason,
+          })
+          break
+        }
+        case 'retryTurn': {
+          this.post({
+            type: 'sendFailed',
+            localId: message.localId,
+            reason: UI_TEXT.notSignedInReason,
+          })
+          break
+        }
+        case 'continueTurn': {
+          this.post({
+            type: 'sendFailed',
+            localId: message.localId,
+            reason: UI_TEXT.notSignedInReason,
+          })
+          break
+        }
+        case 'previewFeedback': {
+          // Without admission there is no host scrub: the dialog falls back
+          // to its local pattern detector over the unchanged note.
+          this.post({ type: 'feedbackPreview', requestId: message.requestId, note: message.note })
+          break
+        }
+        case 'submitFeedback': {
+          this.post({
+            type: 'feedbackOutcome',
+            requestId: message.requestId,
+            error: UI_TEXT.notSignedInReason,
           })
           break
         }
@@ -11044,6 +13224,22 @@ export class ConversationController {
       }
       case 'withdrawQueued': {
         await this.withdrawQueued(message)
+        break
+      }
+      case 'retryTurn': {
+        await this.retryTurn(message.localId, message.turnId)
+        break
+      }
+      case 'continueTurn': {
+        await this.continueTurn(message.localId, message.turnId)
+        break
+      }
+      case 'resumeLater': {
+        await this.resumeLater(message.turnId, message.defaultAtMs)
+        break
+      }
+      case 'usageForResume': {
+        await this.answerUsageForResume(message.turnId)
         break
       }
       case 'runManualHook': {
@@ -11079,6 +13275,8 @@ export class ConversationController {
       case 'signOut': {
         this.dropSession()
         this.forgetModels()
+        // A signed-out account's catalogue is not last-good for the next one (RLF-EMPTYCAT).
+        this.lastGoodModels = undefined
         await this.deps.auth.signOut()
         break
       }
@@ -11095,6 +13293,9 @@ export class ConversationController {
         break
       }
       case 'decideApproval': {
+        if (this.judgeCards.get(message.approvalId)?.dropped() === true) {
+          this.notice('warning', UI_TEXT.judgeAdvisoryMissing)
+        }
         this.judgeCards.get(message.approvalId)?.discard()
         this.judgeCards.delete(message.approvalId)
         await this.decideApproval(message)
@@ -11170,6 +13371,20 @@ export class ConversationController {
       }
       case 'stopAllTasks': {
         await this.stopAllTasks()
+        break
+      }
+      // The team tree's and cards' actions (M96 lane X): the window's team
+      // host service answers them; without one nothing team-related runs.
+      case 'openTeamTaskTranscript':
+      case 'stopTeamTask':
+      case 'reviewTeamDiff':
+      case 'decideTeamMerge':
+      case 'answerTeamWaiting':
+      case 'openTeamRoles':
+      case 'resetTeamEntry':
+      case 'stopAllTeamTasks': {
+        if (this.deps.team === undefined) throw new Error(UI_TEXT.teamTaskUnknown)
+        await this.deps.team.handle(message)
         break
       }
       case 'runUserShell': {
@@ -11300,6 +13515,10 @@ export class ConversationController {
       }
       case 'setEffort': {
         this.isEffortChosen = true
+        if (!this.servedLevels(this.modelId).includes(message.effort)) {
+          this.notice('warning', UI_TEXT.execEffortUnavailable)
+          break
+        }
         await this.updateEffort(message.effort, this.isThinkingEnabled)
         break
       }
@@ -11330,6 +13549,10 @@ export class ConversationController {
       }
       case 'compact': {
         await this.compact()
+        break
+      }
+      case 'unpinConstraint': {
+        await this.unpinConstraint(message.text)
         break
       }
       case 'requestHandoff': {
@@ -11368,8 +13591,18 @@ export class ConversationController {
         await this.answerSchedules(message.message)
         break
       }
+      case 'playbook': {
+        this.deps.playbookPanel?.(
+          message.message,
+          (answer) => {
+            this.post({ type: 'playbook', message: answer })
+          },
+          () => Promise.resolve((this.sessionKind ?? this.deps.auth.backend) === 'museCode'),
+        )
+        break
+      }
       case 'openSchedules': {
-        await this.openSchedules(message.view)
+        await this.openSchedules(message.view, message.seed)
         break
       }
       case 'exportConversation': {
@@ -11386,6 +13619,14 @@ export class ConversationController {
       }
       case 'listSkills': {
         await this.listSkills()
+        break
+      }
+      case 'previewFeedback': {
+        this.previewFeedback(message.requestId, message.note)
+        break
+      }
+      case 'submitFeedback': {
+        await this.submitSessionFeedback(message)
         break
       }
       case 'searchMentions': {
@@ -11441,7 +13682,7 @@ export class ConversationController {
         break
       }
       case 'hostAction': {
-        await this.runHostAction(message.action)
+        await this.runHostAction(message.action, message.query)
         break
       }
       case 'openUsagePage': {
@@ -11472,7 +13713,7 @@ export class ConversationController {
           )
             break
           if (this.deps.focusBoardSession?.(message.sessionId, message.backend) === true) break
-          const host = await this.deps.ensureHost()
+          const host = await this.ensureHost()
           if (generation !== this.sendInvalidationEpoch || this.isDisposed) break
           if (host.info.kind !== message.backend) {
             this.notice('warning', `${UI_TEXT.resumeFailed}: ${message.backend}`)
@@ -11514,12 +13755,29 @@ export class ConversationController {
         await this.readChildSession(message.sessionId)
         break
       }
+      case 'recapSession': {
+        await this.recapSession(message.sessionId)
+        break
+      }
+      case 'requestSessionLists': {
+        await this.requestSessionLists()
+        break
+      }
       case 'subagentControl': {
         await this.controlSubagent(message.subagentId, message.action)
         break
       }
       case 'subagentMessage': {
         await this.messageSubagent(message.subagentId, message.body, message.isFollowup)
+        break
+      }
+      case 'workflowControl': {
+        await this.controlWorkflow(
+          message.workflowRunId,
+          message.control,
+          message.childId,
+          message.childLabel,
+        )
         break
       }
       case 'resumeSession': {
@@ -11529,6 +13787,30 @@ export class ConversationController {
       }
       case 'setSessionArchived': {
         await this.setSessionArchived(message.sessionId, message.isArchived)
+        break
+      }
+      case 'bookmarkSet': {
+        await this.setBookmark(message)
+        break
+      }
+      case 'requestSequences': {
+        await this.postSequenceLibrary()
+        break
+      }
+      case 'sequenceSave': {
+        await this.saveSequence(message)
+        break
+      }
+      case 'sequenceDelete': {
+        await this.deleteSequence(message)
+        break
+      }
+      case 'sequenceStart': {
+        await this.startSequence(message)
+        break
+      }
+      case 'sequenceStop': {
+        this.runner.stop()
         break
       }
       case 'deleteSession': {
@@ -11605,6 +13887,54 @@ export class ConversationController {
     })
   }
 
+  /**
+  Deferred send (M88, PLAN.md D67): whether the session can take a message
+  now — loaded, with no turn running, no turn queued, and no other
+  sequence run going. The caller's own run never blocks its own steps.
+  */
+  public canSendNow(sessionId: string, exceptRunId?: string): DeferredSendVerdict {
+    if (this.session?.sessionId !== sessionId) {
+      return 'notLoaded'
+    }
+    const activeRunId = this.runner.activeRunId
+    const isBusy =
+      this.isTurnRunning() ||
+      this.queuedMessages.size > 0 ||
+      (activeRunId !== undefined && activeRunId !== exceptRunId)
+    return isBusy ? 'busy' : 'ok'
+  }
+
+  /**
+  Submit as the composer's Send does, only while `canSendNow` holds for
+  the run's session; otherwise refuse with that verdict and send nothing.
+  The step's card is the user's own, as `briefSubmitted` makes it. A send
+  refused mid-flight throws, as `send` does; the runner ends the run.
+  */
+  public async sendAsUser(
+    text: string,
+    run: { readonly sessionId: string; readonly runId: string },
+  ): Promise<{ readonly verdict: DeferredSendVerdict; readonly turnId?: string }> {
+    const verdict = this.canSendNow(run.sessionId, run.runId)
+    if (verdict === 'ok') {
+      const localId = `${SEQUENCE_STEP_LOCAL_ID_PREFIX}${this.deps.newAttachmentId()}`
+      this.post({ type: 'briefSubmitted', localId, text, attachments: [] })
+      const sent = await this.send(localId, text, [], false, undefined)
+      return {
+        verdict: sent.isAccepted ? 'ok' : 'busy',
+        ...(sent.isAccepted && sent.turnId !== undefined && { turnId: sent.turnId }),
+      }
+    }
+    return { verdict }
+  }
+
+  /** Every own-session turn's end, so a waiting step can go. */
+  public onTurnSettled(listener: (settled: TurnSettled) => void): () => void {
+    this.turnSettledListeners.add(listener)
+    return () => {
+      this.turnSettledListeners.delete(listener)
+    }
+  }
+
   /** A setting change retires contributor work, including in-flight preparations. */
   public shareSessionId(): string | undefined {
     return this.session?.sessionId
@@ -11620,7 +13950,7 @@ export class ConversationController {
     const id = sessionId ?? current?.sessionId
     if (id === undefined) throw new Error(UI_TEXT.exportNothing)
     if (this.activeTurnId !== undefined) throw new Error(UI_TEXT.exportWaitForTurn)
-    const host = await this.deps.ensureHost()
+    const host = await this.ensureHost()
     const history = await host.readSession(id)
     if (this.isDisposed || current !== this.session) throw new Error(UI_TEXT.sharePreviewExpired)
     if (history.mode === 'none') throw new Error(UI_TEXT.exportHistoryUnavailable)
@@ -11668,6 +13998,23 @@ export class ConversationController {
 
   public checkpointAvailabilityChanged(): void {
     this.checkpoints.postState()
+  }
+
+  /** A new portable view shows what a live gap reload would: the history, replayed. */
+  public replayHistory(history: SessionHistoryOutcome): void {
+    if (this.isDisposed || this.session === undefined) return
+    this.postHistory(this.session.sessionId, history, this.activeTurnId)
+  }
+
+  /** The model this conversation is on. */
+  public get selectedModelId(): string {
+    return this.modelId
+  }
+
+  /** Clear opens a new opaque session before a replacement portable surface is published. */
+  public async startFreshSession(): Promise<void> {
+    if (this.isDisposed || this.deps.workspaceRoot === undefined) return
+    await this.ensureSession(this.deps.workspaceRoot)
   }
 
   public surfaceReady(attachmentEpoch?: number): void {
@@ -11949,9 +14296,21 @@ export class ConversationController {
     return this.isDisposed || this.session === undefined ? undefined : capture(this.session)
   }
 
+  /** The account provider selected by this composer's validated model reference. */
+  public get estimateProviderId(): string {
+    return providerOfModel(this.modelId)
+  }
+
   /** Whether Ctrl+B has a running command to move here (M46): its context key. */
   public get hasForegroundShell(): boolean {
     return this.foregroundShells.size > 0
+  }
+
+  /** The team's live composer selection, without opening a host or session. */
+  public teamComposerModel():
+    { readonly modelId: string; readonly backend: BackendKind | undefined } | undefined {
+    if (this.isDisposed) return
+    return { modelId: this.modelId, backend: this.sessionKind ?? this.deps.auth.backend }
   }
 
   /** The Judge reads the attached action's current model and loaded context window. */
@@ -11983,7 +14342,7 @@ export class ConversationController {
   }
 
   public postJudge(
-    message: Extract<HostToWebviewMessage, { type: 'judgeState' | 'agentEvent' }>,
+    message: Extract<HostToWebviewMessage, { type: 'judgeState' | 'judgeUsage' | 'agentEvent' }>,
   ): void {
     this.post(message)
   }
@@ -12090,7 +14449,13 @@ export class ConversationController {
   ): void {
     if (this.session !== session || this.isDisposed) return
     if (!this.acceptedUserCards.has(context.runId))
-      this.post({ type: 'briefSubmitted', localId: context.runId, text, attachments: [] })
+      this.post({
+        type: 'briefSubmitted',
+        localId: context.runId,
+        text,
+        attachments: [],
+        scheduled: true,
+      })
     this.noteQueuedMessage(this.session, context.runId, submission)
     this.acceptSubmission(context.runId, text, submission)
   }
@@ -12098,6 +14463,24 @@ export class ConversationController {
   public scheduleNotice(session: BackendSession | undefined, text: string): void {
     if (!this.isDisposed && (session === undefined || this.session === session))
       this.say('info', text)
+  }
+
+  /** A scheduled run's question settles into this conversation's registry (C-M115-9 reuses it for native sessions). */
+  public async settleScheduledQuestion(
+    session: BackendSession,
+    backend: BackendKind,
+    event: Extract<AgentEvent, { type: 'questionRequested' }>,
+    context: ScheduleRunContext,
+  ): Promise<void> {
+    const snapshot = this.scheduleSnapshot()
+    await snapshot.attach(session, backend)
+    const surfaces = await this.scheduleSurfaces()
+    await surfaces.settleScheduledQuestion(snapshot, session, event, context)
+  }
+
+  /** An unsent once-send's outcome (M88 lane C): the window's notifier raises it while unfocused. */
+  public notifyScheduleOutcome(notice: AttentionNotice): void {
+    if (!this.isDisposed) this.deps.notifyAttention(notice)
   }
 
   public revealBoardSession(sessionId: string, backend: BackendKind): boolean {
@@ -12116,6 +14499,27 @@ export class ConversationController {
   /** Whether a turn of this conversation runs on that backend (the watchdog's choice, CLI recovery). */
   public isTurnRunningOn(kind: BackendKind): boolean {
     return this.activeTurnId !== undefined && this.sessionKind === kind
+  }
+
+  /** The Agent map's team tree, or today's map when the workspace runs no team (M96). */
+  public showTeamTree(tree: TeamTreeData | undefined): void {
+    this.post(tree === undefined ? { type: 'clearTeamTree' } : { type: 'teamTree', tree })
+  }
+
+  /** This panel's wire approval mode when it holds that conversation; a tree Merge is gated by it. */
+  public teamApprovalMode(sessionId: string): string | undefined {
+    return this.session?.sessionId === sessionId
+      ? approvalModeFor(this.permissionMode, this.deps.hasApprovalUi)
+      : undefined
+  }
+
+  /** A team card (waiting, merge) in this panel's conversation only (M96 lane U2's cards). */
+  public showTeamCard(sessionId: string, item: TeamCardItem): void {
+    if (this.session?.sessionId !== sessionId) return
+    this.post({
+      type: 'agentEvent',
+      event: { type: item.status === 'completed' ? 'itemCompleted' : 'itemStarted', item },
+    })
   }
 
   /**
@@ -12294,6 +14698,11 @@ export class ConversationController {
         this.finishedTurns.add(waiting.turnId)
       }
       this.forgetModels()
+      // An ending conversation is an account boundary: the next account
+      // lists afresh, never on this one's last good rows (RLF-EMPTYCAT).
+      if (isConversationEnding) {
+        this.lastGoodModels = undefined
+      }
       this.listWatch.forget()
       this.usageWatch.forget()
       this.usageHost = undefined
@@ -12426,9 +14835,27 @@ export class ConversationController {
     }
     this.historyWatchEpoch += 1
     const didHaveSession = this.session !== undefined
+    // The drop below forgets every remembered turn. A non-persistent exit
+    // restarts the host on send and resumes this same conversation (D25),
+    // so its turns stay resubmittable; the dead one arms its Retry, and
+    // only when the send was a plain one worth resubmitting. A persistent
+    // exit refuses to run as configured: no Retry, the sign-in gate speaks.
+    const keptTurns = new Map(this.retryableTurns)
+    const deadTurnId = this.activeTurnId
+    const deadTurn = deadTurnId === undefined ? undefined : keptTurns.get(deadTurnId)
+    const isResubmittable = !exit.isPersistent && deadTurn !== undefined
     this.rememberForResume(this.session)
-    this.endTurnLocally('failed', `${UI_TEXT.hostExited} (${exit.description})`)
+    this.endTurnLocally('failed', `${UI_TEXT.hostExited} (${exit.description})`, isResubmittable)
     this.dropSession(false)
+    if (!exit.isPersistent) {
+      for (const [turnId, turn] of keptTurns) {
+        this.retryableTurns.set(turnId, turn)
+      }
+      // The restored entry is this same object: arming it arms the map.
+      if (deadTurn !== undefined) {
+        deadTurn.failedRetryable = true
+      }
+    }
     this.forgetModels()
     this.listWatch.forget()
     this.usageWatch.forget()
@@ -12453,7 +14880,11 @@ export class ConversationController {
     this.releaseScheduleWorkspace()
     this.pendingIdeCaller?.dispose()
     this.pendingIdeCaller = undefined
+    // D228: a closed chat ends any pending resend wait, leaving nothing
+    // to fire after its session died.
+    this.abortResend()
     this.isDisposed = true
+    this.runner.dispose()
     this.bestOfNManager?.dispose()
     this.historyWatchEpoch += 1
     clearTimeout(this.deltaTimer)

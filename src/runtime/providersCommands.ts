@@ -18,36 +18,40 @@ import {
   presets,
   wizardFlow,
   providersFile,
+  requestHeaders,
   setUiText as setProvidersUiText,
 } from '../host/backend/providersEntry'
 import type { SecretStore } from '../host/auth/credentialStore'
+import type { Logger } from '../host/logger'
+import { failureForLog } from '../core/backends/musecode/logText'
 const { isCredentialBound } = credentialRecord
 const { checkEndpointUrl } = endpointPolicy
+import type { TransportResponse } from '../core/backends/modelapi/transport'
+import type { SpendEstimate } from '../core/providers/providerSpend'
 import type { ProviderPreset } from '../core/providers/presets'
 import { isConnectionFailure } from '../core/networkFailure'
-const {
-  azureOrigin,
-  inspectProviderKey,
-  providerKeyNoticeText,
-  OPENROUTER_ATTRIBUTION,
-  presetById,
-} = presets
+const { azureOrigin, inspectProviderKey, providerKeyNoticeText, presetById } = presets
 const { applyWizardEvent, startWizard, wizardBlockers, wizardSummary } = wizardFlow
 import type {
   ProviderEntry,
   ProvidersFile,
   ProvidersFileRead,
 } from '../core/providers/providersFile'
-import type { TransportDeps } from '../core/backends/modelapi/transport'
 const { emptyProvidersFile, readProvidersFile, refusalDetail, writeProvidersFileAtomic } =
   providersFile
 import {
+  ACP_AGENT_NAME,
+  CLI_EXIT,
   CREDENTIAL_RECORD_VERSION,
   HTTP_STATUS,
-  PROVIDER_PROBE_MODEL_IDS_MAX,
-  PROVIDER_PROBE_TIMEOUT_MS,
   UI_TEXT,
 } from '../shared/constants'
+import {
+  freeProbeRefusal,
+  listModelIds,
+  providerListHeaders,
+  readProviderJson,
+} from './providerReads'
 import { credentialLockDir } from '../core/credentialPaths'
 import { fill, plural, uiLocale } from '../shared/l10n/text'
 import { modelLimitsSchema } from '../shared/providerRouting'
@@ -56,11 +60,15 @@ import { providerKeyFailureText } from './exec/keyInput'
 import { isNonTextStdin } from './hiddenInput'
 import {
   formatStoredProviderSecret,
+  isStoreUnavailable,
+  noteKeyRejectedStatus,
   parseStoredProviderSecret,
+  providerAdminSecretAccount,
   providerSecretAccount,
   StoreUnavailableError,
 } from './keyStore'
 import {
+  diffLiveModels,
   isEndpointBindingCurrent,
   allowedProviderPaths,
   isModelUnpriced,
@@ -71,6 +79,9 @@ import {
   type CatalogPresence,
   type ResolvedProvider,
 } from './exec/providerExec'
+const { providerHeadersAccount } = requestHeaders
+// The panel's Refresh Models reads the live list through the commands.
+export { listProviderModels } from './exec/providerList'
 
 const EXIT_OK = 0
 const EXIT_FAILED = 1
@@ -95,6 +106,18 @@ export interface ProvidersDeps {
   unreadable) in tests: add/test/list skip the warnings, never fail.
   */
   readonly readCatalog?: () => Promise<unknown>
+  /**
+  Our own estimate for the period, from the usage journal (PROVSPEND).
+  Undefined when the journal recorded no spend for the provider: the
+  provider's figures are then shown alone, never against a zero. The
+  reader never throws: a journal failure resolves undefined, recorded
+  where it happens.
+  */
+  readonly readSpendEstimate?: (
+    provider: string,
+    startMs: number,
+    endMs: number,
+  ) => Promise<SpendEstimate | undefined>
 }
 
 /** The default production file IO over the user's own providers file. */
@@ -182,38 +205,51 @@ export async function commitProviderChange(
       isRemoving || secret !== undefined || expectedSecret !== undefined
         ? providerSecretAccount(id)
         : undefined
-    let previous: string | undefined
-    if (account !== undefined) {
-      try {
-        previous = await deps.secrets.get(account)
-      } catch (error: unknown) {
-        // Only a store failure fails the save this way; anything else is
-        // not this read's answer to give.
-        if (!(error instanceof StoreUnavailableError)) throw error
-        return failed(
-          deps,
-          fill(UI_TEXT.providerSaveFailed, { reason: UI_TEXT.providerSaveSecretFailed }),
-        )
-      }
+    // Removing the provider removes its admin report key too (PROVSPEND),
+    // and its custom request headers (M95c part 6), which may hold a credential.
+    const adminAccount = isRemoving ? providerAdminSecretAccount(id) : undefined
+    const headersAccount = isRemoving ? providerHeadersAccount(id) : undefined
+    const touched = [account, adminAccount, headersAccount].filter((entry) => entry !== undefined)
+    const previous = new Map<string, string | undefined>()
+    try {
+      for (const entry of touched) previous.set(entry, await deps.secrets.get(entry))
+    } catch (error: unknown) {
+      // Only a store failure fails the save this way; anything else is
+      // not this read's answer to give.
+      if (!(error instanceof StoreUnavailableError)) throw error
+      return failed(
+        deps,
+        fill(UI_TEXT.providerSaveFailed, { reason: UI_TEXT.providerSaveSecretFailed }),
+      )
     }
-    if (expectedSecret !== undefined && previous !== expectedSecret)
+    const previousSecret = account === undefined ? undefined : previous.get(account)
+    if (expectedSecret !== undefined && previousSecret !== expectedSecret)
       return failed(deps, UI_TEXT.providerEditConflict)
     const canRestore = async () => {
       // A borrowed credential is never written or restored: another actor
       // may rotate/remove it even while a configuration write is failing.
       if (account === undefined || (!isRemoving && secret === undefined)) return true
       try {
-        if (previous === undefined) await deps.secrets.delete(account)
-        else await deps.secrets.store(account, previous)
+        for (const entry of touched) {
+          const value = previous.get(entry)
+          if (value === undefined) await deps.secrets.delete(entry)
+          else await deps.secrets.store(entry, value)
+        }
         return true
-      } catch {
+      } catch (error: unknown) {
+        // Only a store failure fails the rollback this way; anything else
+        // is not this restore's answer to give.
+        if (!(error instanceof StoreUnavailableError)) throw error
         return false
       }
     }
     try {
       if (account !== undefined) {
-        if (isRemoving) await deps.secrets.delete(account)
-        else if (secret !== undefined) await deps.secrets.store(account, secret)
+        if (isRemoving) {
+          await deps.secrets.delete(account)
+          if (adminAccount !== undefined) await deps.secrets.delete(adminAccount)
+          if (headersAccount !== undefined) await deps.secrets.delete(headersAccount)
+        } else if (secret !== undefined) await deps.secrets.store(account, secret)
       }
     } catch (error: unknown) {
       // A rejecting store may have changed its entry before reporting failure.
@@ -302,6 +338,23 @@ export async function providersList(deps: ProvidersDeps): Promise<number> {
 }
 
 /**
+Bare `providers usage` (RLTESTDRIVE2 14): the id is missing, so the run
+names it and lists the configured ids to choose from. A misuse, so exit 2;
+the list itself is the plain ids, one per line, never the full rows.
+*/
+export async function providersUsageTargets(deps: ProvidersDeps): Promise<number> {
+  const file = await commandFile(deps)
+  if (file === undefined) return EXIT_FAILED
+  deps.print(fill(UI_TEXT.providerUsageNeedsId, { command: ACP_AGENT_NAME }))
+  if (file.providers.length === 0) {
+    deps.print(UI_TEXT.providersNoneFound)
+  } else {
+    for (const entry of file.providers) deps.print(entry.id)
+  }
+  return CLI_EXIT.usage
+}
+
+/**
 D4: one warning per configured model without a price card. An unreadable
 catalogue warns nothing; the run-time refusal stays the backstop.
 */
@@ -327,41 +380,7 @@ function fixedOriginOf(preset: ProviderPreset | undefined): string | undefined {
   return preset?.origin.kind === 'fixed' ? preset.origin.origin : undefined
 }
 
-function attributionHeaders(preset: ProviderPreset): Record<string, string> {
-  return preset.id === 'openrouter'
-    ? {
-        [OPENROUTER_ATTRIBUTION.refererHeader]: OPENROUTER_ATTRIBUTION.referer,
-        [OPENROUTER_ATTRIBUTION.titleHeader]: OPENROUTER_ATTRIBUTION.title,
-        [OPENROUTER_ATTRIBUTION.categoriesHeader]: OPENROUTER_ATTRIBUTION.categories,
-      }
-    : {}
-}
-
 export type ProbeOutcome = presets.KeyProbeOutcome
-
-/** Model ids from a list body: OpenAI's `{data: [{id}]}` or Gemini's `{models: [{name}]}`. */
-const modelId = z.string().check(z.minLength(1))
-const modelRows = z
-  .array(z.object({ id: modelId }))
-  .check(z.maxLength(PROVIDER_PROBE_MODEL_IDS_MAX))
-const modelsBody = z.union([
-  z.object({ data: modelRows }),
-  z.object({
-    models: z.array(z.object({ name: modelId })).check(z.maxLength(PROVIDER_PROBE_MODEL_IDS_MAX)),
-  }),
-])
-
-function listModelIds(body: unknown, preset: ProviderPreset): readonly string[] | undefined {
-  // Only Together has the captured top-level array (free list, zero model attempts).
-  const parsed = z.safeParse(preset.id === 'together' ? modelRows : modelsBody, body)
-  if (!parsed.success) return undefined
-  if (Array.isArray(parsed.data)) return parsed.data.map((row) => row.id)
-  return 'data' in parsed.data
-    ? parsed.data.data.map((row) => row.id)
-    : parsed.data.models.map((row) =>
-        row.name.startsWith('models/') ? row.name.slice('models/'.length) : row.name,
-      )
-}
 
 const catalogProviders = z.object({
   providers: z.record(z.string(), z.object({ models: z.record(z.string(), z.unknown()) })),
@@ -441,159 +460,37 @@ function probeReason(reason: string): string {
   }
 }
 
-function ignoreProbeLog(): void {
-  // Commands return fixed probe outcomes; transport details never reach terminal logs.
-}
-
 /**
-One pinned, authenticated provider GET as JSON: the shared read behind
-`getProviderJson` (D119) and `probeProvider` (D74). It answers the status
-with its parsed body, or the raw transport error with its signal for the
-caller to map; transport detail never reaches the terminal.
+One pinned read-only JSON GET, shared by the key probe and the spend
+fetcher: an HTTP failure (a status, even 4xx/5xx) comes back as a page so
+the caller can report it; anything below HTTP rethrows for the caller to
+classify. An unreadable body is a page without a body, never a zero.
 */
-async function readProviderJson(
-  fetchImpl: typeof fetch,
-  provider: ResolvedProvider,
-  key: string | undefined,
-  url: string,
-  headers: Readonly<Record<string, string>>,
-  failures: Pick<TransportDeps, 'parseError' | 'sendFailure'>,
-): Promise<
-  | { readonly status: number; readonly body: unknown }
-  | { readonly error: unknown; readonly signal: AbortSignal }
-> {
-  const shared = await import('../host/backend/modelApiEntry')
-  const auth = await import('../host/backend/configuredProvidersEntry')
-  shared.setUiText(UI_TEXT, uiLocale())
-  auth.setUiText(UI_TEXT, uiLocale())
-  const origin = new URL(url).origin
-  const source =
-    key === undefined
-      ? new auth.NoAuthSource(origin)
-      : new auth.ApiKeyAuthSource(
-          () =>
-            Promise.resolve({
-              record: { v: CREDENTIAL_RECORD_VERSION, auth: 'apiKey', origin },
-              key,
-            }),
-          provider.preset.id === 'custom' && provider.entry.format === 'anthropic'
-            ? 'x-api-key'
-            : (provider.preset.authHeader ?? 'bearer'),
-        )
-  const client = new shared.RequestTransport({
-    baseUrl: origin,
-    auth: source,
-    // pinProviderFetch rechecks DNS and the saved path/network at every dispatch.
-    verifyEndpoint: async (requestUrl) => {
-      await source.headers(requestUrl)
-    },
-    fetch: fetchImpl,
-    // Optional with exactOptionalPropertyTypes: an explicit undefined does
-    // not typecheck, so each reader stays out unless it is defined — the
-    // list read sends none, the key test sends the provider's own.
-    ...(failures.parseError !== undefined && { parseError: failures.parseError }),
-    ...(failures.sendFailure !== undefined && { sendFailure: failures.sendFailure }),
-    now: Date.now,
-    random: Math.random,
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    // Commands report fixed probe outcomes; transport detail is never logged.
-    log: {
-      info: ignoreProbeLog,
-      warn: ignoreProbeLog,
-      error: ignoreProbeLog,
-      trace: ignoreProbeLog,
-    },
-  })
-  const signal = AbortSignal.timeout(PROVIDER_PROBE_TIMEOUT_MS)
-  let result: Awaited<ReturnType<typeof client.request>>
+export async function getPinnedJsonPage(
+  send: () => Promise<TransportResponse>,
+  read: (result: TransportResponse) => Promise<unknown>,
+  httpStatusOf: (error: unknown) => number | undefined,
+  log?: Logger,
+): Promise<{ readonly status: number; readonly body: unknown }> {
+  let result: TransportResponse
   try {
-    result = await client.request(
-      url.slice(origin.length),
-      {
-        method: 'GET',
-        headers,
-        accept: 'application/json',
-        retries: 'rateLimitOnly',
-      },
-      signal,
-    )
+    result = await send()
   } catch (error: unknown) {
-    return { error, signal }
+    const status = httpStatusOf(error)
+    if (status === undefined) throw error
+    // The page itself reaches the caller, who reports it; the log, when
+    // the caller passes one, keeps the failure's kind beside the status.
+    log?.warn(`Pinned provider read answered HTTP ${String(status)} (${failureForLog(error)})`)
+    return { status, body: undefined }
   }
   try {
-    return {
-      status: result.response.status,
-      body: await shared.parseJsonResponse(result, (value) => value),
-    }
-  } catch {
+    return { status: result.response.status, body: await read(result) }
+  } catch (error: unknown) {
+    // The shared reader wraps a damaged body as the transport's own
+    // error; anything else is not this page's answer to give.
+    if (!(error instanceof Error) || error.name !== 'ModelApiError') throw error
     return { status: result.response.status, body: undefined }
   }
-}
-
-/** One pinned, authenticated provider read (D119): the status with its parsed body, an HTTP status alone, or the transport failure. */
-async function getProviderJson(
-  fetch: typeof globalThis.fetch,
-  provider: ResolvedProvider,
-  key: string | undefined,
-  resolveHost: ProvidersDeps['resolveHost'],
-  headers: Readonly<Record<string, string>>,
-  url: string,
-  transport?: typeof fetch,
-): Promise<
-  | { readonly status: number; readonly body: unknown }
-  | { readonly transport: 'rebinding' | 'unreachable' }
-> {
-  const shared = await import('../host/backend/modelApiEntry')
-  const via =
-    transport ?? pinProviderFetch(fetch, provider, allowedProviderPaths(provider), resolveHost)
-  const read = await readProviderJson(via, provider, key, url, headers, {})
-  if ('error' in read) {
-    const error = read.error
-    if (error instanceof shared.ModelApiError && error.status !== 0) {
-      return { status: error.status, body: undefined }
-    }
-    return {
-      transport:
-        error instanceof Error && error.message === 'rebinding' ? 'rebinding' : 'unreachable',
-    }
-  }
-  return read
-}
-
-/** The request headers behind a provider's list read. */
-function providerListHeaders(provider: ResolvedProvider): Record<string, string> {
-  const headers: Record<string, string> = { ...attributionHeaders(provider.preset) }
-  if ((provider.entry.format ?? provider.preset.format) === 'anthropic') {
-    // Both captured Anthropic list requests carry this exact version.
-    headers['anthropic-version'] = '2023-06-01'
-  }
-  return headers
-}
-
-/**
-The provider's own model list (D119): the ids as the provider lists them,
-or undefined where the list cannot be read with the stored key (no key,
-no free check, unreachable, unparseable). Nothing is billed.
-*/
-export async function listProviderModels(
-  fetch: typeof globalThis.fetch,
-  provider: ResolvedProvider,
-  key: string | undefined,
-  resolveHost: ProvidersDeps['resolveHost'],
-): Promise<readonly string[] | undefined> {
-  if (provider.preset.keyTest.kind === 'paid-token') return undefined
-  if (key === undefined && provider.preset.auth === 'apiKey') return undefined
-  const listed = await getProviderJson(
-    fetch,
-    provider,
-    key,
-    resolveHost,
-    providerListHeaders(provider),
-    `${provider.origin}${providerModelsPath(provider)}`,
-  )
-  return !('status' in listed) || listed.status !== HTTP_STATUS.ok
-    ? undefined
-    : listModelIds(listed.body, provider.preset)
 }
 
 /**
@@ -655,14 +552,10 @@ async function probeWithTransport(
   key: string | undefined,
   resolveHost: ProvidersDeps['resolveHost'],
 ): Promise<ProbeOutcome> {
+  const refusal = freeProbeRefusal(provider, key)
+  if (refusal !== undefined) return refusal
   const test = provider.preset.keyTest
-  if (test.kind === 'paid-token') {
-    return { ok: false, paid: true, reason: 'paid' }
-  }
   const headers = providerListHeaders(provider)
-  if (key === undefined && provider.preset.auth === 'apiKey') {
-    return { ok: false, paid: false, reason: 'no-key' }
-  }
   const shared = await import('../host/backend/modelApiEntry')
   const auth = await import('../host/backend/configuredProvidersEntry')
   shared.setUiText(UI_TEXT, uiLocale())
@@ -682,12 +575,20 @@ async function probeWithTransport(
   ): Promise<
     { readonly status: number; readonly body: unknown; readonly refusal?: string } | undefined
   > => {
-    const read = await readProviderJson(transport, provider, key, url, headers, {
-      parseError: reader.parseError,
-      sendFailure: reader.sendFailure,
-    })
-    if ('error' in read) {
-      const error = read.error
+    const read = await readProviderJson(
+      transport,
+      provider,
+      key,
+      url,
+      headers,
+      {
+        parseError: reader.parseError,
+        sendFailure: reader.sendFailure,
+      },
+      { noAuth: auth.NoAuthSource, apiKey: auth.ApiKeyAuthSource },
+    )
+    if ('cause' in read) {
+      const error = read.cause
       if (shared.isModelApiError(error) && error.status !== 0) {
         return { status: error.status, body: undefined, refusal: reader.refusal(error) }
       }
@@ -733,6 +634,7 @@ async function probeWithTransport(
             ok: false,
             paid: false,
             reason: checked.refusal ?? `HTTP ${String(checked.status)}`,
+            status: checked.status,
           }
     },
     async () => {
@@ -743,6 +645,7 @@ async function probeWithTransport(
           ok: false,
           paid: false,
           reason: listed.refusal ?? `HTTP ${String(listed.status)}`,
+          status: listed.status,
         }
       const ids = listModelIds(listed.body, provider.preset)
       return ids === undefined
@@ -765,11 +668,8 @@ function addAddressCandidate(
       return address ?? `http://127.0.0.1:${String(preset.origin.defaultPort)}`
     }
     case 'azure-resource': {
-      if (address === undefined) {
-        return undefined
-      }
       // A resource name builds its URL; a URL passes through to the parse below.
-      return azureOrigin(address) ?? address
+      return address === undefined ? undefined : (azureOrigin(address) ?? address)
     }
     default: {
       return address
@@ -1144,7 +1044,15 @@ export async function storedProviderKey(
     return { ok: false }
   }
   const account = providerSecretAccount(provider.entry.id)
-  const stored = account === undefined ? undefined : await deps.secrets.get(account)
+  let stored: string | undefined
+  try {
+    stored = account === undefined ? undefined : await deps.secrets.get(account)
+  } catch (error: unknown) {
+    // Only a down store answers this way; anything else is not this
+    // read's answer to give.
+    if (!isStoreUnavailable(error)) throw error
+    return refuse(UI_TEXT.acpStoreDown)
+  }
   if (stored === undefined || stored === '') {
     return refuse(fill(UI_TEXT.providerKeyAbsent, { provider: provider.entry.id }))
   }
@@ -1170,42 +1078,74 @@ export async function storedProviderKey(
   return { ok: true, key: parsed.key }
 }
 
-/** `providers test`: the stored credential, the binding, the endpoint and the free check. */
-export async function providersTest(deps: ProvidersDeps, providerId: string): Promise<number> {
+/**
+A command's probed provider (D74): the file resolves the provider, the
+stored key and the binding check pass, and the free check answers. Every
+failure prints its own refusal and answers undefined. The fetch seam is
+the suites': the commands dial the checked address everywhere else.
+*/
+async function probeCommandProvider(
+  deps: ProvidersDeps,
+  providerId: string,
+  fetch?: typeof globalThis.fetch,
+): Promise<
+  | {
+      readonly provider: ResolvedProvider
+      readonly probe: Extract<ProbeOutcome, { readonly ok: true }>
+    }
+  | undefined
+> {
   const file = await commandFile(deps)
-  if (file === undefined) return EXIT_FAILED
+  if (file === undefined) return undefined
   const resolved = await resolveProvider(file, providerId, presetById, deps.resolveHost)
   if (!resolved.ok) {
     if (resolved.error === 'unknown-provider' || resolved.error === 'unknown-preset') {
-      return failed(deps, fill(UI_TEXT.providerUnknown, { provider: providerId }))
+      failed(deps, fill(UI_TEXT.providerUnknown, { provider: providerId }))
+      return undefined
     }
-    return failed(
+    failed(
       deps,
       resolved.error === 'no-request-path'
         ? fill(UI_TEXT.providerNoRequestPath, { provider: providerId })
         : fill(UI_TEXT.providerEndpointRefused, { reason: resolved.error }),
     )
+    return undefined
   }
   const { provider } = resolved
   const stored = await storedProviderKey(deps, provider)
-  if (!stored.ok) return EXIT_FAILED
-  const key = stored.key
+  if (!stored.ok) return undefined
   const answers = await deps.resolveHost(new URL(provider.origin).hostname)
   if (!isEndpointBindingCurrent(provider, answers)) {
-    return failed(
-      deps,
-      fill(UI_TEXT.providerEndpointRefused, { reason: UI_TEXT.providerProbeRebinding }),
-    )
+    failed(deps, fill(UI_TEXT.providerEndpointRefused, { reason: UI_TEXT.providerProbeRebinding }))
+    return undefined
   }
-  const probe = await probeProvider(provider, key, deps.resolveHost)
+  const probe =
+    fetch === undefined
+      ? await probeProvider(provider, stored.key, deps.resolveHost)
+      : await probeProvider(fetch, provider, stored.key, deps.resolveHost)
   if (!probe.ok) {
-    return failed(
+    // A 401/403 refused the stored entry's key: forget exactly that entry
+    // in this process's read owner, so a key replaced elsewhere is read
+    // from the OS store once more instead of the remembered copy.
+    const rejectedAccount = providerSecretAccount(provider.entry.id)
+    if (rejectedAccount !== undefined)
+      noteKeyRejectedStatus(deps.secrets, rejectedAccount, probe.status)
+    failed(
       deps,
       probe.paid
         ? `${fill(UI_TEXT.providerNoRequestPath, { provider: provider.preset.label })} ${fill(UI_TEXT.providerCliConfigure, { preset: 'openai|anthropic|gemini|custom' })}`
         : fill(UI_TEXT.providerTestFailed, { detail: probeReason(probe.reason) }),
     )
+    return undefined
   }
+  return { provider, probe }
+}
+
+/** `providers test`: the stored credential, the binding, the endpoint and the free check. */
+export async function providersTest(deps: ProvidersDeps, providerId: string): Promise<number> {
+  const probed = await probeCommandProvider(deps, providerId)
+  if (probed === undefined) return EXIT_FAILED
+  const { provider, probe } = probed
   deps.print(
     probe.modelCount === undefined
       ? UI_TEXT.providerTestOkKey
@@ -1218,6 +1158,85 @@ export async function providersTest(deps: ProvidersDeps, providerId: string): Pr
 }
 
 /** `providers remove`: the entry and its secret, at once. */
+/**
+`providers refresh`: re-read the provider's live model list and store
+every live id the file lacks (RLTESTDRIVE item 5). The file's list
+freezes at `providers add`; refresh unfreezes it without touching the
+person's selection: filed ids the list lacks stay, reported as still
+configured. A list that cannot be read fails with the probe's reason
+and leaves the file untouched. The fetch seam is the suites': the
+command dials the checked address everywhere else, as the probe does.
+*/
+export async function providersRefresh(
+  deps: ProvidersDeps,
+  providerId: string,
+  fetch?: typeof globalThis.fetch,
+): Promise<number> {
+  const probed = await probeCommandProvider(deps, providerId, fetch)
+  if (probed === undefined) return EXIT_FAILED
+  const { provider, probe } = probed
+  const live = probe.modelIds ?? []
+  const { added, missing } = diffLiveModels(provider.entry.models, live)
+  if (added.length === 0) {
+    deps.print(
+      plural(UI_TEXT.providerRefreshCurrent, provider.entry.models.length, {
+        provider: provider.entry.id,
+      }),
+    )
+    if (missing.length > 0) {
+      deps.print(
+        fill(UI_TEXT.providerRefreshMissing, {
+          provider: provider.entry.id,
+          models: missing.join(', '),
+        }),
+      )
+    }
+    return EXIT_OK
+  }
+  const vanishFlag = { value: false }
+  const committed = await commitProviderChange(
+    deps,
+    provider.entry.id,
+    (current) => {
+      const filed = current.providers.find((candidate) => candidate.id === provider.entry.id)
+      if (filed === undefined) {
+        vanishFlag.value = true
+        return current
+      }
+      const fresh = added.filter((model) => !filed.models.includes(model))
+      return {
+        ...current,
+        providers: current.providers.map((candidate) =>
+          candidate.id === provider.entry.id
+            ? { ...candidate, models: [...candidate.models, ...fresh] }
+            : candidate,
+        ),
+      }
+    },
+    false,
+  )
+  if (committed !== EXIT_OK) return committed
+  if (vanishFlag.value)
+    return failed(deps, fill(UI_TEXT.providerUnknown, { provider: provider.entry.id }))
+  deps.print(
+    plural(UI_TEXT.providerRefreshAdded, added.length, {
+      provider: provider.entry.id,
+      models: added.join(', '),
+    }),
+  )
+  if (missing.length > 0) {
+    deps.print(
+      fill(UI_TEXT.providerRefreshMissing, {
+        provider: provider.entry.id,
+        models: missing.join(', '),
+      }),
+    )
+  }
+  const addedWarnings = await missingPriceWarnings(deps, { ...provider.entry, models: [...added] })
+  for (const line of addedWarnings) deps.print(line)
+  return EXIT_OK
+}
+
 export async function providersRemove(deps: ProvidersDeps, providerId: string): Promise<number> {
   const committed = await commitProviderChange(
     deps,
@@ -1277,4 +1296,18 @@ export async function keyTargetFor(
     }
   }
   return { ok: true, preset, origin }
+}
+
+/**
+The rebinding check every provider request repeats before dispatch:
+false after reporting the refusal.
+*/
+export async function isEndpointSafe(
+  deps: ProvidersDeps,
+  provider: ResolvedProvider,
+): Promise<boolean> {
+  const answers = await deps.resolveHost(new URL(provider.origin).hostname)
+  if (isEndpointBindingCurrent(provider, answers)) return true
+  failed(deps, fill(UI_TEXT.providerEndpointRefused, { reason: UI_TEXT.providerProbeRebinding }))
+  return false
 }

@@ -25,7 +25,7 @@ import {
 } from '../../../../shared/constants'
 import { fill, UI_TEXT } from '../../../../shared/l10n/text'
 
-import { ModelApiError } from '../transport'
+import { ModelApiError } from '../modelApiError'
 import { UserRefusalError } from '../../../refusal'
 import { parseRefusalError } from '../providerRefusal'
 import { CODEC_EMPTY_TOOL_OUTPUT, CODEC_IMAGE_WITHOUT_VISION } from '../../../../shared/constants'
@@ -90,9 +90,9 @@ export function geminiThinkingLevelForEffort(effort: string): GeminiThinkingLeve
 
 /**
 M101 lane P1 (BYO item 11): per-request encode options. Lane P fills
-these from the model record; lane N will own the normalized catalog
-fields (`capabilities.vision`, a generation marker). Absent means
-today's behavior.
+these from the model record; lane N owns the normalized catalog
+generation marker (`ModelCapabilityRecord.generation`), which the codec
+reads before the id heuristic below. Absent means today's behavior.
 */
 export interface GeminiEncodeOptions {
   /** The model's image input; `false` sends the image-omitted placeholder (BYO item 1). */
@@ -106,8 +106,9 @@ export interface GeminiEncodeOptions {
 
 /**
 M101 lane P1 (BYO item 11): the Gemini generation of a native model id
-(`gemini-3.5-flash-lite` → 3), or undefined when the id names none. The
-item-11 capabilities ride on this until the catalog carries them.
+(`gemini-3.5-flash-lite` → 3), or undefined when the id names none.
+M101-GENERATION-RECORD keeps this as the fallback for records silent on
+generation only; the record's marker wins wherever evidence spoke.
 */
 export function geminiGeneration(nativeModelId: string): number | undefined {
   const match = /(?:^|\/)gemini-(\d+)/.exec(nativeModelId)
@@ -157,8 +158,6 @@ const geminiChunkSchema = z.object({
   modelVersion: z.optional(z.string()),
   responseId: z.optional(z.string()),
 })
-type GeminiChunk = z.infer<typeof geminiChunkSchema>
-
 const geminiModelsListSchema = z.object({
   models: z.array(
     z.looseObject({
@@ -382,7 +381,7 @@ interface GeminiContent {
 
 const DATA_URL_PATTERN = /^data:([^;,]+)?(;base64)?,(.*)$/s
 
-/** The data URL of an inline `input_image` or `input_file` part. */
+/** The data URL of an inline `input_image` or `input_file` part. A file reference has no bytes here: Gemini takes it through no file-id path in this product, so it reaches the data-URL error below and is refused loudly, never sent blind (OPENAI-G15, GAPANTH-G16). */
 function inlineDataUrl(part: InputContentPart): string {
   if (part.type === 'input_image' && 'image_url' in part) {
     return part.image_url
@@ -431,11 +430,11 @@ function toNativeParts(content: readonly InputContentPart[], build: ContentsBuil
       (part.type === 'output_text' && part.thoughtSignature !== undefined)
     ) {
       const text = cleanWireText(part.text)
-      if (part.type === 'output_text' && part.thoughtSignature !== undefined) {
-        parts.push({ text, thoughtSignature: part.thoughtSignature })
-      } else {
-        parts.push({ text })
-      }
+      parts.push(
+        part.type === 'output_text' && part.thoughtSignature !== undefined
+          ? { text, thoughtSignature: part.thoughtSignature }
+          : { text },
+      )
     }
   }
   return parts
@@ -623,9 +622,15 @@ function toContents(
 /**
 The native request for one canonical body: `systemInstruction` from the
 instructions (text only, research §1.6), `functionDeclarations` in the
-schema subset with `AUTO` calling, and the output cap plus thinking level
-in `generationConfig`. Meta-only fields (`store`, `prompt_cache_key`,
-`include`, `tool_choice`) are never sent.
+schema subset with `AUTO` calling, the output cap plus thinking level
+in `generationConfig`, and the canonical `store` (always false: new paid
+projects store GenerateContent requests by default since 2026-10-26, and
+a set `store` takes precedence over the project setting, so every
+request opts out;
+aistudio.google.com/docs/changelog#10-26-2026 and
+aistudio.google.com/api-reference/generate-content/stream-generate-content,
+both read 2026-11-02). Meta-only fields (`prompt_cache_key`, `include`,
+`tool_choice`) are never sent.
 */
 export function encodeGeminiRequest(
   body: CreateResponseBody,
@@ -634,7 +639,7 @@ export function encodeGeminiRequest(
   recordOrBudget?: ModelCapabilityRecord | number,
   explicitBudget?: number,
 ): GeminiNativeRequest {
-  const options = settings !== undefined && !('identity' in settings) ? settings : undefined
+  const options = settings === undefined || 'identity' in settings ? undefined : settings
   let capabilityRecord = typeof recordOrBudget === 'object' ? recordOrBudget : undefined
   if (settings !== undefined && 'identity' in settings) capabilityRecord = settings
   const thinkingBudget = typeof recordOrBudget === 'number' ? recordOrBudget : explicitBudget
@@ -649,9 +654,12 @@ export function encodeGeminiRequest(
     }
   }
   // M101 lane P1 (BYO item 11): Gemini 3 and later take the full tool
-  // schema; older models keep the OpenAPI 3.0 subset. The generation comes
-  // from the catalog override when lane P supplies one, else the model id.
-  const generation = options?.generation ?? geminiGeneration(nativeModelId)
+  // schema; older models keep the OpenAPI 3.0 subset. M101-GENERATION-RECORD
+  // (lane N): the generation comes from the caller's override, else the
+  // capability record's evidence-carried marker, else the model id
+  // heuristic, which stays as the fallback for silent records only.
+  const generation =
+    options?.generation ?? capabilityRecord?.generation ?? geminiGeneration(nativeModelId)
   const isGemini3 = generation !== undefined && generation >= GEMINI_FULL_SCHEMA_GENERATION
   const declarations = body.tools
     .filter((tool): tool is FunctionToolDefinition => tool.type === 'function')
@@ -721,6 +729,8 @@ export function encodeGeminiRequest(
     request['tools'] = [{ functionDeclarations: declarations }]
     request['toolConfig'] = { functionCallingConfig: { mode: 'AUTO' } }
   }
+  // The storage opt-out rides every request (see the doc comment above).
+  request['store'] = body.store
   request['generationConfig'] = {
     maxOutputTokens: body.max_output_tokens,
     ...(!isProviderDefault &&
@@ -834,6 +844,7 @@ function toUsage(usage: z.infer<typeof geminiUsageSchema>): Usage | undefined {
 }
 
 const GEMINI_MAX_TOKENS = 'MAX_TOKENS'
+const GEMINI_RETRYABLE_FINISH_REASONS = new Set(['MALFORMED_RESPONSE', 'MALFORMED_FUNCTION_CALL'])
 const GEMINI_MESSAGE_ID = 'msg_1'
 const GEMINI_REASONING_ID = 'rs_1'
 
@@ -974,6 +985,7 @@ export async function* decodeGeminiStream(
   let isReasoningOpen = false
   let isSeenFrame = false
   for await (const frame of parseSse(chunks)) {
+    type GeminiChunk = z.infer<typeof geminiChunkSchema>
     if (frame.data.trim() === '' || frame.data === SSE_DONE_SENTINEL) {
       continue
     }
@@ -1085,10 +1097,29 @@ export async function* decodeGeminiStream(
   if (!isSeenFrame || responseId === undefined) {
     throw new ModelApiError('Gemini returned an empty stream', 0, undefined, undefined)
   }
+  const hasAnySegment = segments.some(
+    (segment) => segment.text !== '' || segment.signature !== undefined,
+  )
+  // Transient malformed candidate finish before any content arrived: throw a
+  // typed `streamError` before yielding a synthetic empty message item so
+  // CodecClient retries under Gemini's retry table without duplicating output.
+  if (
+    !isMessageOpen &&
+    !isReasoningOpen &&
+    !hasAnySegment &&
+    finishReason !== undefined &&
+    calls.length === 0 &&
+    GEMINI_RETRYABLE_FINISH_REASONS.has(finishReason)
+  ) {
+    throw new ModelApiError(
+      `Gemini stopped the turn: ${finishReason}`,
+      0,
+      'streamError',
+      finishReason,
+    )
+  }
   const messageParts = textPartsOf(segments)
-  const isShowsMessage =
-    segments.some((segment) => segment.text !== '' || segment.signature !== undefined) ||
-    calls.length === 0
+  const isShowsMessage = hasAnySegment || calls.length === 0
   if (isShowsMessage && !isMessageOpen) {
     isMessageOpen = true
     yield {

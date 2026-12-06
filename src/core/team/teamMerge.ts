@@ -12,12 +12,14 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { TEAM_BLOB_PART_MAX_BYTES } from '../../shared/constants'
 import { isGlobMatch } from '../backends/modelapi/globLimits'
 import { isProtectedPath } from '../protectedPaths'
 import { isBelow, resolveWorkspacePath } from '../workspacePath'
 import { pathModule } from '../workspaceRoot'
 import { checkAgentsRef, type AgentsRefCheck } from './refFence'
-import { isTeamGitError, isSameTeamPath, teamProgramFreeGit, type TeamGit } from './teamWorkspaces'
+import { isSameTeamPath, teamProgramFreeGit } from './teamWorkspaces'
+import { isTeamGitError, type TeamGit } from './teamGit'
 // The team's merge (M96 lane I, PLAN.md D75): a per-file three-way merge of
 // a finished task's branch into the user's working tree, with `git
 // merge-file`, conflicts returned for rework, protected paths, the `write-paths`
@@ -72,6 +74,7 @@ const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 const LOSSY_DECODER = new TextDecoder('utf-8', { fatal: false })
 const NUL = 0
 const LINE_FEED = 0x0a
+const CARRIAGE_RETURN = 0x0d
 const EXECUTABLE_BIT = 0o100
 const PLAIN_FILE_MODE = 0o644
 const EXECUTABLE_MASK = 0o111
@@ -259,37 +262,46 @@ async function confinedRelative(
       { cause: error },
     )
   }
-  if (!isSameTeamPath(root, realRoot, platform)) {
+  const lexicalRoot = p.resolve(root)
+  const rootStat = await linkOf(lexicalRoot)
+  if (rootStat?.isSymbolicLink() === true) {
     throw new TeamMergeError('linkEscape', `The team merge has a linked root ${file}`, [file])
   }
   // Check every ancestor, even when the leaf already exists. A leaf-only
   // realpath check misses an ancestor link to another in-workspace folder.
+  // The root's spelling may cross a system link above it that both sides
+  // share (macOS spells temporary folders under `/var`, a link to
+  // `/private/var`): what must hold is no link at or below the root and a
+  // canonical place inside the root's canonical path.
   let current = textual.absolute
+  let nearestExisting: string | undefined
   for (;;) {
     const stat = await linkOf(current)
-    if (
-      stat !== undefined &&
-      (stat.isSymbolicLink() || !isSameTeamPath(await io.realPath(current), current, platform))
-    ) {
-      throw new TeamMergeError(
-        'linkEscape',
-        `The team merge refused a path through a link ${file}`,
-        [file],
-      )
+    if (stat !== undefined) {
+      nearestExisting ??= current
+      if (stat.isSymbolicLink()) {
+        throw new TeamMergeError(
+          'linkEscape',
+          `The team merge refused a path through a link ${file}`,
+          [file],
+        )
+      }
     }
-    if (isSameTeamPath(current, realRoot, platform)) {
-      return textual.relative
+    if (isSameTeamPath(current, lexicalRoot, platform)) {
+      break
     }
     current = p.dirname(current)
-    if (
-      !isSameTeamPath(current, realRoot, platform) &&
-      !isBelow(p.relative(p.toNamespacedPath(realRoot), p.toNamespacedPath(current)), p)
-    ) {
+  }
+  if (nearestExisting !== undefined) {
+    const canonical = await io.realPath(nearestExisting)
+    const relative = p.relative(p.toNamespacedPath(realRoot), p.toNamespacedPath(canonical))
+    if (relative !== '' && !isBelow(relative, p)) {
       throw new TeamMergeError('linkEscape', `The team merge refused an outside ancestor ${file}`, [
         file,
       ])
     }
   }
+  return textual.relative
 }
 
 function isWithinWritePaths(relative: string, writePaths: readonly string[]): boolean {
@@ -311,15 +323,12 @@ function checkBlobMode(mode: number | undefined, file: string): void {
   }
 }
 
-/** One binary-safe batch of the exact immutable blobs needed by this operation. */
-async function readBlobs(
-  runGit: TeamGit,
-  root: string,
+/** What `git cat-file --batch` answered for `names`, in their order: binary-safe, and nothing else accepted. */
+export function parseBlobBatch(
+  output: Buffer,
   names: readonly string[],
-): Promise<ReadonlyMap<string, Uint8Array>> {
-  const blobs = new Map<string, Uint8Array>()
-  if (names.length === 0) return blobs
-  const output = Buffer.from(await runGit(['cat-file', '--batch'], root, names.join('\n') + '\n'))
+): ReadonlyMap<string, Buffer> {
+  const blobs = new Map<string, Buffer>()
   let offset = 0
   for (const name of names) {
     const newline = output.indexOf(LINE_FEED, offset)
@@ -345,6 +354,61 @@ async function readBlobs(
   return blobs
 }
 
+/** Blobs one git process is asked for, within what a runner hands back; one too big stands alone. */
+export interface BlobBatch {
+  readonly oids: readonly string[]
+  readonly isAlone: boolean
+}
+
+/** `oids` in batches of at most `maxBytes`, by what `git cat-file --batch-check` answered for them. */
+export function blobBatches(
+  answer: Uint8Array,
+  oids: readonly string[],
+  maxBytes: number,
+): readonly BlobBatch[] {
+  const lines = Buffer.from(answer).toString('utf8').trim().split('\n')
+  const batches: BlobBatch[] = []
+  let batch: string[] = []
+  let bytes = 0
+  for (const [at, oid] of oids.entries()) {
+    const size = Number(/^[a-f0-9]+ blob (\d+)$/u.exec(lines[at] ?? '')?.[1])
+    if (!Number.isSafeInteger(size)) {
+      throw new TeamMergeError('mergeFailed', 'The team merge could not read its blob sizes')
+    }
+    if (size > maxBytes) {
+      batches.push({ oids: [oid], isAlone: true })
+      continue
+    }
+    if (bytes + size > maxBytes && batch.length > 0) {
+      batches.push({ oids: batch, isAlone: false })
+      batch = []
+      bytes = 0
+    }
+    batch.push(oid)
+    bytes += size
+  }
+  if (batch.length > 0) batches.push({ oids: batch, isAlone: false })
+  return batches
+}
+
+/** The exact immutable blobs needed by this operation, binary-safe, however large together. */
+async function readBlobs(
+  runGit: TeamGit,
+  root: string,
+  names: readonly string[],
+): Promise<ReadonlyMap<string, Uint8Array>> {
+  if (names.length === 0) return new Map()
+  const sizes = await runGit(['cat-file', '--batch-check'], root, names.join('\n') + '\n')
+  const blobs = new Map<string, Uint8Array>()
+  for (const batch of blobBatches(sizes, names, TEAM_BLOB_PART_MAX_BYTES)) {
+    const output = Buffer.from(
+      await runGit(['cat-file', '--batch'], root, batch.oids.join('\n') + '\n'),
+    )
+    for (const [name, bytes] of parseBlobBatch(output, batch.oids)) blobs.set(name, bytes)
+  }
+  return blobs
+}
+
 function areBytesEqual(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
   if (left === undefined || right === undefined) {
     return left === right
@@ -364,7 +428,7 @@ function areBytesEqual(left: Uint8Array | undefined, right: Uint8Array | undefin
 What the merge would do, without writing: the files, which are binary,
 which need the protected-path approval, and which fall outside
 `write-paths`. Throws for unsafe paths, link escapes and ref breaches.
-@unwired M96 team merge planner
+The merge flow plans through the merge port before its card is shown.
 */
 export async function planTeamMerge(
   io: TeamMergeIo,
@@ -527,26 +591,24 @@ export async function applyTeamMerge(
         }
         await checkLiveRefs(io, spec)
         landingRoot = taskFolder
+        const binary = new Set(
+          conflicts.filter((conflict) => conflict.isBinary).map((conflict) => conflict.path),
+        )
         for (const file of undoFiles) {
           // Binary conflicts keep the worker's version intact for rework.
-          if (conflicts.some((conflict) => conflict.path === file.path && conflict.isBinary)) {
+          if (binary.has(file.path)) {
             continue
           }
           await confinedRelative(io, taskFolder, file.path, platform)
           const taskBefore = await readWorktreeFile(taskFolder, file.path)
           const taskMode = await worktreeMode(taskFolder, file.path, platform)
           const rework = { ...file, before: taskBefore, beforeMode: taskMode }
-          await landFile(
-            io,
-            taskFolder,
-            rework,
-            platform,
-            () => checkLiveRefs(io, spec),
-            () => {
-              landed.push(rework)
-            },
-          )
+          await landFile(io, taskFolder, rework, platform, () => {
+            landed.push(rework)
+          })
         }
+        // A ref that moved while they went in undoes them, as any failure here does.
+        await checkLiveRefs(io, spec)
         return {
           status: 'rework',
           written: [],
@@ -556,19 +618,15 @@ export async function applyTeamMerge(
           undo: { files: [] },
         }
       }
+      // Once before and once after the batch, whatever its size: the bytes of each file are still
+      // compared at its own write, and a ref that moved in between undoes what went in.
+      await checkLiveRefs(io, spec)
       for (const file of undoFiles) {
-        await checkLiveRefs(io, spec)
-        await landFile(
-          io,
-          spec.repositoryRoot,
-          file,
-          platform,
-          () => checkLiveRefs(io, spec),
-          () => {
-            landed.push(file)
-          },
-        )
+        await landFile(io, spec.repositoryRoot, file, platform, () => {
+          landed.push(file)
+        })
       }
+      await checkLiveRefs(io, spec)
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
@@ -596,7 +654,7 @@ export async function applyTeamMerge(
   }
 }
 
-/** Re-read the real ref after asynchronous planning and immediately before each write. */
+/** Re-read the real ref after asynchronous planning, around each batch of writes. */
 async function checkLiveRefs(io: TeamMergeIo, spec: TeamMergeSpec): Promise<void> {
   for (const agentRef of spec.agentRefs) {
     let actual: string | undefined
@@ -629,21 +687,12 @@ async function landFile(
   root: string,
   file: TeamMergeUndoFile,
   platform: NodeJS.Platform,
-  beforeWrite?: () => Promise<void>,
   onLanded?: () => void,
 ): Promise<void> {
   await confinedRelative(io, root, file.path, platform)
   const absolute = path.join(root, file.path)
   if (file.after === undefined) {
-    await verifyWorktreeFile(
-      io,
-      root,
-      file.path,
-      file.before,
-      file.beforeMode,
-      platform,
-      beforeWrite,
-    )
+    await verifyWorktreeFile(io, root, file.path, file.before, file.beforeMode, platform)
     if ((await linkOf(absolute)) !== undefined) {
       await unlink(absolute)
       onLanded?.()
@@ -660,15 +709,7 @@ async function landFile(
     if (platform !== 'win32' && file.afterMode !== undefined) {
       await chmod(staged, file.afterMode)
     }
-    await verifyWorktreeFile(
-      io,
-      root,
-      file.path,
-      file.before,
-      file.beforeMode,
-      platform,
-      beforeWrite,
-    )
+    await verifyWorktreeFile(io, root, file.path, file.before, file.beforeMode, platform)
     await rename(staged, absolute)
     onLanded?.()
   } finally {
@@ -693,10 +734,8 @@ async function verifyWorktreeFile(
   bytes: Uint8Array | undefined,
   mode: number | undefined,
   platform: NodeJS.Platform,
-  beforeWrite?: () => Promise<void>,
 ): Promise<void> {
   await confinedRelative(io, root, file, platform)
-  await beforeWrite?.()
   if (
     !areBytesEqual(await readWorktreeFile(root, file), bytes) ||
     (await worktreeMode(root, file, platform)) !== mode
@@ -755,6 +794,49 @@ async function readWorktreeFile(root: string, relative: string): Promise<Uint8Ar
   }
 }
 
+/**
+Whether the file on disk is this text in a CRLF checkout: CRLF on every line over a repository that
+keeps LF, which is what Git for Windows' default `core.autocrlf` leaves there. The bytes differ on
+every line and none of it is the person's edit. Mixed endings are not a checkout's: they stay as they
+are and merge as they are, so a line nobody touched never changes.
+*/
+function isCrlfCheckout(
+  onDisk: Uint8Array | undefined,
+  base: Uint8Array | undefined,
+  theirs: Uint8Array | undefined,
+): onDisk is Uint8Array {
+  if (
+    onDisk === undefined ||
+    hasNul(onDisk) ||
+    base?.includes(CARRIAGE_RETURN) === true ||
+    theirs?.includes(CARRIAGE_RETURN) === true
+  )
+    return false
+  let lines = 0
+  for (const [index, byte] of onDisk.entries()) {
+    if (byte === LINE_FEED) {
+      if (onDisk[index - 1] !== CARRIAGE_RETURN) return false
+      lines += 1
+    } else if (byte === CARRIAGE_RETURN && onDisk[index + 1] !== LINE_FEED) return false
+  }
+  return lines > 0
+}
+
+function withCrlf(bytes: Uint8Array): Uint8Array {
+  const lines = bytes.filter((byte) => byte === LINE_FEED).length
+  const written = new Uint8Array(bytes.length + lines)
+  let at = 0
+  for (const byte of bytes) {
+    if (byte === LINE_FEED) {
+      written[at] = CARRIAGE_RETURN
+      at += 1
+    }
+    written[at] = byte
+    at += 1
+  }
+  return written
+}
+
 async function mergeOneFile(
   io: TeamMergeIo,
   spec: TeamMergeSpec,
@@ -765,7 +847,12 @@ async function mergeOneFile(
   const { file, change, baseBytes, theirsBytes } = prepared
   const theirsMode = change.change === 'deleted' ? undefined : change.theirsMode
   await confinedRelative(io, spec.repositoryRoot, file.path, platform)
-  const oursBytes = await readWorktreeFile(spec.repositoryRoot, file.path)
+  const onDisk = await readWorktreeFile(spec.repositoryRoot, file.path)
+  // Merged as the repository keeps the text, handed back in the line endings it stood in.
+  const isCrlf = !file.isBinary && isCrlfCheckout(onDisk, baseBytes, theirsBytes)
+  const oursBytes = isCrlf ? onDisk.filter((byte) => byte !== CARRIAGE_RETURN) : onDisk
+  const inTree = (bytes: Uint8Array | undefined): Uint8Array | undefined =>
+    isCrlf && bytes !== undefined ? withCrlf(bytes) : bytes
   const absolute = path.join(spec.repositoryRoot, file.path)
   const oursStat = await linkOf(absolute)
   const oursMode = platform === 'win32' ? undefined : oursStat?.mode
@@ -803,8 +890,8 @@ async function mergeOneFile(
     undo: [
       {
         path: file.path,
-        before: oursBytes,
-        after,
+        before: onDisk,
+        after: inTree(after),
         beforeMode,
         afterMode: isConflict ? beforeMode : afterMode,
       },
@@ -934,7 +1021,7 @@ export interface LandingIntent {
   readonly head: string
   readonly snapshotTree: string
   readonly checkIdentity: string
-  readonly status: 'open' | 'landed' | 'recovered'
+  readonly status: 'open' | 'landed' | 'recovered' | 'changed'
   readonly files: readonly {
     readonly path: string
     readonly before: LandingBlob | null
@@ -943,6 +1030,8 @@ export interface LandingIntent {
   }[]
   readonly conflicts: readonly string[]
 }
+/** What the tree holds at one moment under the lock, read without writing anything. */
+export type LandingReading = Pick<LandingSnapshot, 'head' | 'blobs'>
 export interface LandingAdmission {
   readonly id: string
   readonly snapshot: LandingSnapshot
@@ -959,6 +1048,15 @@ export type LandingOutcome =
       readonly paths: readonly string[]
       readonly intent: LandingIntent
     }
+  /** A write the system refused (on Windows, a program holding the file): what was written is back. */
+  | {
+      readonly status: 'held'
+      readonly paths: readonly string[]
+      /** Files recovery left as they are, each holding other bytes. */
+      readonly kept: readonly string[]
+      readonly cause: unknown
+      readonly intent: LandingIntent
+    }
 
 export interface LandingLock {
   readonly path: string
@@ -971,7 +1069,7 @@ export interface TeamLandingDeps {
   readonly canonicalRoot: (root: string) => Promise<string>
   /** Lane K checks this window's durable journal, including explicit takeover. */
   readonly hasOpenLanding: (root: string) => Promise<boolean>
-  readonly snapshot: (root: string) => Promise<LandingSnapshot>
+  readonly snapshot: (root: string) => Promise<LandingReading>
   readonly checkIdentity: () => Promise<string>
   /** Void this admission and enqueue a fresh merge/check; Pause queue can hold it. */
   readonly invalidate: (admission: LandingAdmission) => Promise<void>
@@ -988,10 +1086,12 @@ export interface TeamLandingDeps {
   readonly prepare: (intent: LandingIntent) => Promise<void>
   readonly close: (
     intent: LandingIntent,
-    status: 'landed' | 'recovered',
+    status: 'landed' | 'recovered' | 'changed',
     conflicts: readonly string[],
   ) => Promise<void>
-  /** Repeat M77 canonical/protected/ref checks before each conditional mutation. */
+  /** After the whole batch, under the lock: throws when what it was admitted on has moved. */
+  readonly checkBatch: () => Promise<void>
+  /** Repeat M77 canonical/protected checks and the bytes on disk before each conditional mutation. */
   readonly replace: (
     root: string,
     file: LandingIntent['files'][number],
@@ -1015,6 +1115,15 @@ function isSameBlob(left: LandingBlob | undefined, right: LandingBlob | undefine
     : left.oid === right.oid && left.mode === right.mode
 }
 
+/** The same files, the same bytes and the same modes: the one tree those can make. */
+function isSameTree(left: LandingSnapshot['blobs'], right: LandingSnapshot['blobs']): boolean {
+  if (left.size !== right.size) return false
+  for (const [name, blob] of left) {
+    if (!isSameBlob(blob, right.get(name))) return false
+  }
+  return true
+}
+
 /** One live window owns this instance. Git's own lock handles participating processes. */
 export class TeamLanding {
   private readonly active = new Set<string>()
@@ -1030,6 +1139,8 @@ export class TeamLanding {
     let lock: LandingLock | null = null
     let canRelease = true
     try {
+      // Nobody is asked to take over while the repository is held: nothing could follow.
+      if ((await this.deps.knownHolder(root)) !== undefined) return { status: 'busy' }
       if (!(await this.deps.authorizeRecovery(intent))) return { status: 'denied' }
       if ((await this.deps.knownHolder(root)) !== undefined) return { status: 'busy' }
       lock = await this.deps.takeLock(root, intent.id)
@@ -1085,7 +1196,7 @@ export class TeamLanding {
         (await this.deps.knownHolder(canonical, ownedLock)) === undefined
       const fresh = await this.deps.snapshot(canonical)
       if (
-        fresh.tree !== admission.snapshot.tree ||
+        !isSameTree(fresh.blobs, admission.snapshot.blobs) ||
         fresh.head !== admission.snapshot.head ||
         (await this.deps.checkIdentity()) !== admission.checkIdentity
       ) {
@@ -1107,7 +1218,7 @@ export class TeamLanding {
         windowInstanceId: this.deps.windowInstanceId,
         root: canonical,
         head: fresh.head,
-        snapshotTree: fresh.tree,
+        snapshotTree: admission.snapshot.tree,
         checkIdentity: admission.checkIdentity,
         status: 'open',
         files,
@@ -1116,11 +1227,26 @@ export class TeamLanding {
       await this.deps.prepare(intent)
       canRelease = false
       const changed = new Set<string>()
-      for (const file of files) {
-        if (!(await canWrite()) || !(await this.deps.replace(canonical, file, canWrite))) {
-          changed.add(file.path)
-          break
+      let reached: string[] = []
+      try {
+        for (const file of files) {
+          reached = [file.path]
+          if (!(await canWrite()) || !(await this.deps.replace(canonical, file, canWrite))) {
+            changed.add(file.path)
+            break
+          }
         }
+        reached = []
+        await this.deps.checkBatch()
+      } catch (error: unknown) {
+        // This window holds the lock and knows what it wrote, so it puts that back now rather
+        // than leave the repository locked for the person. A recovery that fails too keeps the
+        // lock and the open intent, as a killed window's do, and says why it failed.
+        const kept = await this.deps.recover(intent, canWrite)
+        // What stayed in the tree is not recovered: Undo Merge still has it to put back.
+        if (kept.length > 0) await this.deps.close(intent, 'changed', kept)
+        canRelease = true
+        return { status: 'held', paths: reached, kept, cause: error, intent }
       }
       // Include untouched dependencies as well as every landed blob and HEAD.
       const after = await this.deps.snapshot(canonical)
@@ -1130,7 +1256,8 @@ export class TeamLanding {
         if (!isSameBlob(after.blobs.get(path), admission.final.blobs.get(path))) changed.add(path)
       }
       const conflicts = [...changed]
-      await this.deps.close(intent, 'landed', conflicts)
+      // A batch something else touched did not land, whatever reached the tree.
+      await this.deps.close(intent, conflicts.length === 0 ? 'landed' : 'changed', conflicts)
       canRelease = true
       return { status: conflicts.length === 0 ? 'landed' : 'changed', paths: conflicts, intent }
     } finally {

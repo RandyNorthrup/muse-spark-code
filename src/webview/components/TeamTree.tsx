@@ -19,8 +19,16 @@ import { isRunningTeamWorker, teamTaskCount, teamWorkerStatusLabel } from '../st
 
 /** What the tree's buttons ask the host to do (lanes T/A/W answer). */
 export interface TeamTreeActions {
+  readonly labels?: {
+    readonly transcript: string
+    readonly diff: string
+    readonly editRole: string
+    readonly stopAll: string
+  }
   readonly onOpenTranscript: (taskId: string) => void
   readonly onStopTask: (taskId: string) => void
+  /** Move to… on a waiting task (M120 lane P): the host refuses anything else. */
+  readonly onMoveTask: (taskId: string, roleId: string) => void
   readonly onReviewDiff: (taskId: string) => void
   readonly onDecideMerge: (taskId: string, decision: TeamMergeDecision) => void
   readonly onEditRole: (roleId: string) => void
@@ -72,14 +80,88 @@ function WorkerMeta({ worker }: { readonly worker: TeamWorker }) {
   )
 }
 
+/**
+Move to… on a queued worker: one "Move to <role>" button per other role,
+then Cancel. The buttons replace the opener, so focus follows the person:
+to the first role when it opens, back to Move to… when it closes.
+*/
+function MoveToTask({
+  worker,
+  roles,
+  onMove,
+}: {
+  readonly worker: TeamWorker
+  readonly roles: readonly { readonly id: string; readonly name: string }[]
+  readonly onMove: (taskId: string, roleId: string) => void
+}) {
+  const [isOpen, setOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const first = useRef<HTMLButtonElement>(null)
+  const toggled = useRef(false)
+  useEffect(() => {
+    if (toggled.current) (isOpen ? first : opener).current?.focus()
+  }, [isOpen])
+  const toggle = (shouldOpen: boolean) => {
+    toggled.current = true
+    setOpen(shouldOpen)
+  }
+  if (!isOpen) {
+    return (
+      <button
+        ref={opener}
+        tabIndex={-1}
+        type="button"
+        className="tool-more"
+        onClick={() => {
+          toggle(true)
+        }}
+      >
+        {UI_TEXT.teamMoveTask}
+      </button>
+    )
+  }
+  return (
+    <>
+      {roles.map((role, index) => (
+        <button
+          key={role.id}
+          ref={index === 0 ? first : undefined}
+          tabIndex={-1}
+          type="button"
+          className="tool-more"
+          onClick={() => {
+            onMove(worker.taskId, role.id)
+            toggle(false)
+          }}
+        >
+          {fill(UI_TEXT.teamMoveToRole, { role: role.name })}
+        </button>
+      ))}
+      <button
+        tabIndex={-1}
+        type="button"
+        className="tool-more"
+        onClick={() => {
+          toggle(false)
+        }}
+      >
+        {UI_TEXT.questionCancel}
+      </button>
+    </>
+  )
+}
+
 function WorkerNode({
   worker,
   group,
   actions,
+  moveRoles,
 }: {
   readonly worker: TeamWorker
   readonly group: WorkerGroup
   readonly actions: TeamTreeActions | undefined
+  /** The other roles a queued worker can move to; empty everywhere else. */
+  readonly moveRoles: readonly { readonly id: string; readonly name: string }[]
 }) {
   const isRunning = group === 'entry' && isRunningTeamWorker(worker.status)
   const canMerge = group === 'unmerged' || FINISHED_WORKER_STATUSES.has(worker.status)
@@ -108,7 +190,7 @@ function WorkerNode({
               actions.onOpenTranscript(worker.taskId)
             }}
           >
-            {UI_TEXT.teamOpenTranscript}
+            {actions.labels?.transcript ?? UI_TEXT.teamOpenTranscript}
           </button>
           {isRunning ? (
             <button
@@ -122,6 +204,9 @@ function WorkerNode({
               {UI_TEXT.agentStop}
             </button>
           ) : null}
+          {group === 'queued' && moveRoles.length > 0 ? (
+            <MoveToTask worker={worker} roles={moveRoles} onMove={actions.onMoveTask} />
+          ) : null}
           {group === 'entry' || group === 'unmerged' ? (
             <button
               tabIndex={-1}
@@ -131,7 +216,7 @@ function WorkerNode({
                 actions.onReviewDiff(worker.taskId)
               }}
             >
-              {UI_TEXT.teamReviewDiff}
+              {actions.labels?.diff ?? UI_TEXT.teamReviewDiff}
             </button>
           ) : null}
           {canMerge && group !== 'queued' && group !== 'interrupted' ? (
@@ -261,7 +346,7 @@ interface FlatNode {
   readonly id: string
   readonly parentId: string | undefined
   readonly level: number
-  /** The screen-reader name: role, model and status (D75). */
+  /** Type-ahead text: role, model and status (D75). The row's name comes from its content. */
   readonly label: string
   readonly expandable: boolean
   readonly body: ReactNode
@@ -272,6 +357,7 @@ function groupNodes(
   group: Exclude<WorkerGroup, 'entry'>,
   workers: readonly TeamWorker[],
   actions: TeamTreeActions | undefined,
+  siblings: readonly { readonly id: string; readonly name: string }[],
 ): FlatNode[] {
   if (workers.length === 0) {
     return []
@@ -302,7 +388,14 @@ function groupNodes(
       level: 4,
       label: `${worker.brief}, ${role.name}, ${teamWorkerStatusLabel(worker.status)}`,
       expandable: false,
-      body: <WorkerNode worker={worker} group={group} actions={actions} />,
+      body: (
+        <WorkerNode
+          worker={worker}
+          group={group}
+          actions={actions}
+          moveRoles={group === 'queued' ? siblings : []}
+        />
+      ),
     })),
   ]
 }
@@ -349,7 +442,7 @@ function buildNodes(tree: TeamTreeData, actions: TeamTreeActions | undefined): F
                   actions.onStopAll()
                 }}
               >
-                {UI_TEXT.teamStopAll}
+                {actions.labels?.stopAll ?? UI_TEXT.teamStopAll}
               </button>
             </div>
           )}
@@ -387,7 +480,7 @@ function buildNodes(tree: TeamTreeData, actions: TeamTreeActions | undefined): F
                   actions.onEditRole(role.id)
                 }}
               >
-                {UI_TEXT.teamEditRole}
+                {actions.labels?.editRole ?? UI_TEXT.teamEditRole}
               </button>
             </div>
           )}
@@ -420,14 +513,17 @@ function buildNodes(tree: TeamTreeData, actions: TeamTreeActions | undefined): F
           level: 4,
           label: `${worker.brief}, ${role.name}, ${entryLabel}, ${teamWorkerStatusLabel(worker.status)}`,
           expandable: false,
-          body: <WorkerNode worker={worker} group="entry" actions={actions} />,
+          body: <WorkerNode worker={worker} group="entry" actions={actions} moveRoles={[]} />,
         })
       }
     }
+    const siblings = tree.roles
+      .filter((other) => other.id !== role.id)
+      .map((other) => ({ id: other.id, name: other.name }))
     nodes.push(
-      ...groupNodes(role, 'queued', role.queued, actions),
-      ...groupNodes(role, 'unmerged', role.unmerged, actions),
-      ...groupNodes(role, 'interrupted', role.interrupted, actions),
+      ...groupNodes(role, 'queued', role.queued, actions, siblings),
+      ...groupNodes(role, 'unmerged', role.unmerged, actions, siblings),
+      ...groupNodes(role, 'interrupted', role.interrupted, actions, siblings),
     )
   }
   return nodes
@@ -599,7 +695,6 @@ export function TeamTree({ tree, actions }: TeamTreeProps) {
           role="treeitem"
           aria-level={node.level}
           aria-expanded={node.expandable ? expanded.has(node.id) : undefined}
-          aria-label={node.label}
           tabIndex={node.id === activeId ? 0 : -1}
           className="team-node"
           data-level={node.level}

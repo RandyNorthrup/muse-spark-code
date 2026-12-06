@@ -8,6 +8,7 @@
 // job object on Windows); this module's contract is the scrubbed
 // environment with the launch marker, and never passing a credential.
 
+import { mkdir } from 'node:fs/promises'
 import type { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 import * as z from 'zod/mini'
@@ -17,6 +18,7 @@ import {
   AcpMethodNotFoundError,
   AcpModelSelectionError,
   type AcpAgentConnection,
+  type AcpConfigSelector,
   type AcpPermissionOption,
   type AcpPermissionToolCall,
   type AcpPreset,
@@ -33,6 +35,15 @@ export { AcpUserServersSwitchError } from '../../core/team/workers/workerFence'
 import { boundedAcpStream } from '../../shared/acpStream'
 import { WORKER_CANCEL_GRACE_MS } from '../../shared/constants'
 import { scrubWorkerEnv } from '../../core/team/workers/workerEnv'
+import { isClaudePlanVariable } from '../../shared/credentialEnvironment'
+import { fill } from '../../shared/l10n/text'
+import { UI_TEXT } from '../../shared/constants'
+import {
+  CLAUDE_AGENT_ACP_PACKAGE,
+  CLAUDE_AGENT_ACP_VERSION,
+  claudeAgentEnvironment,
+  claudeConfigFolderOf,
+} from '../../core/team/claudeAgentSafety'
 
 /** The launch marker lane K's journal records; every team child carries it. */
 const LAUNCH_ID_ENV = 'MUSE_SPARK_LAUNCH_ID'
@@ -57,7 +68,7 @@ export interface TeamChildLauncher {
 
 /** Finds a preset's command on the PATH: the directory entries and a file probe, injected. */
 export function findAcpPresetCommand(
-  preset: AcpPreset,
+  preset: Pick<AcpPreset, 'command'>,
   platform: NodeJS.Platform,
   pathEntries: readonly string[],
   isFile: (filePath: string) => boolean,
@@ -86,17 +97,22 @@ export function findAcpPresetCommand(
 export interface AcpPresetInstall {
   /** The exact command the modal shows: `npx` with the registry-pinned version. */
   readonly package: string
+  /** The pinned release, where this product pins one. */
+  readonly version?: string
   readonly termsUrl: string
 }
 
 /**
 The install source per preset, from the ACP registry's distributions
-(research §4.6). `gemini`, `copilot` and our own agent have none here:
+(research §4.6). `gemini`, `copilot`, `grok` and our own agent have none here:
 the user installs those CLIs themselves, or the extension bundles ours.
 */
 export const ACP_PRESET_INSTALLS: Readonly<Record<AcpPresetId, AcpPresetInstall | undefined>> = {
   claude: {
-    package: '@agentclientprotocol/claude-agent-acp',
+    package: CLAUDE_AGENT_ACP_PACKAGE,
+    // D262: the newest release; the floor below which the preset refuses to
+    // start is CLAUDE_AGENT_ACP_MIN_VERSION.
+    version: CLAUDE_AGENT_ACP_VERSION,
     termsUrl: 'https://code.claude.com/docs/en/legal-and-compliance',
   },
   codex: {
@@ -105,6 +121,7 @@ export const ACP_PRESET_INSTALLS: Readonly<Record<AcpPresetId, AcpPresetInstall 
   },
   gemini: undefined,
   copilot: undefined,
+  grok: undefined,
   own: undefined,
 }
 
@@ -120,14 +137,21 @@ export interface SpawnAcpAgentInput {
   readonly preset: AcpPreset
   /** The resolved command (lane W's PATH lookup); the preset's name when already resolved. */
   readonly command: string
+  /** The pool entry's model id: a listed contributor-tier id adds the preset's contributor switch. */
+  readonly modelId?: string
   readonly extraArgs?: readonly string[]
   readonly cwd: string
   readonly workspaceRoot: string
   readonly io: WorkerFenceIo
   readonly baseEnv: NodeJS.ProcessEnv
   readonly platform: NodeJS.Platform
-  /** Profile-declared names the agent may receive, and nothing else. */
+  /** Profile-declared names the agent may receive, and nothing else; never a Claude plan route (D262). */
   readonly passthrough?: readonly string[]
+  /**
+  Claude's preset's own configuration folder under our storage: with the
+  person's ANTHROPIC_API_KEY set, it runs there, empty of any plan login (D262).
+  */
+  readonly claudeConfigDir?: string | undefined
   /** Lane K's launch id, carried in the environment for recovery. */
   readonly launchId: string
   readonly launcher: TeamChildLauncher
@@ -137,16 +161,28 @@ export interface SpawnAcpAgentInput {
 Spawns the agent through lane K's launcher with the scrubbed environment:
 no credential variable except the profile's passthrough names, and the
 launch marker. The per-preset switch for leaving out the user's own MCP
-servers is appended only once step 1 has captured it.
+servers is appended only once step 1 has captured it. A profile that lists
+a Claude plan route is refused in words (D262); Claude's preset with the
+person's key runs in its own empty configuration folder.
 */
 export async function spawnAcpAgent(input: SpawnAcpAgentInput): Promise<TeamChildProcess> {
+  const planRoute = input.passthrough?.find((name) => isClaudePlanVariable(name))
+  if (planRoute !== undefined)
+    throw new Error(fill(UI_TEXT.claudePlanVariableRefused, { name: planRoute }))
   const grant = await assertWorkerRoot({ ...input, folder: input.cwd })
   const args = acpSpawnArgs(input)
-  const env = scrubWorkerEnv({
-    platform: input.platform,
+  const env = claudeAgentEnvironment({
+    agent: { preset: input.preset.id },
+    scrubbed: scrubWorkerEnv({
+      platform: input.platform,
+      baseEnv: input.baseEnv,
+      passthrough: input.passthrough,
+    }),
     baseEnv: input.baseEnv,
-    passthrough: input.passthrough,
+    configDir: input.claudeConfigDir,
   })
+  const claudeFolder = claudeConfigFolderOf(env)
+  if (claudeFolder !== undefined) await mkdir(claudeFolder, { recursive: true, mode: 0o700 })
   env[LAUNCH_ID_ENV] = input.launchId
   const cwd = await recheckWorkerRoot({ ...input, folder: input.cwd }, grant)
   return await input.launcher.spawn({ command: input.command, args, cwd, env })
@@ -173,6 +209,23 @@ export async function runTerminalSignIn(input: {
   return await input.terminal.runInteractive(input.command, input.args)
 }
 
+/**
+The `session/new` request: the working copy, the bridge's servers and, for an
+agent whose switch for leaving out the person's own MCP servers is a session
+option, the preset's `_meta`.
+*/
+export function sessionNewRequest(params: {
+  readonly cwd: string
+  readonly mcpServers: readonly acp.McpServer[]
+  readonly meta?: Readonly<Record<string, unknown>> | undefined
+}) {
+  return {
+    cwd: params.cwd,
+    mcpServers: [...params.mcpServers],
+    ...(params.meta !== undefined && { _meta: structuredClone(params.meta) }),
+  }
+}
+
 /** The client side of one spawned agent, bound to lane W's policy handlers. */
 export interface AcpClientHandlers {
   readonly onPermissionRequest: (
@@ -190,6 +243,11 @@ export interface AcpClientHandlers {
     grant: WorkerRootGrant,
   ) => Promise<{ readonly ok: true } | { readonly error: string }>
   readonly onUpdate: (text: string | undefined) => void
+  /**
+  Every `session/update`, unparsed past the loose boundary (D250's
+  orchestrator streams them all; a worker's `onUpdate` text still flows).
+  */
+  readonly onSessionUpdate?: (sessionId: string, update: unknown) => void
 }
 
 // Stable ACP v1 shapes from the pinned SDK and the recorded fake stdio
@@ -233,9 +291,21 @@ function sdkAuthMethod(method: z.infer<typeof authMethod>): acp.AuthMethod {
 const initializeResponse = z.looseObject({
   protocolVersion: z.literal(1),
   authMethods: z.optional(z.nullable(z.array(authMethod))),
+  agentCapabilities: z.optional(
+    z.nullable(
+      z.looseObject({
+        loadSession: z.optional(z.boolean()),
+        mcpCapabilities: z.optional(z.nullable(z.looseObject({ http: z.optional(z.boolean()) }))),
+      }),
+    ),
+  ),
+  agentInfo: z.optional(
+    z.nullable(z.looseObject({ name: z.optional(z.string()), version: z.optional(z.string()) })),
+  ),
 })
-const sessionResponse = z.looseObject({
-  sessionId: z.string().check(z.minLength(1)),
+// What `session/new` and `session/load` both answer: the modes on offer and
+// the configuration selectors.
+const sessionState = {
   modes: z.optional(
     z.nullable(
       z.looseObject({
@@ -245,7 +315,12 @@ const sessionResponse = z.looseObject({
     ),
   ),
   configOptions: z.optional(z.nullable(z.array(z.unknown()))),
+}
+const sessionResponse = z.looseObject({
+  sessionId: z.string().check(z.minLength(1)),
+  ...sessionState,
 })
+const loadResponse = z.looseObject(sessionState)
 const promptResponse = z.looseObject({ stopReason: z.string() })
 const configResponse = z.looseObject({ configOptions: z.array(z.unknown()) })
 const configValue = z.looseObject({ value: z.string() })
@@ -378,7 +453,11 @@ export function asAcpSdkError(
         (error.message === 'Authentication required' ||
           error.message.startsWith('Authentication required: ')))
     ) {
-      return new AcpAuthRequiredError(authMethods)
+      const reason =
+        data !== undefined && 'reason' in data && typeof data.reason === 'string'
+          ? data.reason
+          : undefined
+      return new AcpAuthRequiredError(authMethods, reason, error.message)
     }
   }
   return error
@@ -415,6 +494,8 @@ export function connectAcpAgent(input: {
   const sessionMessages = new Map<string, { id: string | null | undefined; text: string }[]>()
   const sessionModes = new Map<string, string>()
   const promptSettled = new Map<string, Promise<void>>()
+  /** Aborts the in-flight `session/prompt` request per session, sending `$/cancel_request`. */
+  const promptStops = new Map<string, AbortController>()
   const sessionConfigurations = new Map<string, readonly unknown[]>()
   const sessionGrants = new Map<string, WorkerRootGrant>()
   const grantOf = (sessionId: string): WorkerRootGrant => {
@@ -443,7 +524,13 @@ export function connectAcpAgent(input: {
       locations: z.optional(z.nullable(z.array(z.looseObject({ path: z.string() })))),
       rawInput: z.optional(z.unknown()),
     }),
-    options: z.array(z.looseObject({ optionId: z.string(), kind: z.string() })),
+    options: z.array(
+      z.looseObject({
+        optionId: z.string(),
+        kind: z.string(),
+        name: z.optional(z.nullable(z.string())),
+      }),
+    ),
   })
   const fsReadParams = z.looseObject({ sessionId: z.string(), path: z.string() })
   const fsWriteParams = z.looseObject({
@@ -469,7 +556,11 @@ export function connectAcpAgent(input: {
         for (const option of params.options) {
           const kind = optionKinds.find((known) => known === option.kind)
           if (kind !== undefined) {
-            options.push({ optionId: option.optionId, kind })
+            options.push({
+              optionId: option.optionId,
+              kind,
+              ...(option.name !== undefined && option.name !== null && { name: option.name }),
+            })
           }
         }
         return new Promise<acp.RequestPermissionResponse>((resolve) => {
@@ -520,6 +611,16 @@ export function connectAcpAgent(input: {
       },
     )
     .onNotification('session/update', updateNotification, ({ params }) => {
+      const configUpdate = z
+        .looseObject({
+          sessionUpdate: z.literal('config_option_update'),
+          configOptions: z.array(z.unknown()),
+        })
+        .safeParse(params.update)
+      if (configUpdate.success) {
+        sessionConfigurations.set(params.sessionId, configUpdate.data.configOptions)
+      }
+      handlers.onSessionUpdate?.(params.sessionId, params.update)
       const chunk = agentMessageChunk.safeParse(params.update)
       const text =
         chunk.success && chunk.data.content.type === 'text' ? chunk.data.content.text : undefined
@@ -566,6 +667,74 @@ export function connectAcpAgent(input: {
       throw asAcpSdkError(error, method, authMethods)
     }
   }
+  const selectorsOf = (sessionId: string): AcpConfigSelector[] => {
+    const selectors: AcpConfigSelector[] = []
+    const options = sessionConfigurations.get(sessionId) ?? []
+    for (const option of options) {
+      const parsed = configSelector.safeParse(option)
+      if (parsed.success) {
+        selectors.push({
+          id: parsed.data.id,
+          category: parsed.data.category ?? undefined,
+          currentValue: parsed.data.currentValue,
+          values: valuesOf(parsed.data),
+        })
+      }
+    }
+    return selectors
+  }
+  /** Keeps what a started or loaded session answered; returns its modes. */
+  const noteSession = (
+    sessionId: string,
+    grant: WorkerRootGrant,
+    answered: z.infer<typeof loadResponse>,
+  ) => {
+    sessionGrants.set(sessionId, grant)
+    sessionConfigurations.set(sessionId, answered.configOptions ?? [])
+    if (answered.modes !== undefined && answered.modes !== null)
+      sessionModes.set(sessionId, answered.modes.currentModeId)
+    const modeSelector = selectorOf(answered.configOptions ?? [], 'mode')
+    return {
+      ...(answered.modes !== undefined &&
+        answered.modes !== null && { currentMode: answered.modes.currentModeId }),
+      advertisedModes:
+        answered.modes?.availableModes.map((mode) => mode.id) ??
+        (modeSelector === undefined ? [] : valuesOf(modeSelector)),
+    }
+  }
+  const runPrompt = async (
+    sessionId: string,
+    blocks: readonly unknown[],
+  ): Promise<{ readonly stopReason: string }> => {
+    messagesOf(sessionId).length = 0
+    const stop = new AbortController()
+    promptStops.set(sessionId, stop)
+    const work = requesting(
+      'session/prompt',
+      agent.request(
+        'session/prompt',
+        { sessionId, prompt: [...blocks] },
+        { cancellationSignal: stop.signal },
+      ),
+    )
+    promptSettled.set(
+      sessionId,
+      (async () => {
+        try {
+          await work
+        } catch {
+          /* The prompt caller receives the failure. */
+        }
+      })(),
+    )
+    try {
+      const response = await work
+      return { stopReason: promptResponse.parse(response).stopReason }
+    } finally {
+      promptSettled.delete(sessionId)
+      if (promptStops.get(sessionId) === stop) promptStops.delete(sessionId)
+    }
+  }
   return {
     initialize: async () => {
       const response = await requesting(
@@ -581,30 +750,38 @@ export function connectAcpAgent(input: {
       )
       const parsed = initializeResponse.parse(response)
       authMethods = (parsed.authMethods ?? []).map((method) => sdkAuthMethod(method))
-      return { protocolVersion: parsed.protocolVersion, authMethods }
+      return {
+        protocolVersion: parsed.protocolVersion,
+        authMethods,
+        agent: {
+          loadSession: parsed.agentCapabilities?.loadSession === true,
+          mcpHttp: parsed.agentCapabilities?.mcpCapabilities?.http === true,
+          ...(parsed.agentInfo?.name !== undefined && { name: parsed.agentInfo.name }),
+          ...(parsed.agentInfo?.version !== undefined && { version: parsed.agentInfo.version }),
+        },
+      }
+    },
+    authenticate: async (methodId) => {
+      await requesting('authenticate', agent.request('authenticate', { methodId }))
     },
     sessionNew: async (params) => {
       const response = await requesting(
         'session/new',
-        agent.request('session/new', {
+        agent.request('session/new', sessionNewRequest(params)),
+      )
+      const parsed = sessionResponse.parse(response)
+      return { sessionId: parsed.sessionId, ...noteSession(parsed.sessionId, params.grant, parsed) }
+    },
+    sessionLoad: async (params) => {
+      const response = await requesting(
+        'session/load',
+        agent.request('session/load', {
+          sessionId: params.sessionId,
           cwd: params.cwd,
           mcpServers: [...params.mcpServers],
         }),
       )
-      const parsed = sessionResponse.parse(response)
-      sessionGrants.set(parsed.sessionId, params.grant)
-      sessionConfigurations.set(parsed.sessionId, parsed.configOptions ?? [])
-      if (parsed.modes !== undefined && parsed.modes !== null)
-        sessionModes.set(parsed.sessionId, parsed.modes.currentModeId)
-      const modeSelector = selectorOf(parsed.configOptions ?? [], 'mode')
-      return {
-        sessionId: parsed.sessionId,
-        ...(parsed.modes !== undefined &&
-          parsed.modes !== null && { currentMode: parsed.modes.currentModeId }),
-        advertisedModes:
-          parsed.modes?.availableModes.map((mode) => mode.id) ??
-          (modeSelector === undefined ? [] : valuesOf(modeSelector)),
-      }
+      return noteSession(params.sessionId, params.grant, loadResponse.parse(response))
     },
     setConfigOption: async (sessionId, value) => {
       const selector = selectorOf(sessionConfigurations.get(sessionId) ?? [], 'mode')
@@ -659,37 +836,34 @@ export function connectAcpAgent(input: {
         throw new Error('The ACP agent did not confirm its mode')
     },
     prompt: async (sessionId, text) => {
-      messagesOf(sessionId).length = 0
-      const work = requesting(
-        'session/prompt',
-        agent.request('session/prompt', {
-          sessionId,
-          prompt: [{ type: 'text', text }],
-        }),
-      )
-      promptSettled.set(
-        sessionId,
-        (async () => {
-          try {
-            await work
-          } catch {
-            /* The prompt caller receives the failure. */
-          }
-        })(),
-      )
-      const response = await work
-      promptSettled.delete(sessionId)
+      const { stopReason } = await runPrompt(sessionId, [{ type: 'text', text }])
       const messages = messagesOf(sessionId).at(-1)?.text ?? ''
-      return {
-        stopReason: promptResponse.parse(response).stopReason,
-        lastMessage: messages === '' ? undefined : messages,
-      }
+      return { stopReason, lastMessage: messages === '' ? undefined : messages }
     },
+    promptBlocks: async (sessionId, blocks) => await runPrompt(sessionId, blocks),
+    setConfigValue: async (sessionId, configId, value) => {
+      const response = configResponse.parse(
+        await requesting(
+          'session/set_config_option',
+          agent.request('session/set_config_option', { sessionId, configId, value }),
+        ),
+      )
+      sessionConfigurations.set(sessionId, response.configOptions)
+      const selectors = selectorsOf(sessionId)
+      if (selectors.find((row) => row.id === configId)?.currentValue !== value)
+        throw new Error('The ACP agent did not confirm its setting')
+      return selectors
+    },
+    configSelectors: (sessionId) => selectorsOf(sessionId),
     cancel: async (sessionId) => {
       for (const answer of pendingPermissions) {
         answer(undefined)
       }
       pendingPermissions.clear()
+      // The request id goes with it: the SDK sends `$/cancel_request` for
+      // the prompt, beside the per-feature `session/cancel` below.
+      promptStops.get(sessionId)?.abort()
+      promptStops.delete(sessionId)
       try {
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
@@ -717,6 +891,7 @@ export function connectAcpAgent(input: {
       pendingPermissions.clear()
       sessionModes.clear()
       promptSettled.clear()
+      promptStops.clear()
       sessionConfigurations.clear()
       sessionGrants.clear()
       sessionMessages.clear()

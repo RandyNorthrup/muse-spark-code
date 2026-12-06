@@ -60,7 +60,9 @@ import {
 } from '../state/uiState'
 import type { NoticeAction, ReportEventRef } from '../../shared/protocol'
 import { splitForStreaming, splitOpenFence } from '../streamSplit'
-import { agentStatusLabel, formatDurationMs } from '../agentFormat'
+import { agentStateText } from '../../shared/agentOutcome'
+import { useAgentClock } from '../useAgentClock'
+import { formatDurationMs } from '../agentFormat'
 import { useCopiedFlag } from '../useCopiedFlag'
 import { CodeBlock } from './CodeBlock'
 import { ExternalLink } from './ExternalLink'
@@ -72,6 +74,7 @@ import {
   ImageIcon,
   ReplyIcon,
   RewindIcon,
+  SendIcon,
 } from './icons'
 import { type QuoteIntent, QuoteMenu } from './QuoteMenu'
 import { MarkdownView } from './MarkdownView'
@@ -164,6 +167,39 @@ export interface TranscriptProps {
   Rows offer it only while they carry a reference.
   */
   readonly onReportProblem?: ((entryId: string, ref: ReportEventRef) => void) | undefined
+  /**
+  Retry on a failed turn the backend judged retryable (RLF-ACPTURNS):
+  resends the turn's own message. Rows offer it only while they carry
+  the failed turn and this panel holds its user card.
+  */
+  readonly onRetryTurn?: ((entryId: string, turnId: string) => void) | undefined
+  /**
+  Unpin on a compaction's pinned constraint (RLF-PINNED): drops that one
+  pin, named by its verbatim text. Rows offer it only while they carry pins.
+  */
+  readonly onUnpinConstraint?: ((text: string) => void) | undefined
+  /**
+  Stop on a retry wait's row (D228): ends the wait and shows the failure
+  with Retry. Rows offer it only while they carry the waiting turn.
+  */
+  readonly onStopRetry?: ((entryId: string, turnId: string) => void) | undefined
+  /**
+  Resume later after a limit (M88, D67 item 16): opens the schedule
+  editor with the fixed resume prompt seeded at the offer's default
+  minute. Rows offer it only while they carry a timed offer.
+  */
+  readonly onResumeLater?:
+    ((entryId: string, turnId: string, defaultAtMs: number) => void) | undefined
+  /**
+  Continue after a spent session budget (M88, D67 item 16): resends the
+  turn's own message. Rows offer it only while they carry the budget
+  failure and this panel holds its user card.
+  */
+  readonly onContinueTurn?: ((entryId: string, turnId: string) => void) | undefined
+  /** The budget setting, offered beside Continue on a budget failure. */
+  readonly onOpenBudgetSetting?: (() => void) | undefined
+  /** The turns whose user card this panel holds, so Retry can resend it. */
+  readonly resendableTurnIds?: ReadonlySet<string> | undefined
   /** Why the menu offers no file restore (Restricted Mode, the setting), or none. */
   readonly restoreNote?: string | undefined
   /** Why the menu offers no conversation rewind (Muse Code on Windows, D26), or none. */
@@ -172,6 +208,12 @@ export interface TranscriptProps {
   readonly activeTurnId?: string | undefined
   /** A reply's actions menu (M17); absent while no session exists. */
   readonly onReply?: ((entryId: string) => void) | undefined
+  /**
+  A reply's actions menu "Send feedback" (C-M106-3R2); absent unless the
+  Muse Code backend is active with a session, so no offered entry can be
+  refused for want of a `feedback/submit` port.
+  */
+  readonly onSendFeedback?: ((opener: HTMLElement | null) => void) | undefined
   /** Tokens and the dollar estimate under each reply (M82, Model API only). */
   readonly showReplyUsage: boolean
   /** The latest Plan-mode reply, which carries the plan's actions (M79). */
@@ -566,6 +608,11 @@ const UserCard = memo(function UserCard({
           <span className="badge">{UI_TEXT.queuedLabel}</span>
         </div>
       ) : null}
+      {entry.scheduled === true ? (
+        <div className="message-queued-badge">
+          <span className="badge">{UI_TEXT.sentOnSchedule}</span>
+        </div>
+      ) : null}
       {entry.status === 'failed' ? <div className="message-error">{entry.reason}</div> : null}
       {entry.atMs === undefined ? null : (
         <MessageTime
@@ -633,6 +680,8 @@ interface AssistantRowProps {
   readonly onApply: ((text: string) => void) | undefined
   /** The actions menu's "Reply to This Output" (M17); absent while no session exists. */
   readonly onReply: ((entryId: string) => void) | undefined
+  /** The actions menu's "Send feedback" (C-M106-3R2); absent off the Muse Code backend. */
+  readonly onSendFeedback: ((opener: HTMLElement | null) => void) | undefined
   /** Tokens and the dollar estimate under the reply (M82); hidden while off. */
   readonly showReplyUsage: boolean
   /** The plan's actions under the latest Plan-mode reply (M79); absent elsewhere. */
@@ -710,6 +759,7 @@ const AssistantRow = memo(function AssistantRow({
   onInsert,
   onApply,
   onReply,
+  onSendFeedback,
   showReplyUsage,
   onSavePlan,
   onImplementPlan,
@@ -750,6 +800,19 @@ const AssistantRow = memo(function AssistantRow({
                 icon: <ReplyIcon />,
                 onSelect: () => {
                   onReply(entry.id)
+                  menu.close()
+                },
+              },
+            ]),
+        ...(onSendFeedback === undefined
+          ? []
+          : [
+              {
+                id: 'feedback.send',
+                label: UI_TEXT.feedbackTitle,
+                icon: <SendIcon />,
+                onSelect: () => {
+                  onSendFeedback(menu.opener.current)
                   menu.close()
                 },
               },
@@ -920,9 +983,213 @@ function ReportThisButton({
   )
 }
 
+/**
+A subagent's transcript row: one true status, as the Agent map reads it.
+The raw status field can lag the controls (a closed Muse Code child
+still reads inProgress), so the derived activity and outcome render, and
+the row's own clock expires the activity window without another event.
+*/
+function SubagentRow({
+  entry,
+}: {
+  readonly entry: Extract<TranscriptEntry, { kind: 'subagent' }>
+}) {
+  const now = useAgentClock()
+  return (
+    <li className="activity activity-subagent" data-status={entry.status}>
+      <span className="activity-kind">{UI_TEXT.subagentRowLabel}</span>
+      {entry.paid === undefined ? null : <PaidBadge feature={entry.paid} />}
+      <span className="activity-status" dir="auto">
+        {[
+          entry.objective ?? entry.role ?? UI_TEXT.agentUntitled,
+          entry.durationMs === undefined ? undefined : formatDurationMs(entry.durationMs),
+          agentStateText(
+            {
+              status: entry.status,
+              controlStatus: entry.controlStatus,
+              evidence: entry.agentEvidence,
+            },
+            now,
+          ),
+        ]
+          .filter((part) => part !== undefined)
+          .join(' · ')}
+      </span>
+    </li>
+  )
+}
+
+/**
+Retry on a failed turn the backend judged retryable (RLF-ACPTURNS):
+resends the turn's own message. Nothing renders without a handler, a
+retryable turn, or the turn's user card; the button waits while a turn
+runs, since a retry is a new turn, never a steer.
+*/
+function RetryTurnButton({
+  entryId,
+  turnId,
+  canRetry,
+  isDisabled,
+  onRetryTurn,
+}: {
+  readonly entryId: string
+  readonly turnId: string | undefined
+  readonly canRetry: boolean
+  readonly isDisabled: boolean
+  readonly onRetryTurn: ((entryId: string, turnId: string) => void) | undefined
+}) {
+  return onRetryTurn === undefined || turnId === undefined || !canRetry ? null : (
+    <button
+      type="button"
+      className="notice-action chat-control"
+      disabled={isDisabled}
+      onClick={() => {
+        onRetryTurn(entryId, turnId)
+      }}
+    >
+      {UI_TEXT.turnRetryAction}
+    </button>
+  )
+}
+
+/**
+Resume later after a limit (M88, D67 item 16): the error row's button
+opens the schedule editor with the fixed resume prompt seeded at the
+offer's default minute. Nothing renders without a handler or a timed
+offer; opening an editor starts no turn, so the button never waits.
+*/
+function ResumeLaterButton({
+  entryId,
+  resume,
+  onResumeLater,
+}: {
+  readonly entryId: string
+  readonly resume:
+    { readonly turnId: string; readonly defaultAtMs?: number | undefined } | undefined
+  readonly onResumeLater:
+    ((entryId: string, turnId: string, defaultAtMs: number) => void) | undefined
+}) {
+  const defaultAtMs = resume?.defaultAtMs
+  return onResumeLater === undefined || resume === undefined || defaultAtMs === undefined ? null : (
+    <button
+      type="button"
+      className="notice-action chat-control"
+      onClick={() => {
+        onResumeLater(entryId, resume.turnId, defaultAtMs)
+      }}
+    >
+      {UI_TEXT.resumeLaterAction}
+    </button>
+  )
+}
+
+/**
+A limit lifting more than six days out gets no resume timer (M88, D67
+item 16): the error row says when it lifts instead. Nothing renders
+without the lift instant, or beside a timed offer.
+*/
+function ResumeLiftsLine({
+  liftsAtMs,
+  defaultAtMs,
+}: {
+  readonly liftsAtMs: number | undefined
+  readonly defaultAtMs: number | undefined
+}) {
+  return liftsAtMs === undefined || defaultAtMs !== undefined ? null : (
+    <div>{fill(UI_TEXT.resumeLimitLifts, { time: formatDateTime(liftsAtMs) })}</div>
+  )
+}
+
+/**
+Continue and the budget setting after a spent session budget (M88, D67
+item 16): the row offers the setting, then Continue, never a timer.
+Continue resubmits the turn's own message, so it needs the turn's card
+and waits while a turn runs, as Retry does; the setting opens alone.
+*/
+function BudgetOfferButtons({
+  entryId,
+  resume,
+  canContinue,
+  isDisabled,
+  onContinueTurn,
+  onOpenBudgetSetting,
+}: {
+  readonly entryId: string
+  readonly resume: { readonly kind: string; readonly turnId: string } | undefined
+  readonly canContinue: boolean
+  readonly isDisabled: boolean
+  readonly onContinueTurn: ((entryId: string, turnId: string) => void) | undefined
+  readonly onOpenBudgetSetting: (() => void) | undefined
+}) {
+  if (resume?.kind !== 'budget') return null
+  return (
+    <>
+      {onOpenBudgetSetting === undefined ? null : (
+        <button
+          type="button"
+          className="notice-action chat-control"
+          onClick={() => {
+            onOpenBudgetSetting()
+          }}
+        >
+          {UI_TEXT.budgetSettingAction}
+        </button>
+      )}
+      {onContinueTurn === undefined || !canContinue ? null : (
+        <button
+          type="button"
+          className="notice-action chat-control"
+          disabled={isDisabled}
+          onClick={() => {
+            onContinueTurn(entryId, resume.turnId)
+          }}
+        >
+          {UI_TEXT.fallbackContinue}
+        </button>
+      )}
+    </>
+  )
+}
+
+/**
+Stop on a retry wait's row (D228): ends the wait the row names. Nothing
+renders without a handler or a waiting turn; stopping is the turn's own
+Stop, so a second press while the host answers is harmless.
+*/
+function StopRetryButton({
+  entryId,
+  turnId,
+  onStopRetry,
+}: {
+  readonly entryId: string
+  readonly turnId: string | undefined
+  readonly onStopRetry: ((entryId: string, turnId: string) => void) | undefined
+}) {
+  return onStopRetry === undefined || turnId === undefined ? null : (
+    <button
+      type="button"
+      className="notice-action chat-control"
+      onClick={() => {
+        onStopRetry(entryId, turnId)
+      }}
+    >
+      {UI_TEXT.stopTitle}
+    </button>
+  )
+}
+
 function OtherRow({
   entry,
   onReportProblem,
+  onRetryTurn,
+  onUnpinConstraint,
+  onStopRetry,
+  canRetryTurn,
+  isRetryDisabled,
+  onResumeLater,
+  onContinueTurn,
+  onOpenBudgetSetting,
+  canContinueTurn,
 }: {
   readonly entry: Exclude<
     TranscriptEntry,
@@ -940,35 +1207,50 @@ function OtherRow({
           | 'teamReport'
       }
   >
-  readonly onReportProblem?: ((entryId: string, ref: ReportEventRef) => void) | undefined
+  readonly onReportProblem?: TranscriptProps['onReportProblem']
+  readonly onRetryTurn?: TranscriptProps['onRetryTurn']
+  readonly onUnpinConstraint?: TranscriptProps['onUnpinConstraint']
+  readonly onStopRetry?: TranscriptProps['onStopRetry']
+  readonly canRetryTurn?: boolean | undefined
+  readonly isRetryDisabled?: boolean | undefined
+  readonly onResumeLater?: TranscriptProps['onResumeLater']
+  readonly onContinueTurn?: TranscriptProps['onContinueTurn']
+  readonly onOpenBudgetSetting?: TranscriptProps['onOpenBudgetSetting']
+  readonly canContinueTurn?: boolean | undefined
 }) {
   switch (entry.kind) {
     case 'subagent': {
-      return (
-        <li className="activity activity-subagent" data-status={entry.status}>
-          <span className="activity-kind">{UI_TEXT.subagentRowLabel}</span>
-          {entry.paid === undefined ? null : <PaidBadge feature={entry.paid} />}
-          <span className="activity-status" dir="auto">
-            {[
-              entry.objective ?? entry.role ?? UI_TEXT.agentUntitled,
-              entry.durationMs === undefined ? undefined : formatDurationMs(entry.durationMs),
-              agentStatusLabel(
-                entry.status === 'inProgress'
-                  ? entry.status
-                  : (entry.controlStatus ?? entry.status),
-              ),
-            ]
-              .filter((part) => part !== undefined)
-              .join(' · ')}
-          </span>
-        </li>
-      )
+      return <SubagentRow entry={entry} />
     }
     case 'item': {
       return (
         <li className="activity" data-status={entry.status}>
           <span className="activity-kind">{entry.itemKind}</span>
           <span className="activity-status">{entry.text ?? entry.status}</span>
+          {entry.pinnedConstraints === undefined || entry.pinnedConstraints.length === 0 ? null : (
+            <span className="pinned-constraints">
+              <span className="pinned-constraints-heading">{UI_TEXT.pinnedAcrossCompaction}</span>
+              <ul>
+                {entry.pinnedConstraints.map((pin) => (
+                  <li key={pin}>
+                    <span>{pin}</span>
+                    {onUnpinConstraint === undefined ? null : (
+                      <button
+                        type="button"
+                        className="pinned-unpin"
+                        aria-label={fill(UI_TEXT.unpinConstraintLabel, { constraint: pin })}
+                        onClick={() => {
+                          onUnpinConstraint(pin)
+                        }}
+                      >
+                        {UI_TEXT.unpinConstraint}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </span>
+          )}
         </li>
       )
     }
@@ -976,6 +1258,31 @@ function OtherRow({
       return (
         <li className="message message-error-card">
           {entry.text}
+          <RetryTurnButton
+            entryId={entry.id}
+            turnId={entry.retryTurnId}
+            canRetry={canRetryTurn === true}
+            isDisabled={isRetryDisabled === true}
+            onRetryTurn={onRetryTurn}
+          />
+          <ResumeLaterButton
+            entryId={entry.id}
+            resume={entry.resume}
+            onResumeLater={onResumeLater}
+          />
+          <BudgetOfferButtons
+            entryId={entry.id}
+            resume={entry.resume}
+            canContinue={canContinueTurn === true}
+            isDisabled={isRetryDisabled === true}
+            onContinueTurn={onContinueTurn}
+            onOpenBudgetSetting={onOpenBudgetSetting}
+          />
+          <ResumeLiftsLine
+            liftsAtMs={entry.resume?.liftsAtMs}
+            defaultAtMs={entry.resume?.defaultAtMs}
+          />
+          {entry.resume?.kind === 'usage' ? <div>{UI_TEXT.resumeUsageReportNote}</div> : null}
           <ReportThisButton entry={entry} onReportProblem={onReportProblem} />
         </li>
       )
@@ -985,6 +1292,11 @@ function OtherRow({
         <li className={`notice notice-${entry.level}`}>
           {entry.text}
           <RepeatCount count={entry.repeatCount} />
+          <StopRetryButton
+            entryId={entry.id}
+            turnId={entry.retryingTurnId}
+            onStopRetry={onStopRetry}
+          />
           <ReportThisButton entry={entry} onReportProblem={onReportProblem} />
         </li>
       )
@@ -1071,8 +1383,17 @@ function noticeActionLabel(action: NoticeAction): string {
     case 'updateBundledSkills': {
       return UI_TEXT.bundledSkillsUpdate
     }
+    case 'openPlaybook': {
+      return UI_TEXT.playbookTitle
+    }
     case 'declineBundledSkills': {
       return UI_TEXT.bundledSkillsNotNow
+    }
+    case 'stopTurn': {
+      return UI_TEXT.stopTitle
+    }
+    case 'steerTurn': {
+      return UI_TEXT.judgeSteerTurn
     }
   }
 }
@@ -1156,10 +1477,18 @@ function TranscriptList(props: TranscriptProps) {
     onRedo,
     onNoticeAction,
     onReportProblem,
+    onRetryTurn,
+    onResumeLater,
+    onContinueTurn,
+    onOpenBudgetSetting,
+    onUnpinConstraint,
+    onStopRetry,
+    resendableTurnIds,
     restoreNote,
     conversationNote,
     activeTurnId,
     onReply,
+    onSendFeedback,
     showReplyUsage,
     planReplyId,
     onSavePlan,
@@ -1272,6 +1601,7 @@ function TranscriptList(props: TranscriptProps) {
             onInsert={onInsert}
             onApply={onApply}
             onReply={onReply}
+            onSendFeedback={onSendFeedback}
             showReplyUsage={showReplyUsage}
             onSavePlan={isPlanReply ? onSavePlan : undefined}
             onImplementPlan={isPlanReply ? onImplementPlan : undefined}
@@ -1309,9 +1639,37 @@ function TranscriptList(props: TranscriptProps) {
         )
       }
       case 'subagent':
-      case 'item':
+      case 'item': {
+        return (
+          <MemoOtherRow
+            key={entry.id}
+            entry={entry}
+            onReportProblem={onReportProblem}
+            onUnpinConstraint={onUnpinConstraint}
+          />
+        )
+      }
       case 'error': {
-        return <MemoOtherRow key={entry.id} entry={entry} onReportProblem={onReportProblem} />
+        return (
+          <MemoOtherRow
+            key={entry.id}
+            entry={entry}
+            onReportProblem={onReportProblem}
+            onRetryTurn={onRetryTurn}
+            canRetryTurn={
+              entry.retryTurnId !== undefined &&
+              (resendableTurnIds?.has(entry.retryTurnId) ?? false)
+            }
+            isRetryDisabled={activeTurnId !== undefined}
+            onResumeLater={onResumeLater}
+            onContinueTurn={onContinueTurn}
+            onOpenBudgetSetting={onOpenBudgetSetting}
+            canContinueTurn={
+              entry.resume?.kind === 'budget' &&
+              (resendableTurnIds?.has(entry.resume.turnId) ?? false)
+            }
+          />
+        )
       }
       case 'notice': {
         if (onNoticeAction !== undefined && entry.actions !== undefined) {
@@ -1326,7 +1684,12 @@ function TranscriptList(props: TranscriptProps) {
           )
         }
         return onRedo === undefined || entry.redoRestoreId === undefined ? (
-          <MemoOtherRow key={entry.id} entry={entry} onReportProblem={onReportProblem} />
+          <MemoOtherRow
+            key={entry.id}
+            entry={entry}
+            onReportProblem={onReportProblem}
+            onStopRetry={onStopRetry}
+          />
         ) : (
           <RestoreNotice
             key={entry.id}

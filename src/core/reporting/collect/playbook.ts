@@ -55,7 +55,7 @@ export interface PlaybookView {
 }
 
 const escapeGlob = (segment: string): string =>
-  segment.replaceAll(/[[\\\]^{[}+().|$]/gu, (char) => `\\${char}`)
+  segment.replaceAll(/[\\[\]^{}+().|$]/gu, (char) => `\\${char}`)
 
 /** Segment-wise glob: `*` and `?` stay inside one segment, `**` crosses. */
 export function isModuleMatch(key: string, glob: string): boolean {

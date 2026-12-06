@@ -1,4 +1,5 @@
 import { estimateFailureText } from '../shared/estimateDiagnostic'
+import type { AccountEvent } from '../shared/accounts'
 import type { UsdAmount } from '../shared/usdSchema'
 import { vaultApprovalText } from '../runtime/vault/vaultApproval'
 // The Muse Spark agent over the Agent Client Protocol (PLAN.md D62): one
@@ -15,6 +16,7 @@ import { vaultApprovalText } from '../runtime/vault/vaultApproval'
 
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import type { UsageAdapter } from '../runtime/usage/usageAdapter'
 import type { VoiceCompanion, VoiceCompanionContext } from '../runtime/companion/voiceEntry'
 import { agentListingText, listedAgents, listedAgentId } from '../core/agent/agentListing'
@@ -24,11 +26,15 @@ import { buildAgentReceipt } from '../shared/agentReceipt'
 import { recoveryStamp } from '../shared/agentRecovery'
 import { agentStateText } from '../shared/agentOutcome'
 import { compactReference } from '../shared/cliCommands'
+import { compactResultText } from '../core/compactResult'
+import { effortNotForModelText } from '../core/unknownModel'
 import type { AcpSchedulePort } from './schedules'
 import path from 'node:path'
 import { type AcpPlaybookBundle, acpPlaybook } from './playbook'
+import { acpWatchdog, type AcpWatchdogBundle } from './watchdog'
 import { signInLossFailure } from './signInLoss'
 import type { PlaybookSurfacePort } from '../runtime/playbook/command'
+import type { WatchdogSurfacePort } from '../runtime/watchdog/command'
 import {
   agent as acpAgent,
   type AgentApp,
@@ -39,6 +45,7 @@ import {
   type ContentBlock,
   type CreateElicitationRequest,
   type InitializeResponse,
+  type PromptResponse,
   type ListSessionsResponse,
   type McpServer,
   PROTOCOL_VERSION,
@@ -49,13 +56,18 @@ import {
   type SessionModeState,
   type SessionUpdate,
   type StopReason,
-} from '@agentclientprotocol/sdk'
+} from '@agentclientprotocol/sdk/unstable'
 import {
   type AgentHost,
   type AgentSession,
+  type HostExit,
+  type LoadedSession,
   isModeKeptError,
+  isMuseCodeFaultError,
   isPermissionReviewerError,
   isPromptSettledError,
+  isSessionNotFoundError,
+  isSessionNotLoadedError,
   type ModelSummary,
   type SessionMcpServer,
   type SkillSummary,
@@ -63,25 +75,49 @@ import {
   type TurnSubmission,
 } from '../core/agent/agentBackend'
 import { editAutomaticallyChoice } from '../core/agent/approvalRules'
-import { failureForLog } from '../core/backends/musecode/logText'
+import type { SubagentAdmission } from '../core/backends/modelapi/subagentTools'
+import {
+  causeForLog,
+  failureForLog,
+  internalFaultForLog,
+  isMspFailure,
+} from '../core/backends/musecode/logText'
 import { wireWordForLog } from '../core/logging'
 import { resolveResumedModel } from '../core/backends/musecode/resumedModel'
 import {
   isLinuxSandboxBlocked,
   type LinuxSandboxReadiness,
 } from '../core/backends/musecode/sandbox'
-import { unlessAborted } from '../core/timeouts'
+import { DeadlineError, unlessAborted } from '../core/timeouts'
+import { isMissingApiKeyError, isModelApiError } from '../core/backends/modelapi/modelApiError'
+import { isErrno } from '../core/fs/errno'
+import { CAUSE_SLOT_VALUE, isFilledSentence } from '../core/filledSentence'
+import { isNativeHelperSentence } from '../core/nativeHelper'
+import {
+  acpUsageSnapshotSchema,
+  readAcpUsage,
+  type AcpAccounting,
+  type AcpUsageSnapshot,
+} from './accounting'
 import type { CoreLogger } from '../core/logging'
+import { ControllerRegistry, type ControllerClaim } from '../runtime/panel/controllerRegistry'
 import { type PaidUseAnswer, paidUseQuestion } from '../core/paid/paidConsent'
 import type { AgentEvent } from '../shared/agentEvents'
 import { parsePlaybackPrompt } from '../shared/playbackCommand'
 import { playbackTurnText } from '../core/playback/playbackPrompt'
 import {
   ACP_AGENT_NAME,
+  ACP_ERROR_CODES,
+  CREDENTIAL_STORE_ERROR_KIND,
+  JSON_RPC_ERRORS,
   ACP_AGENT_TITLE,
   ACP_COMPACT_COMMAND,
   ACP_CONFIG_IDS,
+  ACP_TEAM_VALUES,
+  TEAM_MCP_SERVER_NAME,
+  ACP_NEAREST_COMMAND_COUNT,
   ACP_PAID_TOOL_CALL_PREFIX,
+  MAKER_TOOL_CALL_PREFIX,
   ACP_QUESTIONS_BUNDLE_FILE,
   ACP_SESSION_LIST_LIMIT,
   type AcpBackendKind,
@@ -98,13 +134,23 @@ import {
   UI_TEXT,
   SLASH_COMMAND_NAMES,
   WHATS_NEW_CONTENT_FILE,
+  INDUSTRY_RETRY_MAX_RETRIES,
+  MODEL_API_RETRY_JITTER_MS,
 } from '../shared/constants'
+import { INDUSTRY_RETRY_LIMITS, retryDelayMs } from '../shared/retryPolicy'
 import { isCredentialStoreDown } from '../host/auth/credentialStore'
-import { effortForThinking, effortLabel, effortLevelsFor, isEffortLevel } from '../shared/effort'
+import {
+  effortForThinking,
+  effortLabel,
+  effortLevelsFor,
+  isEffortLevel,
+  servedEffortLevels,
+} from '../shared/effort'
 import { fill, formatBytes, formatUnit, uiLocale } from '../shared/l10n/text'
 import type { AcpAttachment, AcpMediaFactory, AcpMediaPort } from './media'
 import { MediaRefusal } from './media'
 import { UserRefusalError } from '../shared/refusal'
+import { quotaTurnFailureText, transientTurnFailureText } from '../shared/turnFailure'
 import { parseSkillInvocation, slashCommandText } from '../shared/mentions'
 import { sessionTitle } from '../shared/sessions'
 import type { PaidUseRequest } from '../shared/paid'
@@ -118,7 +164,13 @@ import {
 import { type AcpPaidUse, paidUseAnswer, paidUseOptions } from './paid'
 import { acpResourceCommand, acpResourceUpdates, resourceCommands } from './resources'
 import type { RuntimeResources } from '../runtime/resources/port'
-import { resourceStatusText } from '../runtime/resources/text'
+import {
+  isResourceReadingError,
+  isResourceReadingName,
+  resourceFailureReporter,
+  resourceStatusText,
+  type ResourceReading,
+} from '../runtime/resources/text'
 import type {
   AcpQuestionDeferral,
   AcpQuestionRegistry,
@@ -132,6 +184,7 @@ import {
   type AccountsSessionPort,
 } from './accounts'
 import { isInvalidProvidersFileError } from './accountText'
+import { registrySaveSentences, startFailure, type StartSite } from './startText'
 import { runUploadsCommand, type AcpUploadsPort } from './uploads'
 import {
   acpQuestionClock,
@@ -140,10 +193,17 @@ import {
 } from './questionDeferralBundle'
 import type { QuestionClock } from '../shared/questions'
 import {
+  parseMakerSlashCommand,
+  acpMakerAsker,
+  type AcpMakerRuntime,
+  type AcpMakerSession,
+} from './makerTools'
+import {
   approvalToolCall,
   decidedChoice,
   isMediaLink,
   mcpServersFrom,
+  noticeMessageId,
   permissionOptions,
   permissionResponse,
   planEntries,
@@ -152,11 +212,36 @@ import {
   UpdateTranslator,
 } from './translate'
 import { adoptedMode, answerChoice, ApprovalAnswers } from './permissionAsk'
-import type { AcpSharingPort } from './sharing'
-import { acpReportArguments, runAcpReport, type AcpReportsPort } from './reports'
+import { isAcpSharingFailure, SHARING_FAILURE_CODES, type AcpSharingPort } from './sharing'
+import {
+  acpReportArguments,
+  problemReportDescription,
+  runAcpProblemReport,
+  runAcpReport,
+  type AcpProblemReportPort,
+  type AcpReportsPort,
+} from './reports'
 import { type AcpVault, vaultPermissionAnswer, vaultPermissionOptions, vaultSlash } from './vault'
+import {
+  makerPermissionAnswer,
+  makerPermissionDetail,
+  makerPermissionOptions,
+  makerPermissionTitle,
+  type AcpMakerSurface,
+} from './maker'
+import type { MakerApprovalAnswer, MakerApprovalPrompt } from '../shared/maker'
+import { PeekTap } from '../core/peek/tap'
+import { createPeekScrubHook } from '../core/peek/scrubHook'
+import { parsePeekCommand, runPeekText } from '../runtime/peek/acpPeek'
+import type { SecretScrubPort } from '../shared/redact'
 import { type VaultApprovalRequest, type VaultApprovalAnswer } from '../shared/vault'
 import type { AcpEstimatePort } from './estimate'
+import {
+  isAcpTeamRefusal,
+  type AcpTeamPort,
+  type AcpTeamPrepared,
+  type AcpTeamSession,
+} from './teamPort'
 
 // Muse Code runs a session's MCP servers only with this grant (M63c).
 const [SESSION_MCP_CAPABILITY] = MSP_REQUESTED_CAPABILITIES
@@ -224,6 +309,14 @@ export interface SignInMethod {
 }
 
 export interface AcpAgentDeps {
+  readonly accounting?: AcpAccounting
+  readonly makerTools?: AcpMakerRuntime
+  /**
+  `--no-user-mcp-servers`: the sentence that refuses a session while the
+  person's own Muse Code settings turn an MCP server on; undefined lets it open.
+  */
+  readonly userMcpServersRefusal?: () => string | undefined
+
   readonly legalScan?:
     | ((
         cwd: string,
@@ -244,18 +337,43 @@ export interface AcpAgentDeps {
   readonly schedules?: AcpSchedulePort
   /** I binds P's local /playbook parsing and rendering (the journal bundle). */
   readonly playbookBundle?: () => AcpPlaybookBundle
+  /**
+  The admission `/agents continue|retry` asks before resuming a child
+  (M116, PLAN.md D221): the same `SubagentAdmission` port the Model API
+  host asks, as a `delegate` round. Absent, the control runs as before.
+  */
+  readonly subagentAdmission?: SubagentAdmission
+  /** WU binds the watchdog's store, signed-in client and clock. */
+  readonly watchdogFor?: (
+    cwd: string,
+    sessionId: string,
+    isGitHubCalled: boolean,
+  ) => Promise<WatchdogSurfacePort>
+  /** WU binds /watchdog's parsing and running (the watchdog bundle). */
+  readonly watchdogBundle?: () => AcpWatchdogBundle
   /** H-W-SESSION: one profile-owned account service, bound to this backend. */
   readonly accounts?: AccountsSessionPort
   readonly vault?: AcpVault
+  /** K injects M109's scrub service at this boundary; `/peek` refuses without it. */
+  readonly scrubService?: SecretScrubPort
   readonly backend: AcpBackend
   readonly version: string
   readonly options: AcpAgentOptions
   readonly signIn: SignInMethod
   readonly providerSignIns?: readonly SignInMethod[]
+  /**
+  Ends what `logout` can besides held sessions: removing the credential
+  the agent itself keeps. Absent where that credential is not the
+  agent's to remove (the Muse Code CLI's sign-in).
+  */
+  readonly signOut?: () => Promise<void>
   /** The folder a `session/list` without one lists (the agent's own). */
   readonly defaultCwd: string
+  readonly isHardwareWorkspace?: (cwd: string) => boolean
   /** The flagged paid features; the agent asks before each use (M63c, M58). */
   readonly paid: AcpPaidUse
+  /** The exact-payload approval before a maker send; the agent asks every time. */
+  readonly maker: AcpMakerSurface
   readonly log: CoreLogger
   /** The process-wide lazy governor; subscriptions do not start it. */
   readonly resources?: RuntimeResources
@@ -281,8 +399,21 @@ export interface AcpAgentDeps {
   readonly reportError?: (fact: AcpErrorFact) => void
   /** M113's lazy deterministic engine, scoped to this session's workspace. */
   readonly reports?: AcpReportsPort
+  /**
+  The M93 problem report behind `/report problem` (lane REPORTFLOW R2):
+  the same scrubbed draft the dialog previews, answered in the reply with
+  the issue link, in every editor. Absent, `/report problem` stays with
+  the deterministic engine as before.
+  */
+  readonly problemReport?: AcpProblemReportPort
   /** M117: supplied by the lazy estimator loader; absence is reported locally. */
   readonly estimate?: AcpEstimatePort
+  /**
+  M96b (RLF-ACPTEAM): the team in this agent's sessions, present only
+  under `serve --team` (dist/acpTeam.js). Absent, sessions are exactly
+  as before: no admission, no team config option, no team endpoint.
+  */
+  readonly team?: AcpTeamPort
 }
 
 /** One observed failure as facts: a fixed kind and a fixed short code, nothing else. */
@@ -307,7 +438,91 @@ function observeError(deps: AcpAgentDeps, code: string): void {
 type ApprovalRequest = Extract<AgentEvent, { type: 'approvalRequested' }>
 type QuestionRequest = Extract<AgentEvent, { type: 'questionRequested' }>
 type ElicitationRequest = Extract<AgentEvent, { type: 'elicitationRequested' }>
-type TurnCompleted = Extract<AgentEvent, { type: 'turnCompleted' }>
+export type TurnCompleted = Extract<AgentEvent, { type: 'turnCompleted' }>
+
+/**
+A failed turn's prompt error (RLF-ACPTURNS): the backend's retry judgment
+rides the error's `data`, so the client can offer to send the prompt
+again. Absent judgment never reads as retryable. A turn the CLI judged
+resubmittable (a transient service failure, RLWINFIX2) says our sentence
+with the turn's own detail; the rest keep their typed codes: the
+credential store's no-answer, else the failed turn with its kind.
+*/
+export function turnFailureError(event: TurnCompleted): RequestError {
+  // A spent subscription window (D252): its own outcome, never internal
+  // and never transient, whatever the CLI's retryable judgment said. The
+  // data carries the kind, the reset instant and the wait: a client can
+  // wait until the reset and send again.
+  const quota = quotaTurnFailureText(event)
+  if (quota !== undefined && event.quota !== undefined) {
+    return new RequestError(ACP_ERROR_CODES.quotaExhausted, quota, {
+      kind: 'quota_exhausted',
+      resetsAt: new Date(event.quota.resetsAtMs).toISOString(),
+      retryable: false,
+    })
+  }
+  const transient = transientTurnFailureText(event)
+  if (transient !== undefined) return RequestError.internalError({ retryable: true }, transient)
+  return event.errorKind === CREDENTIAL_STORE_ERROR_KIND
+    ? new RequestError(ACP_ERROR_CODES.credentialStore, UI_TEXT.acpCredentialStoreNoAnswer, {
+        kind: CREDENTIAL_STORE_ERROR_KIND,
+        requestSent: false,
+        retryable: false,
+      })
+    : new RequestError(ACP_ERROR_CODES.turnFailed, event.reason ?? UI_TEXT.actionFailed, {
+        kind: event.errorKind ?? 'turn_failed',
+        retryable: false,
+      })
+}
+
+/**
+A dead backend's prompt error (RLF-ACPTURNS, RLF-ACPRECOVER): retryable
+when sending the prompt again can work. An unexpected, non-persistent exit
+(a crash) can: the next prompt brings the backend back and re-attaches
+this session, like the panel's Retry. An expected exit (the session is
+going away deliberately) or a persistent one (the CLI refuses to run as
+configured) cannot: resending without fixing that first is futile.
+*/
+export function hostExitError(exit: HostExit): RequestError {
+  return new RequestError(ACP_ERROR_CODES.unavailable, exit.description, {
+    retryable: !exit.isExpected && !exit.isPersistent,
+  })
+}
+
+/**
+A `session/set_mode` id parsed against what this agent offers: Bypass is
+not for maker sessions, and anything else must be one of the available
+modes. One validation for a live session and a detached one (whose mode
+is remembered and applies when the backend comes back).
+*/
+function parsePermissionMode(
+  modeId: string,
+  options: {
+    readonly canBypass: boolean
+    readonly isHardware: boolean
+    readonly hasMakerTools: boolean
+  },
+): PermissionMode {
+  if (modeId === 'bypassPermissions' && options.hasMakerTools)
+    throw RequestError.invalidParams(undefined, modeId)
+  const mode = availablePermissionModes(options.canBypass, options.isHardware).find(
+    (candidate) => candidate === modeId,
+  )
+  if (mode === undefined) {
+    throw RequestError.invalidParams(undefined, modeId)
+  }
+  return mode
+}
+
+/**
+A re-attach attempt that lost its session meanwhile: a load adopted the
+id, or a close gave it up. Only the registry's claim failure reads this
+way inside a re-attach (a refused resume reads as a refused resume), so
+the attempt re-reads instead of retrying blindly.
+*/
+function isReattachClaimLoss(error: unknown): boolean {
+  return isOutboundRequestError(error) && error.code === RESOURCE_NOT_FOUND_CODE
+}
 
 interface PendingPrompt {
   readonly resolve: (reason: StopReason) => void
@@ -320,8 +535,6 @@ interface PendingPrompt {
   answerCommit?: Promise<void>
 }
 
-type PromptOutcome = { readonly reason: StopReason } | { readonly error: unknown }
-
 interface PreparingPrompt {
   isCancelled: boolean
   readonly abort: AbortController
@@ -330,18 +543,30 @@ interface PreparingPrompt {
   readonly reportAbort?: AbortController
 }
 
-/** Identity of the latest load or resume; kept while earlier releases finish. */
-interface SessionClaim {
-  readonly sessionId: string
-}
-
 const CANCELLED_TERMINAL = 'cancelled'
+/** Alphabetical fallback order for the unknown-slash suggestions. */
+function compareCommandName(left: string, right: string): number {
+  return left.localeCompare(right)
+}
 const FAILED_TERMINAL = 'failed'
 // Turns that finished before `sendTurn` answered with their id; a few suffice.
 const EARLY_FINISHES_KEPT = 8
 
 function isContributorModel(modelId: string): boolean {
   return modelId.endsWith(CONTRIBUTOR_MODEL_SUFFIX)
+}
+
+/**
+One stop from two: the defined one, or both together. A waiting editor
+request ends when the turn stops, when its own caller stops it, or when
+either does (G04).
+*/
+function combinedStop(
+  first: AbortSignal | undefined,
+  second: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (first === undefined) return second
+  return second === undefined ? first : AbortSignal.any([first, second])
 }
 
 /**
@@ -352,6 +577,14 @@ export function isLegalScanUnavailable(error: unknown): boolean {
   return error instanceof Error && error.message === UI_TEXT.legalScanUnavailable
 }
 
+/**
+A refusal the product defines, as the ACP error its own message deserves:
+invalid request in this state, never -32603 internal error (DFACPERR).
+*/
+function refusalError(message: string): RequestError {
+  return RequestError.invalidRequest(undefined, message)
+}
+
 function accountRequestError(error: unknown): RequestError {
   // A refused switch is user-actionable (the session kept its account), not
   // an internal failure: answer invalidRequest with the stay-put text.
@@ -360,7 +593,120 @@ function accountRequestError(error: unknown): RequestError {
   const text = accountErrorText(error)
   return text === UI_TEXT.accounts.invalidAccount
     ? RequestError.invalidParams(undefined, text)
-    : RequestError.internalError(undefined, text)
+    : refusalError(text)
+}
+
+/**
+A sharing failure that crossed the lazy bundle, as the ACP error its code
+deserves. The engine owns the single RequestError constructor; the adapter
+never builds one, so a second bundled copy cannot fail the `instanceof`
+check and misreport a refusal as an internal error. Anything else passes
+through untouched (notably cancellation).
+*/
+function sharingRequestError(error: unknown): unknown {
+  if (!isAcpSharingFailure(error)) return error
+  switch (error.code) {
+    case SHARING_FAILURE_CODES.invalidParams: {
+      return RequestError.invalidParams(undefined, error.message)
+    }
+    case SHARING_FAILURE_CODES.invalidRequest: {
+      return RequestError.invalidRequest(undefined, error.message)
+    }
+    default: {
+      return RequestError.internalError(undefined, error.message)
+    }
+  }
+}
+
+/** The system errors that say a folder cannot be opened by this account. */
+const FOLDER_UNUSABLE_ERRNOS: ReadonlySet<string> = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'EACCES',
+  'EPERM',
+  'ENAMETOOLONG',
+  'ELOOP',
+])
+
+/**
+Whether `folder` is a folder this account can open: the CLI is started in it,
+so one that is missing, a file or closed to this account fails the start with
+nothing to tell the person. Only the system errors that say so are read as no.
+Exported so the answer is pinned over real folders (museStartFault.test.ts).
+*/
+export async function isOpenableFolder(folder: string): Promise<boolean> {
+  try {
+    const found = await stat(folder)
+    return found.isDirectory()
+  } catch (error: unknown) {
+    if (isErrno(error) && FOLDER_UNUSABLE_ERRNOS.has(error.code ?? '')) return false
+    throw error
+  }
+}
+
+/**
+A failed start as the ACP answer: a RequestError already carries the
+client's words and passes through; anything else becomes words naming the
+failure, never a bare "Internal error" with the cause buried in its data.
+A start a layer refused in its own sentence (the hardware fence, a busy
+schedule, a refused registry save) is an invalid request in this state
+with that sentence, never -32603: the client shows the reason we know
+instead of a generic failure (RLF-MAKERFENCE item 4).
+*/
+function startRequestError(error: unknown, site: StartSite): RequestError {
+  if (error instanceof RequestError) return error
+  const failure = startFailure(error, site)
+  return failure.isRefusal
+    ? refusalError(failure.text)
+    : RequestError.internalError(undefined, failure.text)
+}
+
+/**
+An account swap or stop as the client sees it (F82's class, RLF-ACPTURNS
+F1): its own `notice` where the client can show one, else the
+agent-message fallback as its own message — the app's own status, never
+the model's words. The structured event rides `_meta` either way.
+*/
+export function accountNoticeUpdate(
+  text: string,
+  event: AccountEvent,
+  areNoticesSupported: boolean,
+): SessionUpdate {
+  return areNoticesSupported
+    ? {
+        sessionUpdate: 'notice',
+        severity: event.type === 'stop' ? 'warning' : 'info',
+        title: text,
+        _meta: { accountNotice: event },
+      }
+    : {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: noticeMessageId(),
+        _meta: { accountNotice: event },
+        content: { type: 'text', text },
+      }
+}
+
+/**
+F91's sandbox note as the client sees it (RLF-ACPTURNS F1): its own
+`notice` where the client can show one, else the agent-message fallback
+as its own message, carrying the `_meta` marker a client can tell apart
+from model speech.
+*/
+export function sandboxCannotStartUpdate(areNoticesSupported: boolean): SessionUpdate {
+  return areNoticesSupported
+    ? {
+        sessionUpdate: 'notice',
+        severity: 'warning',
+        title: UI_TEXT.sandboxCannotStartNotice,
+        _meta: { sandboxCannotStartNotice: true },
+      }
+    : {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: noticeMessageId(),
+        _meta: { sandboxCannotStartNotice: true },
+        content: { type: 'text', text: UI_TEXT.sandboxCannotStartNotice },
+      }
 }
 
 /**
@@ -400,7 +746,7 @@ function startingModel(
     pool.find((candidate) => candidate.isDefault) ??
     (isStrict ? undefined : pool[0])
   if (model === undefined) {
-    if (pool.length === 0) throw RequestError.internalError(undefined, UI_TEXT.acpNoModels)
+    if (pool.length === 0) throw refusalError(UI_TEXT.acpNoModels)
     throw RequestError.invalidParams(
       undefined,
       `${UI_TEXT.execProviderModelRequired}: ${models.map((candidate) => candidate.modelId).join(', ')}`,
@@ -413,17 +759,26 @@ function startingModel(
 export function modelEffortLevels(
   models: readonly ModelSummary[],
   modelId: string,
+  backend: AcpBackendKind = 'museCode',
 ): readonly EffortLevel[] {
-  return effortLevelsFor(modelId, models.find((model) => model.modelId === modelId)?.effortLevels)
+  return effortLevelsFor(
+    modelId,
+    models.find((model) => model.modelId === modelId)?.effortLevels,
+    backend,
+  )
 }
 
 /**
 The refusal an editor reads for a level the model does not serve: the
-sentence plus the levels it does serve, the same words headless `exec`
-refuses with, so both surfaces name the choice.
+unavailable sentence plus the levels it does serve. Headless `exec`
+names the effort too, through `effortNotForModelText`.
 */
-export function effortRefusalData(models: readonly ModelSummary[], modelId: string): string {
-  return `${UI_TEXT.execEffortUnavailable} --effort: ${modelEffortLevels(models, modelId).join(', ')}`
+export function effortRefusalData(
+  models: readonly ModelSummary[],
+  modelId: string,
+  backend: AcpBackendKind = 'museCode',
+): string {
+  return `${UI_TEXT.execEffortUnavailable} --effort: ${servedEffortLevels(models, modelId, backend).join(', ')}`
 }
 
 /**
@@ -435,13 +790,14 @@ export function defaultEffortFor(
   models: readonly ModelSummary[],
   modelId: string,
   chosen?: EffortLevel,
+  backend: AcpBackendKind = 'museCode',
 ): EffortLevel {
   const summary = models.find((model) => model.modelId === modelId)
-  const levels = effortLevelsFor(modelId, summary?.effortLevels)
+  const levels = effortLevelsFor(modelId, summary?.effortLevels, backend)
   if (chosen !== undefined && levels.includes(chosen)) return chosen
   const fallback = summary?.defaultEffort
   return fallback !== undefined &&
-    effortLevelsFor(modelId, summary?.effortLevels).includes(fallback)
+    effortLevelsFor(modelId, summary?.effortLevels, backend).includes(fallback)
     ? fallback
     : DEFAULT_EFFORT
 }
@@ -465,16 +821,98 @@ export function dedupeSkillSelectors(skills: readonly SkillSummary[]): readonly 
     const separator = skill.selector.indexOf(':')
     if (separator === -1) return true
     const plugin = skill.selector.slice(0, separator)
-    if (skill.selector.slice(separator + 1) !== plugin) return true
     // A self-qualified pair reads once when its bare form reads the same.
-    return kept.every(
-      (other) =>
-        other === skill ||
-        other.selector !== plugin ||
-        other.description !== skill.description ||
-        (other.argumentHint ?? '') !== (skill.argumentHint ?? ''),
+    return (
+      skill.selector.slice(separator + 1) !== plugin ||
+      kept.every(
+        (other) =>
+          other === skill ||
+          other.selector !== plugin ||
+          other.description !== skill.description ||
+          (other.argumentHint ?? '') !== (skill.argumentHint ?? ''),
+      )
     )
   })
+}
+
+/** The default effort where the model serves it, else the nearest tier it has. */
+function servedEffort(
+  models: readonly ModelSummary[],
+  modelId: string,
+  wanted: EffortLevel,
+  backend: AcpBackendKind,
+): EffortLevel | undefined {
+  // ACP admits through the one shared function too (RVCM1063D cause 1).
+  const levels = servedEffortLevels(models, modelId, backend)
+  return levels.includes(wanted) ? wanted : levels.at(-1)
+}
+
+/**
+The effort a session starts on (C-M106-3R3): the served catalogue's
+default where it names a known tier, else the panel default. The captured
+contributor catalogue defaults to `max`, which the static default would
+never select (RVCM1063 #3).
+*/
+function startingEffort(
+  models: readonly ModelSummary[],
+  modelId: string,
+  backend: AcpBackendKind,
+): EffortLevel {
+  const catalogueDefault = models.find((model) => model.modelId === modelId)?.defaultReasoningEffort
+  const wanted =
+    catalogueDefault !== undefined && isEffortLevel(catalogueDefault)
+      ? catalogueDefault
+      : DEFAULT_EFFORT
+  return servedEffort(models, modelId, wanted, backend) ?? DEFAULT_EFFORT
+}
+
+/**
+The effort options for one model: the catalogue's tiers in catalogue order
+with the catalogue's names, projected to the selectable vocabulary (a tier
+outside it cannot be set, so it is not offered); the family table where
+the row carries no catalogue.
+*/
+function effortOptionsFor(
+  models: readonly ModelSummary[],
+  modelId: string,
+  backend: AcpBackendKind,
+): { readonly value: string; readonly name: string }[] {
+  const row = models.find((model) => model.modelId === modelId)
+  return servedEffortLevels(models, modelId, backend).map((tier) => ({
+    value: tier,
+    name:
+      row?.reasoningEffortVariants?.find((variant) => variant.tier === tier)?.description ??
+      effortLabel(tier),
+  }))
+}
+
+/** The client renders boolean options only with this capability (stable 2026-07-06). */
+export function hasBooleanOptions(client: ClientCapabilities | undefined): boolean {
+  const flag = client?.session?.configOptions?.boolean
+  return flag !== undefined && flag !== null
+}
+
+/**
+Further workspace roots from a session request: every entry is an
+absolute path, kept as sent. Anything else is a bad request, never a
+session scoped somewhere the editor did not ask for.
+*/
+export function parseAdditionalDirectories(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw RequestError.invalidParams()
+  const roots: string[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !isAbsoluteRoot(entry)) {
+      throw RequestError.invalidParams()
+    }
+    roots.push(entry)
+  }
+  return roots
+}
+
+/** Absolute on this machine or written with Windows separators (an editor on one). */
+function isAbsoluteRoot(entry: string): boolean {
+  return path.isAbsolute(entry) || path.win32.isAbsolute(entry)
 }
 
 /** One ACP session over one AgentSession. */
@@ -494,6 +932,7 @@ class AcpSession {
   private readonly earlyFinishes = new Map<string, TurnCompleted>()
   private outbox: Promise<void> = Promise.resolve()
   private pending: PendingPrompt | undefined
+  private hasLoggedUsageFailure = false
   /**
   A prompt before its turn starts, while the session's skills are first
   announced: the session is busy, and a cancel ends the prompt there.
@@ -507,6 +946,7 @@ class AcpSession {
   private hasSaidSandboxCannotStart = false
   /** F91: the model heard once that Muse Code's Linux sandbox cannot start here. */
   private hasToldModelSandboxCannotStart = false
+  private readonly notices = new Set<string>()
   private releaseSchedules: (() => Promise<void>) | undefined
   private isScheduleHostAvailable = true
   private effort: EffortLevel = DEFAULT_EFFORT
@@ -525,6 +965,22 @@ class AcpSession {
   private starting: Promise<unknown> | undefined
   /** The last backend mode command queued: each one runs after the one before it. */
   private modeOrder: Promise<unknown> = Promise.resolve()
+  /** The last approval-mode wire word reported, so the set's echo is logged once. */
+  private lastApprovalModeWire: string | undefined
+  /**
+  The turn's own stop: aborting it sends `$/cancel_request` for the
+  client's requests still waiting (permission, elicitation), the
+  cascade the cancellation page shows. Fresh per turn; spent by
+  cancel, release or a host exit.
+  */
+  private clientStop: AbortController | undefined
+  /** Whether paid uses may offer "Allow always" here (a boolean option, G06). */
+  private rememberPaid = true
+  /** RLF-ACPTEAM: this session's team, attached when it was admitted. */
+  private teamSession: AcpTeamSession | undefined
+  private teamOn = false
+  /** Live peek's tap over this agent's own stream (M110b K). */
+  private readonly peekTap: PeekTap
   public readonly sessionId: string
 
   public constructor(
@@ -539,8 +995,12 @@ class AcpSession {
     private modelId: string,
     private activeTurnId: string | undefined,
     private readonly noteChoice: () => void,
+    private readonly makerTools?: AcpMakerSession,
+    private readonly onDetached?: (exit: HostExit) => void,
   ) {
     this.sessionId = session.sessionId
+    this.peekTap = new PeekTap(createPeekScrubHook(deps.scrubService))
+    this.peekTap.register(session.sessionId, session.sessionId)
     this.questionBundle =
       deps.questionBundle ??
       questionDeferralLoader({
@@ -555,12 +1015,19 @@ class AcpSession {
             session,
             clock: questionClock,
             deliver: (message) => this.getQuestions().deliver(message),
+            notice: (text) => {
+              this.questionNotice(text)
+            },
           })
+    if (makerTools !== undefined && this.mode === 'bypassPermissions') this.mode = 'manual'
+    if (this.mode === 'bypassPermissions' && deps.isHardwareWorkspace?.(cwd) === true)
+      this.mode = 'auto'
     this.translator = new UpdateTranslator(
       cwd,
       false,
-      undefined,
       'museCode',
+      // Notices may go out only to a client that advertised them (the
+      // pinned SDK's v1 `Notice` contract; see translate.ts).
       clientCapabilities.session?.notices != null,
     )
     this.unsubscribeResources = deps.resources?.subscribe(this.sessionId, (notice) => {
@@ -590,26 +1057,20 @@ class AcpSession {
               })
             },
             (text, event) => {
-              // An account swap or stop is the app's own status, never the
-              // model's words: its own notice where the client can show
-              // one, the agent-message fallback otherwise (F82's class).
-              // The structured event rides `_meta` either way.
-              this.send(
-                this.areNoticesSupported
-                  ? {
-                      sessionUpdate: 'notice',
-                      severity: event.type === 'stop' ? 'warning' : 'info',
-                      title: text,
-                      _meta: { accountNotice: event },
-                    }
-                  : {
-                      sessionUpdate: 'agent_message_chunk',
-                      _meta: { accountNotice: event },
-                      content: { type: 'text', text },
-                    },
-              )
+              this.send(accountNoticeUpdate(text, event, this.areNoticesSupported))
             },
           )
+  }
+
+  /**
+  H–C1: the process's governed spawns this turn starts notify this session
+  (local correlation; nothing enters a resource event, status or record).
+  */
+  private inResourceSession<T>(action: () => T): T {
+    const resources = this.deps.resources
+    return resources?.inSession === undefined
+      ? action()
+      : resources.inSession(this.sessionId, action)
   }
 
   private getQuestions(): AcpQuestionDeferral {
@@ -628,7 +1089,7 @@ class AcpSession {
           starting: this.starting,
         }),
         notice: (text) => {
-          this.questionNotice(text)
+          this.showNotice(text)
         },
         failed: () => {
           this.questionFailed()
@@ -679,7 +1140,7 @@ class AcpSession {
       await this.client.notify('session/update', { sessionId: this.sessionId, update })
     } catch (error: unknown) {
       this.deps.log.warn(
-        `ACP session ${this.sessionId}: an update was not sent: ${failureForLog(error)}`,
+        `ACP session ${this.sessionId}: an update was not sent: ${causeForLog(error)}`,
       )
       observeError(this.deps, 'updateNotSent')
     }
@@ -744,6 +1205,59 @@ class AcpSession {
   }
 
   /** `/selector arguments` naming one of the session's skills runs that skill, as in the panel. */
+
+  /**
+  A slash message no local command, advertised command or installed skill
+  owns is answered here, never sent to the model. `/help <topic>` answers
+  about that command. A name the session owns falls through to its owner.
+  */
+  private unknownSlashText(typed: string): string | undefined {
+    if (typed === '/' || !typed.startsWith('/')) {
+      return undefined
+    }
+    const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(typed)
+    const name = match?.[1] ?? ''
+    const topic = match?.[2]?.trim() ?? ''
+    if (topic !== '' && name === SLASH_COMMAND_NAMES.help) {
+      return this.helpTopicText(topic)
+    }
+    const known = new Set(this.availableCommands().map((command) => command.name))
+    const isKnown = name === '' || name === SLASH_COMMAND_NAMES.help || known.has(name)
+    return isKnown
+      ? undefined
+      : fill(UI_TEXT.acpUnknownCommand, {
+          command: `/${name}`,
+          commands: this.nearestCommands(name),
+        })
+  }
+
+  /** The `/help <topic>` answer: what the command does, or no such topic. */
+  private helpTopicText(topic: string): string {
+    const found = this.availableCommands().find((command) => command.name === topic)
+    return found === undefined
+      ? fill(UI_TEXT.acpHelpUnknownTopic, { topic })
+      : `/${found.name}: ${found.description}`
+  }
+
+  /** Up to three known commands `name` is nearest to, for the unknown answer. */
+  private nearestCommands(name: string): string {
+    const names = this.availableCommands().map((command) => command.name)
+    const lower = name.toLowerCase()
+    const starts = names
+      .filter((candidate) => candidate.toLowerCase().startsWith(lower))
+      .toSorted(compareCommandName)
+    const holds = names
+      .filter((candidate) => !starts.includes(candidate) && candidate.toLowerCase().includes(lower))
+      .toSorted(compareCommandName)
+    const nearest = [...starts, ...holds].slice(0, ACP_NEAREST_COMMAND_COUNT)
+    const shown =
+      nearest.length > 0
+        ? nearest
+        : names.toSorted(compareCommandName).slice(0, ACP_NEAREST_COMMAND_COUNT)
+    return shown.map((candidate) => `/${candidate}`).join(', ')
+  }
+
+  /** A finished compact says what it did, so the turn never ends silent. */
   private withSkill(parts: TurnPart[]): TurnPart[] {
     const [first, ...rest] = parts
     if (first?.type !== 'text') {
@@ -759,14 +1273,6 @@ class AcpSession {
         ? { type: 'skill', selector: invocation.selector }
         : { type: 'skill', selector: invocation.selector, arguments: invocation.arguments }
     return [skill, ...rest]
-  }
-
-  private async announceCommands(): Promise<void> {
-    if (this.areCommandsAnnounced) {
-      return
-    }
-    this.areCommandsAnnounced = true
-    await this.refreshCommands()
   }
 
   private async refreshCommands(): Promise<void> {
@@ -795,6 +1301,11 @@ class AcpSession {
         .filter((command) => command.name !== SLASH_COMMAND_NAMES.help) ?? []),
       { name: SLASH_COMMAND_NAMES.help, description: UI_TEXT.referenceIntro, input: null },
       { name: 'whatsnew', description: UI_TEXT.paletteTips.whatsNew, input: null },
+      {
+        name: 'peek',
+        description: UI_TEXT.peekSlashDescription,
+        input: { hint: UI_TEXT.peekUsage },
+      },
       ...(this.deps.vault === undefined
         ? []
         : [
@@ -816,7 +1327,7 @@ class AcpSession {
       {
         name: SLASH_COMMAND_NAMES.report,
         description: UI_TEXT.reportSlashDescription,
-        input: { hint: '<kind> [args] | history' },
+        input: { hint: '<kind> [args] | history | problem <what happened>' },
       },
       ...(this.deps.legalScan === undefined
         ? []
@@ -859,6 +1370,15 @@ class AcpSession {
               name: 'playbook',
               description: UI_TEXT.playbookHelpDescription,
               input: { hint: 'status|record|settings' },
+            },
+          ]),
+      ...(this.deps.watchdogFor === undefined
+        ? []
+        : [
+            {
+              name: 'watchdog',
+              description: UI_TEXT.watchdog.cli.description,
+              input: { hint: 'list|status|pause|resume|poll|policy|evidence|apply|decide|resolve' },
             },
           ]),
       ...(this.deps.schedules === undefined || this.deps.schedules.isAvailable === false
@@ -910,11 +1430,13 @@ class AcpSession {
               'accounts',
               'vault',
               'whatsnew',
+              'peek',
               'uploads',
             ].includes(skill.selector) &&
             ((this.deps.usage === undefined && this.deps.resources === undefined) ||
               skill.selector !== 'usage') &&
             (this.deps.playbookFor === undefined || skill.selector !== 'playbook') &&
+            (this.deps.watchdogFor === undefined || skill.selector !== 'watchdog') &&
             skill.selector !== 'schedule',
         )
         .map((skill) => ({
@@ -927,6 +1449,25 @@ class AcpSession {
         : [
             { name: 'answer', description: UI_TEXT.acpAnswerHelp, input: { hint: '<n> <text>' } },
             { name: 'questions', description: UI_TEXT.acpQuestionsHelp, input: null },
+          ]),
+      ...(this.makerTools === undefined
+        ? []
+        : [
+            {
+              name: 'hardware',
+              description: UI_TEXT.makerEnableHardware,
+              input: { hint: 'enable <reason> | disable | status' },
+            },
+            {
+              name: 'machines',
+              description: UI_TEXT.makerDevicesTitle,
+              input: { hint: 'list | add <makerAddMachine JSON> | remove <id>' },
+            },
+            {
+              name: 'stop-machine',
+              description: UI_TEXT.makerSoftwareStopWarning,
+              input: { hint: '[id | --all]' },
+            },
           ]),
     ]
   }
@@ -1036,7 +1577,15 @@ class AcpSession {
         throw RequestError.invalidParams(undefined, error.message)
       throw RequestError.invalidParams(undefined, UI_TEXT.attachmentUnreadable)
     }
-    if (attachment === undefined) return true
+    if (attachment === undefined) {
+      // A dismissed recording is still an answer: the person reads that
+      // nothing was attached. Only /record returns undefined.
+      this.send({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: UI_TEXT.media.recordingDiscarded },
+      })
+      return true
+    }
     if (signal.aborted || this.isDisposed) {
       await attachment.dispose?.()
       signal.throwIfAborted()
@@ -1067,6 +1616,7 @@ class AcpSession {
   }
 
   private onEvent(event: AgentEvent): void {
+    this.peekTap.offer(this.sessionId, event)
     switch (event.type) {
       case 'turnStarted': {
         this.activeTurnId = event.turnId
@@ -1074,6 +1624,12 @@ class AcpSession {
         if (pending?.turnId === event.turnId && pending.userMessageId === undefined) {
           this.commitAnswers(pending)
         }
+        return
+      }
+      case 'tokenUsage': {
+        // Token events never read the journal: the usage figures are read
+        // once per completed request, off the answer path (finding 4).
+        for (const update of this.translator.updates(event)) this.send(update)
         return
       }
       case 'messageAdmitted': {
@@ -1144,11 +1700,35 @@ class AcpSession {
         return
       }
       case 'approvalModeChanged': {
-        // The CLI changed the mode itself (a ceiling or managed policy): the
-        // editor keeps showing the mode it set, and the log keeps the fact.
+        // The CLI runs this wire mode now. When it is the mode the client
+        // set, the notice is the set's own echo (RLF-HARVEST H6: every
+        // session warned it): one info line, never a warning. When the CLI
+        // moved on its own (a ceiling, a managed policy), the editor is
+        // told the running mode and the warn stays. A wire mode no menu
+        // mode selects cannot be shown, so it only warns.
+        const shown = composerModeForApprovalMode(event.mode, this.mode, true)
+        if (shown === undefined) {
+          this.deps.log.warn(
+            `ACP session ${this.sessionId}: Muse Code now runs approval mode ${wireWordForLog(event.mode)}`,
+          )
+          return
+        }
+        if (shown === this.mode) {
+          if (this.lastApprovalModeWire !== event.mode) {
+            this.lastApprovalModeWire = event.mode
+            this.deps.log.info(
+              `ACP session ${this.sessionId}: Muse Code runs approval mode ${wireWordForLog(event.mode)}`,
+            )
+          }
+          return
+        }
+        this.lastApprovalModeWire = event.mode
+        this.mode = shown
         this.deps.log.warn(
           `ACP session ${this.sessionId}: Muse Code now runs approval mode ${wireWordForLog(event.mode)}`,
         )
+        this.send({ sessionUpdate: 'current_mode_update', currentModeId: shown })
+        this.send({ sessionUpdate: 'config_option_update', configOptions: this.configOptions() })
         return
       }
       case 'effortChanged': {
@@ -1291,9 +1871,16 @@ class AcpSession {
         pending.reject(loud)
         return
       }
-      pending.reject(
-        RequestError.internalError(undefined, event.reason ?? event.errorKind ?? event.terminal),
-      )
+      // A turn the CLI judged resubmittable (a transient service
+      // failure): the client hears our sentence with the turn's own
+      // detail, and the error carries the retryable judgment for clients
+      // that act on it, so the turn can continue with the same input.
+      if (event.retryable === true) {
+        this.deps.log.warn(
+          `ACP session ${this.sessionId}: turn ${event.turnId} failed but the CLI judged it retryable`,
+        )
+      }
+      pending.reject(turnFailureError(event))
       return
     }
     // A turn that ran to completion proves the host: no later failure blames
@@ -1332,11 +1919,15 @@ class AcpSession {
         let response: RequestPermissionResponse | undefined
         try {
           response = permissionResponse(
-            await this.client.request('session/request_permission', {
-              sessionId: this.sessionId,
-              toolCall: approvalToolCall(event, this.cwd),
-              options: permissionOptions(event.availableChoices),
-            }),
+            await this.client.request(
+              'session/request_permission',
+              {
+                sessionId: this.sessionId,
+                toolCall: approvalToolCall(event, this.cwd),
+                options: permissionOptions(event.availableChoices),
+              },
+              this.clientRequestOptions(),
+            ),
           )
         } catch (error: unknown) {
           this.deps.log.warn(
@@ -1381,10 +1972,12 @@ class AcpSession {
         requirementId: settled.requirementId,
       })
     } catch (error: unknown) {
-      // A settled approval the session already forgot is routine; anything
-      // else warns. Both log the redacted failure, never its text.
+      // A settled approval the session already forgot is routine, and a
+      // Muse Code fault means the decision applied while its reply was
+      // spoiled: both are the host's own news at info; anything else
+      // warns. All log the redacted failure, never its text.
       const message = `ACP session ${this.sessionId}: approval ${settled.approvalId}: ${failureForLog(error)}`
-      if (isPromptSettledError(error)) this.deps.log.info(message)
+      if (isPromptSettledError(error) || isMuseCodeFaultError(error)) this.deps.log.info(message)
       else this.deps.log.warn(message)
     }
   }
@@ -1423,18 +2016,27 @@ class AcpSession {
       const { elicitationSchema, elicitationText, parseElicitationResult } =
         this.questionBundle().acpElicitation(UI_TEXT, uiLocale())
       if (settle === undefined || this.clientCapabilities.elicitation?.form == null) {
-        this.send({
-          sessionUpdate: 'agent_message_chunk',
-          content: { type: 'text', text: elicitationText(message, event.fields) },
-        })
+        const text = elicitationText(message, event.fields)
+        if (event.itemId === undefined) this.showNotice(text, `elicitation.${event.elicitationId}`)
+        else
+          this.send({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: event.itemId,
+            status: 'pending',
+            content: [{ type: 'content', content: { type: 'text', text } }],
+          })
       } else {
         const request: CreateElicitationRequest = {
           sessionId: this.sessionId,
           mode: 'form',
           message,
-          requestedSchema: elicitationSchema(event.fields),
+          requestedSchema: elicitationSchema(event.fields, event.server),
         }
-        const response = await this.client.request('elicitation/create', request)
+        const response = await this.client.request(
+          'elicitation/create',
+          request,
+          this.clientRequestOptions(),
+        )
         if (!this.isCurrentPrompt(pending)) {
           return
         }
@@ -1504,7 +2106,12 @@ class AcpSession {
   }
 
   private questionNotice(text: string): void {
-    this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+    // Its own message, named so the client never folds it into a turn's.
+    this.send({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text },
+      messageId: randomUUID(),
+    })
   }
 
   /** Whether the probe measured at host start that Muse Code's Linux sandbox cannot start here. */
@@ -1562,10 +2169,27 @@ class AcpSession {
   /** A load or resume runs on the remembered mode: a refusal names the host's instead. */
   private async syncRememberedMode(): Promise<void> {
     try {
-      await this.session.setApprovalMode(approvalModeFor(this.mode, true))
+      await this.sessionCommand(() =>
+        this.session.setApprovalMode(approvalModeFor(this.mode, true)),
+      )
     } catch (error: unknown) {
       if (!isPermissionReviewerError(error) && !isModeKeptError(error)) throw error
       await this.showRunningMode(error, this.mode)
+      throw error
+    }
+  }
+
+  /**
+  One backend session command. Muse Code evicts or closes sessions ACP
+  still holds (MSP `sessionNotLoaded`); the editor's id then names nothing,
+  so the request reads as a missing resource, never an internal error.
+  Any other backend failure propagates as before.
+  */
+  private async sessionCommand(action: () => Promise<void>): Promise<void> {
+    try {
+      await action()
+    } catch (error: unknown) {
+      if (isSessionNotLoadedError(error)) throw RequestError.resourceNotFound(this.sessionId)
       throw error
     }
   }
@@ -1592,6 +2216,12 @@ class AcpSession {
     } catch (error: unknown) {
       this.deps.log.warn(`ACP session ${this.sessionId}: cancel failed: ${failureForLog(error)}`)
     }
+  }
+
+  private async makerReply(text: string): Promise<StopReason> {
+    this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+    await this.outbox
+    return 'end_turn'
   }
 
   private async runLegalScan(
@@ -1639,10 +2269,13 @@ class AcpSession {
       // Only the scanner failing to load says it could not be loaded: the
       // bundle loader's contract throws exactly `legalScanUnavailable` (the
       // log has the cause). A failing scan, a refused permission prompt or a
-      // lost update carries its own cause instead.
-      if (isLegalScanUnavailable(error))
-        throw RequestError.internalError(undefined, UI_TEXT.legalScanUnavailable)
-      throw error
+      // lost update is an internal fault instead, with the raw failure in
+      // the log and a fixed reason on the wire.
+      if (isLegalScanUnavailable(error)) throw refusalError(UI_TEXT.legalScanUnavailable)
+      this.deps.log.warn(
+        `ACP session ${this.sessionId}: legal scan failed: ${failureForLog(error)}`,
+      )
+      throw RequestError.internalError(undefined, UI_TEXT.actionFailed)
     } finally {
       if (this.legalStop === stop) this.legalStop = undefined
       if (this.preparing === preparing) this.preparing = undefined
@@ -1782,6 +2415,28 @@ class AcpSession {
   }
 
   /**
+  The turn's stop as request options: the SDK sends `$/cancel_request`
+  for the request when it aborts (G04). Outside a turn there is nothing
+  to stop, so no options.
+  */
+  private clientRequestOptions(): { cancellationSignal: AbortSignal } | undefined {
+    const stop = this.clientStop
+    return stop === undefined ? undefined : { cancellationSignal: stop.signal }
+  }
+
+  /** Stops this session's team workers; a failure is logged, never a session's. */
+  private async stopTeam(work: () => Promise<void>): Promise<void> {
+    try {
+      await work()
+    } catch (error: unknown) {
+      this.deps.log.warn(
+        `ACP session ${this.sessionId}: its team could not be stopped: ${failureForLog(error)}`,
+      )
+      observeError(this.deps, 'teamStopFailed')
+    }
+  }
+
+  /**
   The question before a paid use (M58, PLAN.md D48): a row naming what is
   about to be billed and its price, and a permission prompt on it with the
   popup's answers. Anything but Allow once or Allow always is Deny.
@@ -1872,9 +2527,30 @@ class AcpSession {
     // workflow child) is not a missing backend checkpoint: it has nothing to retry.
     if (agent.subagentId === undefined)
       return action === 'retry' ? UI_TEXT.agentRetryNoSubagent : UI_TEXT.agentContinueUnavailable
+    const control = (): Promise<void> =>
+      this.session.controlSubagent(id, action === 'continue' ? 'continue' : 'retry')
+    let refusal: string | undefined
     try {
-      await this.session.controlSubagent(id, action === 'continue' ? 'continue' : 'retry')
+      // The person's own resume of a child, through the playbook's
+      // admission as a `delegate` round (M116, D221): the same port the
+      // Model API host asks, asked last, around the effect. A refusal
+      // reaches no backend; the round covers the control call, which is
+      // over when it returns.
+      await (this.deps.subagentAdmission?.(
+        'delegate',
+        this.sessionId,
+        agent.subagentId,
+        control,
+        () => true,
+        (reason, shown) => {
+          this.deps.log.info(`A child resume was refused: ${reason}`)
+          refusal = shown
+        },
+      ) ?? control())
     } catch (error: unknown) {
+      // The failed control's kind is recorded, redacted; the person reads
+      // the fixed words or the backend's own refusal below.
+      this.deps.log.warn(`/agents ${action} failed: ${failureForLog(error)}`)
       if (action === 'continue') return UI_TEXT.agentContinueUnavailable
       // Only the backend with no isolated worktree checkpoint says so (Muse
       // Code refuses every retry). Any other backend's refusal carries its
@@ -1883,6 +2559,8 @@ class AcpSession {
         ? error.message
         : UI_TEXT.agentRetryUnavailable
     }
+    // Refused, the backend was never called: nothing changed to re-read.
+    if (refusal !== undefined) return refusal
     const latest = await this.host.readSession(this.sessionId)
     return agentListingText(latest.items, Date.now())
   }
@@ -1918,18 +2596,75 @@ class AcpSession {
     ]
   }
 
+  private effortOption(): SessionConfigOption[] {
+    const options = effortOptionsFor(this.models, this.modelId, this.deps.backend.kind)
+    if (options.length === 0) return []
+    return [
+      {
+        id: ACP_CONFIG_IDS.effort,
+        name: UI_TEXT.effortItem,
+        category: 'thought_level',
+        type: 'select',
+        currentValue: this.effort,
+        options,
+      },
+    ]
+  }
+
   /**
   The effort the model runs: the wanted tier where it serves it, else
   the model's own default, else the highest tier it serves.
   */
   private servedEffort(wanted: EffortLevel): EffortLevel {
-    const levels = modelEffortLevels(this.models, this.modelId)
+    const levels = modelEffortLevels(this.models, this.modelId, this.deps.backend.kind)
     if (levels.includes(wanted)) return wanted
     const fallback = this.models.find((model) => model.modelId === this.modelId)?.defaultEffort
     return (
       (fallback !== undefined && levels.includes(fallback) ? fallback : levels.at(-1)) ??
       DEFAULT_EFFORT
     )
+  }
+
+  /**
+  One accounting read per completed request, off the answer path: token
+  events never read, and the read never holds the outbox. Answers,
+  permission questions and completion never queue behind a journal read,
+  and unavailable accounting never reads as zero spend.
+  */
+  private async readUsage(): Promise<AcpUsageSnapshot | { v: 1; available: false } | undefined> {
+    const accounting = this.deps.accounting
+    if (accounting === undefined) return undefined
+    try {
+      return await readAcpUsage(accounting, this.sessionId)
+    } catch (error: unknown) {
+      this.deps.log.trace(`ACP usage accounting is unavailable: ${failureForLog(error)}`)
+      if (!this.hasLoggedUsageFailure) {
+        this.hasLoggedUsageFailure = true
+        this.deps.log.warn('ACP usage accounting is unavailable')
+      }
+      return { v: 1, available: false }
+    }
+  }
+
+  /** The settled figures for a finished request, as a client update. */
+  private usageUpdate(usage: AcpUsageSnapshot | { v: 1; available: false }): SessionUpdate {
+    return { sessionUpdate: 'session_info_update', _meta: { 'museSpark.usage': usage } }
+  }
+
+  private showNotice(
+    text: string,
+    key = text,
+    title = text,
+    severity: 'info' | 'warning' = 'info',
+  ): void {
+    if (this.clientCapabilities.session?.notices == null || this.notices.has(key)) return
+    this.notices.add(key)
+    this.send({
+      sessionUpdate: 'notice',
+      severity,
+      title,
+      ...(title !== text && { description: text }),
+    })
   }
 
   private async askPaidQuestion(
@@ -1939,21 +2674,28 @@ class AcpSession {
     isOwnerCurrent: () => boolean,
     signal?: AbortSignal,
     request?: PaidUseRequest,
+    accountLine?: string,
   ): Promise<PaidUseAnswer> {
     const isCurrent = () => !this.isDisposed && signal?.aborted !== true && isOwnerCurrent()
     if (!isCurrent()) return 'deny'
     // Unique for the client's lifetime: a session loaded again starts afresh.
     const toolCallId = `${ACP_PAID_TOOL_CALL_PREFIX}${randomUUID()}`
-    const content = [{ type: 'content' as const, content: { type: 'text' as const, text: detail } }]
+    // M108 lane P: a use billed to another account names it, as the panel does.
+    const text = accountLine === undefined ? detail : `${detail}\n\n${accountLine}`
+    const content = [{ type: 'content' as const, content: { type: 'text' as const, text } }]
     this.send({
       sessionUpdate: 'tool_call',
       toolCallId,
       title,
+      ...(request !== undefined && { name: request.feature }),
       kind: 'other',
       status: 'pending',
       content,
     })
     let answer: PaidUseAnswer = 'deny'
+    // The session's boolean option can take "Allow always" off the table:
+    // offering it would cost a stored grant the session refused to keep.
+    const canOfferAlways = canRemember && this.rememberPaid
     try {
       await this.outbox
       if (!isCurrent()) {
@@ -1961,18 +2703,28 @@ class AcpSession {
       }
       const params: RequestPermissionRequest = {
         sessionId: this.sessionId,
-        toolCall: { toolCallId, title, status: 'pending', content },
+        toolCall: {
+          toolCallId,
+          title,
+          ...(request !== undefined && { name: request.feature }),
+          status: 'pending',
+          content,
+        },
         options: paidUseOptions(
-          canRemember,
+          canOfferAlways,
           request?.feature === 'scheduledPrompts' && request.schedule !== undefined,
         ),
       }
       // The companion's cancellation also cancels the editor's prompt: a
       // locally abandoned wait must not leave the editor's question open.
+      // The turn's own stop cancels it too, sending `$/cancel_request`
+      // for the waiting request (G04).
+      const turnStop = this.clientStop?.signal
+      const cancellationSignal = combinedStop(signal, turnStop)
       const pendingPermission = this.client.request(
         'session/request_permission',
         params,
-        signal === undefined ? undefined : { cancellationSignal: signal },
+        cancellationSignal === undefined ? undefined : { cancellationSignal },
       )
       const response =
         signal === undefined
@@ -1981,7 +2733,7 @@ class AcpSession {
       // A session let go while the editor was asked is billed for nothing.
       answer =
         response !== undefined && isCurrent()
-          ? paidUseAnswer(permissionResponse(response), canRemember)
+          ? paidUseAnswer(permissionResponse(response), canOfferAlways)
           : 'deny'
     } catch (error: unknown) {
       this.deps.log.warn(
@@ -1996,7 +2748,11 @@ class AcpSession {
     return answer
   }
 
-  public async askPaidUse(request: PaidUseRequest, canRemember: boolean): Promise<PaidUseAnswer> {
+  public async askPaidUse(
+    request: PaidUseRequest,
+    canRemember: boolean,
+    accountLine?: string,
+  ): Promise<PaidUseAnswer> {
     const pending = this.pending
     const preparing = this.preparing
     const { title, detail } = await paidUseQuestion(request)
@@ -2007,7 +2763,86 @@ class AcpSession {
       () => this.isCurrentPaidPrompt(pending, preparing),
       undefined,
       request,
+      accountLine,
     )
+  }
+
+  /**
+  The exact-payload approval before a maker send (RLF-DEVICES, D83.3): a
+  row naming the operation on the machine, and a permission prompt
+  carrying the target, the analysis and the exact payload lines.
+  Anything but Send once is Reject; the answer echoes the prompt's id
+  and digest for the engine's single-use verify.
+  */
+  public async askMakerUse(
+    prompt: MakerApprovalPrompt,
+    signal: AbortSignal,
+  ): Promise<MakerApprovalAnswer | null> {
+    const isCurrent = () => !this.isDisposed && !signal.aborted
+    if (!isCurrent()) return null
+    // Unique for the client's lifetime: a session loaded again starts afresh.
+    const toolCallId = `${MAKER_TOOL_CALL_PREFIX}${randomUUID()}`
+    const title = makerPermissionTitle(prompt)
+    const content = [
+      {
+        type: 'content' as const,
+        content: { type: 'text' as const, text: makerPermissionDetail(prompt) },
+      },
+    ]
+    this.send({
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title,
+      kind: 'other',
+      status: 'pending',
+      content,
+    })
+    let decision: 'send' | 'reject' = 'reject'
+    try {
+      await this.outbox
+      if (!isCurrent()) {
+        return null
+      }
+      const params: RequestPermissionRequest = {
+        sessionId: this.sessionId,
+        toolCall: {
+          toolCallId,
+          title,
+          status: 'pending',
+          content,
+        },
+        options: makerPermissionOptions(),
+      }
+      // The companion's cancellation also cancels the editor's prompt: a
+      // locally abandoned wait must not leave the editor's question open.
+      // The turn's own stop cancels it too, sending `$/cancel_request`
+      // for the waiting request (G04).
+      const turnStop = this.clientStop?.signal
+      const cancellationSignal = combinedStop(signal, turnStop)
+      const pendingPermission = this.client.request(
+        'session/request_permission',
+        params,
+        cancellationSignal === undefined ? undefined : { cancellationSignal },
+      )
+      const response = await unlessAborted(pendingPermission, signal)
+      // A session let go while the editor was asked sends nothing.
+      decision =
+        response !== undefined && isCurrent()
+          ? makerPermissionAnswer(permissionResponse(response))
+          : 'reject'
+    } catch (error: unknown) {
+      this.deps.log.warn(
+        `ACP session ${this.sessionId}: the maker approval question failed, refusing: ${failureForLog(error)}`,
+      )
+    }
+    this.send({
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      status: decision === 'reject' ? 'failed' : 'completed',
+    })
+    return decision === 'send'
+      ? { requestId: prompt.requestId, decision: 'send', digest: prompt.digest }
+      : null
   }
 
   /**
@@ -2016,6 +2851,18 @@ class AcpSession {
   */
   public notePaidNotKept(text: string): void {
     this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  }
+
+  /**
+  The agent's own words about this session's backend (a restart it came
+  back from): a notice where the client shows one, else the protocol's
+  sanctioned agent-message fallback, exactly as a backend's own notice.
+  */
+  public backendNotice(text: string, level: 'info' | 'warning' | 'error' = 'info'): void {
+    const updates = this.translator.updates({ type: 'backendNotice', level, text })
+    for (const update of updates) {
+      this.send(update)
+    }
   }
 
   public async startAccounts(): Promise<void> {
@@ -2061,6 +2908,7 @@ class AcpSession {
       sessionUpdate: 'tool_call',
       toolCallId,
       title: UI_TEXT.vault.title,
+      name: 'vault',
       kind: 'other',
       status: 'pending',
       content,
@@ -2085,7 +2933,13 @@ class AcpSession {
             'session/request_permission',
             {
               sessionId: this.sessionId,
-              toolCall: { toolCallId, title: UI_TEXT.vault.title, status: 'pending', content },
+              toolCall: {
+                toolCallId,
+                title: UI_TEXT.vault.title,
+                name: 'vault',
+                status: 'pending',
+                content,
+              },
               options: vaultPermissionOptions(request),
             },
             { cancellationSignal: controller.signal },
@@ -2115,7 +2969,10 @@ class AcpSession {
   public modes(): SessionModeState {
     return {
       currentModeId: this.mode,
-      availableModes: availablePermissionModes(this.deps.options.canBypass).map((mode) => ({
+      availableModes: availablePermissionModes(
+        this.deps.options.canBypass,
+        this.deps.isHardwareWorkspace?.(this.cwd) === true,
+      ).map((mode) => ({
         id: mode,
         name: UI_TEXT.permissionModes[mode],
         description: permissionModeDetail(mode, this.deps.backend.kind),
@@ -2124,6 +2981,16 @@ class AcpSession {
   }
 
   public configOptions(): SessionConfigOption[] {
+    // Annotated so `type` stays the `'boolean'` literal the option union
+    // discriminates on; an inline conditional spread would widen it.
+    const paidAlways: SessionConfigOption | undefined = hasBooleanOptions(this.clientCapabilities)
+      ? {
+          id: ACP_CONFIG_IDS.paidAllowAlways,
+          name: UI_TEXT.paidAllowAlways,
+          type: 'boolean',
+          currentValue: this.rememberPaid,
+        }
+      : undefined
     return [
       ...(this.accounts?.option() ?? []),
       {
@@ -2138,18 +3005,61 @@ class AcpSession {
           ...(model.agentLimit !== undefined && { description: model.agentLimit }),
         })),
       },
+      ...this.effortOption(),
+      ...this.fastOption(),
+      // The same modes `session/set_mode` takes, as the category the
+      // protocol prefers (G05): editors on config options stop needing
+      // the dedicated method before it is removed.
       {
-        id: ACP_CONFIG_IDS.effort,
-        name: UI_TEXT.effortItem,
-        category: 'thought_level',
+        id: ACP_CONFIG_IDS.mode,
+        name: UI_TEXT.modesTitle,
+        category: 'mode',
         type: 'select',
-        currentValue: this.effort,
-        options: modelEffortLevels(this.models, this.modelId).map((level) => ({
-          value: level,
-          name: effortLabel(level),
+        currentValue: this.mode,
+        options: availablePermissionModes(this.deps.options.canBypass).map((mode) => ({
+          value: mode,
+          name: UI_TEXT.permissionModes[mode],
+          description: permissionModeDetail(mode, this.deps.backend.kind),
         })),
       },
-      ...this.fastOption(),
+      // RLF-ACPTEAM (M96b): the session's team state under `--team`,
+      // chosen when the session started (its tools were declared then).
+      ...(this.deps.team === undefined
+        ? []
+        : [
+            {
+              id: ACP_CONFIG_IDS.team,
+              name: UI_TEXT.teamTreeLabel,
+              type: 'select' as const,
+              currentValue: this.teamOn ? ACP_TEAM_VALUES.on : ACP_TEAM_VALUES.off,
+              options: [
+                { value: ACP_TEAM_VALUES.on, name: UI_TEXT.toggleOn },
+                { value: ACP_TEAM_VALUES.off, name: UI_TEXT.toggleOff },
+              ],
+            },
+          ]),
+      // D261: `museSpark.refusalFallback`, per team session.
+      ...(this.teamOn && this.teamSession !== undefined
+        ? [
+            {
+              id: ACP_CONFIG_IDS.refusalFallback,
+              name: UI_TEXT.acpRefusalFallback,
+              description: UI_TEXT.acpRefusalFallbackDetail,
+              type: 'select' as const,
+              currentValue: this.teamSession.isRefusalFallbackOn()
+                ? ACP_TEAM_VALUES.on
+                : ACP_TEAM_VALUES.off,
+              options: [
+                { value: ACP_TEAM_VALUES.on, name: UI_TEXT.toggleOn },
+                { value: ACP_TEAM_VALUES.off, name: UI_TEXT.toggleOff },
+              ],
+            },
+          ]
+        : []),
+      // The only boolean: offering "Allow always" costs a stored grant,
+      // so a session can refuse to offer it (G06). Sent only where the
+      // client says it renders booleans.
+      ...(paidAlways === undefined ? [] : [paidAlways]),
     ]
   }
 
@@ -2176,7 +3086,7 @@ class AcpSession {
         this.deps.backend.kind === 'modelApi',
       )
       this.ensureHeld()
-      await this.session.setModel(listed)
+      await this.sessionCommand(() => this.session.setModel(listed))
       this.modelId = listed
     }
     await this.applyEffort(this.effort)
@@ -2191,9 +3101,12 @@ class AcpSession {
       effortLevelsFor(
         this.modelId,
         this.models.find((model) => model.modelId === this.modelId)?.effortLevels,
+        this.deps.backend.kind,
       ).length > 0
     )
-      await this.session.setReasoningEffort(effortForThinking(served, true))
+      await this.sessionCommand(() =>
+        this.session.setReasoningEffort(effortForThinking(served, true)),
+      )
     if (this.effortChangeRevision === revision) {
       this.effort = served
     }
@@ -2254,16 +3167,15 @@ class AcpSession {
   }
 
   public async setMode(modeId: string): Promise<void> {
-    const mode = availablePermissionModes(this.deps.options.canBypass).find(
-      (candidate) => candidate === modeId,
-    )
-    if (mode === undefined) {
-      throw RequestError.invalidParams(undefined, modeId)
-    }
+    const mode = parsePermissionMode(modeId, {
+      canBypass: this.deps.options.canBypass,
+      isHardware: this.deps.isHardwareWorkspace?.(this.cwd) === true,
+      hasMakerTools: this.makerTools !== undefined,
+    })
     this.ensureHeld()
     await this.inModeOrder(async () => {
       try {
-        await this.session.setApprovalMode(approvalModeFor(mode, true))
+        await this.sessionCommand(() => this.session.setApprovalMode(approvalModeFor(mode, true)))
       } catch (error: unknown) {
         if (!isPermissionReviewerError(error) && !isModeKeptError(error)) throw error
         // The host runs another mode: show it so the editor agrees with the
@@ -2272,6 +3184,7 @@ class AcpSession {
         throw error
       }
       this.mode = mode
+      this.makerTools?.setInteractive(this.pending !== undefined && mode !== 'plan')
     })
     // The set took: tell the editor, which otherwise keeps showing the old
     // mode (it learns it only from new/load responses and this notice).
@@ -2280,6 +3193,25 @@ class AcpSession {
   }
 
   public async setConfigOption(configId: string, value: unknown): Promise<void> {
+    if (configId === ACP_CONFIG_IDS.team) {
+      if (value !== ACP_TEAM_VALUES.on && value !== ACP_TEAM_VALUES.off) {
+        throw RequestError.invalidParams(undefined, configId)
+      }
+      // The tools were declared at the start (the MCP endpoint rode the
+      // session start; the engine latch is per conversation), so a
+      // change refuses in words instead of pretending to switch.
+      if ((value === ACP_TEAM_VALUES.on) !== this.teamOn) {
+        throw refusalError(UI_TEXT.acpTeamFixedForSession)
+      }
+      return
+    }
+    if (configId === ACP_CONFIG_IDS.refusalFallback) {
+      if ((value !== ACP_TEAM_VALUES.on && value !== ACP_TEAM_VALUES.off) || !this.teamOn) {
+        throw RequestError.invalidParams(undefined, configId)
+      }
+      this.teamSession?.setRefusalFallback(value === ACP_TEAM_VALUES.on)
+      return
+    }
     if (configId === ACP_CONFIG_IDS.fast) {
       if (typeof value !== 'boolean') throw RequestError.invalidParams(undefined, configId)
       const tier = this.models.find((model) => model.modelId === this.modelId)?.fastTier
@@ -2291,18 +3223,37 @@ class AcpSession {
       this.fast = value
       return
     }
+    if (configId === ACP_CONFIG_IDS.paidAllowAlways) {
+      if (typeof value !== 'boolean') {
+        throw RequestError.invalidParams(undefined, configId)
+      }
+      this.rememberPaid = value
+      return
+    }
+    if (configId === ACP_CONFIG_IDS.mode) {
+      if (typeof value !== 'string') {
+        throw RequestError.invalidParams(undefined, configId)
+      }
+      await this.setMode(value)
+      return
+    }
     if (typeof value !== 'string') {
       throw RequestError.invalidParams(undefined, configId)
     }
     if (configId === ACP_CONFIG_IDS.account) {
-      if (this.accounts === undefined)
-        throw RequestError.internalError(undefined, UI_TEXT.accounts.unavailable)
-      if (this.pending !== undefined || this.preparing !== undefined)
+      if (this.accounts === undefined) throw refusalError(UI_TEXT.accounts.unavailable)
+      if (
+        !this.accounts.supportsNextRequestSelection &&
+        (this.pending !== undefined || this.preparing !== undefined)
+      )
         throw RequestError.invalidRequest(undefined, UI_TEXT.acpPromptBusy)
       try {
         await this.accounts.use(
           value,
-          () => !this.isDisposed && this.pending === undefined && this.preparing === undefined,
+          () =>
+            !this.isDisposed &&
+            (this.accounts?.supportsNextRequestSelection === true ||
+              (this.pending === undefined && this.preparing === undefined)),
         )
       } catch (error) {
         throw accountRequestError(error)
@@ -2312,7 +3263,12 @@ class AcpSession {
     if (configId === ACP_CONFIG_IDS.model) {
       const chosen = this.models.find((model) => model.modelId === value)
       if (chosen === undefined) {
-        throw RequestError.invalidParams(undefined, value)
+        // The session does not offer this id: the refusal names the id
+        // as typed. No request was sent.
+        throw RequestError.invalidParams(
+          undefined,
+          fill(UI_TEXT.modelNotInSession, { model: value }),
+        )
       }
       // Refused in the protocol's own error with the limit's sentence
       // (F83): a plain backend error would reach the client as a bare
@@ -2322,7 +3278,7 @@ class AcpSession {
       }
       this.ensureHeld()
       const revision = this.modelChangeRevision
-      await this.session.setModel(value)
+      await this.sessionCommand(() => this.session.setModel(value))
       // A backend event during the command is authoritative (for example a
       // canonicalized id); its editor update must survive the command ack.
       if (this.modelChangeRevision === revision) {
@@ -2340,6 +3296,7 @@ class AcpSession {
               this.models,
               this.modelId,
               this.isEffortChosen ? this.effort : undefined,
+              this.deps.backend.kind,
             ),
       )
       return
@@ -2347,8 +3304,20 @@ class AcpSession {
     if (configId !== ACP_CONFIG_IDS.effort) {
       throw RequestError.invalidParams(undefined, configId)
     }
-    if (!isEffortLevel(value) || !modelEffortLevels(this.models, this.modelId).includes(value)) {
-      throw RequestError.invalidParams(undefined, effortRefusalData(this.models, this.modelId))
+    if (
+      !isEffortLevel(value) ||
+      !servedEffortLevels(this.models, this.modelId, this.deps.backend.kind).includes(value)
+    ) {
+      // The effort is not on this model: the refusal names the effort, the
+      // model, and the levels it serves (the one shared function, RVCM1063D).
+      throw RequestError.invalidParams(
+        undefined,
+        effortNotForModelText(
+          value,
+          this.modelId,
+          servedEffortLevels(this.models, this.modelId, this.deps.backend.kind),
+        ),
+      )
     }
     await this.applyEffort(value)
     this.isEffortChosen = true
@@ -2375,35 +3344,15 @@ class AcpSession {
   /**
   F91: the editor hears once per session, in words, that Muse Code's
   Linux sandbox cannot start on this machine. The host start already said
-  it on stderr; the posture stands until the person turns it off.
-  
-  This is the harness speaking, never the model (that confusion is F82).
-  Where the client advertises its session-notices capability
-  (`ClientSessionCapabilities::notices`), it goes as that branch's
-  separate notice update; otherwise it stays an `agent_message_chunk`
-  carrying a `_meta` marker (the accountNotice precedent) a client can
-  tell apart from model speech, which the schema prescribes when notices
-  are not advertised.
+  it on stderr; the posture stands until the person turns it off. The
+  update itself is `sandboxCannotStartUpdate`.
   */
   public noteSandboxCannotStart(): void {
     if (this.hasSaidSandboxCannotStart || !this.sandboxCannotStart()) {
       return
     }
     this.hasSaidSandboxCannotStart = true
-    if (this.clientCapabilities.session?.notices != null) {
-      this.send({
-        sessionUpdate: 'notice',
-        severity: 'warning',
-        title: UI_TEXT.sandboxCannotStartNotice,
-        _meta: { sandboxCannotStartNotice: true },
-      })
-      return
-    }
-    this.send({
-      sessionUpdate: 'agent_message_chunk',
-      _meta: { sandboxCannotStartNotice: true },
-      content: { type: 'text', text: UI_TEXT.sandboxCannotStartNotice },
-    })
+    this.send(sandboxCannotStartUpdate(this.areNoticesSupported))
   }
 
   public async loadQuestions(): Promise<void> {
@@ -2414,12 +3363,59 @@ class AcpSession {
     })
   }
 
+  /**
+  Sends the session's command list once; the agent calls it while adopting
+  a session, so later prompts find it already sent.
+  */
+  public async announceCommands(): Promise<void> {
+    if (this.areCommandsAnnounced) {
+      return
+    }
+    this.areCommandsAnnounced = true
+    await this.refreshCommands()
+  }
+
+  /**
+  RLF-ACPTEAM: binds the admitted team to this session. The editor
+  hears once, as its own message, when a stored team conversation
+  resumed without its team and why.
+  */
+  public async attachTeam(prepared: AcpTeamPrepared): Promise<void> {
+    this.teamSession = await prepared.attach(this.sessionId, {
+      mode: () => this.mode,
+      sendUpdate: (update) => {
+        this.send(update)
+      },
+      requestPermission: async (request) =>
+        permissionResponse(
+          await this.client.request(
+            'session/request_permission',
+            request,
+            this.clientRequestOptions(),
+          ),
+        ),
+    })
+    this.teamOn = prepared.isTeam
+    if (prepared.notice !== undefined) {
+      this.send({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: prepared.notice },
+      })
+    }
+  }
+
   public async prompt(
     blocks: readonly ContentBlock[],
     onAccepted?: () => void,
   ): Promise<StopReason> {
+    type PromptOutcome = { readonly reason: StopReason } | { readonly error: unknown }
+    this.ensureHeld()
+    await this.teamSession?.settleLandings()
     this.ensureHeld()
     if (this.deps.resources !== undefined) {
+      // A rejected reading reaches `respond` below, which reports it once
+      // under its own name and carries it to the client as that typed
+      // reason, never an internal error (finding 5).
       const update = await acpResourceCommand(blocks, this.deps.resources)
       this.ensureHeld()
       if (update !== undefined) {
@@ -2461,6 +3457,15 @@ class AcpSession {
       await this.outbox
       return 'end_turn'
     }
+    if (
+      this.makerTools !== undefined &&
+      blocks.length === 1 &&
+      first?.type === 'text' &&
+      parseMakerSlashCommand(first.text)?.name === 'stop-machine'
+    ) {
+      const result = await this.makerTools.command(first.text)
+      if (result !== undefined) return await this.makerReply(result)
+    }
     const slash = first?.type === 'text' ? vaultSlash(first.text) : undefined
     if (slash !== 'lock' && (this.pending !== undefined || this.preparing !== undefined)) {
       throw RequestError.invalidRequest(undefined, UI_TEXT.acpPromptBusy)
@@ -2468,8 +3473,7 @@ class AcpSession {
     if (slash !== undefined) {
       if (slash === 'invalid' || blocks.length !== 1)
         throw RequestError.invalidParams(undefined, UI_TEXT.vault.noAccess)
-      if (this.deps.vault === undefined)
-        throw RequestError.internalError(undefined, UI_TEXT.vault.brokerBlocked)
+      if (this.deps.vault === undefined) throw refusalError(UI_TEXT.vault.brokerBlocked)
       const preparing: PreparingPrompt | undefined =
         slash === 'lock' ? undefined : { isCancelled: false, abort: new AbortController() }
       if (preparing === undefined) this.cancelVaultRequests()
@@ -2481,10 +3485,16 @@ class AcpSession {
         await this.outbox
         return 'end_turn'
       } catch (error: unknown) {
+        // Only the broker's own cannot-start refusal reads as one: a protocol
+        // fault (notably a malformed broker status) or a programming fault
+        // stays internal, with the failure's kind in the log and a fixed
+        // reason on the wire.
         this.deps.log.warn(
           `ACP session ${this.sessionId}: vault command failed: ${failureForLog(error)}`,
         )
-        throw RequestError.internalError(undefined, UI_TEXT.vault.brokerBlocked)
+        if (error instanceof Error && error.message === UI_TEXT.vault.brokerBlocked)
+          throw refusalError(UI_TEXT.vault.brokerBlocked)
+        throw RequestError.internalError(undefined, UI_TEXT.actionFailed)
       } finally {
         if (preparing !== undefined && this.preparing === preparing) this.preparing = undefined
       }
@@ -2497,11 +3507,25 @@ class AcpSession {
       try {
         await this.announceCommands()
         if (!this.isCurrentReport(preparing)) return 'cancelled'
-        const text = await runAcpReport(reportArgs, this.deps.reports, {
-          cwd: this.cwd,
-          sessionId: this.sessionId,
-          signal: reportAbort.signal,
-        })
+        // `/report problem` in every editor (lane REPORTFLOW R2): the M93
+        // problem report's draft with the issue link, not a deterministic
+        // report. Any other `/report` use stays with that engine.
+        const problemDescription = problemReportDescription(reportArgs)
+        const problemText =
+          problemDescription === undefined
+            ? undefined
+            : await runAcpProblemReport(problemDescription, this.deps.problemReport, {
+                cwd: this.cwd,
+                sessionId: this.sessionId,
+                signal: reportAbort.signal,
+              })
+        const text =
+          problemText ??
+          (await runAcpReport(reportArgs, this.deps.reports, {
+            cwd: this.cwd,
+            sessionId: this.sessionId,
+            signal: reportAbort.signal,
+          }))
         if ('error' in preparing) throw preparing.error
         if (!this.isCurrentReport(preparing)) return 'cancelled'
         this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
@@ -2513,7 +3537,11 @@ class AcpSession {
     }
     const preparing: PreparingPrompt = { isCancelled: false, abort: new AbortController() }
     this.preparing = preparing
-    let parsed: Awaited<ReturnType<typeof promptParts>>
+    // A `\/...` message goes to the model with a literal leading slash: set
+    // where the escape is stripped, read where the turn is sent.
+    let isLiteralSlash: boolean
+    let turnParts: TurnPart[]
+    let turnText: string
     let isCompact: boolean
     let isPlayback: boolean
     let isUsage: boolean
@@ -2559,7 +3587,7 @@ class AcpSession {
       )
       const media =
         isNeedsMedia && this.deps.media !== undefined ? await this.mediaPort() : undefined
-      parsed = await promptParts(
+      const parsed = await promptParts(
         blocks,
         this.cwd,
         media,
@@ -2567,6 +3595,19 @@ class AcpSession {
         preparing.abort.signal,
       )
       if (!parsed.ok) throw RequestError.invalidParams(undefined, parsed.reason)
+      if (
+        this.makerTools !== undefined &&
+        parseMakerSlashCommand(parsed.displayText) !== undefined
+      ) {
+        this.makerTools.setInteractive(this.mode !== 'plan')
+        const result = await this.makerTools.command(parsed.displayText)
+        if (result !== undefined) {
+          this.makerTools.setInteractive(false)
+          await this.announceCommands()
+          if ('error' in preparing) throw preparing.error
+          return preparing.isCancelled ? 'cancelled' : await this.makerReply(result)
+        }
+      }
       // Every local command below is decided on this one text, the same one
       // the skill parser reads (withSkill). Matching the text as sent let
       // " /schedule list" pass the schedule refusal and still run a workspace
@@ -2579,17 +3620,24 @@ class AcpSession {
           if ('error' in preparing) throw preparing.error
           if (this.wasEstimateCancelled(preparing)) return 'cancelled'
           let text =
-            this.deps.estimate !== undefined &&
-            this.deps.estimate.isAvailable !== false &&
-            parsed.parts.length !== 1
-              ? UI_TEXT.estimateUsage
-              : UI_TEXT.estimateRuntimeUnavailable
+            this.deps.estimate === undefined ||
+            this.deps.estimate.isAvailable === false ||
+            parsed.parts.length === 1
+              ? UI_TEXT.estimateRuntimeUnavailable
+              : UI_TEXT.estimateUsage
           if (
             this.deps.estimate !== undefined &&
             this.deps.estimate.isAvailable !== false &&
             parsed.parts.length === 1
           )
-            text = await this.deps.estimate.run(typed, this.cwd, controller.signal)
+            text = await this.deps.estimate.run(
+              typed,
+              this.cwd,
+              controller.signal,
+              this.deps.backend.kind === 'museCode' || !this.modelId.includes('/')
+                ? 'meta'
+                : this.modelId.split('/', 1)[0],
+            )
           if ('error' in preparing) throw preparing.error
           if (this.wasEstimateCancelled(preparing)) return 'cancelled'
           this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
@@ -2638,7 +3686,10 @@ class AcpSession {
             sessionUpdate: 'agent_message_chunk',
             content: {
               type: 'text',
-              text: compactReference(this.availableCommands().map((command) => command.name)),
+              text: [
+                compactReference(this.availableCommands().map((command) => command.name)),
+                UI_TEXT.acpCommandHelpNote,
+              ].join('\n\n'),
             },
           })
         await this.outbox
@@ -2659,6 +3710,33 @@ class AcpSession {
             sessionUpdate: 'agent_message_chunk',
             content: { type: 'text', text: this.whatsNewText() },
           })
+        await this.outbox
+        return preparing.isCancelled ? 'cancelled' : 'end_turn'
+      }
+      // `/peek` (M110b K): this agent's own stream, read-only, printed as
+      // JSONL until the read-only page lands to link to. Anything but the
+      // bare command and one id refuses; attachments never ride along.
+      if (/^\/peek(?:\s|$)/.test(typed)) {
+        if (parsed.parts.some((part) => part.type !== 'text'))
+          throw RequestError.invalidParams(undefined, UI_TEXT.peekAttachmentsRefused)
+        const peekArgs = parsePeekCommand(typed)
+        if (peekArgs === undefined || peekArgs === 'invalid')
+          throw RequestError.invalidParams(undefined, UI_TEXT.peekUsage)
+        await this.announceCommands()
+        if ('error' in preparing) throw preparing.error
+        try {
+          const text = await runPeekText(this.peekTap, peekArgs)
+          if (!preparing.isCancelled)
+            this.send({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text },
+            })
+        } catch (error: unknown) {
+          this.deps.log.warn(`ACP session ${this.sessionId}: peek failed: ${failureForLog(error)}`)
+          if (error instanceof Error && error.message === UI_TEXT.vaultScrubUnavailable)
+            throw RequestError.internalError(undefined, UI_TEXT.vaultScrubUnavailable)
+          throw error
+        }
         await this.outbox
         return preparing.isCancelled ? 'cancelled' : 'end_turn'
       }
@@ -2685,6 +3763,17 @@ class AcpSession {
           return bundle
         },
       )
+      local ??= await acpWatchdog(
+        blocks,
+        async (isGitHubCalled) =>
+          await this.deps.watchdogFor?.(this.cwd, this.sessionId, isGitHubCalled),
+        () => {
+          const bundle = this.deps.watchdogBundle?.()
+          if (bundle === undefined) throw new Error(UI_TEXT.watchdog.cli.unavailable)
+          return bundle
+        },
+        this.deps.log,
+      )
       if (local === undefined) await this.announceCommands()
       if (/^\/schedule(?:\s|$)/.test(typed)) {
         const result =
@@ -2705,8 +3794,7 @@ class AcpSession {
         return 'end_turn'
       }
       if (/^\/accounts(?:\s|$)/.test(typed)) {
-        if (this.accounts === undefined)
-          throw RequestError.internalError(undefined, UI_TEXT.accounts.unavailable)
+        if (this.accounts === undefined) throw refusalError(UI_TEXT.accounts.unavailable)
         if (parsed.parts.length !== 1)
           throw RequestError.invalidParams(undefined, UI_TEXT.accounts.invalidAccount)
         let text: string | undefined
@@ -2719,8 +3807,10 @@ class AcpSession {
           throw accountRequestError(error)
         }
         if (preparing.isCancelled || this.isDisposed) return 'cancelled'
-        if (text !== undefined)
-          this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+        // A command turn never ends silently: no sentence is a refusal.
+        if (text === undefined)
+          throw RequestError.invalidParams(undefined, UI_TEXT.accounts.invalidAccount)
+        this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
         await this.outbox
         return 'end_turn'
       }
@@ -2746,25 +3836,74 @@ class AcpSession {
           !preparing.isCancelled &&
           !('error' in preparing)
         if (!isActive()) return 'cancelled'
-        const text = await unlessAborted(
-          sharing.execute(parsed.displayText, {
-            cwd: this.cwd,
-            sessionId: this.sessionId,
-            isActive,
-            signal: preparing.abort.signal,
-          }),
-          preparing.abort.signal,
-        )
+        // The lazy sharing bundle's failures become the engine's own
+        // RequestErrors here, where the single constructor lives.
+        let text: string | undefined
+        try {
+          text = await unlessAborted(
+            sharing.execute(parsed.displayText, {
+              cwd: this.cwd,
+              sessionId: this.sessionId,
+              isActive,
+              signal: preparing.abort.signal,
+            }),
+            preparing.abort.signal,
+          )
+        } catch (error: unknown) {
+          // An internal sharing fault reaches the wire as the fixed
+          // could-not-complete reason; the log names the underlying fault
+          // the wrapper carries as `cause` (a name only, never raw text).
+          if (isAcpSharingFailure(error) && error.code === SHARING_FAILURE_CODES.internalError)
+            this.deps.log.warn(
+              `ACP session ${this.sessionId}: sharing command failed: ${internalFaultForLog(error)}`,
+            )
+          throw sharingRequestError(error)
+        }
         if ('error' in preparing) throw preparing.error
         if (text === undefined || !isActive()) return 'cancelled'
         this.send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
         await this.outbox
         return 'end_turn'
       }
-      isUsage = await this.usageReply(blocks, preparing)
+      // `\/...` sends a literal leading slash to the model: the escape is
+      // stripped here, after every local command missed it, and nothing
+      // below names the stripped text a command, a skill or an unknown
+      // slash. A lone `/` is ordinary prompt text, not a command.
+      const escape =
+        parsed.parts.length === 1 && part?.type === 'text' && typed.startsWith('/\\')
+          ? {
+              parts: [{ ...part, text: part.text.replace(/^(\s*)\/\\\//u, '$1/') }],
+              text: parsed.displayText.replace(/^(\s*)\/\\\//u, '$1/'),
+            }
+          : undefined
+      isLiteralSlash = escape !== undefined
+      turnParts = escape?.parts ?? parsed.parts
+      turnText = escape?.text ?? parsed.displayText
+      // A playbook answer, even a refusal or a usage correction, owns its
+      // command: only a slash nothing above named is unknown.
+      if (!isLiteralSlash && local === undefined) {
+        const unknownText =
+          parsed.parts.length === 1 && part?.type === 'text'
+            ? this.unknownSlashText(typed)
+            : undefined
+        if (unknownText !== undefined) {
+          if (!preparing.isCancelled && !this.isDisposed)
+            this.send({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: unknownText },
+            })
+          await this.outbox
+          return 'end_turn'
+        }
+      }
+      isUsage = !isLiteralSlash && (await this.usageReply(blocks, preparing))
       if (!isUsage && !isCompact && !isPlayback && local === undefined)
         lease = await this.questionRegistry?.peekQueued()
     } catch (error: unknown) {
+      this.makerTools?.setInteractive(false)
+      this.deps.log.warn(
+        `ACP session ${this.sessionId}: turn preparation failed: ${failureForLog(error)}`,
+      )
       // Peeking is the try's last step, so no answer lease is held here.
       if ('error' in preparing) throw preparing.error
       if (!preparing.isCancelled) throw error
@@ -2778,6 +3917,7 @@ class AcpSession {
       throw preparing.error
     }
     if (preparing.isCancelled) {
+      this.makerTools?.setInteractive(false)
       if (lease !== undefined) await this.questionRegistry?.releaseQueued(lease.token)
       await this.outbox
       return 'cancelled'
@@ -2791,8 +3931,12 @@ class AcpSession {
       return 'end_turn'
     }
     if (isUsage) {
+      // A usage turn stopped before its first sentence ends stopped, not
+      // silent: only a finished usage ends the turn. The shared preparing
+      // flag is read through the reply gate (cancelPreparing mutates it
+      // through the shared reference, past the type checker's narrowing).
       await this.outbox
-      return 'end_turn'
+      return this.canReplyUsage(preparing) ? 'end_turn' : 'cancelled'
     }
     // Outcomes are values: a host exit before turn/start answers must not
     // reject a promise that the prompt has not yet reached (Node would exit).
@@ -2813,14 +3957,24 @@ class AcpSession {
       }
     })
     this.pending = pending
+    // From here a cancel also stops the client's own waiting requests.
+    this.clientStop = new AbortController()
     try {
       if (isCompact) {
         // The same AgentSession core serves interactive ACP and runExec. A
         // compact starts synchronously, so cancellation need not wait for it.
         // No answer lease is peeked for a compact: a queued answer stays queued.
-        const outcome = await this.session.compact()
+        // A command turn never ends silently: the person reads what happened.
+        const outcome = await this.inResourceSession(() => this.session.compact())
+        // Every local command says what it did: the compacted report names
+        // the turns folded away, never a bare done.
+        this.send({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: compactResultText(outcome) },
+        })
         this.finishCompaction(outcome.status)
       } else {
+        this.makerTools?.setInteractive(this.mode !== 'plan')
         // No answer lease is peeked for a playback: a queued answer stays
         // queued. No media rides one either: it answers from memory only.
         // The sandbox note rides an ordinary turn's tail only (F91), as on
@@ -2829,16 +3983,20 @@ class AcpSession {
         const sandboxNote = this.sandboxModelNote()
         const starting = isPlayback
           ? this.startPlaybackTurn()
-          : this.session.sendTurn(
-              [
-                ...(pending.answerLease?.parts ?? []),
-                ...this.withSkill([
-                  ...parsed.parts,
-                  ...mediaQueued.map((attachment) => attachment.part),
-                ]),
-                ...sandboxNote,
-              ],
-              parsed.displayText,
+          : this.inResourceSession(() =>
+              this.session.sendTurn(
+                [
+                  ...(pending.answerLease?.parts ?? []),
+                  ...(isLiteralSlash
+                    ? turnParts
+                    : this.withSkill([
+                        ...turnParts,
+                        ...mediaQueued.map((attachment) => attachment.part),
+                      ])),
+                  ...sandboxNote,
+                ],
+                turnText,
+              ),
             )
         this.starting = starting
         const submission = await starting
@@ -2877,16 +4035,22 @@ class AcpSession {
           this.commitAnswers(pending)
         }
         this.noteTurnId(submission.turnId, submission.disposition)
-        if (!isAccepted) {
-          throw RequestError.internalError(undefined, UI_TEXT.answerNotAccepted)
-        }
+        if (!isAccepted) throw refusalError(UI_TEXT.answerNotAccepted)
       }
     } catch (error: unknown) {
+      this.makerTools?.setInteractive(false)
+      this.deps.log.warn(
+        `ACP session ${this.sessionId}: turn start failed: ${failureForLog(error)}`,
+      )
       await this.releaseAnswers(pending)
       if (this.pending === pending) this.pending = undefined
       if (this.isDisposed) {
-        // Let go while starting: a close cancels; a host exit fails.
+        // Let go while starting: a close cancels; a host exit fails. Only a
+        // cancel lets the turn's failure supersede the submit failure;
+        // anything else propagates like the undisposed path below.
+        if (!(error instanceof DOMException && error.name === 'AbortError')) throw error
         const outcome = await finished
+        this.makerTools?.setInteractive(false)
         if ('error' in outcome) {
           throw outcome.error
         }
@@ -2897,12 +4061,18 @@ class AcpSession {
       // submitTurn starts the turn detached and resolves, and the refusal
       // fails the turn as turnCompleted with the sentence as reason
       // (ModelApiHost.ts: reason = describe(error)), settled above at
-      // settle. A raw error here keeps the SDK's shape unchanged.
-      throw error
+      // settle. A failed start says what failed in words instead of keeping
+      // the raw error's shape; only a RequestError keeps its own shape.
+      this.deps.log.warn(
+        `ACP session ${this.sessionId}: the turn could not be started: ${causeForLog(error)}`,
+      )
+      throw startRequestError(error, 'turn')
     } finally {
       this.starting = undefined
     }
     const outcome = await finished
+    this.clientStop = undefined
+    this.makerTools?.setInteractive(false)
     await pending.answerCommit
     if ('error' in outcome) {
       throw outcome.error
@@ -2911,9 +4081,37 @@ class AcpSession {
     return outcome.reason
   }
 
+  public async promptResponse(blocks: readonly ContentBlock[]): Promise<PromptResponse> {
+    try {
+      const stopReason = await this.prompt(blocks)
+      const usage = await this.readUsage()
+      if (usage !== undefined) this.send(this.usageUpdate(usage))
+      return { stopReason, ...(usage !== undefined && { _meta: { 'museSpark.usage': usage } }) }
+    } catch (error: unknown) {
+      const usage = await this.readUsage()
+      if (usage !== undefined) this.send(this.usageUpdate(usage))
+      if (usage !== undefined && error instanceof RequestError) {
+        const data = error.data
+        error.data = {
+          ...(typeof data === 'object' && data !== null && !Array.isArray(data)
+            ? data
+            : { cause: data }),
+          _meta: { 'museSpark.usage': usage },
+        }
+      }
+      throw error
+    }
+  }
+
   public async cancel(): Promise<void> {
+    await this.makerTools?.cancel()
     this.legalStop?.abort()
+    this.clientStop?.abort()
     this.cancelVaultRequests()
+    // RLF-ACPTEAM: a cancel reaches every worker this session delegated,
+    // even one still running after its delegating turn ended.
+    const teamSession = this.teamSession
+    if (teamSession !== undefined) await this.stopTeam(() => teamSession.cancel())
     if (this.cancelPreparing()) {
       this.deps.log.info(`ACP session ${this.sessionId}: cancelled before its turn started`)
     }
@@ -2938,8 +4136,14 @@ class AcpSession {
   }
 
   /** The backend went away: the running prompt ends with its reason. */
-  public hostExited(description: string): void {
-    const error = RequestError.internalError(undefined, description)
+  public hostExited(exit: HostExit): void {
+    // An unexpected exit detaches the session for a later prompt, which
+    // brings the backend back and re-attaches it; an expected one is a
+    // deliberate close, so nothing is recorded.
+    if (!exit.isExpected) {
+      this.onDetached?.(exit)
+    }
+    const error = hostExitError(exit)
     if (this.preparing !== undefined) {
       this.preparing.error = error
       this.preparing.abandonElicitation?.()
@@ -2949,6 +4153,8 @@ class AcpSession {
     this.pending?.reject(error)
     void this.releaseAnswers()
     this.pending = undefined
+    this.clientStop?.abort()
+    this.clientStop = undefined
     void this.endQuestions(false).catch(() => {
       this.questionStateNotSaved()
     })
@@ -2983,10 +4189,12 @@ class AcpSession {
       this.isScheduleHostAvailable = false
       this.deps.log.warn('ACP schedule workspace startup failed')
       observeError(this.deps, 'scheduleHostStartFailed')
-      this.send({
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: UI_TEXT.scheduleV2.runtime.hostUnavailable },
-      })
+      this.showNotice(
+        UI_TEXT.scheduleV2.runtime.hostUnavailable,
+        'schedule.host',
+        UI_TEXT.scheduleV2.labels.title,
+        'warning',
+      )
     }
   }
 
@@ -3004,13 +4212,23 @@ class AcpSession {
       return
     }
     this.isDisposed = true
+    // RLF-ACPTEAM: letting the session go stops its team with it.
+    const teamSession = this.teamSession
+    this.teamSession = undefined
+    if (teamSession !== undefined) await this.stopTeam(() => teamSession.close())
     this.dictationStop.abort()
     await Promise.all([...this.dictationPages].map((page) => page.close()))
     this.dictationPages.clear()
     this.legalStop?.abort()
+    this.clientStop?.abort()
+    this.clientStop = undefined
     const releasingAnswers = this.releaseAnswers()
     this.questions?.dispose()
     if (this.questions === undefined) this.questionRegistry?.dispose()
+    await this.makerTools?.close()
+    if (this.preparing !== undefined) {
+      this.preparing.isCancelled = true
+    }
     this.accounts?.dispose()
     this.cancelVaultRequests()
     this.cancelPreparing()
@@ -3018,6 +4236,7 @@ class AcpSession {
     this.pending?.resolve('cancelled')
     this.pending = undefined
     this.unsubscribe?.()
+    this.peekTap.unregister(this.sessionId)
     this.unsubscribeResources?.()
     const releaseSchedules = this.releaseSchedules
     this.releaseSchedules = undefined
@@ -3075,27 +4294,50 @@ class AcpSession {
   }
 }
 
+/**
+A session whose backend died under it, kept resumable: the working folder
+the restart runs in and the exit that detached it. A later prompt (or
+setting) brings the backend back and re-attaches the session instead of
+answering that the session is not found; a close gives it up.
+*/
+interface DetachedSession {
+  readonly cwd: string
+  readonly exit: HostExit
+}
+
 /** The agent's state across the connection: the client's capabilities and the live sessions. */
 class AgentState {
-  private readonly sessions = new Map<string, AcpSession>()
   /**
   The model and effort the editor chose per session: a load after the
   backend restarted re-applies them and reads them back, so the session
   keeps running on the chosen model instead of the CLI's default.
   */
   private readonly choices = new Map<string, ReturnType<AcpSession['currentChoice']>>()
-  /** Sessions being set up (`adopt`), by id: a newer load or a close lets them go too. */
-  private readonly adopting = new Map<string, AcpSession>()
-  private readonly claims = new Map<string, SessionClaim>()
   /** Modes clients set (`session/set_mode`): a later load keeps them, not the initial mode. */
   private readonly sessionModes = new Map<string, PermissionMode>()
-  /** Remains visible even when the session is no longer available for requests. */
-  private readonly releasing = new Map<string, Promise<unknown>>()
-  private readonly watchedHosts = new WeakSet<AgentHost>()
-  private readonly exitedHosts = new WeakSet<AgentHost>()
+  /** Further workspace roots each session was opened with (G09), by id. */
+  private readonly additionalRoots = new Map<string, readonly string[]>()
+  /** The editor's MCP servers per session (M63c): a re-attach forwards them again. */
+  private readonly sessionMcp = new Map<string, readonly McpServer[]>()
+  /** Sessions whose backend died under them, resumable by a later prompt, by id. */
+  private readonly detached = new Map<string, DetachedSession>()
+  /** Re-attaches in flight, by id: one attempt per session, stoppable. */
+  private readonly attaching = new Map<string, AbortController>()
+  /** Who holds each session, the one being set up, the claims and release barriers (M104). */
+  private readonly registry: ControllerRegistry<AcpSession>
   private clientCapabilities: ClientCapabilities = {}
 
-  public constructor(private readonly deps: AcpAgentDeps) {}
+  public constructor(private readonly deps: AcpAgentDeps) {
+    this.registry = new ControllerRegistry<AcpSession>({
+      missing: (sessionId) => RequestError.resourceNotFound(sessionId),
+      hostStopped: (host, exit) => {
+        this.deps.log.warn(`The ${host.info.kind} backend stopped: ${exit.description}`)
+      },
+      released: (sessionId) => {
+        this.additionalRoots.delete(sessionId)
+      },
+    })
+  }
 
   /**
   The sign-in: run by the client in a terminal where it can (the spec
@@ -3124,22 +4366,33 @@ class AgentState {
       throw RequestError.authRequired(undefined, readiness.message)
     }
     if (readiness.state === 'unavailable') {
-      throw RequestError.internalError(undefined, readiness.message)
+      throw refusalError(readiness.message)
     }
     return readiness
   }
 
   private async openHost(
     cwd: string,
+    requiresOpenableFolder = false,
   ): Promise<{ readonly host: AgentHost; readonly models: readonly ModelSummary[] }> {
+    // Neither folder problem echoes the path: it can name an account.
     if (!path.isAbsolute(cwd)) {
-      throw RequestError.invalidParams(undefined, cwd)
+      throw RequestError.invalidParams(undefined, UI_TEXT.acpFolderNotAbsolute)
     }
+    // Starting the CLI in a folder needs one this account can open; listing
+    // and deleting never start there, so they do not check.
+    if (requiresOpenableFolder && !(await isOpenableFolder(cwd))) {
+      throw RequestError.invalidParams(undefined, UI_TEXT.acpFolderMissing)
+    }
+    // Started without the person's own MCP servers: no host opens while their
+    // Muse Code settings turn any on, whatever the sign-in says.
+    const userServers = this.deps.userMcpServersRefusal?.()
+    if (userServers !== undefined) throw refusalError(userServers)
     // A dead credential store does not stop the session from opening: only
     // a step that needs a stored key refuses, in the store-down words.
     const readiness = await this.requireReady(false, true)
     const host = await this.deps.backend.hostFor(cwd)
-    this.watch(host)
+    this.registry.watch(host)
     let listed: readonly ModelSummary[]
     try {
       listed = await host.listModels()
@@ -3166,7 +4419,8 @@ class AgentState {
   A backend session the agent now owns (new, loaded or resumed), held only
   once `prepare` has set what the editor is shown: until then no request
   finds it, and if anything fails the backend session is let go and the
-  request fails, so no session outlives a request that returned no id.
+  request fails, so no session outlives a request that returned no id. The
+  registry holds it (M104): one owner per session in the process.
   */
   private async adopt(
     host: AgentHost,
@@ -3174,10 +4428,12 @@ class AgentState {
     cwd: string,
     client: AgentContext,
     models: readonly ModelSummary[],
-    claim: SessionClaim,
+    claim: ControllerClaim,
     prepare: (acp: AcpSession) => Promise<void>,
     isImported = false,
     activeTurnId?: string,
+    makerTools?: AcpMakerSession,
+    teamPrepared?: AcpTeamPrepared,
   ): Promise<AcpSession> {
     // A session loaded again replaces the one held, and one still being set
     // up by an earlier load, before anything runs on it: both hosts hand
@@ -3186,122 +4442,403 @@ class AgentState {
     // fails, nothing is held for that id and the editor loads it again.
     const { sessionId } = session
     let acp: AcpSession | undefined
-    try {
-      this.ensureClaim(claim, host)
-      // One shared barrier survives removal from the request maps. The
-      // latest request alone can attach after the old turn is stopped.
-      await this.releaseAll(sessionId)
-      this.ensureClaim(claim, host)
-      acp = new AcpSession(
-        session,
-        host,
-        cwd,
-        client,
-        this.clientCapabilities,
-        models,
-        this.deps,
-        adoptedMode(this.sessionModes.get(sessionId), this.deps.options.initialMode, isImported),
-        session.modelId,
-        activeTurnId,
-        () => {
-          // A replaced or released surface cannot overwrite its successor.
-          if (
-            acp !== undefined &&
-            !acp.isReleased &&
-            (this.sessions.get(sessionId) === acp || this.adopting.get(sessionId) === acp)
-          ) {
-            this.choices.set(sessionId, acp.currentChoice())
-          }
-        },
-      )
-      this.adopting.set(sessionId, acp)
-      await acp.loadQuestions()
-      await acp.holdSchedules()
-      await prepare(acp)
-      await acp.startAccounts()
-      this.ensureClaim(claim, host)
-      if (acp.isReleased) {
-        // A newer load of this session, or a close, let it go meanwhile.
-        throw RequestError.resourceNotFound(sessionId)
-      }
-    } catch (error: unknown) {
-      if (acp === undefined) {
-        session.dispose()
-      } else {
-        await acp.release()
-      }
-      if (this.claims.get(sessionId) === claim) {
-        this.claims.delete(sessionId)
-      }
-      throw error
-    } finally {
-      if (this.adopting.get(sessionId) === acp) {
-        this.adopting.delete(sessionId)
-      }
-    }
-    this.sessions.set(sessionId, acp)
+    const adopted = await this.registry.adopt(
+      host,
+      session,
+      claim,
+      () => {
+        acp = new AcpSession(
+          session,
+          host,
+          cwd,
+          client,
+          this.clientCapabilities,
+          models,
+          this.deps,
+          adoptedMode(this.sessionModes.get(sessionId), this.deps.options.initialMode, isImported),
+          session.modelId,
+          activeTurnId,
+          () => {
+            // A replaced or released surface cannot overwrite its successor.
+            if (acp !== undefined && !acp.isReleased && this.registry.isCurrent(sessionId, acp)) {
+              this.choices.set(sessionId, acp.currentChoice())
+            }
+          },
+          makerTools,
+          (exit) => {
+            this.noteDetached(sessionId, cwd, exit)
+          },
+        )
+        return acp
+      },
+      async (created) => {
+        await created.loadQuestions()
+        await created.holdSchedules()
+        await prepare(created)
+        if (teamPrepared !== undefined) await created.attachTeam(teamPrepared)
+        await created.startAccounts()
+        // The editor builds its slash menu from available_commands_update, so
+        // the list goes out with the new or loaded session, never with the
+        // first prompt: prepare ran first, so modes, models and replay order
+        // keep what the session had.
+        await created.announceCommands()
+      },
+    )
     // F91: a newly adopted session hears once, in words, when Muse Code's
     // Linux sandbox cannot start on this machine.
-    acp.noteSandboxCannotStart()
-    return acp
+    adopted.noteSandboxCannotStart()
+    return adopted
   }
 
-  private claimSession(sessionId: string): SessionClaim {
-    const claim = { sessionId }
-    this.claims.set(sessionId, claim)
-    return claim
+  /**
+  A session's backend died under it: keep the session resumable for a
+  later prompt. Expected exits are deliberate closes, so nothing is
+  recorded for them.
+  */
+  private noteDetached(sessionId: string, cwd: string, exit: HostExit): void {
+    if (exit.isExpected) {
+      return
+    }
+    this.detached.set(sessionId, { cwd, exit })
+    this.deps.log.warn(
+      `ACP session ${sessionId}: its backend stopped unexpectedly (${exit.description}); the next prompt brings it back`,
+    )
   }
 
-  private ensureClaim(claim: SessionClaim, host: AgentHost): void {
-    if (this.claims.get(claim.sessionId) !== claim || this.exitedHosts.has(host)) {
-      throw RequestError.resourceNotFound(claim.sessionId)
+  /**
+  A re-attach that failed terminally, in the person's words: never a
+  request id or a path. The failure it answers carries as the cause, so
+  the record keeps the kind behind the words.
+  */
+  private restartFailure(message: string, cause: unknown): RequestError {
+    const failure = new RequestError(ACP_ERROR_CODES.unavailable, message, {
+      kind: 'unavailable',
+      requestSent: false,
+      retryable: false,
+    })
+    failure.cause = cause
+    return failure
+  }
+
+  /**
+  A re-attach's notices while no session is held: straight to the client
+  in order, through the same translator a held session uses. A notice for
+  a client that is gone is said in the log, like any unsent update.
+  */
+  private async notifyReattach(
+    client: AgentContext,
+    sessionId: string,
+    notices: UpdateTranslator,
+    event: Extract<AgentEvent, { type: 'turnRetry' | 'backendNotice' }>,
+  ): Promise<void> {
+    for (const update of notices.updates(event)) {
+      try {
+        await client.notify('session/update', { sessionId, update })
+      } catch (error: unknown) {
+        this.deps.log.warn(
+          `ACP session ${sessionId}: a re-attach notice was not sent: ${causeForLog(error)}`,
+        )
+      }
     }
   }
 
   /**
-  Lets go of the session held for `sessionId` and one being set up, so no
-  request finds either; resolves once each has stopped its turn and let
-  its backend session go. False when there was neither.
+  A re-attach backoff wait: true when the prompt's stop or a cancel ended
+  it early. The timer is always cleared, so a stop leaks no handle.
   */
-  private async releaseAll(sessionId: string): Promise<boolean> {
-    const found = [this.sessions.get(sessionId), this.adopting.get(sessionId)].filter(
-      (acp) => acp !== undefined,
-    )
-    this.sessions.delete(sessionId)
-    this.adopting.delete(sessionId)
-    const previous = this.releasing.get(sessionId)
-    if (previous === undefined && found.length === 0) {
-      return false
-    }
-    const released = Promise.all([previous, ...found.map((acp) => acp.release())])
-    this.releasing.set(sessionId, released)
+  private async waitReattach(ms: number, signal: AbortSignal): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      await released
+      const elapsed = await unlessAborted(
+        new Promise<true>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(true)
+          }, ms)
+        }),
+        signal,
+      )
+      return elapsed === undefined
     } finally {
-      if (this.releasing.get(sessionId) === released) {
-        this.releasing.delete(sessionId)
-      }
+      clearTimeout(timer)
     }
-    return true
   }
 
-  private watch(host: AgentHost): void {
-    if (this.watchedHosts.has(host)) {
-      return
+  /** Whether the backend's CLI is currently missing or unusable, so no restart can work. */
+  private async isCliGone(): Promise<boolean> {
+    try {
+      const readiness = await this.deps.backend.readiness(true)
+      return readiness.state === 'unavailable'
+    } catch (error: unknown) {
+      // The check is advisory: its own failure never decides the attempt,
+      // which keeps the failure it already has.
+      this.deps.log.trace(`ACP backend readiness re-check failed: ${failureForLog(error)}`)
+      return false
     }
-    this.watchedHosts.add(host)
-    host.onExit((exit) => {
-      this.exitedHosts.add(host)
-      this.deps.log.warn(`The ${host.info.kind} backend stopped: ${exit.description}`)
-      for (const [sessionId, acp] of [...this.sessions, ...this.adopting]) {
-        if (acp.host !== host) {
-          continue
+  }
+
+  /**
+  Bring a detached session's backend back and re-attach the session, so
+  the person carries on with their history: a fresh host, the stored
+  session resumed on it, adopted as a load is (remembered mode, model,
+  effort, roots and MCP servers; no replay — the client already shows
+  them). One attempt runs per session; a second prompt meanwhile is busy,
+  as a second prompt mid-turn is. Nothing is reported finished: a stop
+  answers cancelled, anything else either holds the session or throws.
+  */
+  private async reattach(
+    sessionId: string,
+    record: DetachedSession,
+    client: AgentContext,
+    stop: AbortSignal,
+  ): Promise<
+    { readonly status: 'ok'; readonly session: AcpSession } | { readonly status: 'cancelled' }
+  > {
+    if (this.attaching.has(sessionId)) {
+      throw refusalError(UI_TEXT.acpPromptBusy)
+    }
+    const abort = new AbortController()
+    this.attaching.set(sessionId, abort)
+    try {
+      const combined = AbortSignal.any([stop, abort.signal])
+      const notices = new UpdateTranslator(
+        record.cwd,
+        false,
+        this.deps.backend.kind === 'modelApi' ? 'modelApi' : 'museCode',
+        this.clientCapabilities.session?.notices != null,
+      )
+      // A load, or a close, may decide the session meanwhile: a held
+      // session is used, a given-up one reads as missing. Lost claims
+      // retry the re-read twice, then read as busy: the client retries,
+      // which is the outer loop of this compare-and-swap.
+      for (let race = 0; ; race += 1) {
+        const held = this.registry.held(sessionId)
+        if (held !== undefined) {
+          return { status: 'ok', session: held }
         }
-        acp.hostExited(exit.description)
-        this.claims.delete(sessionId)
-        void this.releaseAll(sessionId)
+        const current = this.detached.get(sessionId)
+        if (current === undefined) {
+          throw RequestError.resourceNotFound(sessionId)
+        }
+        const claim = this.registry.claim(sessionId)
+        try {
+          const session = await this.restartSession(
+            sessionId,
+            current,
+            claim,
+            client,
+            notices,
+            combined,
+          )
+          // Adopted, but the prompt is already stopped: the session
+          // stays for the next prompt, this one answers cancelled.
+          return session === undefined || stop.aborted || abort.signal.aborted
+            ? { status: 'cancelled' }
+            : { status: 'ok', session }
+        } catch (error: unknown) {
+          if (!isReattachClaimLoss(error) || race >= 2) {
+            throw error
+          }
+          this.deps.log.info(`ACP session ${sessionId}: its re-attach lost its claim; trying again`)
+        }
       }
-    })
+    } finally {
+      if (this.attaching.get(sessionId) === abort) {
+        this.attaching.delete(sessionId)
+      }
+    }
+  }
+
+  /**
+  A fresh host with the stored session resumed on it: the load and the
+  re-attach open alike (open, claim, resume), so one helper holds all
+  three. The MCP servers come from the caller: the load's request, or
+  the detached session's remembered ones.
+  */
+  private async openAndResume(
+    cwd: string,
+    sessionId: string,
+    claim: ControllerClaim,
+    requestedMcp: readonly McpServer[] | undefined,
+    makerTools: AcpMakerSession | undefined,
+  ): Promise<{
+    readonly host: AgentHost
+    readonly models: readonly ModelSummary[]
+    readonly loaded: LoadedSession
+    readonly teamPrepared: AcpTeamPrepared | undefined
+  }> {
+    const { host, models } = await this.openHost(cwd, true)
+    this.registry.ensureClaim(claim, host)
+    const resumeModel = startingModel(
+      models,
+      this.deps.options.initialModelId,
+      this.deps.backend.kind === 'modelApi',
+    )
+    const teamPrepared = await this.teamPrepareResume(
+      cwd,
+      sessionId,
+      this.choices.get(sessionId)?.modelId ?? resumeModel,
+    )
+    const loaded = await host.resumeSession(
+      sessionId,
+      resumeModel,
+      this.withTeamMcp(
+        host,
+        makerTools === undefined
+          ? this.forwardedMcp(host, requestedMcp)
+          : { ...this.forwardedMcp(host, requestedMcp), muse_spark_maker: makerTools.server },
+        teamPrepared,
+      ),
+    )
+    return { host, models, loaded, teamPrepared }
+  }
+
+  /**
+  Restart the backend with the industry backoff (D228: two retries,
+  0.5 s doubling to 8 s) and resume the stored session on it. Each wait
+  shows as the panel's "Retrying in Ns (attempt K of N)" and stops on a
+  cancel. Terminal failures say so in words: a CLI that cannot start, a
+  store that no longer has the session, a backend that keeps dying. A
+  stop answers undefined: nothing restarted, nothing reported.
+  */
+  private async bringBackendBack(
+    sessionId: string,
+    record: DetachedSession,
+    claim: ControllerClaim,
+    client: AgentContext,
+    notices: UpdateTranslator,
+    stop: AbortSignal,
+    makerTools: AcpMakerSession | undefined,
+  ): Promise<
+    | {
+        host: AgentHost
+        models: readonly ModelSummary[]
+        loaded: LoadedSession
+        teamPrepared: AcpTeamPrepared | undefined
+      }
+    | undefined
+  > {
+    for (let retry = 0; ; retry += 1) {
+      try {
+        return await this.openAndResume(
+          record.cwd,
+          sessionId,
+          claim,
+          this.sessionMcp.get(sessionId),
+          makerTools,
+        )
+      } catch (error: unknown) {
+        if (isSessionNotFoundError(error)) {
+          throw this.restartFailure(UI_TEXT.acpBackendRestartSessionLost, error)
+        }
+        if (isReattachClaimLoss(error)) {
+          throw error
+        }
+        if (await this.isCliGone()) {
+          throw this.restartFailure(UI_TEXT.acpBackendRestartCliGone, error)
+        }
+        // A typed refusal (sign-in, store, MCP servers) is terminal as
+        // said: no wait brings a sign-in back.
+        if (isOutboundRequestError(error)) {
+          throw error
+        }
+        this.deps.log.warn(
+          `ACP session ${sessionId}: bringing the backend back failed: ${causeForLog(error)}`,
+        )
+        if (retry >= INDUSTRY_RETRY_MAX_RETRIES) {
+          throw this.restartFailure(UI_TEXT.acpBackendRestartGaveUp, error)
+        }
+        const delayMs = retryDelayMs(
+          retry,
+          INDUSTRY_RETRY_LIMITS,
+          undefined,
+          Math.random(),
+          MODEL_API_RETRY_JITTER_MS,
+        )
+        await this.notifyReattach(client, sessionId, notices, {
+          type: 'turnRetry',
+          turnId: sessionId,
+          attempt: retry + 1,
+          maxAttempts: INDUSTRY_RETRY_MAX_RETRIES + 1,
+          retryDelayMs: delayMs,
+          reason: 'backend-restart',
+        })
+        if (await this.waitReattach(delayMs, stop)) {
+          return undefined
+        }
+      }
+    }
+  }
+
+  /**
+  One re-attach pass: bring the backend back, resume the stored session
+  on it, then adopt it as a load is (remembered mode, model, effort,
+  roots and MCP servers; no replay — the client already shows them).
+  */
+  private async restartSession(
+    sessionId: string,
+    record: DetachedSession,
+    claim: ControllerClaim,
+    client: AgentContext,
+    notices: UpdateTranslator,
+    stop: AbortSignal,
+  ): Promise<AcpSession | undefined> {
+    const makerTools = await this.deps.makerTools?.session(
+      record.cwd,
+      acpMakerAsker(client, () => sessionId),
+    )
+    try {
+      const brought = await this.bringBackendBack(
+        sessionId,
+        record,
+        claim,
+        client,
+        notices,
+        stop,
+        makerTools,
+      )
+      if (brought === undefined) {
+        return undefined
+      }
+      const { host, models, loaded, teamPrepared } = brought
+      const remembered = this.choices.get(sessionId)
+      // The adopt below releases nothing (the id is unheld) but still
+      // reports it released, which forgets the extra roots: keep them.
+      const roots = this.additionalRoots.get(sessionId)
+      const acp = await this.adopt(
+        host,
+        loaded.session,
+        record.cwd,
+        client,
+        models,
+        claim,
+        async (resumed) => {
+          if (remembered === undefined) {
+            await resumed.matchAdvertised()
+          } else {
+            await resumed.restoreChoice(
+              remembered.modelId,
+              remembered.effort,
+              remembered.isEffortChosen,
+            )
+          }
+        },
+        loaded.record.imported === true,
+        loaded.activeTurnId,
+        makerTools,
+        teamPrepared,
+      )
+      this.detached.delete(sessionId)
+      this.choices.set(sessionId, acp.currentChoice())
+      if (roots !== undefined) {
+        this.additionalRoots.set(sessionId, roots)
+      }
+      acp.backendNotice(UI_TEXT.sessionContinued)
+      return acp
+    } catch (error: unknown) {
+      await makerTools?.close()
+      this.registry.abandon(claim)
+      throw error
+    }
   }
 
   /**
@@ -3339,6 +4876,54 @@ class AgentState {
     return servers
   }
 
+  /**
+  RLF-ACPTEAM: a new session's team admission (`serve --team` only). A
+  branded refusal is the person's sentence, as the readiness check's
+  is; anything else keeps the start failure's generic words.
+  */
+  private async teamPrepareNew(cwd: string, modelId: string): Promise<AcpTeamPrepared | undefined> {
+    const team = this.deps.team
+    if (team === undefined) return undefined
+    try {
+      return await team.prepareNew(cwd, modelId)
+    } catch (error: unknown) {
+      if (isAcpTeamRefusal(error)) throw refusalError(error.message)
+      throw error
+    }
+  }
+
+  /** A resumed session's team, with the same refusal words as a new one's. */
+  private async teamPrepareResume(
+    cwd: string,
+    sessionId: string,
+    modelId: string,
+  ): Promise<AcpTeamPrepared | undefined> {
+    const team = this.deps.team
+    if (team === undefined) return undefined
+    try {
+      return await team.prepareResume(cwd, sessionId, modelId)
+    } catch (error: unknown) {
+      if (isAcpTeamRefusal(error)) throw refusalError(error.message)
+      throw error
+    }
+  }
+
+  /**
+  The `team` MCP server beside the editor's own, for a Muse Code
+  orchestrator: without the `sessionMcp` grant the start refuses, as
+  the panel's does, instead of starting a team session with no tools.
+  */
+  private withTeamMcp(
+    host: AgentHost,
+    forwarded: Readonly<Record<string, SessionMcpServer>> | undefined,
+    prepared: AcpTeamPrepared | undefined,
+  ): Readonly<Record<string, SessionMcpServer>> | undefined {
+    if (prepared?.mcpServer === undefined) return forwarded
+    if (!host.info.grantedCapabilities.includes(SESSION_MCP_CAPABILITY))
+      throw refusalError(fill(UI_TEXT.teamRunnerUnavailable, { tool: TEAM_MCP_SERVER_NAME }))
+    return { ...forwarded, [TEAM_MCP_SERVER_NAME]: prepared.mcpServer }
+  }
+
   public initialize(clientCapabilities: ClientCapabilities | undefined): InitializeResponse {
     this.clientCapabilities = clientCapabilities ?? {}
     return {
@@ -3357,7 +4942,14 @@ class AgentState {
           // its CLI still serves `session/delete` (D26); the request then
           // refuses with the real cause instead.
           ...(this.deps.backend.kind === 'modelApi' && { delete: {} }),
+          // New, load and resume take extra workspace roots, and listing
+          // reports them (G09).
+          additionalDirectories: {},
         },
+        // The agent ends its authenticated state on `logout` (G03): held
+        // sessions stop, and where it owns the credential (Model API) the
+        // stored key goes too. The CLI's own sign-in is the user's to end.
+        auth: { logout: {} },
       },
       authMethods: [this.deps.signIn, ...(this.deps.providerSignIns ?? [])].map((method) =>
         this.authMethod(method),
@@ -3383,41 +4975,85 @@ class AgentState {
     cwd: string,
     requestedMcp: readonly McpServer[] | undefined,
     client: AgentContext,
+    additionalDirectories?: readonly string[],
   ) {
-    const { host, models } = await this.openHost(cwd)
-    const modelId = startingModel(
-      models,
-      this.deps.options.initialModelId,
-      this.deps.backend.kind === 'modelApi',
+    let makerSessionId = ''
+    const makerTools = await this.deps.makerTools?.session(
+      cwd,
+      acpMakerAsker(client, () => makerSessionId),
     )
-    const mcpServers = this.forwardedMcp(host, requestedMcp)
-    // The start carries no account identity: a step that needs a stored key
-    // refuses then, in the one store sentence, never at the open.
-    const approvalMode = approvalModeFor(this.deps.options.initialMode, true)
-    // Manual asks the person because the session reviews with `:ask-me`
-    // instead of Muse Code's judge (Muse Code 1.4.7); Auto keeps the judge
-    // its words describe. Omitted profiles keep the host default, which is
-    // what every headless session starts with, as before.
-    const permissionProfile = mspStartPermissionProfile(
-      approvalMode,
-      this.deps.options.isHeadless === true,
-    )
-    const session = await host.startSession({
-      workspaceRoot: cwd,
-      modelId,
-      approvalMode,
-      ...(permissionProfile !== undefined && { permissionProfile }),
-      ...(mcpServers !== undefined && { mcpServers }),
-    })
-    // The mode and model went with the start; the effort is set here. A
-    // plan model starts on its catalogue default unless the person chose one.
-    const claim = this.claimSession(session.sessionId)
-    const acp = await this.adopt(host, session, cwd, client, models, claim, (started) =>
-      started.applyEffort(defaultEffortFor(models, modelId)),
-    )
-    // Keep what the editor is shown, including backend events during setup.
-    this.choices.set(session.sessionId, acp.currentChoice())
-    return { sessionId: session.sessionId, modes: acp.modes(), configOptions: acp.configOptions() }
+    try {
+      const roots = parseAdditionalDirectories(additionalDirectories)
+      const { host, models } = await this.openHost(cwd, true)
+      const modelId = startingModel(
+        models,
+        this.deps.options.initialModelId,
+        this.deps.backend.kind === 'modelApi',
+      )
+      const forwarded = this.forwardedMcp(host, requestedMcp)
+      const teamPrepared = await this.teamPrepareNew(cwd, modelId)
+      const mcpServers = this.withTeamMcp(
+        host,
+        makerTools === undefined
+          ? forwarded
+          : { ...forwarded, muse_spark_maker: makerTools.server },
+        teamPrepared,
+      )
+      // The start carries no account identity: a step that needs a stored key
+      // refuses then, in the one store sentence, never at the open.
+      const approvalMode = approvalModeFor(
+        makerTools !== undefined && this.deps.options.initialMode === 'bypassPermissions'
+          ? 'manual'
+          : this.deps.options.initialMode,
+        true,
+        this.deps.isHardwareWorkspace?.(cwd) === true,
+      )
+      // Manual asks the person because the session reviews with `:ask-me`
+      // instead of Muse Code's judge (Muse Code 1.4.7); Auto keeps the judge
+      // its words describe. Omitted profiles keep the host default, which is
+      // what every headless session starts with, as before.
+      const permissionProfile = mspStartPermissionProfile(
+        approvalMode,
+        this.deps.options.isHeadless === true,
+      )
+      const session = await host.startSession({
+        workspaceRoot: cwd,
+        modelId,
+        approvalMode,
+        ...(permissionProfile !== undefined && { permissionProfile }),
+        ...(mcpServers !== undefined && { mcpServers }),
+      })
+      makerSessionId = session.sessionId
+      // The mode and model went with the start; the effort is set here. A
+      // plan model starts on its catalogue default unless the person chose one.
+      const claim = this.registry.claim(session.sessionId)
+      const acp = await this.adopt(
+        host,
+        session,
+        cwd,
+        client,
+        models,
+        claim,
+        (started) => started.applyEffort(startingEffort(models, modelId, this.deps.backend.kind)),
+        false,
+        undefined,
+        makerTools,
+        teamPrepared,
+      )
+      // Keep what the editor is shown, including backend events during setup.
+      this.choices.set(session.sessionId, acp.currentChoice())
+      this.additionalRoots.set(session.sessionId, [...roots])
+      this.sessionMcp.set(session.sessionId, [...(requestedMcp ?? [])])
+      return {
+        sessionId: session.sessionId,
+        modes: acp.modes(),
+        configOptions: acp.configOptions(),
+      }
+    } catch (error: unknown) {
+      await makerTools?.close()
+      this.deps.log.warn(`ACP session/new failed: ${causeForLog(error)}`)
+      throw startRequestError(error, 'session')
+    }
   }
 
   public async loadSession(
@@ -3426,21 +5062,26 @@ class AgentState {
     requestedMcp: readonly McpServer[] | undefined,
     client: AgentContext,
     isReplayed: boolean,
+    additionalDirectories?: readonly string[],
   ) {
     // Claimed before backend I/O: a slow older resume cannot replace a
     // newer request, and a close can invalidate one still loading.
-    const claim = this.claimSession(sessionId)
+    const claim = this.registry.claim(sessionId)
+    // A non-empty list replaces the session's whole extra-root list, as the
+    // protocol says; omitted or empty keeps it rootless.
+    const roots = parseAdditionalDirectories(additionalDirectories)
+    const makerTools = await this.deps.makerTools?.session(
+      cwd,
+      acpMakerAsker(client, () => sessionId),
+    )
     try {
-      const { host, models } = await this.openHost(cwd)
-      this.ensureClaim(claim, host)
-      const loaded = await host.resumeSession(
+      const remembered = this.choices.get(sessionId)
+      const { host, models, loaded, teamPrepared } = await this.openAndResume(
+        cwd,
         sessionId,
-        startingModel(
-          models,
-          this.deps.options.initialModelId,
-          this.deps.backend.kind === 'modelApi',
-        ),
-        this.forwardedMcp(host, requestedMcp),
+        claim,
+        requestedMcp,
+        makerTools,
       )
       // A session resumes on the approval mode, model and effort it last had,
       // which may differ from what the editor is told (a more permissive mode,
@@ -3449,7 +5090,6 @@ class AgentState {
       // if the backend refuses, the load fails instead. Where the editor
       // chose a model and effort in this process, that choice is applied and
       // read back first, so a restart keeps running on it.
-      const remembered = this.choices.get(sessionId)
       const acp = await this.adopt(
         host,
         loaded.session,
@@ -3475,12 +5115,26 @@ class AgentState {
         },
         loaded.record.imported === true,
         loaded.activeTurnId,
+        makerTools,
+        teamPrepared,
       )
       this.choices.set(sessionId, acp.currentChoice())
+      this.additionalRoots.set(sessionId, [...roots])
+      this.sessionMcp.set(sessionId, [...(requestedMcp ?? [])])
+      this.detached.delete(sessionId)
       return { modes: acp.modes(), configOptions: acp.configOptions() }
     } catch (error: unknown) {
-      if (this.claims.get(sessionId) === claim) {
-        this.claims.delete(sessionId)
+      await makerTools?.close()
+      this.registry.abandon(claim)
+      // An id no host holds loads nothing: the same resource-not-found a
+      // prompt on an unknown session answers, never an internal error. An
+      // id whose backend died, though, says in words that the history is
+      // gone, so the person starts over knowingly.
+      if (isSessionNotFoundError(error)) {
+        if (this.detached.has(sessionId)) {
+          throw this.restartFailure(UI_TEXT.acpBackendRestartSessionLost, error)
+        }
+        throw RequestError.resourceNotFound(sessionId)
       }
       throw error
     }
@@ -3498,14 +5152,20 @@ class AgentState {
       ...(cursor !== undefined && { cursor }),
     })
     return {
-      sessions: page.sessions.map((record) => ({
-        sessionId: record.sessionId,
-        cwd: record.workspaceRoot ?? folder,
-        // The panel's own label: the person's words, never the extension's
-        // notes, quoted passages or attached files (sessionRecords.ts).
-        title: sessionTitle(record),
-        updatedAt: record.lastActivityAt ?? record.updatedAt,
-      })),
+      sessions: page.sessions.map((record) => {
+        const roots = this.additionalRoots.get(record.sessionId)
+        return {
+          sessionId: record.sessionId,
+          cwd: record.workspaceRoot ?? folder,
+          // The panel's own label: the person's words, never the extension's
+          // notes, quoted passages or attached files (sessionRecords.ts).
+          title: sessionTitle(record),
+          updatedAt: record.lastActivityAt ?? record.updatedAt,
+          // What this agent opened the session with; stored sessions from
+          // before report nothing, and omitted means none either way.
+          ...(roots !== undefined && roots.length > 0 && { additionalDirectories: [...roots] }),
+        }
+      }),
       nextCursor: page.nextCursor ?? null,
     }
   }
@@ -3520,19 +5180,103 @@ class AgentState {
 
   /** The session held under this id, if any (none while it is being set up). */
   public held(sessionId: string): AcpSession | undefined {
-    return this.sessions.get(sessionId)
+    return this.registry.held(sessionId)
+  }
+
+  /**
+  A prompt for a session: a held one runs it; a detached one (its backend
+  died) brings the backend back and re-attaches first, so the person
+  carries on with their history. Anything else is missing. A stop before
+  the turn starts answers cancelled, never a turn that never ran.
+  */
+  public async prompt(
+    sessionId: string,
+    blocks: readonly ContentBlock[],
+    client: AgentContext,
+    stop: AbortSignal,
+  ): Promise<PromptResponse> {
+    const held = this.registry.held(sessionId)
+    if (held !== undefined) {
+      return await held.promptResponse(blocks)
+    }
+    const record = this.detached.get(sessionId)
+    if (record === undefined) {
+      throw RequestError.resourceNotFound(sessionId)
+    }
+    const reattached = await this.reattach(sessionId, record, client, stop)
+    // A stop before the turn starts answers cancelled, never a turn that
+    // never ran. The re-attach already checked the stop itself, so its
+    // status alone decides here.
+    return reattached.status === 'cancelled'
+      ? { stopReason: 'cancelled' }
+      : await reattached.session.promptResponse(blocks)
+  }
+
+  /**
+  A config option set on a session: a held one applies it; a detached one
+  brings the backend back and re-attaches first, as a prompt does, so the
+  set validates against the running session. A stop answers cancelled.
+  */
+  public async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: unknown,
+    client: AgentContext,
+    stop: AbortSignal,
+  ): Promise<ReturnType<AcpSession['configOptions']>> {
+    const held = this.registry.held(sessionId)
+    if (held !== undefined) {
+      await held.setConfigOption(configId, value)
+      this.noteChoice(sessionId)
+      return held.configOptions()
+    }
+    const record = this.detached.get(sessionId)
+    if (record === undefined) {
+      throw RequestError.resourceNotFound(sessionId)
+    }
+    if (stop.aborted) {
+      throw RequestError.requestCancelled()
+    }
+    const reattached = await this.reattach(sessionId, record, client, stop)
+    if (reattached.status === 'cancelled') {
+      throw RequestError.requestCancelled()
+    }
+    await reattached.session.setConfigOption(configId, value)
+    this.noteChoice(sessionId)
+    return reattached.session.configOptions()
+  }
+
+  /** Stop what runs for a session: its turn, or a re-attach bringing its backend back. */
+  public async cancelWork(sessionId: string): Promise<void> {
+    this.attaching.get(sessionId)?.abort()
+    await this.registry.held(sessionId)?.cancel()
   }
 
   /** The mode the client set for a session, kept across later loads. */
   public async setSessionMode(sessionId: string, modeId: string): Promise<void> {
-    const session = this.session(sessionId)
-    await session.setMode(modeId)
-    this.sessionModes.set(sessionId, session.permissionMode)
+    const session = this.registry.held(sessionId)
+    if (session !== undefined) {
+      await session.setMode(modeId)
+      this.sessionModes.set(sessionId, session.permissionMode)
+      return
+    }
+    // A detached session's mode is remembered without bringing the
+    // backend back: it applies when the next prompt re-attaches it.
+    const record = this.detached.get(sessionId)
+    if (record === undefined) {
+      throw RequestError.resourceNotFound(sessionId)
+    }
+    const mode = parsePermissionMode(modeId, {
+      canBypass: this.deps.options.canBypass,
+      isHardware: this.deps.isHardwareWorkspace?.(record.cwd) === true,
+      hasMakerTools: this.deps.makerTools !== undefined,
+    })
+    this.sessionModes.set(sessionId, mode)
   }
 
   /** Remember the editor's latest model/effort choice for a later load. */
   public noteChoice(sessionId: string): void {
-    const held = this.sessions.get(sessionId)
+    const held = this.registry.held(sessionId)
     if (held !== undefined) {
       this.choices.set(sessionId, held.currentChoice())
     }
@@ -3540,11 +5284,17 @@ class AgentState {
 
   /** The editor closes a session: the one held, or one still being set up. */
   public async closeSession(sessionId: string): Promise<void> {
-    const wasClaimed = this.claims.delete(sessionId)
     // Close releases the live handle, not history or the client's selected mode.
-    const wasReleased = await this.releaseAll(sessionId)
+    const wasHeld = await this.registry.closeSession(sessionId)
     this.choices.delete(sessionId)
-    if (!wasClaimed && !wasReleased) {
+    this.sessionMcp.delete(sessionId)
+    // A detached session's close gives up the resume: it is closed now,
+    // and a re-attach still bringing the backend back stops.
+    this.attaching.get(sessionId)?.abort()
+    if (this.detached.delete(sessionId)) {
+      return
+    }
+    if (!wasHeld) {
       throw RequestError.resourceNotFound(sessionId)
     }
   }
@@ -3556,10 +5306,11 @@ class AgentState {
   cannot delete, and any failure, answers with the real cause.
   */
   public async deleteSession(sessionId: string): Promise<void> {
-    const held = this.sessions.get(sessionId) ?? this.adopting.get(sessionId)
+    const held = this.registry.heldOrAdopting(sessionId)
+    const record = this.detached.get(sessionId)
     let host: AgentHost | undefined = held?.host
     if (host === undefined) {
-      const opened = await this.openHost(this.deps.defaultCwd)
+      const opened = await this.openHost(record?.cwd ?? this.deps.defaultCwd)
       host = opened.host
     }
     // A host that cannot delete refuses before anything is released: the
@@ -3570,10 +5321,13 @@ class AgentState {
         fill(UI_TEXT.sessionDeleteUnsupported, { version: host.info.serverVersion }),
       )
     }
+    this.attaching.get(sessionId)?.abort()
     if (held !== undefined) {
-      await this.releaseAll(sessionId)
+      await this.registry.releaseAll(sessionId)
       this.choices.delete(sessionId)
     }
+    this.detached.delete(sessionId)
+    this.sessionMcp.delete(sessionId)
     try {
       await host.deleteSession(sessionId)
     } catch (error: unknown) {
@@ -3583,25 +5337,61 @@ class AgentState {
     }
   }
 
+  /**
+  The editor signs out (ACP-G03, stable 2026-05-22): every held session
+  stops, and the credential the agent itself keeps (the Model API key)
+  is removed, so the next turn asks to sign in again. The Muse Code
+  CLI's own sign-in stays the user's to end, as its sign-in stays the
+  user's to run.
+  */
+  public async logout(): Promise<void> {
+    for (const abort of this.attaching.values()) {
+      abort.abort()
+    }
+    await this.registry.releaseEvery()
+    await this.deps.signOut?.()
+  }
+
   /** A paid use asked in the session it is for; one the agent does not hold is denied (M58). */
   public async askPaidUse(
     sessionId: string,
     request: PaidUseRequest,
     canRemember: boolean,
+    accountLine?: string,
   ): Promise<PaidUseAnswer> {
-    const acp = this.sessions.get(sessionId)
+    const acp = this.registry.held(sessionId)
     if (acp === undefined) {
       this.deps.log.warn(
         `Paid use of ${request.feature}: no editor session ${sessionId} to ask in, so it is denied`,
       )
       return 'deny'
     }
-    return await acp.askPaidUse(request, canRemember)
+    return await acp.askPaidUse(
+      request,
+      canRemember,
+      ...(accountLine === undefined ? [] : [accountLine]),
+    )
+  }
+
+  /** A maker send asked in the session it is for; one the agent does not hold is refused. */
+  public async askMakerUse(
+    sessionId: string,
+    prompt: MakerApprovalPrompt,
+    signal: AbortSignal,
+  ): Promise<MakerApprovalAnswer | null> {
+    const acp = this.registry.held(sessionId)
+    if (acp === undefined) {
+      this.deps.log.warn(
+        `Maker send on ${prompt.target.name}: no editor session ${sessionId} to ask in, so it is refused`,
+      )
+      return null
+    }
+    return await acp.askMakerUse(prompt, signal)
   }
 
   /** An "always" the session's answer gave but the store could not keep. */
   public notePaidNotKept(sessionId: string, text: string): void {
-    const acp = this.sessions.get(sessionId)
+    const acp = this.registry.held(sessionId)
     if (acp === undefined) {
       this.deps.log.warn(
         `ACP session ${sessionId} is gone, so its not-kept paid choice stays only in the log`,
@@ -3615,67 +5405,695 @@ class AgentState {
     sessionId: string,
     request: VaultApprovalRequest,
   ): Promise<VaultApprovalAnswer> {
-    const session = this.sessions.get(sessionId)
+    const session = this.registry.held(sessionId)
     return session === undefined
       ? { requestId: request.id, digest: request.digest, decision: 'deny' }
       : await session.askVaultUse(request)
   }
 }
 
+/**
+The one outbound error shape (R1): every error that leaves `respond` is
+built by `outboundError` from a code in the allow-list below, a sentence
+from fixed or translated text, and a data object whose fields are
+enumerated and whose values come from fixed vocabularies. Nothing from a
+thrown error's message, data, kind, code or cause is ever copied through;
+an unknown kind maps to the generic member of the vocabulary. Two narrow
+template shapes pass with their value: the transport's send-failure advice
+(the detail is dropped, only the fixed sentence stays) and the unknown
+command-word error (the word is the user's own command, echoed in an error
+about that word). The same built value feeds the log line, so logs cannot
+carry request content either. There is no redaction step because there is
+nothing left to redact: no submitted prompt, blob or key reaches this
+point.
+*/
+const OUTBOUND_ERROR_KINDS = [
+  'resource_reading',
+  'credential_store_unavailable',
+  'authRequired',
+  'deadline',
+  'turn_failed',
+  'quota_exhausted',
+  'model_api_error',
+  'invalid_params',
+  'invalid_request',
+  'not_found',
+  'cancelled',
+  'unavailable',
+  'internal',
+] as const
+type OutboundErrorKind = (typeof OUTBOUND_ERROR_KINDS)[number]
+
+/** ACP codes without a shared name: cancellation, auth, not-found. */
+const REQUEST_CANCELLED_CODE = -32_800
+const AUTH_REQUIRED_CODE = -32_000
+const RESOURCE_NOT_FOUND_CODE = -32_002
+
+/** Numeric codes an outbound error may carry; anything else is internal. */
+const OUTBOUND_ERROR_CODES: ReadonlySet<number> = new Set([
+  ACP_ERROR_CODES.internal,
+  ACP_ERROR_CODES.credentialStore,
+  ACP_ERROR_CODES.turnFailed,
+  ACP_ERROR_CODES.quotaExhausted,
+  ACP_ERROR_CODES.unavailable,
+  ACP_ERROR_CODES.refused,
+  JSON_RPC_ERRORS.invalidRequest,
+  JSON_RPC_ERRORS.methodNotFound,
+  JSON_RPC_ERRORS.invalidParams,
+  REQUEST_CANCELLED_CODE,
+  AUTH_REQUIRED_CODE,
+  RESOURCE_NOT_FOUND_CODE,
+])
+
+interface OutboundErrorData {
+  readonly kind: OutboundErrorKind
+  readonly reading?: ResourceReading
+  readonly requestSent?: boolean
+  /**
+  The backend's retry judgment (RLF-ACPTURNS, restored D252): a bare
+  boolean, so a client can offer to send again. A boolean carries no
+  content, so the shape is the whole check.
+  */
+  readonly retryable?: boolean
+  /**
+  A spent subscription window's reset instant (D252): the ISO instant
+  the quota error named, so a client can wait until it. Only a parseable
+  instant passes; anything else is dropped.
+  */
+  readonly resetsAt?: string
+  /**
+  The session's own settled usage snapshot, attached by `promptResponse`
+  when a turn fails after spending (R1: a validated structured field,
+  and only when it validates — anything else in `_meta` is dropped).
+  */
+  readonly _meta?: { readonly 'museSpark.usage': AcpUsageSnapshot }
+}
+
+/** Our own settled usage snapshot when it validates, never anything else. */
+function outboundUsageMeta(data: unknown): OutboundErrorData['_meta'] {
+  if (typeof data !== 'object' || data === null || !('_meta' in data)) return undefined
+  const meta = (data as { readonly _meta?: unknown })._meta
+  if (typeof meta !== 'object' || meta === null || !('museSpark.usage' in meta)) return undefined
+  const parsed = acpUsageSnapshotSchema.safeParse(
+    (meta as { readonly 'museSpark.usage'?: unknown })['museSpark.usage'],
+  )
+  return parsed.success ? { 'museSpark.usage': parsed.data } : undefined
+}
+
+interface OutboundFailure {
+  readonly code: number
+  readonly message: string
+  readonly data: OutboundErrorData
+}
+
+/**
+Every sentence a typed error may carry out, read from the installed table
+at use time (never at module load): fixed or translated text only. A
+sentence not in this set — an echoed mode, path, session id, backend
+message or any other thrown text — leaves as the generic failure.
+*/
+function outboundSentences(): ReadonlySet<string> {
+  return new Set([
+    UI_TEXT.actionFailed,
+    UI_TEXT.acpPromptBusy,
+    UI_TEXT.acpNoModels,
+    UI_TEXT.acpFolderNotAbsolute,
+    UI_TEXT.acpFolderMissing,
+    UI_TEXT.acpBackendRestartCliGone,
+    UI_TEXT.acpBackendRestartSessionLost,
+    UI_TEXT.acpBackendRestartGaveUp,
+    UI_TEXT.acpCredentialStoreNoAnswer,
+    UI_TEXT.vault.noAccess,
+    UI_TEXT.vault.brokerBlocked,
+    UI_TEXT.accounts.unavailable,
+    UI_TEXT.accounts.invalidAccount,
+    UI_TEXT.media.uploadStorageUnknown,
+    UI_TEXT.media.recordingUserOnly,
+    UI_TEXT.media.attachHeadless,
+    UI_TEXT.attachmentUnreadable,
+    UI_TEXT.attachmentUnsupported,
+    UI_TEXT.answerNotAccepted,
+    UI_TEXT.media.durationUnknown,
+    UI_TEXT.referenceAgentOutcomes,
+    UI_TEXT.agentContinueUnavailable,
+    UI_TEXT.promptFileInvalid,
+    UI_TEXT.legalScanUnavailable,
+    UI_TEXT.questionQueueCommitFailed,
+    UI_TEXT.resourceGovernorDescription,
+    UI_TEXT.acpNetworkUnreachable,
+    UI_TEXT.acpNetworkProxyCredentials,
+    UI_TEXT.acpNetworkUntrustedCertificate,
+    // The readiness check's fixed refusals (runtime/backends.ts): the
+    // editor shows the sentence the person acts on, as the terminal does.
+    UI_TEXT.acpMuseCodeSignedOut,
+    UI_TEXT.acpNoStoredKey,
+    UI_TEXT.acpStoreDown,
+    // `--no-user-mcp-servers`: the settings the person turns off or repairs.
+    UI_TEXT.acpUserMcpServersConfigured,
+    UI_TEXT.acpUserMcpServersUnreadable,
+    // A refused registry save names one of its fixed clauses (startText.ts).
+    ...registrySaveSentences(),
+    UI_TEXT.acpChatGpt.states['signed-out'],
+    UI_TEXT.acpChatGpt.failure,
+    UI_TEXT.planUi.copilotTerminalGrant,
+    // RLF-ACPTEAM (M96b): the team admission's fixed refusals. Without
+    // them the editor would show the generic failure for a `--team`
+    // session the stored team cannot serve (D227: said, never silent).
+    UI_TEXT.teamNeedsSecondModel,
+    UI_TEXT.teamSwitchedOff,
+    UI_TEXT.acpTeamFixedForSession,
+    UI_TEXT.execTeamStateUnreadable,
+    UI_TEXT.execTeamConfigNotJson,
+    UI_TEXT.execTeamConfigNotObject,
+    // Session and turn start refusals (startText.ts): a start our own
+    // layers refused reaches the client in its own sentence with the
+    // refusal's code, never as the generic failure (RLF-MAKERFENCE).
+    UI_TEXT.hardwareBindingUnavailable,
+    UI_TEXT.hardwareBypassNotice,
+    UI_TEXT.hardwareUnattended,
+    UI_TEXT.scheduleBusy,
+    UI_TEXT.permissionReviewerMissing,
+    UI_TEXT.surfaceClosed,
+    UI_TEXT.museCodeNotAnswering,
+    UI_TEXT.subscriptionKey.signInAgain,
+    UI_TEXT.subscriptionKey.cannotRead,
+    UI_TEXT.subscriptionKey.keychainBacked,
+    'Invalid params',
+    'Invalid request',
+    'Authentication required',
+    'Request cancelled',
+    'Internal error',
+    'Resource not found',
+    'Method not found',
+    'Parse error',
+  ])
+}
+
+/** A typed error even when another bundle built it (R2): never by `instanceof`. */
+function isOutboundRequestError(error: unknown): error is RequestError {
+  return (
+    error instanceof RequestError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      (error as { readonly name?: unknown }).name === 'RequestError' &&
+      'code' in error &&
+      typeof error.code === 'number' &&
+      'message' in error &&
+      typeof error.message === 'string')
+  )
+}
+
+function kindForCode(code: number): OutboundErrorKind {
+  switch (code) {
+    case JSON_RPC_ERRORS.invalidParams: {
+      return 'invalid_params'
+    }
+    case JSON_RPC_ERRORS.invalidRequest: {
+      return 'invalid_request'
+    }
+    case RESOURCE_NOT_FOUND_CODE: {
+      return 'not_found'
+    }
+    case REQUEST_CANCELLED_CODE: {
+      return 'cancelled'
+    }
+    case AUTH_REQUIRED_CODE: {
+      return 'authRequired'
+    }
+    case ACP_ERROR_CODES.credentialStore: {
+      return 'credential_store_unavailable'
+    }
+    case ACP_ERROR_CODES.turnFailed: {
+      return 'turn_failed'
+    }
+    case ACP_ERROR_CODES.quotaExhausted: {
+      return 'quota_exhausted'
+    }
+    case ACP_ERROR_CODES.unavailable: {
+      return 'unavailable'
+    }
+    default: {
+      return 'internal'
+    }
+  }
+}
+
+/** Rebuild outbound data from the allow-list: enumerated fields, vocabulary values. */
+function outboundData(code: number, data: unknown): OutboundErrorData {
+  let kind: OutboundErrorKind = kindForCode(code)
+  let reading: ResourceReading | undefined
+  let requestSent: boolean | undefined
+  let retryable: boolean | undefined
+  let resetsAt: string | undefined
+  if (typeof data === 'object' && data !== null) {
+    if (
+      'kind' in data &&
+      typeof data.kind === 'string' &&
+      (OUTBOUND_ERROR_KINDS as readonly string[]).includes(data.kind)
+    ) {
+      kind = data.kind as OutboundErrorKind
+    }
+    if ('reading' in data && isResourceReadingName(data.reading)) reading = data.reading
+    if ('requestSent' in data && typeof data.requestSent === 'boolean')
+      requestSent = data.requestSent
+    if ('retryable' in data && typeof data.retryable === 'boolean') retryable = data.retryable
+    if (
+      'resetsAt' in data &&
+      typeof data.resetsAt === 'string' &&
+      Number.isFinite(Date.parse(data.resetsAt))
+    ) {
+      resetsAt = data.resetsAt
+    }
+  }
+  const meta = outboundUsageMeta(data)
+  return {
+    kind,
+    ...(reading !== undefined && { reading }),
+    ...(requestSent !== undefined && { requestSent }),
+    ...(retryable !== undefined && { retryable }),
+    ...(resetsAt !== undefined && { resetsAt }),
+    ...(meta !== undefined && { _meta: meta }),
+  }
+}
+
+/**
+The SDK's own fixed prefixes (`RequestError.invalidRequest` sends
+`Invalid request: …`). A prefix is protocol wording; what follows it must
+still be an allow-listed sentence before the message may leave.
+*/
+const SDK_MESSAGE_PREFIXES = [
+  'Parse error: ',
+  'Invalid request: ',
+  '"Method not found": ',
+  'Invalid params: ',
+  'Internal error: ',
+  'Request cancelled: ',
+  'Authentication required: ',
+  'Resource not found: ',
+]
+
+/**
+Templates whose filled sentence may leave. The one slot echoes the user's
+own command word in an error about that word (`Unknown argument: /share`).
+The template is fixed translated text read from the installed table at use
+time; the value travels only as that command word, never prompt, blob or
+key content. A raw planted secret carries no template prefix and stays
+generic. A spent window's sentence is not a template: `quotaOutboundSentence`
+accepts only the sentence built from the structured reset instant (D252),
+so a request id placed where the time goes cannot leave.
+*/
+function outboundTemplates(): readonly { readonly prefix: string; readonly suffix: string }[] {
+  // RLF-ACPTEAM: the stored-team refusals name the entry or tool they
+  // refuse (a key path from the person's own team file, or the fixed
+  // MCP server name), like the unknown-argument command word.
+  const templates: readonly (readonly [string, string])[] = [
+    [UI_TEXT.acpUnknownArgument, '{argument}'],
+    [UI_TEXT.execTeamConfigInvalid, '{reason}'],
+    [UI_TEXT.execTeamConfigBadEntry, '{entry}'],
+    [UI_TEXT.execTeamConfigLowersOnly, '{entry}'],
+    [UI_TEXT.execTeamReviewerUnsupported, '{entry}'],
+    [UI_TEXT.teamRunnerUnavailable, '{tool}'],
+  ]
+  const found: { prefix: string; suffix: string }[] = []
+  for (const [template, slot] of templates) {
+    const [prefix = '', suffix = ''] = template.split(slot, 2)
+    if (prefix.length > 0) found.push({ prefix, suffix })
+  }
+  return found
+}
+
+/**
+The quota sentence may leave only when it is the one `quotaTurnFailureText`
+builds from the structured reset instant. Anything else in that shape,
+including the observed provider line with its request id, stays generic.
+*/
+function quotaOutboundSentence(message: string, resetsAt: string | undefined): string | undefined {
+  if (resetsAt === undefined) return undefined
+  const resetsAtMs = Date.parse(resetsAt)
+  if (!Number.isFinite(resetsAtMs)) return undefined
+  const expected = quotaTurnFailureText({ quota: { resetsAtMs } })
+  if (expected === undefined) return undefined
+  if (message === expected) return message
+  for (const prefix of SDK_MESSAGE_PREFIXES) {
+    if (message.startsWith(prefix) && message.slice(prefix.length) === expected) return message
+  }
+  return undefined
+}
+
+/** The allow-listed sentence a message carries, past the SDK's own prefix. */
+function outboundSentence(message: string): string | undefined {
+  if (outboundSentences().has(message)) return message
+  // The SDK factories prefix their own wording (`Invalid request: …`); the
+  // allow-list matches past it, and the built error keeps the prefix.
+  let unprefixed = message
+  for (const prefix of SDK_MESSAGE_PREFIXES) {
+    if (unprefixed.startsWith(prefix)) unprefixed = unprefixed.slice(prefix.length)
+  }
+  // The allow-list past the prefix; a native helper that is missing or
+  // cannot start (its slots hold a file name and a command only); Muse
+  // Code ending while it starts (its slots hold digits only); and the
+  // start backstops, which name the failure by its fixed-vocabulary cause.
+  if (
+    outboundSentences().has(unprefixed) ||
+    isNativeHelperSentence(unprefixed) ||
+    isFilledSentence(unprefixed, Object.values(UI_TEXT.museStart)) ||
+    isFilledSentence(
+      unprefixed,
+      [UI_TEXT.acpSessionStartFailed, UI_TEXT.acpTurnStartFailed],
+      CAUSE_SLOT_VALUE,
+    )
+  )
+    return message
+  // The readiness check's CLI refusal names the folders it searched after
+  // its fixed sentence (`Searched: …`): only the sentence leaves, never a
+  // path, and the built error keeps the SDK's prefix.
+  const lead = [UI_TEXT.cliNotFound, UI_TEXT.cliPathNotAbsolute].find((sentence) =>
+    unprefixed.startsWith(`${sentence} `),
+  )
+  if (lead !== undefined) return `${message.slice(0, message.length - unprefixed.length)}${lead}`
+  for (const { prefix, suffix } of outboundTemplates()) {
+    if (
+      unprefixed.startsWith(prefix) &&
+      unprefixed.endsWith(suffix) &&
+      unprefixed.length >= prefix.length + suffix.length
+    )
+      return message
+  }
+  return undefined
+}
+
+/**
+The transport's send-failure advice when a request never reached the
+server: fixed advice text plus a parenthesised technical detail. A message
+that begins with one of the fixed agent-advice sentences keeps exactly
+that sentence (re-read from the installed table, detail dropped); anything
+else — a server echo, `cancelled`, the shared proxy-refusal template with
+its status slot — is left for the generic failure. The output is always a
+fixed string, so a planted secret in the message cannot change it. The
+advice also arrives wrapped in the failed turn's own `RequestError`, whose
+reason is the transport message, so both branches below consult this.
+*/
+function networkAdviceSentence(message: string): string | undefined {
+  const candidates = [
+    UI_TEXT.acpNetworkUnreachable,
+    UI_TEXT.acpNetworkProxyCredentials,
+    UI_TEXT.acpNetworkUntrustedCertificate,
+  ]
+  return candidates.find((sentence) => message.startsWith(sentence))
+}
+
+/** The single constructor for every error that leaves `respond`. */
+/** Rebuild the wire error from the classified failure: fixed codes, sentences and data. Exported so the wire contract is pinned over real code (acpTurnFailure.test.ts). */
+export function outboundError(failure: OutboundFailure): RequestError {
+  const code = OUTBOUND_ERROR_CODES.has(failure.code) ? failure.code : ACP_ERROR_CODES.internal
+  // The named reading sentence is fixed vocabulary too: the reading names
+  // the failed port, never request content (R2's reporter uses the same).
+  const isNamedReading =
+    failure.data.kind === 'resource_reading' &&
+    isResourceReadingName(failure.data.reading) &&
+    failure.message === `${failure.data.reading}: ${UI_TEXT.resourceUnavailable}`
+  const sentence = isNamedReading
+    ? failure.message
+    : (quotaOutboundSentence(failure.message, failure.data.resetsAt) ??
+      outboundSentence(failure.message))
+  const message = sentence !== undefined && code === failure.code ? sentence : UI_TEXT.actionFailed
+  const kind = (OUTBOUND_ERROR_KINDS as readonly string[]).includes(failure.data.kind)
+    ? failure.data.kind
+    : 'internal'
+  return new RequestError(code, message, {
+    kind,
+    ...(failure.data.reading !== undefined &&
+      isResourceReadingName(failure.data.reading) && { reading: failure.data.reading }),
+    ...(typeof failure.data.requestSent === 'boolean' && { requestSent: failure.data.requestSent }),
+    ...(typeof failure.data.retryable === 'boolean' && { retryable: failure.data.retryable }),
+    ...(typeof failure.data.resetsAt === 'string' &&
+      Number.isFinite(Date.parse(failure.data.resetsAt)) && { resetsAt: failure.data.resetsAt }),
+    ...(failure.data._meta !== undefined &&
+      outboundUsageMeta({ _meta: failure.data._meta }) !== undefined && {
+        _meta: failure.data._meta,
+      }),
+  })
+}
+
+/** Classify a caught failure into the one outbound shape, copying nothing it carried. Exported so the wire contract is pinned over real code (acpTurnFailure.test.ts). */
+export function toOutbound(error: unknown): {
+  readonly failure: OutboundFailure
+  readonly log: boolean
+} {
+  if (isResourceReadingError(error)) {
+    const reading = error.reading
+    return {
+      failure: {
+        code: ACP_ERROR_CODES.unavailable,
+        message: `${reading}: ${UI_TEXT.resourceUnavailable}`,
+        data: { kind: 'resource_reading', reading },
+      },
+      log: false,
+    }
+  }
+  if (isOutboundRequestError(error)) {
+    return {
+      failure: {
+        code: error.code,
+        // A failed turn wraps the transport's message as its reason: recover
+        // the fixed advice sentence when it carries one, never its detail.
+        message:
+          error.code === ACP_ERROR_CODES.turnFailed
+            ? (networkAdviceSentence(error.message) ?? error.message)
+            : error.message,
+        data: outboundData(error.code, error.data),
+      },
+      log: false,
+    }
+  }
+  if (error instanceof Error && error.name === 'StoreUnavailableError') {
+    return {
+      failure: {
+        code: ACP_ERROR_CODES.credentialStore,
+        message: UI_TEXT.acpCredentialStoreNoAnswer,
+        data: { kind: 'credential_store_unavailable', requestSent: false },
+      },
+      log: false,
+    }
+  }
+  if (isMissingApiKeyError(error))
+    return {
+      failure: {
+        code: AUTH_REQUIRED_CODE,
+        message: 'Authentication required',
+        data: { kind: 'authRequired' },
+      },
+      log: false,
+    }
+  if (error instanceof DeadlineError || (error instanceof Error && error.name === 'DeadlineError'))
+    return {
+      failure: {
+        code: ACP_ERROR_CODES.unavailable,
+        message: UI_TEXT.actionFailed,
+        data: { kind: 'deadline' },
+      },
+      log: false,
+    }
+  if (isMspFailure(error))
+    return {
+      failure: {
+        code: ACP_ERROR_CODES.turnFailed,
+        message: UI_TEXT.actionFailed,
+        data: { kind: 'turn_failed' },
+      },
+      log: false,
+    }
+  if (isModelApiError(error))
+    return {
+      failure: {
+        code: ACP_ERROR_CODES.turnFailed,
+        message: networkAdviceSentence(error.message) ?? UI_TEXT.actionFailed,
+        data: { kind: 'model_api_error' },
+      },
+      log: false,
+    }
+  if (error instanceof RangeError)
+    return {
+      failure: {
+        code: JSON_RPC_ERRORS.invalidParams,
+        message: UI_TEXT.actionFailed,
+        data: { kind: 'invalid_params' },
+      },
+      log: false,
+    }
+  if (error instanceof Error && error.name === 'AbortError')
+    return {
+      failure: {
+        code: REQUEST_CANCELLED_CODE,
+        message: 'Request cancelled',
+        data: { kind: 'cancelled' },
+      },
+      log: false,
+    }
+  return {
+    failure: {
+      code: ACP_ERROR_CODES.internal,
+      message: UI_TEXT.actionFailed,
+      data: { kind: 'internal' },
+    },
+    log: true,
+  }
+}
+
 /** The agent: register it on a stream with `connect`. */
 export function createAcpAgent(deps: AcpAgentDeps): AgentApp {
   const state = new AgentState(deps)
+  // Every known reading failure is logged once under its own name.
+  const reportResource = resourceFailureReporter(deps.log)
+  const respond = async <T>(method: string, work: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await work()
+    } catch (error: unknown) {
+      const { failure, log } = toOutbound(error)
+      if (failure.data.kind === 'resource_reading') reportResource(error)
+      const built = outboundError(failure)
+      if (log) {
+        deps.log.error(
+          `ACP ${method} failed: ${String(built.code)} ${failure.data.kind} ${built.message}`,
+        )
+        observeError(deps, 'requestFailed')
+      } else {
+        // A routine failure still leaves its kind in the finest detail; the
+        // answer on the wire is unchanged.
+        deps.log.trace(`ACP ${method} ended: ${failureForLog(error)}`)
+      }
+      throw built
+    }
+  }
   deps.vault?.attach((sessionId, request) => state.askVaultUse(sessionId, request))
-  deps.paid.attach((sessionId, request, canRemember) =>
-    state.askPaidUse(sessionId, request, canRemember),
+  deps.paid.attach((sessionId, request, canRemember, accountLine) =>
+    state.askPaidUse(
+      sessionId,
+      request,
+      canRemember,
+      ...(accountLine === undefined ? [] : [accountLine]),
+    ),
   )
   deps.paid.attachNotify((sessionId, text) => {
     state.notePaidNotKept(sessionId, text)
   })
+  deps.maker.attach((sessionId, prompt, signal) => state.askMakerUse(sessionId, prompt, signal))
   return acpAgent({ name: ACP_AGENT_NAME })
-    .onRequest('initialize', (context) => {
-      deps.onClientName?.(context.params.clientInfo?.name ?? 'ACP')
-      return state.initialize(context.params.clientCapabilities)
-    })
-    .onRequest('authenticate', (context) => state.authenticate(context.params.methodId))
+    .onRequest('initialize', (context) =>
+      respond('initialize', () => {
+        deps.onClientName?.(context.params.clientInfo?.name ?? 'ACP')
+        return state.initialize(context.params.clientCapabilities)
+      }),
+    )
+    .onRequest('authenticate', (context) =>
+      respond('authenticate', () => state.authenticate(context.params.methodId)),
+    )
+    .onRequest('logout', () =>
+      respond('logout', async () => {
+        await state.logout()
+        return {}
+      }),
+    )
     .onRequest('session/new', (context) =>
-      state.newSession(context.params.cwd, context.params.mcpServers, context.client),
+      respond('session/new', () =>
+        state.newSession(
+          context.params.cwd,
+          context.params.mcpServers,
+          context.client,
+          context.params.additionalDirectories ?? undefined,
+        ),
+      ),
     )
-    .onRequest('session/load', (context) => {
-      const { sessionId, cwd, mcpServers } = context.params
-      return state.loadSession(sessionId, cwd, mcpServers, context.client, true)
-    })
-    .onRequest('session/resume', (context) => {
-      const { sessionId, cwd, mcpServers } = context.params
-      return state.loadSession(sessionId, cwd, mcpServers ?? undefined, context.client, false)
-    })
+    .onRequest('session/load', (context) =>
+      respond('session/load', () => {
+        const { sessionId, cwd, mcpServers } = context.params
+        return state.loadSession(
+          sessionId,
+          cwd,
+          mcpServers,
+          context.client,
+          true,
+          context.params.additionalDirectories ?? undefined,
+        )
+      }),
+    )
+    .onRequest('session/resume', (context) =>
+      respond('session/resume', () => {
+        const { sessionId, cwd, mcpServers } = context.params
+        return state.loadSession(
+          sessionId,
+          cwd,
+          mcpServers ?? undefined,
+          context.client,
+          false,
+          context.params.additionalDirectories ?? undefined,
+        )
+      }),
+    )
     .onRequest('session/list', (context) =>
-      state.listSessions(context.params.cwd ?? undefined, context.params.cursor ?? undefined),
+      respond('session/list', () =>
+        state.listSessions(context.params.cwd ?? undefined, context.params.cursor ?? undefined),
+      ),
     )
-    .onRequest('session/close', async (context) => {
-      await state.closeSession(context.params.sessionId)
-      return {}
-    })
-    .onRequest('session/delete', async (context) => {
-      await state.deleteSession(context.params.sessionId)
-      return {}
-    })
-    .onRequest('session/set_mode', async (context) => {
-      await state.setSessionMode(context.params.sessionId, context.params.modeId)
-      return {}
-    })
-    .onRequest('session/set_config_option', async (context) => {
-      const session = state.session(context.params.sessionId)
-      await session.setConfigOption(context.params.configId, context.params.value)
-      state.noteChoice(context.params.sessionId)
-      return { configOptions: session.configOptions() }
-    })
-    .onRequest('session/prompt', async (context) => ({
-      stopReason: await state.session(context.params.sessionId).prompt(context.params.prompt),
-    }))
-    .onNotification('session/cancel', async (context) => {
-      // A notification has no answer: a cancel for a session already
-      // closed, still being set up, or never held stops nothing.
-      await state.held(context.params.sessionId)?.cancel()
-    })
+    .onRequest('session/close', (context) =>
+      respond('session/close', async () => {
+        await state.closeSession(context.params.sessionId)
+        return {}
+      }),
+    )
+    .onRequest('session/delete', (context) =>
+      respond('session/delete', async () => {
+        await state.deleteSession(context.params.sessionId)
+        return {}
+      }),
+    )
+    .onRequest('session/set_mode', (context) =>
+      respond('session/set_mode', async () => {
+        await state.setSessionMode(context.params.sessionId, context.params.modeId)
+        return {}
+      }),
+    )
+    .onRequest('session/set_config_option', (context) =>
+      respond('session/set_config_option', async () => {
+        const configOptions = await state.setConfigOption(
+          context.params.sessionId,
+          context.params.configId,
+          context.params.value,
+          context.client,
+          context.signal,
+        )
+        return { configOptions }
+      }),
+    )
+    .onRequest('session/prompt', (context) =>
+      respond('session/prompt', async () => {
+        // `$/cancel_request` aborts this request's signal in the SDK's
+        // JSON-RPC layer (G04): end the turn the way `session/cancel` does
+        // and answer with the cancellation marker the protocol allows.
+        const stop = context.signal
+        if (stop.aborted) {
+          await state.cancelWork(context.params.sessionId)
+          return { stopReason: 'cancelled' }
+        }
+        const onStop = (): void => {
+          void state.cancelWork(context.params.sessionId)
+        }
+        stop.addEventListener('abort', onStop, { once: true })
+        try {
+          return await state.prompt(
+            context.params.sessionId,
+            context.params.prompt,
+            context.client,
+            stop,
+          )
+        } finally {
+          stop.removeEventListener('abort', onStop)
+        }
+      }),
+    )
+    .onNotification('session/cancel', (context) =>
+      respond('session/cancel', async () => {
+        await state.cancelWork(context.params.sessionId)
+      }),
+    )
 }

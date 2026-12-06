@@ -264,6 +264,8 @@ async function didForceRemoveFolder(
   folder: string,
 ): Promise<boolean> {
   try {
+    // Safety limit (D121 clarification, RLF-SAFELIMITS): a wedged git
+    // ends with words after five minutes instead of hanging the remove.
     await runCurrentGit(deps, worktreeRemoveArgs(folder, true), root, GIT_WORKTREE_TIMEOUT_MS)
     return true
   } catch (error: unknown) {

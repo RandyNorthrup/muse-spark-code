@@ -10,6 +10,12 @@ Open `/help` in the panel or **Muse Spark: Open Help & Reference**. Search the r
 
 Resource, service and transport pressure reduce admission. Each job has observed process and birth limits; cleanup removes only recorded temp roots.
 
+Ask before moving queued work.
+
+Keep work on this machine.
+
+On macOS, memory headroom includes free, inactive and purgeable pages. Older runtimes use the signed helper; a failed reading stays unknown.
+
 Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
 Commands: `museSpark.showResources`, `museSpark.resumeResources`. Settings: `museSpark.resourceGovernor`, `museSpark.resourceCpuMaxPercent`, `museSpark.resourceMemoryMaxPercent`, `museSpark.resourceMemoryMinFreeGiB`, `museSpark.resourceGpuMaxPercent`, `museSpark.resourceDiskBusyMaxPercent`, `museSpark.resourceDiskMinFreeGiB`, `museSpark.resourceRelocate`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#keeping-your-machine-responsive)
@@ -38,6 +44,8 @@ Each chosen model needs its context window and longest reply before saving.
 
 Enter the context window loaded on the local server. Manual values override scanned limits.
 
+Gemini requests carry store=false, so Google does not store your prompts and responses. The model picker and the Models table mark deprecated and beta models, and the picker names an announced retirement day; a deprecated model stays selectable until its provider refuses it. A Gemini id that Google reroutes is priced and labelled as the model that serves it.
+
 --add &lt;model&gt;: Offer this model on the entry; repeat the option for more models.
 
 --remove &lt;model&gt;: Stop offering this model on the entry; repeat the option for more models.
@@ -53,7 +61,15 @@ Enter the context window loaded on the local server. Manual values override scan
 
 Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
-Commands: `museSpark.startWithOwnModel`, `museSpark.modelsAndAgents`, `museSpark.addModelProvider`, `museSpark.connectChatGpt`, `museSpark.connectCopilot`. Settings: `museSpark.suggestedProvider`, `museSpark.modelApiSessionBudgetUsd`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#backends)
+Commands: `museSpark.startWithOwnModel`, `museSpark.modelsAndAgents`, `museSpark.addModelProvider`, `museSpark.connectChatGpt`, `museSpark.connectCopilot`, `museSpark.connectGrok`. Settings: `museSpark.suggestedProvider`, `museSpark.modelApiSessionBudgetUsd`, `museSpark.grokClientId`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#backends)
+
+### Editor chat
+
+Opt chosen priced or local models into VS Code chat; calls appear in Usage & cost. Requires VS Code 1.104+ and a trusted, non-confidential workspace. Native Muse needs no BYO provider; recorded confirmation covers all rates before spending.
+
+Surfaces: vscode:museCode, vscode:modelApi. Paid: yes; consent required; admission depends on the surface.
+
+Commands: `museSpark.modelsAndAgents`. Settings: `museSpark.editorChatModels`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#editor-chat)
 
 ### Show Report…
 
@@ -87,6 +103,14 @@ Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no
 
 Commands: `museSpark.openUsagePage`. Settings: `museSpark.usageHistory`, `museSpark.usageHistoryDays`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#usage-and-cost)
 
+### Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.
+
+Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.
+
+Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#usage-and-cost)
+
 ### Uploaded Files
 
 List the uploaded files of this account and delete them before they expire. Deleting a file another app also uses asks first. Requires provider/account upload storage integration.
@@ -94,6 +118,24 @@ List the uploaded files of this account and delete them before they expire. Dele
 Surfaces: vscode:modelApi, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
 Commands: `museSpark.deleteUploadedFiles`. Settings: `museSpark.mediaUploadExpiryDays`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#the-panel)
+
+### Roles
+
+teamWorkerBinding=engine|teamConfigurationBinding=captured|teamPreview=paid: Roles and Agents stay hidden until the team worker and configuration bindings are installed.
+
+Alt+Up / Alt+Down move this entry in its pool.
+
+Surfaces: vscode:modelApi, vscode:museCode. Paid: no extra feature charge; model usage still applies.
+
+Commands: `museSpark.modelsAndAgents`. Settings: `museSpark.teamExternalAgents`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#team-configuration)
+
+### museSpark.refusalFallback
+
+A team task or solo chat turn an agent refuses moves to the next available agent in its role's preference list (a chat goes to its agent's main role), across providers and to other models on the same account, never to another account of the refusing provider; each agent gets one try, and a review never goes to the agent or model that wrote the work. A paid agent asks first, naming its model and price. Off by default: a refusal ends with its own words. Machine-scoped; exec --refusal-fallback turns it on for one headless --team run.
+
+Surfaces: vscode:modelApi, vscode:museCode. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: `museSpark.refusalFallback`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#team-configuration)
 
 ### Legal Scan
 
@@ -133,6 +175,16 @@ Optional Model API explanation: {price}. Each use asks for consent and shares th
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -229,6 +281,16 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -341,17 +403,21 @@ Commands: —. Settings: `museSpark.modelApiParallelReads`. [Documentation](http
 
 ### museSpark.modelApiMaxRetries
 
-Retry limit for failed Model API requests, per try after the first (0 never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries until its own wait or stop answer ends it.
+Retry limit for failed Model API requests, per try after the first (0 never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries twice, the official SDK default.
 
-Surfaces: vscode:modelApi. Paid: no extra feature charge; model usage still applies.
+Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
 
-Commands: —. Settings: `museSpark.modelApiMaxRetries`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
+Commands: —. Settings: `museSpark.modelApiMaxRetries`, `museSpark.museCodeMaxRetries`, `museSpark.museCodeQuotaContinue`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
 
 ### Automatic compaction
 
 conversationStart&modelPricing: On by default. Compacts long Model API conversations at a settled tool boundary; each summary is a paid model call. The paid-use consent notice names the price and daily budget before the first charge. The ACP agent asks once through the editor permission request and stays off where the client cannot ask; headless exec runs it only with --auto-compaction under --max-budget-usd.
 
 conversationStart&modelPricing: On by default. Compacts long Model API conversations at a settled tool boundary; each summary is a paid model call. The paid-use consent notice names the price and daily budget before the first charge. The ACP agent asks once through the editor permission request and stays off where the client cannot ask; headless exec runs it only with --auto-compaction under --max-budget-usd.
+
+immediate: Token count at which automatic compaction triggers on the Model API backend. 0 uses the selected provider’s recommended default (for example, 900,000 for Meta 1M, 150,000 for Anthropic, 85.5% of context for OpenAI, or 90% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
+immediate: Maximum trailing tokens kept verbatim when compacting on the Model API backend. 0 uses the selected provider’s recommended default (for example, 30% of context for Gemini, or up to 20,000 / 8% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
 
 ```json
 {
@@ -379,6 +445,16 @@ conversationStart&modelPricing: On by default. Compacts long Model API conversat
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -404,7 +480,15 @@ conversationStart&modelPricing: On by default. Compacts long Model API conversat
 
 Surfaces: vscode:modelApi, acp:modelApi. Paid: yes; consent required; admission depends on the surface.
 
-Commands: —. Settings: `museSpark.modelApiAutoCompaction`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
+Commands: —. Settings: `museSpark.modelApiAutoCompaction`, `museSpark.modelApiAutoCompactThresholdTokens`, `museSpark.modelApiAutoCompactTailTokens`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
+
+### Pinned constraints
+
+Side constraints you state are carried word for word past compaction; see them on the compaction card and unpin any of them.
+
+Surfaces: vscode:modelApi, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
 
 ### Argument Preview
 
@@ -436,6 +520,14 @@ Surfaces: vscode:modelApi, acp:modelApi. Paid: no extra feature charge; model us
 
 Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
 
+### Team Workers
+
+--team: Run engine teams with Model API, acceptEdits and a hard budget shared by every worker; prompts deny, merges enter the run working tree.
+
+Surfaces: acp:modelApi. Paid: yes; consent required; admission depends on the surface.
+
+Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#headless-runs)
+
 ### Validate the final answer against a bounded JSON schema file (Model API only).
 
 Validate the final answer against a bounded JSON schema file (Model API only).
@@ -460,6 +552,14 @@ Surfaces: vscode:modelApi. Paid: no extra feature charge; model usage still appl
 
 Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
 
+### Send feedback to Muse Code
+
+Muse Code uploads your classification and note. No files or session record are attached.
+
+Surfaces: vscode:museCode. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees)
+
 ### Delete
 
 History
@@ -477,7 +577,15 @@ Choose how much effort Muse puts into each reply.
   "default": "high",
   "tiers": {
     "muse-spark-1.3": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
-    "muse-spark-1.2": ["minimal", "low", "medium", "high", "xhigh"]
+    "muse-wonder-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+    "muse-wonder-full-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+    "muse-ember-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+    "muse-spark-1.3-contributor": ["minimal", "low", "medium", "high", "xhigh"],
+    "muse-spark-1.2": ["minimal", "low", "medium", "high", "xhigh"],
+    "muse-spark-1.2-contributor": ["minimal", "low", "medium", "high", "xhigh"],
+    "muse-spark-1.1": ["minimal", "low", "medium", "high", "xhigh"],
+    "muse-wonder-1.0-contributor": ["minimal", "low", "medium", "high", "xhigh"],
+    "muse-wonder-full-1.0-contributor": ["minimal", "low", "medium", "high", "xhigh"]
   },
   "thinkingOff": {
     "museCode": "none",
@@ -486,7 +594,7 @@ Choose how much effort Muse puts into each reply.
 }
 ```
 
-Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
+Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
 Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#the-panel)
 
@@ -601,7 +709,7 @@ Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/m
 
 ### Help & Reference
 
-Installed skills add dynamic slash commands. This static reference does not list them. ACP handles local /help, /report, /playbook, /compact, /legal, /playback, /usage, /resources, /resources resume, /usage resources, /questions, /answer, /prompt, /share, /whatsnew and /agents plus installed skills; panel slash commands, settings and editor dialogs in the linked reference are extension workflows.
+Installed skills add dynamic slash commands. This static reference does not list them. ACP handles local /help, /report, /playbook, /compact, /legal, /playback, /usage, /resources, /resources resume, /usage resources, /questions, /answer, /prompt, /share, /whatsnew and /agents plus installed skills; /playbook answers locally in every editor; panel slash commands, settings and editor dialogs in the linked reference are extension workflows.
 
 help / --help / -h: ACP / CLI. help &lt;command&gt; / &lt;command&gt; --help: Usage, options and examples for one command. help --all: Commands, settings and features, with descriptions and documentation.
 
@@ -610,6 +718,7 @@ help / --help / -h: ACP / CLI. help &lt;command&gt; / &lt;command&gt; --help: Us
   "operations": [
     "initialize",
     "authenticate",
+    "logout",
     "session/new",
     "session/load",
     "session/resume",
@@ -626,7 +735,11 @@ help / --help / -h: ACP / CLI. help &lt;command&gt; / &lt;command&gt; --help: Us
     "model": "model",
     "effort": "effort",
     "fast": "fast",
-    "account": "account"
+    "account": "account",
+    "mode": "mode",
+    "paidAllowAlways": "paidAllowAlways",
+    "team": "team",
+    "refusalFallback": "refusalFallback"
   },
   "permissionModes": ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"],
   "bypassFlag": "--allow-dangerously-skip-permissions",
@@ -666,6 +779,14 @@ Fetch public web pages as readable text, with permission and network checks.
 Surfaces: vscode:museCode, vscode:modelApi, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
 Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#web-fetch)
+
+### Makers
+
+Review the exact payload behind one SHA-256 digest, then Send once or Reject. Enabling hardware needs the OS account check; Stop never does.
+
+Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: `museSpark.enableHardware`, `museSpark.disableHardware`, `museSpark.addMachine`, `museSpark.removeMachine`, `museSpark.stopMachine`, `museSpark.openDeviceLog`. Settings: `museSpark.serialPythonPath`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#makers)
 
 ### Code Intelligence
 
@@ -771,15 +892,25 @@ Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model
 
 Commands: `museSpark.signOut`, `museSpark.restartMuseCode`, `museSpark.openInTerminal`. Settings: `museSpark.backend`, `museSpark.museBinaryPath`, `museSpark.environmentVariables`, `museSpark.modelApiReplyUsage`, `museSpark.modelApiSessionBudgetUsd`, `museSpark.confidentialWorkspace`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#get-started)
 
+### Muse Code subscription
+
+useMuseCodeSubscription&paidFeatureConsent: Meta chat uses the Muse Code plan; enabled paid extras require a stored Model API key and consent.
+
+Surfaces: vscode:modelApi, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: `museSpark.useMuseCodeSubscription`, `museSpark.modelApiWebSearch`, `museSpark.modelApiSubagents`, `museSpark.modelApiAutoReviewer`, `museSpark.modelApiBestOfN`, `museSpark.modelApiHookModels`, `museSpark.judge.engine`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#muse-code-subscription)
+
 ### Several Accounts per Provider
 
-Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid consent stays per workspace for now.
+Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid uses billed to the default account keep this workspace’s consent; another account’s first paid use asks for that account, naming its price and the shared daily budget.
 
 Show or unlock machine-local developer options. Profile operations require a connected resource owner.
 
-Surfaces: acp:modelApi. Paid: no extra feature charge; model usage still applies.
+ACP native Meta requests select accounts at request boundaries. Headless --account-pool opts into pooling; account caps and shared budgets still bind.
 
-Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#several-accounts-per-provider)
+Surfaces: vscode:modelApi, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: `museSpark.developerOptions`. Settings: `museSpark.accounts.severalOnThisDevice`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#several-accounts-per-provider)
 
 ### Permission Mode
 
@@ -810,6 +941,22 @@ Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model
 
 Commands: —. Settings: `museSpark.archiveInactiveSessions`, `museSpark.cleanupPeriodDays`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#the-panel)
 
+### Bookmark
+
+Bookmark conversations from History or the header star. A bookmarked Model API session is kept past cleanup; bookmarks sync only with saved prompts sync on.
+
+Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: `museSpark.syncPromptsAndBookmarks`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#bookmarks)
+
+### Prompt Sequences
+
+Run saved prompts in order from the palette: each step is sent after the previous turn completes. A failed turn, Stop or a session switch ends the run.
+
+Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#prompt-sequences)
+
 ### Safer Windows paths
 
 On Windows, ambiguous spellings — device paths and namespaces, alternate streams, drive-relative paths, trailing dots or spaces, and reserved names — are refused at admission, or need a one-time manual answer for flagged writes. Ordinary workspaces on any drive keep working; schedules, helpers, and vault paths verify against the folder their caller owns.
@@ -822,7 +969,7 @@ Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/m
 
 Mention a file from this project in your message.
 
-Click to compact now Summarise older context to free the window Cannot rewind before the latest compaction.
+Click to compact now Summarise older context to free the context window Cannot rewind before the latest compaction.
 
 ```json
 {
@@ -855,6 +1002,15 @@ backend: Bundled skills: project_setup, feature_delivery, quality_retrofit. muse
       "feature_delivery",
       "project_setup",
       "quality_retrofit",
+      "maker_cad",
+      "maker_cnc",
+      "maker_firmware",
+      "maker_kicad",
+      "maker_micropython",
+      "maker_pi",
+      "maker_printers",
+      "maker_ros2",
+      "maker_simulation",
       "muse_gadgets",
       "orchestrator_playbook"
     ]
@@ -892,7 +1048,7 @@ MCP servers: Muse Code runs its own servers; on Model API this window runs confi
 
 Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
 
-Commands: `museSpark.mcpServers`. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#rules-skills-and-memory)
+Commands: `museSpark.mcpServers`. Settings: `museSpark.modelApiMcpDeferTokens`, `museSpark.modelApiMcpAlwaysLoad`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#rules-skills-and-memory)
 
 ### Hooks…
 
@@ -923,6 +1079,14 @@ Keep this command running in the background and let Muse carry on
 Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
 
 Commands: `museSpark.openTasks`, `museSpark.moveToBackground`, `museSpark.stopBackgroundTasks`. Settings: `museSpark.notifyOnBackgroundTurn`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#tasks)
+
+### Open Devices in a Tab
+
+Open the Devices tab to link this editor with your other devices.
+
+Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: `museSpark.openDevices`. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#paired-devices-integration-in-development)
 
 ### Export Session as JSON…
 
@@ -1013,7 +1177,7 @@ Model API backend: your command rules for the shell tool. Each rule has the word
 
 Surfaces: vscode:modelApi. Paid: no extra feature charge; model usage still applies.
 
-Commands: —. Settings: `museSpark.modelApiCommandRules`, `museSpark.modelApiPermissionProfiles`, `museSpark.modelApiPermissionProfile`, `museSpark.modelApiRepositoryRules`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#auto-rules-and-permission-profiles-model-api)
+Commands: —. Settings: `museSpark.modelApiCommandRules`, `museSpark.modelApiPermissionProfiles`, `museSpark.modelApiPermissionProfile`, `museSpark.modelApiRepositoryRules`, `museSpark.modelApiSensitiveReads`, `museSpark.modelApiMemoryAfterUntrustedAsk`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#auto-rules-and-permission-profiles-model-api)
 
 ### Download Browser Check Runtime
 
@@ -1077,6 +1241,16 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1137,6 +1311,16 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1196,6 +1380,16 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1274,6 +1468,16 @@ Attach files by selecting or dropping them, and paste images into the composer. 
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1337,6 +1541,16 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1390,6 +1604,16 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1441,6 +1665,16 @@ Turn paid model hooks on or off.
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1470,7 +1704,7 @@ Settings (modelApiPromptCacheRetention).
 
 Surfaces: vscode:modelApi. Paid: no extra feature charge; model usage still applies.
 
-Commands: —. Settings: `museSpark.modelApiPromptCacheRetention`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#paid-features)
+Commands: —. Settings: `museSpark.modelApiPromptCacheRetention`, `museSpark.modelApiPromptCacheTtl`, `museSpark.modelApiPromptCacheBreakpoints`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#paid-features)
 
 ### museSpark.paidDailyBudgetUsd
 
@@ -1502,6 +1736,16 @@ Tab uses the stored Model API key on either chat backend. The default trigger is
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "paidFeature": "tab",
@@ -1528,6 +1772,16 @@ Tab uses the stored Model API key on either chat backend. The default trigger is
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1554,17 +1808,25 @@ Tab uses the stored Model API key on either chat backend. The default trigger is
 
 Surfaces: vscode:museCode, vscode:modelApi. Paid: yes; consent required; admission depends on the surface.
 
-Commands: `museSpark.tabTurnOn`, `museSpark.tabTurnOff`, `museSpark.tabSnooze`, `museSpark.tabMenu`, `museSpark.tabLanguages`. Settings: `museSpark.modelApiTab`, `museSpark.tabModel`, `museSpark.tabDailyBudgetUsd`, `museSpark.tabLanguages`, `museSpark.tabMultiline`, `museSpark.tabTrigger`, `museSpark.tabWithCopilot`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#tab-completions)
+Commands: `museSpark.tabTurnOn`, `museSpark.tabTurnOff`, `museSpark.tabSnooze`, `museSpark.tabMenu`, `museSpark.tabLanguages`. Settings: `museSpark.modelApiTab`, `museSpark.tabModel`, `museSpark.tabDailyBudgetUsd`, `museSpark.tabMaxOutputTokens`, `museSpark.tabLanguages`, `museSpark.tabMultiline`, `museSpark.tabTrigger`, `museSpark.tabWithCopilot`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#tab-completions)
 
 ### Judge
 
 Turn paid Judge advice on or off.
+
+Both models
+
+Same model: held-out paired evaluation evidence is missing
+
+An embedding request to {model} costs at most {price}, billed to your provider key. The shared daily budget is {budget}. Your subscription does not pay for this request. Allow once covers this window; switching from a free source or changing the price asks again.
 
 The structured answer was not valid. Repairing it again (repair {count})…
 
 The structured request failed. Trying again (attempt {count})…
 
 The structured answer could not be validated. Using the text fallback.
+
+The background safety check did not finish, so no advisory is attached to this approval.
 
 ```json
 {
@@ -1582,7 +1844,7 @@ The structured answer could not be validated. Using the text fallback.
           "when": "judgeEngine",
           "text": {
             "fallbackKey": "config.judge.engine.enumDescriptions.auto",
-            "fallback": "Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured."
+            "fallback": "The fast judge: deterministic checks first, then the fastest ready engine per decision."
           }
         }
       ]
@@ -1603,6 +1865,16 @@ The structured answer could not be validated. Using the text fallback.
       "input": "0.1",
       "cachedInput": "0.002",
       "output": "0.2"
+    },
+    "wonder": {
+      "input": "4",
+      "cachedInput": "0.2",
+      "output": "20"
+    },
+    "ember": {
+      "input": "0.1",
+      "cachedInput": "0.004",
+      "output": "0.5"
     }
   },
   "billing": "storedModelApiKey",
@@ -1617,7 +1889,7 @@ The structured answer could not be validated. Using the text fallback.
               "when": "judgeEngine",
               "text": {
                 "fallbackKey": "config.judge.engine.enumDescriptions.auto",
-                "fallback": "Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured."
+                "fallback": "The fast judge: deterministic checks first, then the fastest ready engine per decision."
               }
             }
           ]
@@ -1633,21 +1905,31 @@ The structured answer could not be validated. Using the text fallback.
 
 Surfaces: vscode:modelApi. Paid: yes; consent required; admission depends on the surface.
 
-Commands: —. Settings: `museSpark.judge.engine`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#muse-judge)
+Commands: `museSpark.setUpLocalJudge`. Settings: `museSpark.judge.engine`, `museSpark.judge.separate`, `museSpark.judge.fastPathOff`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#muse-judge)
 
 ### Judge
 
 Muse Judge uses your chat model on your Muse subscription and counts against its limits. Each batch uses a fresh isolated Plan session. A tool-item guard cancels the session, but cannot prove that no tool ran. It can only add caution.
 
+Both models
+
+Same model: held-out paired evaluation evidence is missing
+
+An embedding request to {model} costs at most {price}, billed to your provider key. The shared daily budget is {budget}. Your subscription does not pay for this request. Allow once covers this window; switching from a free source or changing the price asks again.
+
+The background safety check did not finish, so no advisory is attached to this approval.
+
 Surfaces: vscode:museCode. Paid: no extra feature charge; model usage still applies.
 
-Commands: —. Settings: `museSpark.judge.engine`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#muse-judge)
+Commands: —. Settings: `museSpark.judge.engine`, `museSpark.judge.separate`, `museSpark.judge.fastPathOff`. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#muse-judge)
 
 ### Orchestrator Playbook
 
 Show review strikes, design decisions, safety refusals, settings and unbound acceptance reasons.
 
-Surfaces: acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+Muse Code starts subagents without asking. The playbook counts their rounds and reviews their work, and cannot stop a start.
+
+Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
 Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#orchestrator-playbook-policy-m116)
 
@@ -1663,7 +1945,7 @@ Commands: —. Settings: —. [Documentation](https://github.com/RandyNorthrup/m
 
 Report an issue.
 
-Installed skills add dynamic slash commands. This static reference does not list them. ACP handles local /help, /report, /playbook, /compact, /legal, /playback, /usage, /resources, /resources resume, /usage resources, /questions, /answer, /prompt, /share, /whatsnew and /agents plus installed skills; panel slash commands, settings and editor dialogs in the linked reference are extension workflows.
+Installed skills add dynamic slash commands. This static reference does not list them. ACP handles local /help, /report, /playbook, /compact, /legal, /playback, /usage, /resources, /resources resume, /usage resources, /questions, /answer, /prompt, /share, /whatsnew and /agents plus installed skills; /playbook answers locally in every editor; panel slash commands, settings and editor dialogs in the linked reference are extension workflows.
 
 Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
 
@@ -1674,6 +1956,7 @@ Commands: `museSpark.showLogs`, `museSpark.diagnostics`, `museSpark.reportProble
 Availability depends on the backend. Installed skills also add their own slash commands.
 
 - `/resume`: museCode: Pick a previous conversation in this workspace; modelApi: Pick a previous conversation in this workspace
+- `/sequences`: museCode: Run saved prompts in order from the palette: each step is sent after the previous turn completes. A failed turn, Stop or a session switch ends the run.; modelApi: Run saved prompts in order from the palette: each step is sent after the previous turn completes. A failed turn, Stop or a session switch ends the run.
 - `/commit`: museCode: userRequestedMessage: Commit the changes in this workspace; a message is written only when you ask; modelApi: userRequestedMessage: Commit the changes in this workspace; a message is written only when you ask
 - `/push`: museCode: Push this branch; always asks, never forces; modelApi: Push this branch; always asks, never forces
 - `/pr`: museCode: On GitHub, as a draft or ready, linked to this conversation; modelApi: On GitHub, as a draft or ready, linked to this conversation
@@ -1689,7 +1972,7 @@ Availability depends on the backend. Installed skills also add their own slash c
 - `/usage page`: museCode: Track cost, tokens and limits across editors.; modelApi: Track cost, tokens and limits across editors.
 - `/hook run <name>`: museCode: Run a Manual hook from spark-hooks.json; modelApi: Run a Manual hook from spark-hooks.json
 - `/agents`: museCode: Show the agent map; modelApi: Show the agent map
-- `/compact`: museCode: Summarise older context to free the window; modelApi: Summarise older context to free the window
+- `/compact`: museCode: Summarise older context to free the context window; modelApi: Summarise older context to free the context window
 - `/handoff [goal]`: museCode: Distil this conversation into a brief for a fresh one; modelApi: Distil this conversation into a brief for a fresh one
 - `/goal <objective>` | `/goal edit <objective>` | `/goal pause` | `/goal resume` | `/goal clear`: museCode: Set a goal Muse keeps working toward: /goal &lt;objective&gt;; modelApi: Set a goal Muse keeps working toward: /goal &lt;objective&gt;
 - `/playback`: museCode: Muse states its own understanding of the goal, from memory only, with no tools; modelApi: Muse states its own understanding of the goal, from memory only, with no tools
@@ -1724,6 +2007,34 @@ Availability depends on the backend. Installed skills also add their own slash c
 
 `museSpark.openTasks` — Open this conversation’s task list in a separate editor tab.
 
+### Muse Spark: Open Devices in a Tab
+
+`museSpark.openDevices` — Open the Devices tab to link this editor with your other devices.
+
+### Muse Spark: Enable Hardware for This Workspace
+
+`museSpark.enableHardware` — Enable Hardware for This Workspace
+
+### Muse Spark: Disable Hardware for This Workspace
+
+`museSpark.disableHardware` — Disable Hardware for This Workspace
+
+### Muse Spark: Add Machine
+
+`museSpark.addMachine` — Add Machine
+
+### Muse Spark: Remove Machine
+
+`museSpark.removeMachine` — Remove Machine
+
+### Muse Spark: Stop Machine
+
+`museSpark.stopMachine` — Stop Machine
+
+### Muse Spark: Open Device Log
+
+`museSpark.openDeviceLog` — Open Device Log
+
 ### Muse Spark: Insert @-Mention for Selection
 
 `museSpark.insertMentionReference` — Mention a file from this project in your message.
@@ -1745,6 +2056,10 @@ Available when: `activeWebviewPanelId == 'museSpark.chatPanel' || view.museSpark
 `museSpark.setUpSandbox` — platform=win32&shellSandbox: On Windows, when this window uses the Muse Code shell sandbox, set it up with one administrator approval, then start a new conversation. shellSandbox="off" does not require setup.
 
 Available when: `isWindows || remoteName`.
+
+### Muse Spark: Set Up Local Judge
+
+`museSpark.setUpLocalJudge` — Scan this machine and install a local judge model.
 
 ### Muse Spark: Show Logs
 
@@ -1910,17 +2225,21 @@ Available when: `workspaceFolderCount > 0`.
 
 `museSpark.openHelp` — Commands, settings and features, with descriptions and documentation.
 
-### Muse Spark: Next Open Question
+### Muse Spark: Open Developer Options
+
+`museSpark.developerOptions` — Open Developer Options
+
+### Muse Spark: Next open question
 
 `museSpark.nextOpenQuestion` — Next Open Question
 
-### Muse Spark: Previous Open Question
+### Muse Spark: Previous open question
 
 `museSpark.previousOpenQuestion` — Previous Open Question
 
-### Muse Spark: Start With Your Own Model
+### Muse Spark: Start with Your Own Model
 
-`museSpark.startWithOwnModel` — Start With Your Own Model
+`museSpark.startWithOwnModel` — Start with Your Own Model
 
 ### Muse Spark: Models & Agents
 
@@ -1956,6 +2275,10 @@ Available when: `activeWebviewPanelId == 'museSpark.chatPanel' || view.museSpark
 
 `museSpark.connectCopilot` — Add a model provider with an API key and pick a model.
 
+### Muse Spark: Continue With Grok
+
+`museSpark.connectGrok` — Add a model provider with an API key and pick a model.
+
 ### Muse Spark: Share Prompt…
 
 `museSpark.sharePrompt` — Review the exact preview for private text before confirming. Known and registered secrets are removed; other private text may remain.
@@ -1986,7 +2309,7 @@ Available when: `activeWebviewPanelId == 'museSpark.chatPanel' || view.museSpark
 
 ### Muse Spark: Attach Screen Recording…
 
-`museSpark.attachScreenRecording` — nativeRecorder=absent: Direct screen recording is unavailable in this build. Choose an existing recording file.
+`museSpark.attachScreenRecording` — nativeRecorder=absent: Record your screen with this computer's own recorder where it has one, choosing microphone and system sound for each recording, and preview it before it is attached. When this computer cannot record, the command says why; choose an existing recording file instead.
 
 Available when: `activeWebviewPanelId == 'museSpark.chatPanel' || view.museSpark.chatView.visible`.
 
@@ -2353,6 +2676,36 @@ Type: `"string"`. Default: `"in_memory"`. Scope: `machine`.
 - `"in_memory"`: Meta's default: kept in memory and evicted sooner, under load or after inactivity.
 - `"24h"`: Up to 24 hours, so a conversation you come back to after a pause still reads from the cache. Priced the same as in memory.
 
+### museSpark.modelApiPromptCacheTtl
+
+The minimum lifetime asked of OpenAI's cache on GPT-5.6 and later (prompt_cache_options.ttl), sent only on direct Responses API requests with your own key. A 12-hour lifetime bills cache writes at 2.5 times the input rate instead of 1.25 times; reads cost the same either way. Earlier models keep prompt_cache_retention.
+
+Type: `"string"`. Default: `"default"`. Scope: `machine`.
+
+```json
+{
+  "type": "string",
+  "enum": ["default", "12h"],
+  "default": "default"
+}
+```
+
+- `"default"`: OpenAI's default: a 30-minute minimum lifetime, billed at 1.25 times the input rate for cache writes.
+- `"12h"`: A 12-hour minimum lifetime for stable instructions reused across longer gaps, billed at 2.5 times the input rate for cache writes.
+
+### museSpark.modelApiPromptCacheBreakpoints
+
+Marks OpenAI's explicit prompt-cache breakpoints (prompt_cache_breakpoint) on GPT-5.6 and later: one after the conversation's stable start and one on its latest message, so later turns can reuse both. Sent only on direct Responses API requests with your own key. Cache writes bill at the rate the cache lifetime sets.
+
+Type: `"boolean"`. Default: `false`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": false
+}
+```
+
 ### museSpark.modelApiScheduledPrompts
 
 Explicit scheduled Model API runs at the selected model’s token prices. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it. Shared daily budget setting: museSpark.paidDailyBudgetUsd.
@@ -2708,6 +3061,19 @@ Type: `"number"`. Default: `0`. Scope: `machine`.
 }
 ```
 
+### museSpark.useMuseCodeSubscription
+
+Use the Muse Code CLI subscription sign-in for Meta Model API chat. A missing or unreadable sign-in stops chat instead of billing a stored key. Paid extras, including hosted search, subagents and Auto review, bill the stored Model API key with normal price, budget and use consent.
+
+Type: `"boolean"`. Default: `false`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": false
+}
+```
+
 ### museSpark.modelApiRepoMap
 
 Add a repo map to the Model API backend's system prompt in a trusted workspace: the workspace's most used files and definitions, ranked with VS Code's language services, made once per conversation in about 1,000 tokens. Off by default: it adds those tokens to every request, billed to your Model API key. Either way, the repo_map tool makes a fresh map on request.
@@ -2744,6 +3110,37 @@ Type: `"integer"`. Default: `0`. Scope: `machine`.
 {
   "type": "integer",
   "default": 0
+}
+```
+
+### museSpark.modelApiMcpDeferTokens
+
+conversationStart: When your MCP servers' tool definitions pass this many estimated tokens, their schemas load on demand instead of riding every request: the model gets a Find Tools search over the local catalogue, and a tool it finds stays loaded for the session. Built-in tools always load. 0 always loads every MCP schema up front. This only changes what each request carries; it never limits your work.
+
+Type: `"integer"`. Default: `0`. Scope: `machine`.
+
+```json
+{
+  "type": "integer",
+  "default": 0,
+  "minimum": 0
+}
+```
+
+### museSpark.modelApiMcpAlwaysLoad
+
+conversationStart: The MCP servers, by name, whose tools always load up front while museSpark.modelApiMcpDeferTokens keeps the rest on demand: for a server the model needs on most requests, so it never has to search for it. Applies from your next message. Empty keeps every server on demand once the threshold is passed. This only changes what each request carries; it never limits your work.
+
+Type: `"array"`. Default: `[]`. Scope: `machine`.
+
+```json
+{
+  "type": "array",
+  "items": {
+    "type": "string",
+    "minLength": 1
+  },
+  "default": []
 }
 ```
 
@@ -2970,6 +3367,36 @@ Type: `"object"`. Default: `{}`. Scope: `window`.
 }
 ```
 
+### museSpark.modelApiSensitiveReads
+
+Model API backend: files `read_file` asks before sending to the model (and `search` leaves out), as workspace-relative globs. Unset uses the built-in set: `.env` and `.env.*` (not `.env.example`), `*.pem`, `*.key`, `id_rsa`/`id_ed25519` and the other SSH key names, `.npmrc`, and `.aws/credentials`, in any folder, judged on the resolved path. A list you set replaces that set; an empty list turns the ask off. The card names the file and that its contents will be sent to the model, and Allow for This Session answers that file only. Manual, Edit automatically and Auto ask; Plan asks instead of reading silently; Bypass permissions reads as before. A permission profile's `denyRead` still refuses a file outright without asking. User and machine settings only.
+
+Type: `["array","null"]`. Default: `null`. Scope: `machine`.
+
+```json
+{
+  "type": ["array", "null"],
+  "items": {
+    "type": "string"
+  },
+  "maxItems": 200,
+  "default": null
+}
+```
+
+### museSpark.modelApiMemoryAfterUntrustedAsk
+
+Model API backend, on by default: in Auto, a memory write (add_memory or edit_memory) in a turn that read the web (web fetch, browser check or hosted search) or an MCP tool result asks first, showing the exact text it would save, so text copied from untrusted content cannot become a standing memory without your word. Off restores Auto writing memory like any edit. User and machine settings only.
+
+Type: `"boolean"`. Default: `true`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": true
+}
+```
+
 ### museSpark.modelApiAutoReviewer
 
 In Auto, a paid review judges unresolved risky actions; it cannot override forbidden commands, protected writes or required questions. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.
@@ -2996,9 +3423,55 @@ Type: `"boolean"`. Default: `true`. Scope: `machine`.
 }
 ```
 
+### museSpark.judge.engine
+
+`auto` runs the fast judge: deterministic checks first, then the fastest ready engine per decision within its deadline; `same` keeps only your own chat model as the caution judge. `off` runs no judge. On the Model API backend each model judgment bills your key and asks once first; on Muse Code it runs on your subscription.
+
+Type: `"string"`. Default: `"auto"`. Scope: `machine`.
+
+```json
+{
+  "type": "string",
+  "enum": ["auto", "same", "separate", "both", "off"],
+  "default": "auto"
+}
+```
+
+- `"auto"`: judgeEngine: The fast judge: deterministic checks first, then the fastest ready engine per decision.
+- `"same"`: Only your own chat model judges; it never switches models.
+- `"separate"`: Use only the configured separate judge after that source passes verification and permission. This selection alone does not enable a source.
+- `"both"`: Use the separate judge and your own chat model through the measured cascade. Requires a verified source and suitable calibration profiles.
+- `"off"`: No judge: approvals behave exactly as without one.
+
+### museSpark.judge.separate
+
+Separate judge source/model identifier. Empty keeps your current single-model setup. Sources require their own verification and consent; paid calls ask once before the first charge, showing the price and shared museSpark.paidDailyBudgetUsd.
+
+Type: `"string"`. Default: `""`. Scope: `machine`.
+
+```json
+{
+  "type": "string",
+  "default": ""
+}
+```
+
+### museSpark.judge.fastPathOff
+
+Stop the fast judge's deterministic checks and engine calls, leaving only the same-model caution judge.
+
+Type: `"boolean"`. Default: `false`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": false
+}
+```
+
 ### museSpark.browserCheckExtraHosts
 
-browserNetworkAdmission: Hosts beyond this computer that the browser check may open and reach, as plain host names or IP addresses, with no port, path or wildcard; listing a loopback name also lets a local page use https and WebSockets. Empty means plain-http local pages only, unless you allow a host on a card or in the confirmation, for that one check. https and WebSocket traffic to a listed host is encrypted and not inspected, and a site there may sign in as you with this computer’s account (on Windows in particular). Only you can widen this, never the model, and a repository’s settings cannot.
+browserNetworkAdmission: User settings only: public host names or exact http(s) dev-server origins. Non-loopback origins require a separate address confirmation after you edit this setting. Registered machine hosts and known printer/CNC interfaces are always refused, including Bypass. Private web/machine ports and private encrypted tunnels are refused. Remove an origin to revoke it. Empty permits no local server.
 
 Type: `"array"`. Default: `[]`. Scope: `machine`.
 
@@ -3013,6 +3486,44 @@ Type: `"array"`. Default: `[]`. Scope: `machine`.
 ```
 
 Runtime: `valid:host`.
+
+### museSpark.teamExternalAgents
+
+External ACP agents of your own, offered beside the built-in presets (Claude Agent, Codex, Gemini CLI, Copilot and Muse Spark Code) as team agents and as the orchestrator. Each entry names the agent (name) and the command that starts it speaking ACP (command, with optional args); model names the model it should run where you choose one, and pays says who pays for it: key, subscription or local. An agent runs as itself, with its own sign-in: this app never signs in for it and never reads its credentials. Only you can add these, never the model, and a repository’s settings cannot.
+
+Type: `"array"`. Default: `[]`. Scope: `machine`.
+
+```json
+{
+  "type": "array",
+  "default": [],
+  "items": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "command": {
+        "type": "string"
+      },
+      "args": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "model": {
+        "type": "string"
+      },
+      "pays": {
+        "type": "string",
+        "enum": ["key", "subscription", "local"]
+      }
+    },
+    "required": ["name", "command"]
+  }
+}
+```
 
 ### museSpark.browserCheckRuntime
 
@@ -3080,20 +3591,28 @@ Type: `"boolean"`. Default: `true`. Scope: `machine`.
 
 ### museSpark.tabModel
 
-The model Tab completion requests use. Standard costs more per token; Meta does not train on what it is sent. The contributor model is cheaper per token, and Meta trains on the code it is sent.
+The model Tab completion requests use. Standard costs more per token; Meta does not train on what it is sent. The contributor model is cheaper per token, and Meta trains on the code it is sent. Or one of your own models as its provider/model reference (for example mistral/codestral-latest), priced at its provider's card and billed to that provider's key.
 
 Type: `"string"`. Default: `"muse-spark-1.3"`. Scope: `machine`.
 
 ```json
 {
   "type": "string",
-  "enum": ["muse-spark-1.3", "muse-spark-1.3-contributor"],
+  "anyOf": [
+    {
+      "enum": ["muse-spark-1.3", "muse-spark-1.3-contributor"],
+      "enumDescriptions": [
+        "%config.tabModel.enumDescriptions.standard%",
+        "%config.tabModel.enumDescriptions.contributor%"
+      ]
+    },
+    {
+      "pattern": "^[^/\\s]+/\\S+$"
+    }
+  ],
   "default": "muse-spark-1.3"
 }
 ```
-
-- `"muse-spark-1.3"`: muse-spark-1.3: Standard rates, no training on your code.
-- `"muse-spark-1.3-contributor"`: muse-spark-1.3-contributor: contributor rates, Meta trains on the code it is sent.
 
 ### museSpark.tabDailyBudgetUsd
 
@@ -3104,6 +3623,20 @@ Type: `"number"`. Default: `0`. Scope: `machine`.
 ```json
 {
   "type": "number",
+  "minimum": 0,
+  "default": 0
+}
+```
+
+### museSpark.tabMaxOutputTokens
+
+Maximum output tokens for each Tab completion request; 0 is the provider's maximum for the model. A set cap sizes the request and its worst-case cost reservation.
+
+Type: `"integer"`. Default: `0`. Scope: `machine`.
+
+```json
+{
+  "type": "integer",
   "minimum": 0,
   "default": 0
 }
@@ -3180,24 +3713,6 @@ Type: `"string"`. Default: `"yield"`. Scope: `machine`.
 
 - `"yield"`: Send no automatic Tab request for a language Copilot serves; explicit Invoke still works.
 - `"both"`: Send automatic Tab requests even where Copilot serves the language.
-
-### museSpark.judge.engine
-
-`auto` (your own chat model; `same` in phase 1) and `same` can only add caution to a risky Auto action no rule settles: a ready caution turns an allow into a question, or into a note on the approval card. `off` runs no judge. On the Model API backend each judgment bills your key and asks once first; on Muse Code it runs on your subscription.
-
-Type: `"string"`. Default: `"auto"`. Scope: `machine`.
-
-```json
-{
-  "type": "string",
-  "enum": ["auto", "same", "off"],
-  "default": "auto"
-}
-```
-
-- `"auto"`: judgeEngine: Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured.
-- `"same"`: Only your own chat model judges; it never switches models.
-- `"off"`: No judge: approvals behave exactly as without one.
 
 ### museSpark.shell.passEnvironmentVariables
 
@@ -3300,7 +3815,7 @@ Type: `["number","null"]`. Default: `null`. Scope: `machine`.
 
 ### museSpark.resourceDiskMinFreeGiB
 
-resourceDiskThreshold: Free disk space floor in GiB. Unset means no floor; a set floor is at least 2 GiB.
+resourceDiskThreshold: Free disk space floor in GiB. The default is 10 GiB or 10% of the volume, whichever is smaller, with a minimum of 2 GiB.
 
 Type: `["number","null"]`. Default: `null`. Scope: `machine`.
 
@@ -3313,7 +3828,7 @@ Type: `["number","null"]`. Default: `null`. Scope: `machine`.
 
 ### museSpark.resourceRelocate
 
-resourceRelocation: Controls the missing-route note on resource pauses. No relocation route is bound; work stays on this machine.
+resourceRelocation: Where queued team tasks and checks may move when this machine is busy. Relocation needs a paired device or runner route and is not available yet, so work stays on this machine.
 
 Type: `"string"`. Default: `"paired"`. Scope: `machine`.
 
@@ -3325,13 +3840,13 @@ Type: `"string"`. Default: `"paired"`. Scope: `machine`.
 }
 ```
 
-- `"paired"`: resourceRelocation=noRoute: Show the missing-route note when resource pressure pauses work; no paired-device route is bound.
-- `"ask"`: resourceRelocation=noRoute: Show the missing-route note when resource pressure pauses work; no relocation question or transfer runs.
-- `"off"`: resourceRelocation=off: Hide the missing-route note on resource pauses; work stays on this machine.
+- `"paired"`: resourceRelocation=noRoute: Use an approved paired device with normal resource load once relocation is available.
+- `"ask"`: resourceRelocation=noRoute: Ask before moving queued work.
+- `"off"`: resourceRelocation=off: Keep work on this machine.
 
 ### museSpark.questions.deferAfterSeconds
 
-Seconds before an unanswered question is deferred so Muse can keep working. No limit unless you set one: 0 (the default) never defers; any other whole number of seconds is used as you set it. The question stays open and can be answered later. Only this machine’s setting is used.
+Seconds before an unanswered question is deferred so Muse can keep working. No limit unless you set one: 0 (the default) means never; any other whole number of seconds is used as set. The question stays open and can be answered later. Only this machine’s setting is used.
 
 Type: `"integer"`. Default: `0`. Scope: `machine`.
 
@@ -3356,6 +3871,19 @@ Type: `"string"`. Default: `""`. Scope: `window`.
 }
 ```
 
+### museSpark.grokClientId
+
+This app's own xAI OAuth client id for Grok subscription sign-in (Continue With Grok). Empty until xAI issues one; sign-in refuses until it is set. A client id is a public identifier, not a secret.
+
+Type: `"string"`. Default: `""`. Scope: `machine`.
+
+```json
+{
+  "type": "string",
+  "default": ""
+}
+```
+
 ### museSpark.modelApiAutoCompaction
 
 conversationStart&modelPricing: On by default. Compacts long Model API conversations at a settled tool boundary; each summary is a paid model call. The paid-use consent notice names the price and daily budget before the first charge. The ACP agent asks once through the editor permission request and stays off where the client cannot ask; headless exec runs it only with --auto-compaction under --max-budget-usd.
@@ -3366,6 +3894,34 @@ Type: `"boolean"`. Default: `true`. Scope: `machine`.
 {
   "type": "boolean",
   "default": true
+}
+```
+
+### museSpark.modelApiAutoCompactThresholdTokens
+
+immediate: Token count at which automatic compaction triggers on the Model API backend. 0 uses the selected provider’s recommended default (for example, 900,000 for Meta 1M, 150,000 for Anthropic, 85.5% of context for OpenAI, or 90% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
+Type: `"integer"`. Default: `0`. Scope: `machine`.
+
+```json
+{
+  "type": "integer",
+  "default": 0,
+  "minimum": 0
+}
+```
+
+### museSpark.modelApiAutoCompactTailTokens
+
+immediate: Maximum trailing tokens kept verbatim when compacting on the Model API backend. 0 uses the selected provider’s recommended default (for example, 30% of context for Gemini, or up to 20,000 / 8% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.
+
+Type: `"integer"`. Default: `0`. Scope: `machine`.
+
+```json
+{
+  "type": "integer",
+  "default": 0,
+  "minimum": 0
 }
 ```
 
@@ -3411,7 +3967,7 @@ Type: `"number"`. Default: `0`. Scope: `machine`.
 
 ### museSpark.modelApiMaxRetries
 
-Retry limit for failed Model API requests, per try after the first (0 never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries until its own wait or stop answer ends it.
+Retry limit for failed Model API requests, per try after the first (0 never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries twice, the official SDK default.
 
 Type: `["integer","null"]`. Default: `null`. Scope: `machine`.
 
@@ -3420,6 +3976,46 @@ Type: `["integer","null"]`. Default: `null`. Scope: `machine`.
   "type": ["integer", "null"],
   "default": null,
   "minimum": 0
+}
+```
+
+### museSpark.museCodeMaxRetries
+
+Retry limit for a retryable failed turn on the Muse Code backend: how many times the turn's own message is resent in the same session (0 never resends, Retry stays manual). Unset by default: two resends, the official SDK default.
+
+Type: `["integer","null"]`. Default: `null`. Scope: `machine`.
+
+```json
+{
+  "type": ["integer", "null"],
+  "default": null,
+  "minimum": 0
+}
+```
+
+### museSpark.museCodeQuotaContinue
+
+Continue a Muse Code turn after its subscription usage window resets: a quota-exhausted turn waits out the provider's reset instant, however long, then resends its message, with Stop. Off by default: quota failures show with Retry instead, and automatic resends never fire before the reset.
+
+Type: `"boolean"`. Default: `false`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": false
+}
+```
+
+### museSpark.refusalFallback
+
+A team task or solo chat turn an agent refuses moves to the next available agent in its role's preference list (a chat goes to its agent's main role), across providers and to other models on the same account, never to another account of the refusing provider; each agent gets one try, and a review never goes to the agent or model that wrote the work. A paid agent asks first, naming its model and price. Off by default: a refusal ends with its own words. Machine-scoped; exec --refusal-fallback turns it on for one headless --team run.
+
+Type: `"boolean"`. Default: `false`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": false
 }
 ```
 
@@ -3495,7 +4091,7 @@ Type: `"boolean"`. Default: `true`. Scope: `machine`.
 
 ### museSpark.syncPromptsAndBookmarks
 
-Mirror prompts for all workspaces into Settings Sync. Workspace prompts stay local.
+Mirror prompts for all workspaces and bookmarks into Settings Sync. Workspace prompts stay local.
 
 Type: `"boolean"`. Default: `false`. Scope: `machine`.
 
@@ -3624,6 +4220,33 @@ Type: `"string"`. Default: `""`. Scope: `machine`.
 }
 ```
 
+### museSpark.serialPythonPath
+
+Absolute path to the Python 3 this machine uses for serial access to boards (macOS and Linux), for example the python3 of a virtual environment that has the pyserial package. Empty by default: python3 is found on your PATH, outside the workspace. A path set here is the only candidate: it must be a file that exists and must not be inside the workspace. Only this machine’s setting is used, never a workspace’s.
+
+Type: `"string"`. Default: `""`. Scope: `machine`.
+
+```json
+{
+  "type": "string",
+  "default": "",
+  "maxLength": 4096
+}
+```
+
+### museSpark.accounts.severalOnThisDevice
+
+Allow several accounts of one provider on this PC for testing, each in its own isolated local profile. Turning it on asks the provider’s vendor-terms confirmation first. Off by default; only this machine’s setting is used.
+
+Type: `"boolean"`. Default: `false`. Scope: `machine`.
+
+```json
+{
+  "type": "boolean",
+  "default": false
+}
+```
+
 ### museSpark.github.useGhLogin
 
 Lets pull requests use your existing GitHub CLI sign-in (`gh auth token`), tried last, after the editor's own GitHub sign-in and Muse Spark's. The token is read for one request at a time and never stored. Off by default; user settings only, so a repository cannot turn it on.
@@ -3663,6 +4286,22 @@ Type: `"boolean"`. Default: `true`. Scope: `machine`.
 }
 ```
 
+### museSpark.editorChatModels
+
+Model references explicitly offered to editor chat. Any installed extension can spend your provider key through these models. Off by default; requires known prices or local models. Configure from Models & Agents.
+
+Type: `"array"`. Default: `[]`. Scope: `machine`.
+
+```json
+{
+  "type": "array",
+  "items": {
+    "type": "string"
+  },
+  "default": []
+}
+```
+
 ## Keyboard shortcuts
 
 These are defaults; editor customizations take precedence.
@@ -3677,6 +4316,7 @@ These are defaults; editor customizations take precedence.
 - `editor.action.inlineSuggest.trigger`: `alt+\`; when `editorTextFocus && museSpark.tabOn`
 - `museSpark.nextOpenQuestion`: `ctrl+alt+j` (macOS: `cmd+alt+j`); when `activeWebviewPanelId == 'museSpark.chatPanel' || focusedView == 'museSpark.chatView'`
 - `museSpark.previousOpenQuestion`: `ctrl+alt+shift+j` (macOS: `cmd+alt+shift+j`); when `activeWebviewPanelId == 'museSpark.chatPanel' || focusedView == 'museSpark.chatView'`
+- `team.pool`: `Alt+ArrowUp / Alt+ArrowDown`; when `team.pool`; Alt+Up / Alt+Down move this entry in its pool.
 - `models.table`: `ArrowDown / ArrowUp / Home / End / Enter / Escape`; when `models.table`; Navigate items, choose or complete a selection, or close the list.
 - `models.select`: `ArrowDown / ArrowUp / Enter / Escape`; when `models.select`; Navigate items, choose or complete a selection, or close the list.
 - `traffic.tabs`: `ArrowRight / ArrowDown / ArrowLeft / ArrowUp / Home / End`; when `traffic.tabs`; Navigate items, choose or complete a selection, or close the list.
@@ -3689,6 +4329,7 @@ These are defaults; editor customizations take precedence.
 - `composer.slash`: `ArrowDown / ArrowUp / Enter / Tab / Escape`; when `composer.slash`; Navigate items, choose or complete a selection, or close the list.
 - `composer.mic`: `Enter / Space`; when `composer.mic`; records your voice into the composer (tap to toggle, hold to talk)
 - `history.archive`: `Delete`; when `history.archive`; Archive / Unarchive
+- `history.bookmark`: `Alt+B`; when `history.bookmark`; Bookmark
 - `palette`: `ArrowDown / ArrowUp / ArrowRight / ArrowLeft / Enter / Escape`; when `palette`; Navigate items, choose or complete a selection, or close the list. Choose how much effort Muse puts into each reply.
 - `popover`: `ArrowDown / ArrowUp / ArrowRight / ArrowLeft / Enter / Space / Escape`; when `popover`; Navigate options, adjust a value, choose an option or close the popover.
 - `dialog`: `ArrowDown / ArrowUp / Enter / Escape`; when `dialog`; Browse matches, activate the selected conversation or close the dialog.
@@ -3702,20 +4343,37 @@ These are defaults; editor customizations take precedence.
 - `elicitation`: `Escape`; when `elicitation`; Cancel
 - `deferred.close`: `Escape`; when `deferred.close`; Close the dialog or move focus within it.
 - `bestOfN.close`: `Escape`; when `bestOfN.close`; Close the dialog or move focus within it.
+- `devices.unlink`: `Escape`; when `devices.unlink`; Close the dialog or move focus within it.
+- `node.tree`: `ArrowDown / ArrowUp / Home / End / Enter / Space / ArrowRight / ArrowLeft`; when `node.tree`; Move between files, expand or collapse a folder, or open the active file.
+- `node.editor`: `Ctrl+S / Cmd+S`; when `node.editor`; Save the open file.
+- `desktop.quickOpen`: `Enter / Escape`; when `desktop.quickOpen`; Navigate items, choose or complete a selection, or close the list.
+- `desktop.terminalSearch`: `Enter / Shift+Enter / Escape`; when `desktop.terminalSearch`; Move between the terminal find matches, or close the find bar.
+- `desktop.problems`: `Enter / Space / ArrowDown / ArrowUp / Home / End`; when `desktop.problems`; Move through the problems and open the selected one.
+- `desktop.panelTabs`: `ArrowRight / ArrowDown / ArrowUp / ArrowLeft / Home / End / Ctrl+ArrowUp / Cmd+ArrowUp / Ctrl+ArrowDown / Cmd+ArrowDown`; when `desktop.panelTabs`; Move between the bottom panel tabs.
+- `desktop.panelResize`: `ArrowUp / ArrowDown / ArrowRight / ArrowLeft / Home / End`; when `desktop.panelResize`; Make the panel taller or shorter.
+- `editor.group`: `ArrowRight / ArrowLeft / Home / End / Enter / Space / Escape / Delete / Ctrl+PageDown / Cmd+PageDown / Ctrl+PageUp / Cmd+PageUp / Ctrl+1 / Cmd+1 / Ctrl+2 / Cmd+2 / Ctrl+3 / Cmd+3 / Ctrl+4 / Cmd+4 / Ctrl+5 / Cmd+5 / Ctrl+6 / Cmd+6 / Ctrl+7 / Cmd+7 / Ctrl+8 / Cmd+8 / Ctrl+9 / Cmd+9`; when `editor.group`; Move between tabs, cycle tabs, close a tab, focus a group by number, or close the menu.
+- `settings.nav`: `ArrowDown / ArrowUp / Home / End / Enter / Space`; when `settings.nav`; Move through settings pages, open one, move focus in a dialog, or close it.
+- `settings.dialog`: `Escape`; when `settings.dialog`; Move through settings pages, open one, move focus in a dialog, or close it.
 
 ## ACP / CLI commands
 
+- `judge ask|calibrate|report|mcp|serve|lint`: Muse Judge: verdicts, calibration, reports, serving and lint.
+- `judge scan|setup|remove`: Scan this machine and install a local judge model.
 - `usage [summary|daily|models|limits|export|open|serve] [options] / --usage --json`: Show usage and cost across models, or open the usage page.
 - `exec legal-scan --json / legal [--format text|json] [--out <file>] [--registry]`: Scan the workspace for licensing, attribution and header findings
-- `providers list`: List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers list`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
 - `providers connect openrouter`: Connect your OpenRouter account and view the key’s usage, limit and remaining balance.
-- `providers usage <id>`: API Key Usage
 - `providers add --preset <preset> [--as <id>] [--address <url>] [--model <model>] [--privacy <policy>] [--private-ok] [--key-stdin]`: Add a model provider with an API key and pick a model.
-- `providers test <id>`: List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
-- `providers remove <id>`: List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
-- `providers models <entry> [--add <model>] [--remove <model>] [--force <reason>]`: List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers test <id>`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers refresh <id>`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers remove <id>`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers headers <id> [set|unset <name>]`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers models <entry> [--add <model>] [--remove <model>] [--force <reason>]`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers usage <id> [--days <n>] [--output json]`: Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.
+- `providers usage`: Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.
 - `help <command>`: help / --help / -h: ACP / CLI. help &lt;command&gt; / &lt;command&gt; --help: Usage, options and examples for one command. help --all: Commands, settings and features, with descriptions and documentation.
-- `providers add|remove|status chatgpt [--new-account]`: List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers add|remove|status chatgpt [--new-account]`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
+- `providers add|remove|status grok [--device] [--client-id <id>] [--scopes <scopes>]`: List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.
 - `[options]`: muse-spark-code-acp [options] Serve the Agent Client Protocol on stdin and stdout
 - `login`: Runs Muse Code’s own sign-in in a terminal. Your Muse subscription pays for the conversations.
 - `auth set`: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations.
@@ -3723,9 +4381,13 @@ These are defaults; editor customizations take precedence.
 - `auth clear`: Remove the stored Model API key.
 - `auth github login|logout|status`: Sign in to GitHub for pull requests with GitHub’s device flow: enter the printed code at github.com/login/device; the token stays in this computer’s credential store. logout deletes it, status says whether one is stored.
 - `setup`: Run Setup hooks for init from spark-hooks.json in a trusted workspace.
-- `exec`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.
+- `exec`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.
+- `lsp [--trust-workspace] [--tab] [options]`: Serve Tab completions to an editor over the Language Server Protocol on stdin and stdout.
+- `supervise [<command> [options]]`: Run another command of this agent so that stop can end it, with every process it started.
+- `stop`: Stop every supervised run started in this folder, with every process it started.
+- `panel (--stdio | --companion) [--workspace <directory>]`: Serve a Muse panel over MHP to an editor host (--stdio) or a browser window (--companion): its conversations, and this agent’s settings and storage, for the folder it starts in.
 - `scan-secrets`: Scan a UTF-8 patch file for secrets and fail on detection. --key-stdin also checks for the exact in-memory Model API key; no key is stored.
-- `providers accounts`: Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid consent stays per workspace for now.
+- `providers accounts`: Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid uses billed to the default account keep this workspace’s consent; another account’s first paid use asks for that account, naming its price and the shared daily budget.
 - `developer`: Show or unlock machine-local developer options. Profile operations require a connected resource owner.
 - `report`: Usage:
   muse-spark-code-acp report [--out &lt;file&gt;] [--description &lt;text&gt;] [--no-facts] [--no-events]
@@ -3752,7 +4414,8 @@ These are defaults; editor customizations take precedence.
   muse-spark-code-acp report history
   muse-spark-code-acp report problem
 
-- `playbook [status|record|settings]`: Use `playbook status|record|settings`.
+- `playbook [status|record|settings|run <name>]`: Use `playbook status|record|settings|run <name> [--heavy] [--full-gate]`.
+- `watchdog [list|status|pause|resume|poll|policy|evidence|apply|decide|resolve]`: Watch GitHub issues from the terminal: list, status, pause, resume, poll, policy, evidence, apply, decide and resolve.
 - `fonts install [--from <directory>]`: Usage: muse-spark-code-acp fonts install [--from &lt;directory&gt;]
 - `help reference / help --all`: Commands, settings and features, with descriptions and documentation.
 - `help / --help / -h`: help / --help / -h: ACP / CLI. help &lt;command&gt; / &lt;command&gt; --help: Usage, options and examples for one command. help --all: Commands, settings and features, with descriptions and documentation.
@@ -3767,6 +4430,10 @@ These are defaults; editor customizations take precedence.
 - `/whatsnew`: Open this version’s release highlights and full notes.
 - `resources [status|history|resume] [--json]; usage resources [--json]`: Keep this machine responsive by slowing or deferring work started by the harness. On by default.
 - `--version / -v`: Print the installed agent version.
+- `hardware enable|disable|status`: Enable hardware for this workspace
+- `machines list|add|remove`: Devices and machines
+- `stop-machine [id|--all]`: A software stop does not replace the machine’s physical emergency stop.
+- `machines panel`: Open panel
 - `providersAdd: --preset <value>`: --preset: Provider `{"type":"string","repeatable":false}`
 - `providersAdd: --as <value>`: --as: Provider `{"type":"string","repeatable":false}`
 - `providersAdd: --address <value>`: --address: Address `{"type":"string","repeatable":false}`
@@ -3776,10 +4443,17 @@ These are defaults; editor customizations take precedence.
 - `providersAdd: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"preset":"openrouter"}`
 - `providersAdd: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"consent":"privateNetwork","default":false}`
 - `providersAdd: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"default":false}`
+- `providersAdd: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false}`
+- `providersAdd: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false}`
+- `providersAdd: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text"}`
 - `providersModels: --add <value>`: --add &lt;model&gt;: Offer this model on the entry; repeat the option for more models. `{"type":"string","repeatable":true}`
 - `providersModels: --remove <value>`: --remove &lt;model&gt;: Stop offering this model on the entry; repeat the option for more models. `{"type":"string","repeatable":true}`
 - `providersModels: --force <value>`: --force &lt;reason&gt;: Add a model the provider does not list; the reason is stored on the entry. `{"type":"string","repeatable":false}`
 - `providersModels: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
+- `providersHeaders: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
+- `providersUsage: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false}`
+- `providersUsage: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text"}`
+- `providersUsage: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `usage: --range <value>`: --range today|7d|30d|90d|custom: Range `{"type":"string","repeatable":false,"enum":["today","7d","30d","90d","custom"],"default":"30d"}`
 - `usage: --by <value>`: --by provider|model|kind|client: Group by `{"type":"string","repeatable":false,"enum":["provider","model","kind","client"]}`
 - `usage: --from <value>`: --from &lt;value&gt;: From `{"type":"string","repeatable":false,"format":"YYYY-MM-DD"}`
@@ -3803,6 +4477,9 @@ These are defaults; editor customizations take precedence.
 - `serve: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"refused":true}`
 - `serve: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"refused":true,"consent":"privateNetwork","default":false}`
 - `serve: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"refused":true,"default":false}`
+- `serve: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false}`
+- `serve: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false}`
+- `serve: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text"}`
 - `serve: --usage-history <value>`: --usage-history: Track cost, tokens and limits across editors. `{"type":"string","repeatable":false,"enum":["on","off"],"default":"on"}`
 - `serve: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode"}`
 - `serve: --no-auto-compaction`: autoCompactionEvaluation: Disable automatic compaction `{"type":"boolean","repeatable":false,"purpose":"disableAutoCompaction","effective":"evaluationPending","default":false}`
@@ -3818,9 +4495,13 @@ These are defaults; editor customizations take precedence.
 - `serve: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false}`
 - `serve: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false}`
 - `serve: --questions-defer-after <value>`: --questions-defer-after &lt;seconds&gt; Defer questions after this many seconds; no limit unless you set one (0, the default, never defers) `{"type":"string","repeatable":false}`
+- `serve: --hardware`: --hardware Allow maker hardware tools (the workspace must also enable hardware) `{"type":"boolean","repeatable":false,"default":false}`
 - `serve: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `serve: --version / -v`: Print the installed agent version. `{"type":"boolean","repeatable":false,"default":false}`
+- `serve: --no-user-mcp-servers`: --no-user-mcp-servers Serve only while your Muse Code settings turn on no MCP server (a team worker never inherits them) `{"type":"boolean","repeatable":false,"default":false}`
+- `serve: --subscription`: --subscription Drive the Model API backend with the Muse Code subscription instead of a key (its calls count against the plan) `{"type":"boolean","repeatable":false,"default":false}`
 - `serve: --max-budget-usd <value>`: Set the spending reservation limit in USD for this run. `{"type":"string","repeatable":false,"exclusiveMinimum":0,"decimals":6,"required":"modelApi","unit":"USD"}`
+- `serve: --team`: --team: Offer the stored team in ACP sessions: the orchestrator can delegate to its workers, and merges ask in the editor. `{"type":"boolean","repeatable":false,"default":false}`
 - `login: --preset <value>`: --preset: Provider `{"type":"string","repeatable":false,"refused":true}`
 - `login: --as <value>`: --as: Provider `{"type":"string","repeatable":false,"refused":true}`
 - `login: --address <value>`: --address: Address `{"type":"string","repeatable":false,"refused":true}`
@@ -3830,6 +4511,9 @@ These are defaults; editor customizations take precedence.
 - `login: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"refused":true}`
 - `login: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"refused":true,"consent":"privateNetwork","default":false}`
 - `login: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"refused":true,"default":false}`
+- `login: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `login: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
+- `login: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text","purpose":"acceptedUnused"}`
 - `login: --usage-history <value>`: --usage-history: Track cost, tokens and limits across editors. `{"type":"string","repeatable":false,"enum":["on","off"],"default":"on","purpose":"acceptedUnused"}`
 - `login: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode","purpose":"acceptedUnused"}`
 - `login: --no-auto-compaction`: autoCompactionEvaluation: Disable automatic compaction `{"type":"boolean","repeatable":false,"purpose":"acceptedUnused","effective":"evaluationPending","default":false}`
@@ -3845,6 +4529,7 @@ These are defaults; editor customizations take precedence.
 - `login: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `login: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false}`
 - `login: --questions-defer-after <value>`: --questions-defer-after &lt;seconds&gt; Defer questions after this many seconds; no limit unless you set one (0, the default, never defers) `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `login: --hardware`: --hardware Allow maker hardware tools (the workspace must also enable hardware) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `login: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `login: --version / -v`: Print the installed agent version. `{"type":"boolean","repeatable":false,"default":false}`
 - `setup: --preset <value>`: --preset: Provider `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
@@ -3856,6 +4541,9 @@ These are defaults; editor customizations take precedence.
 - `setup: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"purpose":"acceptedUnused"}`
 - `setup: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"consent":"privateNetwork","default":false,"purpose":"acceptedUnused"}`
 - `setup: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
+- `setup: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `setup: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
+- `setup: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text","purpose":"acceptedUnused"}`
 - `setup: --usage-history <value>`: --usage-history: Track cost, tokens and limits across editors. `{"type":"string","repeatable":false,"enum":["on","off"],"default":"on","purpose":"acceptedUnused"}`
 - `setup: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode","purpose":"acceptedUnused"}`
 - `setup: --no-auto-compaction`: autoCompactionEvaluation: Disable automatic compaction `{"type":"boolean","repeatable":false,"purpose":"acceptedUnused","effective":"evaluationPending","default":false}`
@@ -3871,6 +4559,7 @@ These are defaults; editor customizations take precedence.
 - `setup: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `setup: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false}`
 - `setup: --questions-defer-after <value>`: --questions-defer-after &lt;seconds&gt; Defer questions after this many seconds; no limit unless you set one (0, the default, never defers) `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `setup: --hardware`: --hardware Allow maker hardware tools (the workspace must also enable hardware) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `setup: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `setup: --version / -v`: Print the installed agent version. `{"type":"boolean","repeatable":false,"default":false}`
 - `authSet: --preset <value>`: --preset: Provider `{"type":"string","repeatable":false,"refused":true}`
@@ -3882,6 +4571,9 @@ These are defaults; editor customizations take precedence.
 - `authSet: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"refused":true}`
 - `authSet: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"refused":true,"consent":"privateNetwork","default":false}`
 - `authSet: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"refused":true,"default":false}`
+- `authSet: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `authSet: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
+- `authSet: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text","purpose":"acceptedUnused"}`
 - `authSet: --usage-history <value>`: --usage-history: Track cost, tokens and limits across editors. `{"type":"string","repeatable":false,"enum":["on","off"],"default":"on","purpose":"acceptedUnused"}`
 - `authSet: --provider <value>`: --provider &lt;id&gt; The provider the account belongs to (auth set/status/clear). `{"type":"string","repeatable":false}`
 - `authSet: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode","purpose":"acceptedUnused"}`
@@ -3899,6 +4591,7 @@ These are defaults; editor customizations take precedence.
 - `authSet: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authSet: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authSet: --questions-defer-after <value>`: --questions-defer-after &lt;seconds&gt; Defer questions after this many seconds; no limit unless you set one (0, the default, never defers) `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `authSet: --hardware`: --hardware Allow maker hardware tools (the workspace must also enable hardware) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authSet: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `authSet: --version / -v`: Print the installed agent version. `{"type":"boolean","repeatable":false,"default":false}`
 - `authStatus: --preset <value>`: --preset: Provider `{"type":"string","repeatable":false,"refused":true}`
@@ -3910,6 +4603,9 @@ These are defaults; editor customizations take precedence.
 - `authStatus: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"refused":true}`
 - `authStatus: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"refused":true,"consent":"privateNetwork","default":false}`
 - `authStatus: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"refused":true,"default":false}`
+- `authStatus: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `authStatus: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
+- `authStatus: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text","purpose":"acceptedUnused"}`
 - `authStatus: --usage-history <value>`: --usage-history: Track cost, tokens and limits across editors. `{"type":"string","repeatable":false,"enum":["on","off"],"default":"on","purpose":"acceptedUnused"}`
 - `authStatus: --provider <value>`: --provider &lt;id&gt; The provider the account belongs to (auth set/status/clear). `{"type":"string","repeatable":false}`
 - `authStatus: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode","purpose":"acceptedUnused"}`
@@ -3926,6 +4622,7 @@ These are defaults; editor customizations take precedence.
 - `authStatus: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authStatus: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authStatus: --questions-defer-after <value>`: --questions-defer-after &lt;seconds&gt; Defer questions after this many seconds; no limit unless you set one (0, the default, never defers) `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `authStatus: --hardware`: --hardware Allow maker hardware tools (the workspace must also enable hardware) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authStatus: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `authStatus: --version / -v`: Print the installed agent version. `{"type":"boolean","repeatable":false,"default":false}`
 - `authClear: --preset <value>`: --preset: Provider `{"type":"string","repeatable":false,"refused":true}`
@@ -3937,6 +4634,9 @@ These are defaults; editor customizations take precedence.
 - `authClear: --privacy <value>`: --privacy: Any provider may be used, including ones that train on data. `{"type":"string","repeatable":false,"enum":["zdr","no-training","any"],"refused":true}`
 - `authClear: --private-ok`: privateNetwork: --private-ok: {origin} is on a private network; re-run with --private-ok to confirm. `{"type":"boolean","repeatable":false,"refused":true,"consent":"privateNetwork","default":false}`
 - `authClear: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"refused":true,"default":false}`
+- `authClear: --days <value>`: --days &lt;n&gt;: Spend report period in days `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `authClear: --admin`: --admin: Use the admin report key instead of the inference key `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
+- `authClear: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text","purpose":"acceptedUnused"}`
 - `authClear: --usage-history <value>`: --usage-history: Track cost, tokens and limits across editors. `{"type":"string","repeatable":false,"enum":["on","off"],"default":"on","purpose":"acceptedUnused"}`
 - `authClear: --provider <value>`: --provider &lt;id&gt; The provider the account belongs to (auth set/status/clear). `{"type":"string","repeatable":false}`
 - `authClear: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode","purpose":"acceptedUnused"}`
@@ -3953,9 +4653,10 @@ These are defaults; editor customizations take precedence.
 - `authClear: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authClear: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authClear: --questions-defer-after <value>`: --questions-defer-after &lt;seconds&gt; Defer questions after this many seconds; no limit unless you set one (0, the default, never defers) `{"type":"string","repeatable":false,"purpose":"acceptedUnused"}`
+- `authClear: --hardware`: --hardware Allow maker hardware tools (the workspace must also enable hardware) `{"type":"boolean","repeatable":false,"default":false,"purpose":"acceptedUnused"}`
 - `authClear: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `authClear: --version / -v`: Print the installed agent version. `{"type":"boolean","repeatable":false,"default":false}`
-- `exec: --provider <value>`: --provider &lt;id&gt; The provider the account belongs to (auth set/status/clear). `{"type":"string","repeatable":false,"purpose":"provider"}`
+- `exec: --provider <value>`: Run on this provider (Model API backend); --model is then &lt;provider&gt;/&lt;model&gt;. `{"type":"string","repeatable":false,"purpose":"provider"}`
 - `exec: --backend <value>`: --backend museCode|modelApi Who pays: Muse Code (the default) or the Model API key `{"type":"string","repeatable":false,"enum":["museCode","modelApi"],"default":"museCode","purpose":"backend"}`
 - `exec: --no-auto-compaction`: autoCompactionEvaluation: Disable automatic compaction `{"type":"boolean","repeatable":false,"purpose":"no-auto-compaction","effective":"evaluationPending","default":false}`
 - `exec: --cwd <value>`: Use this directory as the workspace. `{"type":"string","repeatable":false,"purpose":"cwd"}`
@@ -3968,33 +4669,38 @@ These are defaults; editor customizations take precedence.
 - `exec: --permission-mode <value>`: Choose how Muse asks before it acts. `{"type":"string","repeatable":false,"enum":["plan","acceptEdits"],"default":"plan","purpose":"permission-mode"}`
 - `exec: --model <value>`: Choose the model for this run. `{"type":"string","repeatable":false,"purpose":"model"}`
 - `exec: --account <value>`: --account &lt;id&gt; The account to use (auth set, exec). `{"type":"string","repeatable":false,"purpose":"account"}`
-- `exec: --account-pool`: --account-pool Request account pooling. Requires a bound resource owner; excludes key-stdin in CI. `{"type":"boolean","repeatable":false,"default":false,"purpose":"account-pool"}`
+- `exec: --account-pool`: --account-pool Model API: pool at request boundaries; existing budgets still bind. Excludes key-stdin in CI. `{"type":"boolean","repeatable":false,"default":false,"purpose":"account-pool"}`
+- `exec: --refusal-fallback`: --refusal-fallback: With --team, a task or chat turn an agent refuses moves to the next agent in its role; a paid one this run would have to ask about stops it instead. `{"type":"boolean","repeatable":false,"default":false,"purpose":"refusal-fallback"}`
 - `exec: --effort <value>`: Choose how much effort Muse puts into each reply. `{"type":"string","repeatable":false,"enum":["minimal","low","medium","high","xhigh","max","ultra","none"],"purpose":"effort"}`
 - `exec: --fast`: --fast: Use the plan catalogue’s Fast tier (2x speed, increased usage). Off by default: it uses more of your plan allowance. `{"type":"boolean","repeatable":false,"default":false,"purpose":"fast"}`
 - `exec: --output <value>`: Choose the result format: text, json or jsonl. `{"type":"string","repeatable":false,"enum":["text","json","jsonl"],"default":"text","purpose":"output"}`
 - `exec: --max-budget-usd <value>`: Set the spending reservation limit in USD for this run. `{"type":"string","repeatable":false,"exclusiveMinimum":0,"decimals":6,"required":"modelApi","unit":"USD","purpose":"max-budget-usd"}`
 - `exec: --max-requests <value>`: Set the maximum number of model requests; without it, there is no request limit. `{"type":"string","repeatable":false,"minimum":1,"purpose":"maxRequests"}`
 - `exec: --max-tool-output-bytes <value>`: Raise the per-tool-result byte guard for this run. `{"type":"string","repeatable":false,"purpose":"max-tool-output-bytes"}`
-- `exec: --max-output-tokens <value>`: Lower the run’s output cap in tokens; absent is the model’s policy cap, never above it. `{"type":"string","repeatable":false,"minimum":1,"maximum":32768,"unit":"tokens","purpose":"max-output-tokens"}`
+- `exec: --mcp-defer-tokens <value>`: Defer MCP tool schemas past this many estimated definition tokens, loading them through tool search; 0 always loads every schema. `{"type":"string","repeatable":false,"purpose":"mcp-defer-tokens"}`
+- `exec: --mcp-always-load <value>`: Keep this MCP server’s tools loaded while --mcp-defer-tokens defers the rest; repeat it for more servers. `{"type":"string","repeatable":true,"purpose":"mcp-always-load"}`
+- `exec: --max-output-tokens <value>`: Lower the run’s output cap in tokens; absent is the model’s policy cap, never above it. `{"type":"string","repeatable":false,"minimum":1,"unit":"tokens","purpose":"max-output-tokens"}`
 - `exec: --timeout <value>`: Set the run deadline in seconds (any positive integer); without it the run has no deadline of its own. `{"type":"string","repeatable":false,"minimum":1,"unit":"seconds","purpose":"timeoutMs"}`
 - `exec: --muse-binary <value>`: --muse-binary &lt;path&gt; The Muse Code CLI to run `{"type":"string","repeatable":false,"purpose":"muse-binary"}`
 - `exec: --shell-sandbox <value>`: --shell-sandbox auto|muse|off Muse Code’s shell sandbox `{"type":"string","repeatable":false,"enum":["auto","muse","off"],"default":"auto","purpose":"shell-sandbox"}`
 - `exec: --allow-contributor-models`: --allow-contributor-models List contributor-tier models (Meta may train on their content) `{"type":"boolean","repeatable":false,"default":false,"purpose":"allow-contributor-models"}`
 - `exec: --image-generation`: Headless images require --image-generation, acceptEdits and an affordable hard budget. No price question is shown; requests requiring permission are refused. `{"type":"boolean","repeatable":false,"default":false,"purpose":"paidFeatures:imageGeneration"}`
+- `exec: --muse-voice`: --muse-voice Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first) `{"type":"boolean","repeatable":false,"default":false,"purpose":"muse-voice"}`
 - `exec: --auto-compaction`: autoCompactionEvaluation: Offer paid automatic compaction; where the host can ask, it asks once before its first charge, with model rates and the daily budget. Headless exec never asks and needs --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"purpose":"auto-compaction"}`
 - `exec: --fail-on-denial`: permission=denied: Stop the run when a permission request is denied. `{"type":"boolean","repeatable":false,"default":false,"purpose":"failOnDenial"}`
 - `exec: --ephemeral`: Keep the session in memory without saving it. `{"type":"boolean","repeatable":false,"default":false,"purpose":"ephemeral"}`
 - `exec: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"default":false,"purpose":"keyFromStdin"}`
+- `exec: --subscription`: --subscription Drive the Model API backend with the Muse Code subscription instead of a key (its calls count against the plan) `{"type":"boolean","repeatable":false,"default":false,"purpose":"subscription"}`
 - `exec: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false,"purpose":"verbose"}`
-- `exec: --trust-workspace`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"refused":true,"purpose":"trust-workspace"}`
-- `exec: --allow-dangerously-skip-permissions`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"refused":true,"purpose":"allow-dangerously-skip-permissions"}`
-- `exec: --web-search`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"refused":true,"purpose":"web-search"}`
+- `exec: --trust-workspace`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"refused":true,"purpose":"trust-workspace"}`
+- `exec: --allow-dangerously-skip-permissions`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"refused":true,"purpose":"allow-dangerously-skip-permissions"}`
+- `exec: --web-search`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd. `{"type":"boolean","repeatable":false,"default":false,"refused":true,"purpose":"web-search"}`
 - `exec: --resource-governor <value>`: --resource-governor on|off: Keep this machine responsive by throttling or deferring harness work. On by default. `{"type":"string","repeatable":false,"purpose":"resource-governor"}`
 - `exec: --cpu-max <value>`: resourceThreshold: --cpu-max &lt;percent&gt;: Throttle when CPU stays above this percentage for 30 seconds. `{"type":"string","repeatable":false,"purpose":"cpu-max"}`
 - `exec: --memory-max <value>`: resourceThreshold: --memory-max &lt;percent&gt;: Throttle when used memory stays above this percentage for two samples. `{"type":"string","repeatable":false,"purpose":"memory-max"}`
 - `exec: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false,"purpose":"help"}`
 - `scan-secrets: --key-stdin`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin. `{"type":"boolean","repeatable":false,"default":false}`
-- `scan-secrets: --timeout <value>`: Set the run deadline in seconds (any positive integer); without it the run has no deadline of its own. `{"type":"string","repeatable":false,"minimum":1,"maximum":2147483,"unit":"seconds"}`
+- `scan-secrets: --timeout <value>`: Set the scan deadline in seconds; without it the scan runs until it finishes. `{"type":"string","repeatable":false,"minimum":1,"maximum":2147483,"unit":"seconds"}`
 - `scan-secrets: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `report: --out <value>`: --out &lt;file&gt; Write the report to a file instead of stdout `{"type":"string","repeatable":false}`
 - `report: --description <value>`: --description &lt;text&gt; What was happening, in your own words `{"type":"string","repeatable":false}`
@@ -4005,6 +4711,28 @@ These are defaults; editor customizations take precedence.
 - `resources: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `fontsInstall: --from <value>`: --from &lt;value&gt;: From `{"type":"string","repeatable":false,"format":"YYYY-MM-DD"}`
 - `fontsInstall: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
+- `lsp: --workspace <value>`: Use this directory as the workspace. `{"type":"string","repeatable":false}`
+- `lsp: --tab`: Offer paid Tab completions on the stored Model API key; the editor asks first, naming the price. `{"type":"boolean","repeatable":false,"default":false}`
+- `lsp: --tab-model <value>`: The model Tab completions use. `{"type":"string","repeatable":false}`
+- `lsp: --tab-daily-budget-usd <value>`: Stop Tab for the day at this many US dollars; 0, the default, sets no budget. `{"type":"string","repeatable":false}`
+- `lsp: --tab-max-output-tokens <value>`: Cap each Tab request at this many output tokens; 0, the default, is the model’s own maximum. `{"type":"string","repeatable":false}`
+- `lsp: --tab-trigger <value>`: Serve Tab as you type (automatic) or only on request (onInvoke). `{"type":"string","repeatable":false}`
+- `lsp: --trust-workspace`: Trust this folder: Tab reads its files, its hooks run, and Allow Always is offered. `{"type":"boolean","repeatable":false,"default":false}`
+- `lsp: --allow-contributor-models`: --allow-contributor-models List contributor-tier models (Meta may train on their content) `{"type":"boolean","repeatable":false,"default":false}`
+- `lsp: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false}`
+- `lsp: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
+- `stop: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
+- `panel: --stdio`: Speak MHP on standard input and output, one JSON message per line. `{"type":"boolean","repeatable":false,"route":"usage serve","protocol":"usageCompanion","default":false}`
+- `panel: --companion`: Serve the portable panel as a loopback browser companion `{"type":"boolean","repeatable":false,"default":false}`
+- `panel: --workspace <value>`: Use this directory as the workspace. `{"type":"string","repeatable":false}`
+- `panel: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false}`
+- `panel: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
+- `judge: --engine <value>`: Which judge answers: auto, same, separate or both. `{"type":"string","repeatable":false}`
+- `judge: --model <value>`: Choose the model for this run. `{"type":"string","repeatable":false}`
+- `judge: --separate <value>`: The separate source id, without a credential. `{"type":"string","repeatable":false}`
+- `judge: --budget-usd <value>`: Run cap in USD, exact to nine decimals. `{"type":"string","repeatable":false}`
+- `judge: --timeout-ms <value>`: Request timeout in milliseconds. `{"type":"string","repeatable":false}`
+- `judge: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `share: --cwd <value>`: Use this directory as the workspace. `{"type":"string","repeatable":false}`
 - `share: --json`: --json: Print the machine-readable result instead of the human preview. `{"type":"boolean","repeatable":false,"output":"json","default":false}`
 - `share: --mode <value>`: --mode full|conversation: Share the full session or the conversation only. `{"type":"string","repeatable":false}`
@@ -4028,9 +4756,9 @@ These are defaults; editor customizations take precedence.
 - `prompts: --chat <value>`: --chat active|new: Use the prompt in the active chat or a new one. `{"type":"string","repeatable":false}`
 - `prompts: --var <value>`: --var &lt;name=value&gt;: Set a prompt variable; repeat for more. `{"type":"string","repeatable":true}`
 - `prompts: --confirm`: --confirm: Confirm without asking. `{"type":"boolean","repeatable":false,"default":false}`
-- `exec <prompt> | exec - | exec --prompt-file <file>`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.
+- `exec <prompt> | exec - | exec --prompt-file <file>`: Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.
 - `scan-secrets <file> [--key-stdin] [--timeout <seconds>]`: auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin.
 - `playbook <status|record|settings ...>`: Show or change the orchestrator playbook journal for this workspace (starts no backend).
-- `mcp [--connection ID] | mcp <grant|revoke|kill|resume|status ...>`: Serve Muse Spark Code’s tools to other agents (Codex, Claude Code, Gemini CLI) over MCP; every write waits for your approval.
+- `mcp [--connection ID] | mcp <grant|revoke|kill|resume|status|serve-http|client ...>`: Serve Muse Spark Code’s tools to other agents (Codex, Claude Code, Gemini CLI) over MCP; every write waits for your approval.
 
 For full headless argument syntax, run `muse-spark-code-acp exec --help`, or see [the ACP guide](acp.md) and [headless/CI contract](ci.md).

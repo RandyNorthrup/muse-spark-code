@@ -4,6 +4,7 @@ import { isConversationShareItem } from './agentEvents'
 import {
   SHARE_DESTINATIONS,
   SHARE_LOCAL_DESTINATIONS,
+  SHARE_NETWORK_DESTINATIONS,
   SHARE_SCHEMA_VERSION,
   UI_TEXT,
 } from './constants'
@@ -12,6 +13,7 @@ import { redactSecrets } from './redact'
 
 const idSchema = z.string().check(z.minLength(1))
 const LOCAL_DESTINATIONS: ReadonlySet<string> = new Set(SHARE_LOCAL_DESTINATIONS)
+const NETWORK_DESTINATIONS: ReadonlySet<string> = new Set(SHARE_NETWORK_DESTINATIONS)
 const rangeSchema = z.strictObject({ from: idSchema, to: idSchema })
 const optionsSchema = z.strictObject({
   codeBlocks: z._default(z.boolean(), true),
@@ -128,7 +130,13 @@ export const confirmedShareSchema = z
     previewId: idSchema,
     request: shareRequestSchema,
   })
-  .check(z.refine((release) => LOCAL_DESTINATIONS.has(release.request.destination)))
+  .check(
+    z.refine(
+      (release) =>
+        LOCAL_DESTINATIONS.has(release.request.destination) ||
+        NETWORK_DESTINATIONS.has(release.request.destination),
+    ),
+  )
 
 /**
 Reuse ConversationDeps.isConfidentialWorkspace/the native host's same
@@ -153,6 +161,26 @@ export interface SharePrivacyPort {
   */
   normalisePaths(text: string): string
 }
+
+/**
+Every atomic marker a share scrub can emit. A marker is never a path: no
+later scrub rule may match inside it, across it, or treat the text after
+it as the start of a new absolute path (RVDFACPERR5 P2: `team/[user]/src`
+re-scrubbed to `team/[user][path]` because only `[home]` was exempt).
+One list feeds every exemption; a new marker goes here, never in a
+per-marker case. `[redacted path]` and `[redacted account]` are the
+`CONVERSATION_MODEL_TEXT` values sessionTransfer emits, repeated here as
+literals so this shared boundary carries no model-text block itself.
+*/
+export const SCRUB_MARKERS: readonly string[] = [
+  '[home]',
+  '[user]',
+  '[path]',
+  '[workspace]',
+  '[redacted]',
+  '[redacted path]',
+  '[redacted account]',
+]
 
 /** No privacy bypass in full mode; apply existing shared redaction last too. */
 export function scrubShareText(text: string, privacy: SharePrivacyPort): string {

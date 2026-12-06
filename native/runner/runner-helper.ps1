@@ -7,7 +7,8 @@ param(
     [string]$CacheKey,
     [string]$Setup,
     [string]$Command,
-    [string]$Timeout
+    [string]$Timeout,
+    [ValidateSet('resource')][string]$Admission
 )
 $ErrorActionPreference = 'Stop'
 foreach ($directory in @('runs','slots','cache')) { [IO.Directory]::CreateDirectory((Join-Path $Root $directory)) | Out-Null }
@@ -69,8 +70,11 @@ public static class MuseRunnerJob {
   public static void Start(string application,string command,string output) {
     if(command.Length>=32767) throw new InvalidOperationException("runner command line exceeds CreateProcess limit");
     // Direct inheritable file handles: no Start-Process pipe pump dies with SSH.
+    // Delete-shared: readers unlink the run's output once the record is
+    // observable even while the supervisor lingers shutting down; the
+    // release-before-record below still frees it promptly either way.
     using(SafeFileHandle input=CreateFile("NUL",0x80000000,3,IntPtr.Zero,3,0,IntPtr.Zero))
-    using(FileStream log=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.ReadWrite)) {
+    using(FileStream log=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete)) {
       if(input.IsInvalid) throw new System.ComponentModel.Win32Exception();
       Startup start=new Startup(); start.cb=(uint)Marshal.SizeOf(start); start.flags=0x100;
       ProcessInfo child=new ProcessInfo(); IntPtr attributes=IntPtr.Zero,handles=IntPtr.Zero; bool attributesReady=false;
@@ -119,6 +123,16 @@ public static class MuseRunnerJob {
       return code;
     } finally { if(child.thread!=IntPtr.Zero) CloseHandle(child.thread); if(child.process!=IntPtr.Zero) CloseHandle(child.process); CloseHandle(job); }
   }
+  // The supervisor's own stdout/stderr are the run's output file (Start
+  // duplicates the log handle into the child). Closing them is what lets
+  // the exit record mean settled: no handle on the run's files is held
+  // once the record is observable. Call only after the job drains, and
+  // write no console output afterwards.
+  public static void ReleaseOutput() {
+    IntPtr output=GetStdHandle(-11), error=GetStdHandle(-12);
+    if(output!=IntPtr.Zero && output!=(IntPtr)(-1)) CloseHandle(output);
+    if(error!=IntPtr.Zero && error!=(IntPtr)(-1) && error!=output) CloseHandle(error);
+  }
 }
 '@
 
@@ -164,7 +178,9 @@ switch ($Action) {
     'output' {
         $file = Join-Path (Get-RunPath $RunId) 'output'
         if (Test-Path -LiteralPath $file) {
-            $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+            # Delete-shared like the supervisor's own open: a concurrent
+            # deleter never waits out this stream.
+            $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             $bytes=[IO.MemoryStream]::new()
             try { $stream.CopyTo($bytes); Write-Protocol @{bytes=[Convert]::ToBase64String($bytes.ToArray())} }
             finally { $bytes.Dispose(); $stream.Dispose() }
@@ -183,6 +199,19 @@ switch ($Action) {
         try { $owner = [IO.File]::Open($allocation, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
         catch [IO.IOException] { Write-Protocol @{runId=$RunId;state='busy'}; break }
         try {
+            # A relocation probe grants no admission: read current load inside allocation.
+            if ($Admission -eq 'resource') {
+                $processors = @(Get-CimInstance Win32_Processor)
+                $unknown = @($processors | Where-Object {
+                    $null -eq $_.NumberOfLogicalProcessors -or $_.NumberOfLogicalProcessors -le 0 -or
+                    $null -eq $_.LoadPercentage -or $_.LoadPercentage -lt 0 -or $_.LoadPercentage -gt 100
+                })
+                $cores = ($processors | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+                $load = (($processors | Measure-Object LoadPercentage -Average).Average / 100) * $cores
+                if ($processors.Count -eq 0 -or $unknown.Count -gt 0 -or $null -eq $cores -or $cores -le 0 -or $null -eq $load -or $load -ge $cores) {
+                    Write-Protocol @{runId=$RunId;state='busy'}; break
+                }
+            }
             $slot = $null
             for ($i=0; $i -lt [int]$MaxJobs; $i++) {
                 $file = Join-Path (Join-Path $Root 'slots') $i
@@ -222,6 +251,11 @@ switch ($Action) {
             try { $creation=[IO.File]::Open(($cache+'.creating'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read) }
             catch [IO.IOException] {
                 [IO.File]::WriteAllText((Join-Path $run 'cache-busy'),'')
+                Initialize-RunnerJob
+                # The supervisor's own stdout/stderr are the run's output
+                # file: release them before announcing, so the record is
+                # observable only once the files are free to touch.
+                [MuseRunnerJob]::ReleaseOutput()
                 [IO.File]::WriteAllText((Join-Path $run 'exit.new'),(ConvertTo-Json -Compress @{runId=$RunId;state='ended';exitCode=75;reason='cacheBusy'}))
                 Move-Item -LiteralPath (Join-Path $run 'exit.new') -Destination (Join-Path $run 'exit.json'); break
             }
@@ -240,6 +274,11 @@ switch ($Action) {
         $code=[MuseRunnerJob]::Run($application,$line,([uint32]$Timeout * 1000))
         $run=Get-RunPath $RunId
         Remove-CacheLock (Join-Path (Join-Path $Root 'cache') $CacheKey) $RunId
+        # The job object is drained (active count zero above) and the run's
+        # processes are gone; the supervisor's own stdout/stderr are the
+        # last handles on the output file. Release them before announcing,
+        # so the exit record is observable only once the files are free.
+        [MuseRunnerJob]::ReleaseOutput()
         $result=@{runId=$RunId;state='ended';exitCode=[int]$code}
         if (Test-Path -LiteralPath (Join-Path $run 'cache-busy')) { $result.reason='cacheBusy' }
         [IO.File]::WriteAllText((Join-Path $run 'exit.new'),(ConvertTo-Json -Compress $result))

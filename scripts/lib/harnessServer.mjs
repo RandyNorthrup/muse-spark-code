@@ -12,6 +12,13 @@ import { buildTrafficHarness } from '../../test/harness/buildTraffic.mjs'
 import { build } from 'esbuild'
 import { buildScheduleHarness } from '../../test/harness/build-schedules.mjs'
 import { SCHEDULE_SCENES } from '../../test/harness/scheduleScenes.mjs'
+import { desktopSceneResponse } from '../../test/desktop/harness/lib/sceneServer.mjs'
+import {
+  DESKTOP_SCENES as DESKTOP_SCENE_LIST,
+  SCENE_READY,
+} from '../../test/desktop/harness/lib/scenes.mjs'
+
+export { DESKTOP_SCENES } from '../../test/desktop/harness/lib/scenes.mjs'
 
 export const LOOPBACK = '127.0.0.1'
 export const HARNESS_PATH = 'test/harness/index.html'
@@ -19,10 +26,17 @@ export const HARNESS_PATH = 'test/harness/index.html'
 // (`?bundle=models`, M95 lane M) for its scenarios, the chat's otherwise.
 export function bundleFor(scenario) {
   if (scenario.startsWith('usage-page-')) return 'usage'
+  if (scenario.startsWith('judge-setup-')) return 'judgeSetup'
   return scenario !== 'models-byo' && scenario.startsWith('models-') ? 'models' : 'main'
 }
 // Real time for one page; a hung browser fails rather than producing an empty result.
 export const PAGE_TIMEOUT_MS = 120_000
+// M111 lane QA: the desktop scenes live at /desktop-scene/<id> (their own
+// pages, not ?scenario= ones); each is captured at its contract size once
+// the scene marks itself ready. The registry is test/desktop/harness/.
+export const DESKTOP_SIZED_SCENARIOS = Object.fromEntries(
+  DESKTOP_SCENE_LIST.map((scene) => [scene.id, { width: scene.width, ready: SCENE_READY }]),
+)
 // Every `?scenario=` test/harness/index.html plays.
 export const TRAFFIC_SCENARIOS = [
   'team-traffic',
@@ -43,6 +57,14 @@ export const PLAYED_SCENARIOS = [
   'jump',
 ]
 export const SCENARIOS = [
+  'maker-approval',
+  'maker-approval-narrow',
+  'maker-serial-approval',
+  'maker-devices',
+  'maker-hardware-off',
+  'maker-wizard',
+  'maker-log',
+  'maker-preview',
   ...[
     'empty',
     'history-off',
@@ -64,6 +86,25 @@ export const SCENARIOS = [
   'prompt-library-narrow',
   'chat-sharing',
   'chat-sharing-narrow',
+  'devices-off',
+  'devices-pairing',
+  'devices-pairing-narrow',
+  'devices-connected',
+  'devices-waiting',
+  'devices-uncertain-narrow',
+  'devices-blocked-narrow',
+  'devices-unlink-narrow',
+  'devices-caps-narrow',
+  'devices-incompatible',
+  'devices-offline-narrow',
+  'devices-paused-narrow',
+  'devices-qr',
+  'devices-discovery',
+  'devices-owners',
+  'devices-prompts-narrow',
+  'devices-power',
+  'devices-blocked',
+  'devices-maker',
   'empty',
   'signin',
   'signin-nocli',
@@ -93,6 +134,8 @@ export const SCENARIOS = [
   'mention',
   'chips',
   'transcript',
+  // RLF-PINNED: the compaction card with its pinned constraints and Unpin.
+  'pinned-constraints',
   'chat-menu',
   'chat-menu-narrow',
   'chat-tool-menu',
@@ -101,6 +144,7 @@ export const SCENARIOS = [
   'filter',
   'modes',
   'modes-bypass',
+  'modes-hardware',
   'attach',
   'add-context',
   'markdown',
@@ -157,6 +201,10 @@ export const SCENARIOS = [
   'long',
   'editor',
   'history',
+  'sequences',
+  'sequences-narrow',
+  'sequences-run',
+  'session-lists',
   'resume',
   'narrow',
   'usage',
@@ -199,6 +247,12 @@ export const SCENARIOS = [
   'question-filled',
   'reply-menu',
   'reply-chip',
+  'feedback',
+  'feedback-narrow',
+  'feedback-preview',
+  'feedback-preview-narrow',
+  'feedback-sent',
+  'feedback-sent-narrow',
   'quote-menu',
   'quote-chip',
   'approval-tool',
@@ -223,6 +277,7 @@ export const SCENARIOS = [
   'restored',
   'rtl',
   'history-archived',
+  'history-bookmarked',
   'long-patch',
   'size-refused',
   'notice-repeat',
@@ -267,7 +322,9 @@ export const SCENARIOS = [
   'share-narrow',
   'verify',
   'board',
+  'board-narrow',
   'bestofn',
+  'bestofn-narrow',
   'plan',
   'plan-brief',
   'plan-narrow',
@@ -284,10 +341,14 @@ export const SCENARIOS = [
   'models-configure',
   'models-errors',
   'models-credential',
+  'models-credential-gemini',
+  'models-table',
   'models-test',
   'models-test-cost',
   'models-test-failed',
   'models-models',
+  'models-roles',
+  'models-agents',
   'models-privacy',
   'models-suggestions',
   'models-confirm',
@@ -300,9 +361,19 @@ export const SCENARIOS = [
   'models-table-filtered',
   'models-undo',
   'models-import',
+  // D241: the Vault section with one retired entry and its Undo.
+  'models-vault-retired',
   'models-narrow',
+  'judge-setup-scan',
+  'judge-setup-recommend',
+  'judge-setup-recommend-advanced',
+  'judge-setup-install',
+  'judge-setup-done',
   'report',
   'report-narrow',
+  // Lane REPORTFLOW: the nothing-can-connect hint (axe runs it; the visual
+  // manifest gains its baseline on review, never here).
+  'report-connect',
   'legal',
   'legal-narrow',
   'legal-preview',
@@ -358,6 +429,12 @@ export async function serveRepo(repoRoot) {
   let scheduleBuild
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', `http://${LOOPBACK}`)
+    const desktopScene = await desktopSceneResponse(repoRoot, url)
+    if (desktopScene !== undefined) {
+      response.writeHead(desktopScene.status, { 'content-type': 'text/html; charset=utf-8' })
+      response.end(desktopScene.body)
+      return
+    }
     if (url.pathname === '/usage-harness.js') {
       response.writeHead(200, { 'content-type': 'text/javascript' })
       response.end(fixture.outputFiles[0].contents)
@@ -398,6 +475,8 @@ checks pass or reports why they did not. The wide column keeps the
 scrollbars headless Chrome otherwise hides, as its check measures one.
 */
 export const SIZED_SCENARIOS = {
+  'board-narrow': { width: 320, ready: '#board-listbox' },
+  'bestofn-narrow': { width: 320, ready: '.bestofn-panes' },
   ...Object.fromEntries(
     TRAFFIC_SCENARIOS.map((scenario) => [
       scenario,
@@ -409,7 +488,16 @@ export const SIZED_SCENARIOS = {
   'usage-page-narrow': { width: 320, ready: '.usage-page[aria-busy="false"]' },
   'prompt-menu-narrow': { width: 320, ready: '.popover-pointer' },
   'prompt-library-narrow': { width: 320, ready: '.prompt-library' },
+  'sequences-narrow': { width: 320, ready: '.sequences-list li' },
   'chat-sharing-narrow': { width: 320, ready: '.chat-share-preview' },
+  'devices-pairing-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-uncertain-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-blocked-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-unlink-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-caps-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-offline-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-paused-narrow': { width: 320, ready: '[data-devices-ready]' },
+  'devices-prompts-narrow': { width: 320, ready: '[data-devices-ready]' },
   'questions-waiting-narrow': { width: 320, ready: '.attention-dock, .question' },
   'questions-open-narrow': { width: 320, ready: '.attention-dock, .question' },
   'questions-chip-narrow': { width: 320, ready: '.attention-dock, .question' },
@@ -423,6 +511,7 @@ export const SIZED_SCENARIOS = {
   'questions-expired-narrow': { width: 320, ready: '.attention-dock, .question' },
   help: { width: 1000, ready: '#reference-search' },
   'help-narrow': { width: 320, ready: '#reference-search' },
+  'maker-approval-narrow': { width: 320, ready: '#maker-approval-title' },
   'schedules-v2-background-narrow': { width: 320, ready: '.schedule-v2-consent' },
   'schedules-v2-list-narrow': { width: 320, ready: '[data-schedule-ready]' },
   'schedules-v2-editor-narrow': { width: 320, ready: '.schedule-v2-editor' },
@@ -432,6 +521,11 @@ export const SIZED_SCENARIOS = {
   judge: { width: 690, ready: '.judge-status' },
   'judge-slow': { width: 690, ready: '.judge-status' },
   'judge-usage': { width: 690, ready: '[role="dialog"]' },
+  'judge-setup-scan': { width: 690, ready: '.js-panel section' },
+  'judge-setup-recommend': { width: 690, ready: '.js-panel section' },
+  'judge-setup-recommend-advanced': { width: 690, ready: '.js-advanced[open]' },
+  'judge-setup-install': { width: 690, ready: '.js-panel section' },
+  'judge-setup-done': { width: 690, ready: '.js-panel section' },
   'plan-notice-narrow': { width: 320, ready: '#chatgpt-plan-title' },
   'plan-limit-narrow': { width: 320, ready: '#chatgpt-plan-title' },
   'plan-usage-narrow': { width: 320, ready: '#usage-title' },
@@ -440,6 +534,9 @@ export const SIZED_SCENARIOS = {
   'elicitation-narrow': { width: 320, ready: 'form' },
   'legal-narrow': { width: 320, ready: '[role="dialog"]' },
   'report-narrow': { width: 320, ready: '[role="dialog"]' },
+  'feedback-narrow': { width: 320, ready: '[role="dialog"]' },
+  'feedback-preview-narrow': { width: 320, ready: '[role="dialog"]' },
+  'feedback-sent-narrow': { width: 320, ready: '[role="dialog"]' },
   'chat-menu-narrow': { width: 320, ready: '[role="menu"]' },
   'chat-tool-menu-narrow': { width: 320, ready: '[role="menu"]' },
   'column-narrow': { width: 320, ready: '[data-column-checked], .harness-report' },

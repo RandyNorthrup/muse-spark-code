@@ -4,6 +4,7 @@
 // paths, credentials and account identifiers rather than silently storing them.
 import * as z from 'zod/mini'
 import { nonnegativeUsdSchema, type legacyUsdSchema } from './usdSchema'
+import { accountIdSchema } from './accountId'
 import {
   USAGE_HEADER_MAX_CHARS,
   USAGE_ID_MAX_CHARS,
@@ -121,6 +122,7 @@ export const usageTokensSchema = /* @__PURE__ */ z.strictObject({
   cacheWrite: z.optional(usageCountSchema),
   cacheWrite5m: z.optional(usageCountSchema),
   cacheWrite1h: z.optional(usageCountSchema),
+  cacheWrite12h: z.optional(usageCountSchema),
   output: z.optional(usageCountSchema),
   reasoning: z.optional(usageCountSchema),
   estimated: z.optional(z.boolean()),
@@ -188,6 +190,11 @@ export function recordSchemaWith<V extends number, C extends CostSchema>(version
       retryDelayMs: z.optional(usageAmountSchema),
       session: z.optional(usageIdSchema),
       packedAvoided: z.optional(usageCountSchema),
+      // 4-H4: estimated fixed-prefix costs of the request (definition
+      // and rules tokens at the chars-per-token rule); absent on
+      // records written before the meters and on backends without them.
+      definitionTokens: z.optional(usageCountSchema),
+      rulesTokens: z.optional(usageCountSchema),
       headers: z.optional(usageHeadersSchema),
     })
     .check(z.refine(isWithinRecordCap))
@@ -237,6 +244,10 @@ export function limitSchemaWith<
       ),
       // No arbitrary JSON: account/key responses must be normalised first.
       raw: z.optional(usageHeadersSchema),
+      // The credential identity the observation arrived under (a key digest,
+      // never the secret): selection drops a row stamped for a different
+      // account, so a replaced key stops using the old quota.
+      observedAccount: z.optional(z.string()),
     })
     .check(z.refine(isWithinRecordCap))
 }
@@ -254,7 +265,6 @@ export type UsageJournalEntry = z.infer<typeof usageJournalEntrySchema>
 
 // M102 extends its record schemas with these fields once its journal lands.
 // Absence denotes a pre-M108 record; the reader resolves it to `default`.
-import { accountIdSchema } from './accountId'
 
 // Pure factory: only tests spread these fields, so production bundles drop them.
 export const usageAccountFields = /* @__PURE__ */ (() => {

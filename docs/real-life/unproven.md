@@ -7,7 +7,7 @@ A test was deleted when it:
 - used a stand-in or invented data: `vi.fn`/`vi.spyOn`/`vi.stubGlobal` returning made-up answers, the hand-written `vscode` module (`test/unit/mocks/vscode.ts`), the fake Muse Code CLI (`test/e2e/fake-muse/`), the Action's fake agent and scripted transport (`test/action/`), a fake Model API, Git, GitHub or MCP server, or a helper built on one of those;
 - or only checked that some text, key, name or file exists (in source, config, a workflow, docs, a manifest, a build output or a list the test pinned itself).
 
-Counts: 187 test files deleted (1943 test titles), 99 tests removed from 31 files that keep real tests, and 74 helpers, fixtures and fake-suite scripts deleted with them.
+Counts: 187 test files deleted (1943 test titles), 119 tests removed from 32 files that keep real tests, and 74 helpers, fixtures and fake-suite scripts deleted with them.
 
 ## Deleted test files
 
@@ -3228,3 +3228,557 @@ it measured; nothing in the merged tree replaces its migration claims. The
 schedule own-cap check (`assertScheduleOwnCap`) likewise stays here: no paid
 fire could run while delivery is uncertified
 (`docs/real-life/pr207-2026-10-18.md`).
+
+## Rewritten on lane RLF-PLAYBOOK (2026-10-30)
+
+`test/unit/playbookConversation.test.ts` (52 cases) drove the conversation
+over a scripted window, scripted pickers and a scripted backend. 32 cases
+moved onto the real composition in the same file (the real conversation over
+the real window, worker, journal and git repository): ordinary and over-bound
+reviews, the taken best-of-N attempt as a child, the review ticket's charter,
+bind, watch and cancel paths, dispatch and admission rounds and their ends,
+lease-exclusion refusals in the policy's own words, live rows, replays,
+conversation end, and the notice paths that need no picker. The rest leave
+the unit suite: only a real model turn makes a real child session, with its
+own items and stored patches, and VS Code's pickers exist only in a real VS
+Code. Each entry below names the exact real-life steps a person follows in
+the packed product. All of them start the same way: install the packed
+extension in VS Code, open a git workspace with the playbook enabled, and
+work on the Model API backend unless the entry says otherwise.
+
+### test/unit/playbookConversation.test.ts (20 titles leave; the offer and hook-output slivers of one moved case leave with them)
+
+- `a review turn > gives the window the files the host saw each child change, and nothing a model said`
+  1. Delegate a small edit of one tracked file to a subagent and let it finish.
+  2. Review that file: expect a playbook review — the round is counted and told (`Orchestrator Playbook: <module> …`), and the journal records the child and its file.
+  3. In the same conversation, review a tracked file no child changed: expect an ordinary review — sent exactly as written, no counted round, no journal records.
+- `a review turn > reads a child’s stored patch for the files it changed, from the child’s own session`
+  1. Delegate an edit to a child whose rows keep the edit only as a stored patch (an older or resumed session whose rows carry a stored output but no changed-files list).
+  2. Review the edited file: expect a playbook review counted with the stored patch's files; the journal names the child's file.
+- `a review turn > reads a stored patch whole, however many pages it takes`
+  1. Have a child make an edit whose stored patch is larger than one 256 KiB page, kept as in the previous entry.
+  2. Review the edited files: expect every file the patch names to be counted — paging never drops a file.
+- `a review turn > reports a stored patch that never ends, or that does not read as one, and reviews on`
+  1. Back up the child's `<sessionId>.json` in the backend's session directory, then garble its stored patch bytes (truncate the document mid-way, or replace it with text that is not a patch document).
+  2. Review the file: expect the warning `Playbook finding for <child>: the contribution could not be read. This child’s round was counted.`, and the review to proceed.
+  3. Restore the backup.
+- `a review turn > takes a child whose own items say it changed nothing for no child at all`
+  1. Delegate a question the child answers without editing anything.
+  2. Review: expect an ordinary review — no charter, no counted round, no playbook notices at all.
+- `a review turn > reports a child whose session cannot be read, and reviews on`
+  1. Delegate an edit to a child and let it finish.
+  2. Move the child's `<sessionId>.json` out of the backend's session directory (keep it, to restore).
+  3. Review the file: expect the `the contribution could not be read` finding for that child, and the review to proceed.
+  4. Restore the session file.
+- `a review turn > reports a child that changed more files than the journal can hold, and cuts nothing to fit`
+  1. Have a child create 5,001 small files (a script writing numbered files).
+  2. Review: expect the warning naming the child with `changed-file count: 5,001; bound: 5,000`, the child reported blocked with no files, and nothing cut to fit.
+- `a review turn > opens two children’s rounds that work unasked, owing nothing for it`
+  1. Delegate two independent edits to two children.
+  2. Review both files: expect one counted round per child, no warnings, and no amounts owed — unasked work is reviewed, not billed.
+- `a review turn > reports a %s contribution against its child and lets a clean second child proceed` (%s = nameWithheld)
+  1. Have one child edit a file whose name reads as a secret (a token-like string of 24 or more characters in the name), and a second child edit an ordinary file.
+  2. Review both: expect the warning `Playbook finding for <child>: a file whose name is withheld reads as a secret. This child’s round was counted.` — naming the child but never the filename — beside the clean child's counted round.
+  3. Review again without new work: expect the same blocked marker re-sent, and still only one warning.
+- `a review turn > reports a %s contribution against its child and lets a clean second child proceed` (%s = patchTooLarge)
+  1. Have one child make an edit whose stored patch is larger than 2,097,152 bytes, kept as a stored patch only, and a second child edit an ordinary file.
+  2. Review both: expect the warning `Playbook finding for <child>: the patch is <size>, above the 2,097,152 bound. This child’s round was counted.` beside the clean child's round.
+  3. Review again without new work: expect the same blocked marker re-sent, and still only one warning.
+- `a review turn > reports a %s contribution against its child and lets a clean second child proceed` (%s = patchUnreadable)
+  1. Back up the first child's `<sessionId>.json`, garble its stored patch bytes as above, and have a second child edit an ordinary file.
+  2. Review both: expect the `the contribution could not be read` finding for the first child beside the clean child's round.
+  3. Review again without new work: expect the same blocked marker re-sent, and still only one warning.
+  4. Restore the session file.
+- `a review turn > reports a %s contribution against its child and lets a clean second child proceed` (%s = identityUnreadable)
+  1. Have one child edit a file, then delete that file (or revoke read permission) before the review, so its identity cannot be told; have a second child edit an ordinary file.
+  2. Review both: expect the `the contribution could not be read` finding for the first child beside the clean child's round.
+  3. Review again without new work: expect the same blocked marker re-sent, and still only one warning.
+- `a review turn > reports a %s contribution against its child and lets a clean second child proceed` (%s = tooManyFiles)
+  1. Have one child create 5,001 small files and a second child edit an ordinary file.
+  2. Review: expect the `changed-file count: 5,001; bound: 5,000` finding for the first child beside the clean child's round.
+  3. Review again without new work: expect the same blocked marker re-sent, and still only one warning.
+- `a review turn > reads a blocked contribution again after a new round for that child`
+  1. Reach a blocked child as in any entry above (for example an unreadable session).
+  2. Delegate a new round of work to the same child.
+  3. Review: expect the contribution read fresh — a new finding id — and told again, with a second warning.
+- `a review turn > reads a blocked contribution again after the child’s first live row`
+  1. Reach a blocked child as in any entry above.
+  2. Start the child on new live work, so a fresh subagent row appears.
+  3. Review: expect the contribution read fresh and told again.
+- `the notice’s button > records disputed and residual answers as the person gave them, and asks nothing about an answered finding`
+  1. Run a counted review that leaves three open findings on one module, with a fourth finding already answered.
+  2. Press the playbook button on the rounds notice: a quick pick lists the open findings, each ticked as fixed.
+  3. Untick every finding: each is asked about in turn. Answer one `Disputed` with the reason `  It is intended.  ` (padded on purpose); answer the next `Named Residual` with a name, a why-safe and a follow-up; dispute the last.
+  4. Expect the journal to record the answers exactly as given — the disputed reason trimmed to `It is intended.` — the answered finding never asked about, and the notice `Playbook checks passed.`
+- `the notice’s button > takes every finding left ticked as fixed`
+  1. Run a counted review that leaves two open findings.
+  2. Press the playbook button and leave both findings ticked: expect both recorded fixed.
+- `the notice’s button > writes nothing when a picker is dismissed half way`
+  1. Run a counted review that leaves two open findings.
+  2. Press the playbook button, untick both, answer the first finding, then dismiss the second finding's picker (Esc).
+  3. Expect no answers recorded at all — a dismissed picker writes no half record.
+- `the notice’s button > records the design decision’s four fields when a redesign is due`
+  1. Set the team's patch-rounds maximum low and run counted reviews past it, until the module's standing calls for a redesign.
+  2. Press the playbook button: four input boxes ask, in order, `Class of Failure`, `Why the patches did not end it`, `Structural Change That Removes the Failure`, and `Decision in the Plan`.
+  3. Fill all four: expect the design decision recorded with the four fields as given.
+- `the notice’s button > asks which module when more than one is open`
+  1. Run counted reviews that leave two modules with open findings.
+  2. Press the playbook button: a quick pick titled `Orchestrator Playbook` lists the two modules.
+  3. Pick one, then dismiss its first question: expect nothing recorded — the picked module was the one asked about.
+- `what a followed conversation is told > shows each why-note, offer and counted round with the playbook’s button` (the offer sliver; the why-note, rounds and failure fan-out moved into the suite)
+  1. Set the team's patch-rounds maximum low and run counted reviews past it.
+  2. Expect the redesign offer as a warning notice with the playbook button: `Playbook: write a design decision for <module> before dispatching its redesign.`
+- `what a followed conversation is told > shows each why-note, offer and counted round with the playbook’s button` (the hook-output sliver)
+  1. Add a repository hook that prints a marker line (for example a `pre-commit` hook that echoes a fixed sentence).
+  2. Run a review and let its round verify.
+  3. Expect a warning notice without the button, carrying the hook's marker output.
+
+## Removed when the screen-recording drivers were bound (RLF-RECORDING, 2026-10-24)
+
+The macOS driver's and the Linux driver's tests ran the drivers over a
+scripted helper process and a scripted portal port, hand-written stand-ins
+for the native helpers. They went with the binding; what the real helpers
+prove now is in `test/unit/macosRecorderDeps.test.ts` (the signed helper app,
+real `codesign`, the helper's own `--probe`) and `test/unit/portalRecord.test.ts`
+(the C helper on a real session bus, decoded by a real `dbus-monitor`).
+
+### test/unit/macosRecording.test.ts (whole file)
+
+- `macos driver availability > refuses without a trusted-helper verifier`
+- `macos driver availability > leaves the check inconclusive when spawning fails`
+- `macos driver availability > refuses as probe when the helper answers malformed JSON`
+- `macos driver start > refuses the run when the recorder will not spawn, and removes the directory`
+- `macos driver start > ends the helper when its command channel is dead`
+- `macos driver start > fails the run on a malformed helper frame and waits for the helper to exit`
+- `macos driver start > stops by asking and waiting for the helper, never by killing it`
+- `macos driver start > starts without a suspend subscription and refuses a byte bound outside the helper`
+- `macos driver start > delivers nothing when the helper writes no file`
+
+Unproven until a real macOS recording runs through the packed product: a
+malformed or out-of-order helper frame fails the run and waits for the
+helper's exit; Stop asks and waits and never kills; a dead command channel
+ends the helper; a run whose helper writes no file delivers nothing.
+
+### test/unit/linuxRecording.test.ts (the driver blocks; the latest-recording discovery stays)
+
+- `linux screen driver availability > reports unavailable when the encoder probe fails`
+- `linux screen driver availability > reports remote when there is no local screen`
+- `linux screen driver start > refuses the run when portal setup fails`
+- `linux screen driver start > runs audio through the default daemon with node ids only`
+- `linux screen driver start > refuses video without the portal descriptor`
+
+Unproven until a recording runs on a desktop with xdg-desktop-portal: the
+pipeline the driver builds for sound, the descriptor reaching GStreamer, and
+a setup failure leaving no portal session or file behind.
+
+## Lane RLF-NOSTUBS (2026-10-30, branch rec/rlf-nostubs)
+
+Cases the 2026-10-17 real-code-only rule moved off stand-ins that only a
+live dependency proves. Per-item record: `docs/certification/rlf-nostubs.md`.
+
+### test/unit/subscriptionCredential.test.ts (the down-store redaction case; the rest stays over real temp files)
+
+- `redactionKeys()` contributes no pasted literal when the OS secret store
+  is down (`StoreUnavailableError`), instead of breaking the save. The old
+  case rejected a hand-written `getApiKey`; no unit test can fail the real
+  OS store, so real use proves it: on a Linux machine, sign the packed
+  agent in (the Model API key stored in secret-service), start a headless
+  run that saves sessions, then stop secret-service so key reads fail
+  while the run continues; the saves succeed and the persisted session
+  files carry no pasted-key literal.
+
+### test/unit/mediaJobRun.test.ts (the stalled-share sample cases; the rest stays over real runs)
+
+- `settles a running encoder whose output stat never answers (a stalled share)`: the bounded sample fails the conversion instead of hanging, and the encoder is ended. The old case injected a never-settling `statOutput`; only a genuinely stalled filesystem proves it: on a Windows machine, map a network share, start a media conversion whose output lands on the share, then stall the share mid-conversion (disconnect the network or suspend the server); the conversion fails bounded with the job failure and no encoder process is left behind.
+- `settles an encoder that exits cleanly whose output stat never answers (a stalled share)`: same stall with an encoder that exits 0; the conversion still fails bounded. Same real-life steps with a conversion that finishes while the share is stalled.
+
+### test/unit/providerSpendTerminal.test.ts (the report-content cases; refusals, key isolation, windows and auth stay over the real temp file and loopback)
+
+The old cases scripted provider answers the suite invented (`ANTHROPIC_USAGE`, `ANTHROPIC_COST`, DeepSeek and OpenRouter bodies) for request shapes `src/core/providers/providerSpend.ts` marks UNVERIFIED (documentation research, never a live capture). Only the live APIs prove the shapes and the rendering; the live run below also verifies each request shape, and a capture from it is what a future content test must be written from (AGENTS.md rule 14).
+
+- `shows the provider figures next to our estimate and the difference`: the Anthropic usage and cost reports render beside the journal's estimate with the difference, and both report requests carry the admin key alone. Real use proves it: sign the packed agent in, store an Anthropic admin key (`auth set --provider anthropic --admin`) and an inference key (`auth set --provider anthropic`), make some metered Model API use so the journal holds an estimate, then run `providers usage anthropic --days 9`; the report shows Anthropic's figures with `Our estimate` and the difference, and a capture of the two report requests shows the admin key on both and the inference key on neither.
+- `emits machine-readable JSON on request`: `providers usage anthropic --days 30 --output json` prints the provider, the report's total and the estimate as JSON. Same setup as above; the printed JSON carries the live report total and the journal estimate.
+- `shows provider figures alone when the journal recorded nothing`: with no journal spend for the provider the report shows alone, never against a zero. Same setup with a fresh journal (no metered use yet); the report shows with no `Our estimate` line.
+- `shows the DeepSeek balance with no comparison`: the DeepSeek balance renders with no estimate comparison. Store a DeepSeek key (`auth set --provider deepseek`), then run `providers usage deepseek --days 30`; the balance and currency show with no difference line.
+- `shows OpenRouter key usage from the captured fields`: the OpenRouter key report renders. Store an OpenRouter key (`auth set --provider openrouter`), then run `providers usage openrouter --days 30`; the key usage shows.
+
+## Lane RLF-M109 (2026-10-30, branch rec/rlf-m109; its two CHANGELOG lines moved here by CC-INT8, 2026-10-31)
+
+The agent secret use of D243 and the key-store migration into the vault are
+built; the real broker and feeder suite passes on a Mac, and no step below was
+used through the packed product. Per-item record, with the steps:
+`docs/certification/rlf-m109.md` section 7.
+
+- The terminal agent and headless runs move their stored keys into the vault
+  (the Model API key, each provider's record, the ChatGPT sign-in, pooled
+  account keys): copied, verified, mirrored as keys rotate, read back from the
+  vault once a slot retires. Unproven until the packed agent does it with a
+  stored key in a fresh HOME.
+- Headless runs use vault secrets in shell commands behind the person's
+  ceiling (`exec --vault`, environment and standard-input secrets, the grant
+  and the `vault policy` ceiling, the broker-to-feeder delegation, scrubbed
+  output). Unproven until a packed run does it on a Mac and on Linux.
+- The README section on `exec --vault` ("Local headless `exec --vault`"), held
+  out of `README.md` by CC-INT9 (2026-10-31) with the two lines above; its text
+  waits in `docs/certification/rlf-m109.md` section 7 and returns after the
+  same run.
+
+## Lane RLF-ORCHEXT (2026-10-31, branch rec/rlf-orchext; its CHANGELOG entry and three README edits held out by CC-INT9, 2026-10-31)
+
+An external ACP agent as the conversation's orchestrator (D250) is built and
+proven over a real ACP agent process, the real loopback `team` endpoint and the
+real stdio bridge; it has not been used through the packed product. Its
+sentences wait in `docs/certification/rlf-orchext.md` ("Waiting list"), with
+the steps that release them:
+
+- The Orchestrator slot offers Claude Code, Codex, Gemini CLI, Copilot, Muse
+  Spark Code's own agent and the agents added in `museSpark.teamExternalAgents`;
+  the agent runs as itself, is handed the team tools and their instructions,
+  streams into the panel, and Stop cancels its turn. Unproven until the lead's
+  Claude Code check (the record's nine steps, in the packed VSIX with a fresh
+  user-data folder) shows each step.
+- The same with Muse Spark Code's own packed agent on
+  `muse-spark-1.3-contributor` (expected 8 Muse requests, cap 12, counted from
+  the session records). Unproven until that run is made.
+- The worker leg (a delegated task on a contributor-tier worker) is not part of
+  these sentences: external agents lead but are not workers.
+
+## Native hosts re-landed without their scripted runtimes (RLF-HOSTSLAND, 2026-10-30)
+
+The M104 native hosts landed on int with every hand-written runtime deleted
+(`hosts/jetbrains/test/fixtures/*.py`, `hosts/eclipse/tests/fixtures/runtime.py`,
+`hosts/visualstudio/Test/fake-runtime.mjs`; the Xcode fake died in RLF-M104GX).
+The suites that only made sense against a scripted peer are deleted with them;
+what they claimed stays unproven until a real `panel --stdio` run or a real
+editor run proves it:
+
+- JetBrains: panel delivery order and approval round-trips through JCEF
+  (`NativePanelFixture`, `panel-runtime.test.mjs`), Tab completion against a
+  scripted runtime (`NativeTabTest`), lifecycle and process-tree teardown
+  timing (`NativeLifecycleTest`, `RuntimeProcessTest`, `RuntimeStressTest`),
+  and the embedded browser surface (`NativeBrowserTest`).
+- Eclipse: MHP version negotiation against a scripted peer (`SessionTest`,
+  `runtime-fixture.test.mjs`).
+- Visual Studio: runtime start/stop and packaging against `fake-runtime.mjs`
+  (`RuntimeAndPackageTests`); the whole host waits for the Windows machine.
+- Emacs: xwidget/browser preference, agent-shell client sanitization at
+  creation, and stop/cancellation isolation were proven only against
+  `cl-letf` stand-ins for the outside agent-shell/acp.el libraries; those
+  tests are deleted and the behaviours wait for a run with the real
+  libraries installed. URL validation, credential stripping and real-child
+  cleanup stay proven by the remaining ERT tests.
+- Zed: the Rust extension (hosts/zed/src/lib.rs) is unbuilt on this rig (no
+  Rust toolchain); register.py/launch.py are proven by their real-subprocess
+  tests. The mocked-exec tests are deleted.
+- Sublime: the whole suite ran on a hand-written `sublime` module double;
+  deleted. The plugin waits for a run inside Sublime Text.
+- Qt Creator: mocked-exec tests deleted; the launch bootstrap and Lua shim
+  are proven headless. The in-IDE run waits for Qt Creator.
+- Visual Studio: ProtocolTests (a hand-written FakeHost) and
+  RuntimeAndPackageTests (fake-runtime.mjs) are deleted. The remaining
+  suites compile on Linux but run only on Windows (net48); the host waits
+  for the lead's Windows PC.
+- Xcode: ported from RLF-M104GX (its fake runtime already deleted there);
+  every leg waits for the Mac mini.
+- Native release plumbing: the GX lineage's `hosts-native.yml` workflow and
+  its release.yml fences (`test/hostApi/workflow.test.mjs`) are not landed;
+  they assert a release pipeline shape int does not have. A distribution
+  lane must port them against int's release workflow.
+
+### Still unproven after the independent check (RVHOSTS, 2026-10-30)
+
+- Emacs, Neovim, Zed and Qt Creator harnesses do not start
+  `dist/acp.js panel --stdio`. They check launch arguments. A green run
+  is not a panel-protocol proof.
+- The Neovim harness command fails on Neovim 0.10.4 (`-i NONE` does not
+  write ShaDa, so the following history assertion fails). It passes on
+  the pinned 0.12.6, which the Neovim README requires.
+- Sublime Text Build 4200 starts on linuxlt. It does not need another
+  machine, and an unregistered copy starts without a purchased licence.
+  Nothing has driven the package inside the editor. The README no longer
+  points at the deleted `hosts/sublime/test` suite.
+- Eclipse browser tests still need WebKitGTK, which is not installed here.
+- Visual Studio's net48 suites need the lead's Windows PC. Xcode's XCTest
+  target needs the Mac mini. Zed's Rust extension is unbuilt (no Rust
+  toolchain on this rig). Live conversation, approval, session-reload and
+  tab-completion legs were not run.
+- MHP on this branch was then 1.5.0 (RLF-HOSTS2 moved it to 1.6.0;
+  see the section below). Lane B's extra editors (`hosts/mhp-python`,
+  Jupyter, NetBeans, Spyder, RStudio) are still not on this branch,
+  and lane A's held pull request checkout has no runtime adapter
+  consumer yet.
+
+### After the second native-hosts pass (RLF-HOSTS2, 2026-11-01)
+
+The shim suites now start this tree's real `dist/acp.js`; what only the
+deleted stand-ins claimed, and what no suite here can yet prove:
+
+- The loopback companion panel transport (`panel --companion`, M104
+  lane C) is on int since round 10: the Emacs, Neovim, Zed, Qt Creator
+  and Sublime suites prove each shim's live child serves its page and
+  Stop ends it (CC-INT11 batch B). Session pairing and F1–F56 in a real
+  browser stay unproven until a run opens the page in one.
+- Supervised legs (`supervise`, `stop`) refuse in this lane's agent
+  sandbox (`PrivateRootRefused`: `/` is uid 65534, and the owner-only
+  root admits only root or the caller above it). The suites carry
+  them for a normal machine; the lead runs them outside the sandbox.
+- Emacs: `muse-spark-start` through agent-shell's ACP client (the
+  package is a separate install; nothing here drives it), and the
+  xwidget-versus-browser preference for a supplied `/panel` link.
+- Neovim: the CodeCompanion adapter (credential blanking, chat
+  cancellation, preserving other agents' chats) and failed-kill or
+  late-exit ownership, which only a real CodeCompanion install and a
+  failing process prove; the Windows explicit-opener refusal, which
+  only Windows proves. Inline (Tab) completion needs `--tab`, a stored
+  key and consent, none of which a headless run here supplies.
+- Zed: the generated settings and tasks inside Zed itself (the Agent
+  Panel run, `task::Spawn`), and the compiled extension installed
+  (its LSP command against a live worktree). The WASM builds here;
+  no Zed GUI test harness exists upstream.
+- Qt Creator: the Lua plugin inside Qt Creator (menu actions, Process
+  ownership, pending-lookup cancellation, stop retries) — formerly
+  claimed by an API-double suite in Neovim's Lua VM, now deleted.
+  Qt Creator 18.0.2 runs on this rig (extracted `.deb`, offscreen)
+  and carries the Lua plugin, but no headless entry point drives a
+  Lua plugin's actions, so an interactive in-editor run must prove
+  it. The Python bootstrap is proven against the real agent.
+- Sublime: the refusal dialogs themselves (duplicate start, unsafe
+  launch URL, stop failure, unexpected-exit notice) — each shows a
+  `sublime.error_message` dialog that holds the editor's main thread
+  until a person dismisses it, so the headless in-editor suite
+  proves the launch, the opener route and the exit cleanup but not
+  the dialogs; the shipped Python 3.14 plugin host (build 4205+),
+  the LSP package route, and window-close/package-unload cleanup
+  also wait for an interactive run. The same package code ran here
+  under build 4200's 3.8 host.
+- MHP 1.6 in a live native host: the theme relay, the `attachments/*`
+  binding, the questions count, the schedule hold and the GitHub
+  lease are each proven by committed suites over the real runtime
+  and, for JetBrains and Eclipse, by the hosts' own builds and the
+  conformance runs at `mhp/1.6.0`; no packed-product run through a
+  real IDE window has shown the theme re-colour, attached a file
+  picked in an IDE, or used a lease from a signed-in editor. A live
+  screenshot attach also needs XDG Desktop Portal and a DBus
+  session, which this rig lacks (the refusal is said and asserted).
+- Scheduled-prompt delivery onto a native window stays uncertified:
+  `SCHEDULE_EDITOR_DELIVERY_CERTIFICATION` reads not-ready, so the
+  native hold degrades to a warning and a notice like the bridge.
+- The Visual Studio and Xcode hosts carry the 1.6 pins and the theme
+  senders but were not compiled here; their suites run on the lead's
+  Windows PC and the Mac mini.
+- Lane A's held pull request checkout (records, holds, trust card)
+  is not ported: this branch's runtime pull-request adapter has no
+  checkout action to consume it. Lane B's extra editors
+  (`hosts/mhp-python`, Jupyter, NetBeans/`mhp-java`, Spyder,
+  RStudio) wait on the companion transport above.
+
+### After Visual Studio's first real run (CC-M104GW, 2026-11-02)
+
+The Visual Studio host now builds, installs into an experimental instance and
+opens its panel on the packed agent; the page shows what the runtime sends and
+the 13 runnable contract legs pass (`docs/certification/cc-m104gw.md`). What
+that run does not prove:
+
+- The modal dialogs (`ui/confirm`, `ui/input`, `ui/pick`, `ui/notify`,
+  `ui/openFile`, `ui/saveText`): each waits for a person, and no stand-in may
+  answer one. Paid consent's popup in this host is the same dialog.
+- Tab ghost text (`tab-completion` waits for live generation), the theme
+  re-colour on a theme switch, the panel's reload path in a real page, `commands/*`
+  from a real registration, What's New and the other presentation surfaces
+  (refused by name), accessibility and high contrast.
+- A real conversation, an approval or a session reload through this panel: no
+  model call was made; the legs wait in the contract.
+- Solution trust: the host always offers `trusted: false`. A trust adapter and
+  the `workspace` group are owed, so the panel runs as in an untrusted folder.
+- Visual Studio 2026: not installed on this PC, so the manifest's `[17.0,19.0)`
+  range is proven only at 17.14.25. The installed Marketplace VSIX is the owner's
+  upload and has not happened.
+- The Error List "settled" read is a quiet window (the same entries for 1.5 s at
+  one version), because the Error List gives no finished signal; the runtime has
+  no caller for `diagnostics/settled` on this tree yet.
+- The JetBrains and Eclipse chat surfaces: by reading, `JsonBoundary.payload` and
+  `Contract.payload` choose the payload group by surface kind, as this host did,
+  and the runtime's first frame is the theme frame, which only the last group
+  admits. This host failed on exactly that in its real page
+  (`MHP_PANEL_INVALID_PAYLOAD`); their suites open no real surface, so nothing
+  here has run those two. They wait for a real page on a machine with their
+  toolchains.
+- The VS Code family on Windows covers the editors with a portable archive
+  (VSCodium, Devin Desktop, Positron), and its legs run the development
+  extension, as the fork runners do: the installed VSIX is proven to install and
+  list, not to run those legs. No conversation ran in any of them. Cursor and Kiro
+  offer no portable Windows archive (Cursor's feed gives an installer, which changes
+  the machine; Kiro's answered 403), so their records stay the Linux runs of
+  `forks.yml`.
+
+## Lane RLF-M109H named, not fixed (2026-11-02, branch rec/rlf-m109h)
+
+RLF-M109H took up RVM109's four hardening items on POSIX
+(`docs/certification/rlf-m109h.md`). RVM109H
+(`docs/certification/rvm109h.md`) withdrew the claim that a Linux run
+hides the command's environment from another program of the same user,
+and bound the parent read to the recorded start time. The surfaces
+below were named, not fixed; each line says what a run has to prove
+before any claim is made about it. Nothing here is proven by either
+lane.
+
+- Windows person-policy path: RVM109's linked/shared/second-named
+  refusal uses the POSIX no-follow, owner-only, single-link helpers;
+  the Windows write makes an exclusive random temporary and renames,
+  and no Windows run has shown what a linked, shared or second-named
+  `vault-policy.json` does there. A Windows run (hosted CI's Windows
+  vault legs or the lead's PC) has to plant each shape — a junction or
+  symlink at the policy name, a policy readable by another account, a
+  second hard link, a planted next-name link — and show the ceiling
+  reads `none` with `vault-policy-refused` said, while an ordinary
+  owner-only policy still loads and saves.
+- Container pid namespace: the broker's feeder ancestry walk compares
+  kernel pids and start times read in the broker's own pid namespace.
+  A feeder (or broker) inside a container whose pid namespace differs
+  has never been run. A container run has to show, for each placement
+  (broker outside/feeder inside, both inside one namespace, broker
+  inside/host outside), that redemption either verifies against the
+  real requester ancestry or refuses in words — never verifies
+  against a same-numbered pid from the other namespace.
+- Git surface (D243's later increments): the feeder's git credential
+  helper has no run behind it. A run has to drive a real `git` HTTPS
+  operation through the feeder helper against a real remote and show
+  the credential is answered only for the approved host and path, a
+  different host or path is refused, and the value reaches neither
+  the host result, git's own credential store, nor any file git
+  writes.
+- Askpass surface: the feeder-owned askpass helper has no run behind
+  it. A run has to drive a real program that invokes `SUDO_ASKPASS`
+  (or its own askpass route) through the feeder and show the answer is
+  given only inside the approved use and its short lifetime, a call
+  after the lease ends is refused, and the value never lands in the
+  environment, argv or a helper file a later process can read.
+- Sudo surface: `sudo -S -k` through the feeder has no run behind it.
+  A run has to execute a real sudo command through the feeder on a
+  rig where sudo is configured for the test account and show the
+  exact approved argv ran with a fresh authentication, the timestamp
+  is cleared afterwards (a second sudo asks again), a swapped sudo
+  path or cwd refuses, and the password is in no core, log or result.
+- SSH surface: the broker's agent socket route has no feeder run
+  behind it. A run has to make a real SSH connection through the
+  broker socket and show signing happens only for the approved host
+  binding, an unapproved host or a forwarding request is refused, and
+  no key material reaches the command, its environment or its files.
+- Editor surfaces (VS Code and ACP consumers of `vault_run`): only
+  the headless consumer is wired and run. An editor run has to drive
+  `vault_run` from a real conversation in the packed product (the
+  panel and one ACP editor) and show the approval card names the
+  exact use and delivery mode, session grants behave as their
+  sentences say, the run's own provenance notes gate the use as the
+  headless ones now do, and no value reaches the transcript, the
+  session log or the model.
+
+## Lane CC-CIFIXW (2026-11-02, branch cc/cifixw)
+
+The Windows serial inventory is real code on a real registry, and only with no
+board attached (`test/fixtures/maker/windows-serialcomm.json`). Per-item record:
+`docs/certification/cc-cifixw.md`.
+
+- A USB serial board on Windows turns the workspace into a hardware workspace,
+  with its port among the targets. Unproven until a real board is plugged into
+  a Windows machine and a shell command asks. The driver's device name decides
+  (`\Device\USBSER000`, `\Device\VCP0`, ...), and none has been captured.
+- Windows mass-storage boards (`CIRCUITPY`, `RPI-RP2`) are not read at all.
+
+## Lane RLF-M88 (2026-11-02, branch rec/rlf-m88)
+
+M88 lane C — timed sends with resume after a limit (D67 items
+15–16) — is built on M115's v2 store and delivery path and proven by
+real-code unit suites (`docs/certification/rlf-m88.md`); nothing below
+has been used through the packed product. No CHANGELOG or README line
+ships until the packed run proves it.
+
+- A Model API timed send goes at its minute in the packed extension:
+  the once schedule fires unattended under its consent, and the live
+  transcript's user card carries the sent-on-schedule mark. Unproven
+  until a packed run schedules one a few minutes out on
+  `muse-spark-1.3-contributor` and the card shows the mark.
+- A Muse Code timed send goes the same way on the Muse Code backend.
+  Unproven until the same run on that backend.
+- While `META_API_KEY` is set in the window's environment, Muse Code
+  offers no timed send: creation and admission refuse in words.
+  Unproven until a packed run with the variable set sees both
+  refusals.
+- A sign-out/sign-in the host sees removes the workspace's Muse Code
+  once-schedules, and the transcript says why with the count; a send
+  scheduled under a changed sign-in refuses at admission in words.
+  Unproven until a packed run signs out and back with a pending Muse
+  Code send.
+- A Model API rate limit offers Resume later at the Retry-After
+  minute (five minutes after the failure without one); the once
+  schedule fires at that minute, never before it. Unproven until a
+  packed run on a rate-limited key sees the offer and the send.
+- A spent Model API session budget offers the budget setting
+  (deep-linked) and Continue, never a timer. Unproven until a packed
+  run with an exhausted budget sees both.
+- A spent Muse Code window (D252's typed quota detail) waits for the
+  reset under the person's opt-in and resubmits once, or offers
+  Resume later at the reset with the opt-in off. Unproven until a
+  packed run against a full window sees each path.
+- A failed Muse Code turn at a `usage_limited` goal with no typed
+  detail gains a report-based offer when the window reads 100%, saying
+  it rests on the usage report; anything else stays ordinary. Unproven
+  until a packed run sees the offer row.
+- A refused, skipped or missed once-send is said by name with its
+  reason in every live conversation, with the background notice while
+  unfocused. Unproven until a packed run forces each of the three
+  settlements.
+- D67's day-of-ordinary-use capture (the mtime/size signature that
+  would tell a token refresh from a sign-out) is still open: the
+  structure binding ships per D67's own fallback. Unproven until a day
+  of ordinary use records the credential file across a refresh and
+  across a sign-out.
+- MHP on this branch is 1.5.0. Lane B's 1.6 theme message and its extra
+  editors (`hosts/mhp-python`, Jupyter, NetBeans, Spyder, RStudio) are
+  not on this branch. Lane C's `attachments/*` methods are not on the
+  native hosts. Lane A's `src/runtime/panel/git/gitEntry.ts` is not on
+  this branch.
+
+## Lane RLF-FALLBACK (2026-11-02; D261)
+
+A refusal cannot be ordered on demand, and no recorded refusal exchange
+exists (PROVERRR2's capture plan is not captured). A real run must still
+show, on the packed product with a team whose role lists two agents and
+`museSpark.refusalFallback` on (renamed from `museSpark.teamRefusalFallback`
+before it shipped): a Model API worker on an Anthropic model whose reply
+stops with `refusal` ends its turn with `turnCompleted.refused` and the
+refused report; the task moves to the role's next agent (from another
+provider, or another model on the same account), with the switch row
+"the earlier agent refused the task"; the new worker's request is valid
+for its provider; each agent's spend shows on its own entry; with a paid
+next agent, the D48 popup names its model and price first; `exec --team
+--refusal-fallback` stops with its sentence instead of asking; and with
+the toggle off the task ends on the refusal.
+
+Solo chats (same lane, second pass): a Model API chat on a model that
+sits in a role's list, whose turn is refused, shows the switch row from
+its own entry to the role's next agent, then that agent's answer in the
+same turn; the chat's model picker still shows the person's model and the
+next message goes to it; usage shows the refused turn on the chat's model
+and the takeover on the next entry; a chat on a model no role holds ends
+on its refusal. With two records of one provider preset in the role (two
+accounts), the refused turn never goes to the other account's record, and
+when nothing else is left the sentence names the skipped models. The
+session's hand-over (`handOverRefusedTurn` in `ModelApiHost.ts`) has no
+automated test: no recorded refusal exists to drive a real session, so
+only this run proves it.
+
+Not run: no Muse request and no paid provider call in this lane.
+
+## RLF-M104GL: scripted LSP stdio suite (2026-10-23)
+
+`test/unit/runtimeLspStdio.test.ts` spawned `test/unit/helpers/fakeLsp.ts`, a scripted server with canned services over the real transport: completion always answered `completion🙂`, a `busy` document hung forever, and `muse.stop` echoed. Deleted on the same terms as the overhaul. The real-client check (`hosts/neovim/test/lsp.lua`) now runs against the real `lsp` service; what only the fake answered waits for real use: completion is paid Tab over a live model stream with consent, and commands execute real workspace operations.
+
+### test/unit/runtimeLspStdio.test.ts
+
+- `M104L scripted client over real stdio > completes negotiated inline=false Unicode exchange and stops during a blocked request`
+- `M104L scripted client over real stdio > completes negotiated inline=true Unicode exchange and stops during a blocked request`
+
+### test/unit/helpers/fakeLsp.ts
+
+- Helper only: the scripted server the two tests above spawned.

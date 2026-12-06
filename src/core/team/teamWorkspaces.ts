@@ -7,10 +7,13 @@ import {
   GIT_PATH_MAX_WINDOWS,
   GIT_FILTER_NAME_MAX_CHARS,
   GIT_FILTER_NAMES_MAX,
+  TEAM_MODEL_TEXT,
+  TEAM_PLAYBOOK_MODEL_TEXT,
   UI_TEXT,
 } from '../../shared/constants'
 import { pathModule } from '../workspaceRoot'
 import { teamAgentsRef, teamBranchName, workerEnvironment } from './refFence'
+import { isTeamGitError, type TeamGit } from './teamGit'
 // Team workspaces (M96 lane I, PLAN.md D75): the base commit, shared clones
 // under the extension's storage with no remote, the `agents/<role>/<task-id>`
 // branches and the extension's own `agents/` refs in the user's repository,
@@ -24,42 +27,6 @@ import { teamAgentsRef, teamBranchName, workerEnvironment } from './refFence'
 // these functions. No `vscode` here.
 
 import path from 'node:path'
-
-/** git ended non-zero: the code and what it said. */
-export class TeamGitError extends Error {
-  public constructor(
-    public readonly exitCode: number,
-    public readonly stderr: string,
-    command: string,
-  ) {
-    super(`git ${command} exited with code ${String(exitCode)}: ${stderr.trim()}`)
-    this.name = 'TeamGitError'
-  }
-}
-
-export function isTeamGitError(value: unknown): value is TeamGitError {
-  return (
-    value instanceof Error &&
-    value.name === 'TeamGitError' &&
-    'exitCode' in value &&
-    typeof value.exitCode === 'number' &&
-    Number.isSafeInteger(value.exitCode)
-  )
-}
-
-/**
-One git command's stdout as bytes (binary-safe for blobs); rejects with
-`TeamGitError` on a non-zero exit. The host adapts its git process to
-this; tests run real git through `execFile`. The adapter MUST honour an
-explicit environment: automatic worker-copy calls supply credential-free
-`workerEnvironment`, never the host's inherited environment.
-*/
-export type TeamGit = (
-  args: readonly string[],
-  cwd: string,
-  input?: string,
-  env?: NodeJS.ProcessEnv,
-) => Promise<Uint8Array>
 
 /** One shared policy for every extension-owned Git call in a worker copy. */
 export function teamProgramFreeGit(runGit: TeamGit): TeamGit {
@@ -144,7 +111,7 @@ export class TeamWorkspaceError extends Error {
   }
 }
 
-/** @unwired M96 team workspace error guard */
+/** Whether a failure is the team's own workspace failure, with its stable code. */
 export function isTeamWorkspaceError(value: unknown): value is TeamWorkspaceError {
   return value instanceof Error && value.name === 'TeamWorkspaceError'
 }
@@ -344,6 +311,60 @@ export async function resolveBaseCommit(runGit: TeamGit, repositoryRoot: string)
   }
 }
 
+/**
+The dispatch base for a task of this mode (M116, PLAN.md D218): raw HEAD
+in place (the tree's own parent; the work lands in the tree itself), else
+the base commit the task's copy branches from, with the branch ref when
+the checkout names one (`HEAD` reads as detached, never as a branch).
+*/
+export async function readDispatchHead(
+  runGit: TeamGit,
+  repositoryRoot: string,
+  mode: 'read-only' | 'own-branch' | 'in-place',
+): Promise<{ readonly ref: string | undefined; readonly commit: string }> {
+  const abbrev = decodeText(
+    await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repositoryRoot),
+  ).trim()
+  if (abbrev === '')
+    throw new TeamWorkspaceError('workspaceFailed', 'The workspace names no branch')
+  const ref = abbrev === 'HEAD' ? undefined : `refs/heads/${abbrev}`
+  const commit =
+    mode === 'in-place'
+      ? objectId(await runGit(['rev-parse', '--verify', 'HEAD^{commit}'], repositoryRoot), 'base')
+      : await resolveBaseCommit(runGit, repositoryRoot)
+  return { ref, commit }
+}
+
+/**
+The playbook's dispatch-base port over the team's governed git (D218): no
+repository, no base. A git or workspace failure refuses the task in fixed
+words (no error text reaches the model); anything else is the caller's to
+survive. Built beside the team service, so the engine chunk lends only its git.
+*/
+export function dispatchHeadReader(
+  runGit: TeamGit,
+  repositoryRoot: () => string | undefined,
+): (
+  mode: 'read-only' | 'own-branch' | 'in-place',
+) => Promise<
+  { readonly ref: string | undefined; readonly commit: string } | { readonly refused: string }
+> {
+  return async (mode) => {
+    const root = repositoryRoot()
+    if (root === undefined) return { refused: TEAM_MODEL_TEXT.hostNoRepository }
+    try {
+      return await readDispatchHead(runGit, root, mode)
+    } catch (error: unknown) {
+      if (isTeamGitError(error))
+        return { refused: TEAM_PLAYBOOK_MODEL_TEXT.hostPlaybookBaseUnreadable }
+      // eslint-disable-next-line unicorn/prefer-combined-guards -- separate guards keep this catch NARROW for check:catches; the combined guard classifies GENERIC (PLAN §8, RLF-UNICORN79).
+      if (isTeamWorkspaceError(error))
+        return { refused: TEAM_PLAYBOOK_MODEL_TEXT.hostPlaybookBaseUnreadable }
+      throw error
+    }
+  }
+}
+
 async function removeRemote(runGit: TeamGit, folder: string): Promise<void> {
   await runGit(['remote', 'remove', 'origin'], folder)
 }
@@ -521,21 +542,26 @@ export async function publishTaskRef(
   }
 }
 
-/** Every existing ancestor must be canonical and remain inside trusted storage. */
-async function validateTeamFolder(storageRoot: string, folder: string): Promise<void> {
+/**
+Every existing ancestor at or below the storage root is a real folder, and
+the nearest existing one's canonical path stays inside the root's canonical
+path. The root's own spelling may cross a system link both sides share
+(macOS spells its temporary folders under `/var`, a link to `/private/var`),
+but a link inside storage must never lead a copy out of it. Returns the
+root's canonical path.
+*/
+async function validateTeamFolder(storageRoot: string, folder: string): Promise<string> {
   const root = path.resolve(storageRoot)
   const target = path.resolve(folder)
-  if (
-    !isBelow(path.relative(path.toNamespacedPath(root), path.toNamespacedPath(target)), path) ||
-    !isSameTeamPath(await realpath(root), root)
-  ) {
+  if (!isBelow(path.relative(path.toNamespacedPath(root), path.toNamespacedPath(target)), path)) {
     throw new TeamWorkspaceError('workspaceFailed', 'The team copy is outside canonical storage')
   }
+  const canonicalRoot = await realpath(root)
   let current = path.dirname(target)
   for (;;) {
     try {
       const stat = await lstat(current)
-      if (stat.isSymbolicLink() || !isSameTeamPath(await realpath(current), current)) {
+      if (stat.isSymbolicLink()) {
         throw new TeamWorkspaceError(
           'workspaceFailed',
           'The team copy has a linked storage ancestor',
@@ -552,9 +578,39 @@ async function validateTeamFolder(storageRoot: string, folder: string): Promise<
       }
     }
     if (isSameTeamPath(current, root)) {
-      return
+      break
     }
     current = path.dirname(current)
+  }
+  let probe = path.dirname(target)
+  for (;;) {
+    try {
+      const canonicalProbe = await realpath(probe)
+      const relative = path.relative(
+        path.toNamespacedPath(canonicalRoot),
+        path.toNamespacedPath(canonicalProbe),
+      )
+      if (relative !== '' && !isBelow(relative, path)) {
+        throw new TeamWorkspaceError(
+          'workspaceFailed',
+          'The team copy is outside canonical storage',
+        )
+      }
+      return canonicalRoot
+    } catch (error: unknown) {
+      if (
+        !(
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'ENOENT'
+        ) ||
+        isSameTeamPath(probe, root)
+      ) {
+        throw error
+      }
+      probe = path.dirname(probe)
+    }
   }
 }
 
@@ -571,13 +627,17 @@ export async function removeTeamWorkspace(
   folder: string,
   agentsRef?: string,
 ): Promise<void> {
-  await validateTeamFolder(storageRoot, folder)
+  const canonicalRoot = await validateTeamFolder(storageRoot, folder)
   try {
     const stat = await lstat(folder)
     if (stat.isSymbolicLink()) {
       await unlink(folder)
     } else {
-      if (!isSameTeamPath(await realpath(folder), folder)) {
+      const canonicalFolder = path.join(
+        canonicalRoot,
+        path.relative(path.resolve(storageRoot), path.resolve(folder)),
+      )
+      if (!isSameTeamPath(await realpath(folder), canonicalFolder)) {
         throw new TeamWorkspaceError(
           'workspaceFailed',
           'The team copy is outside canonical storage',

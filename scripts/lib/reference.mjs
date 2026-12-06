@@ -6,6 +6,7 @@ import path from 'node:path'
 import { Buffer } from 'node:buffer'
 import * as esbuild from 'esbuild'
 import ts from 'typescript'
+import { generateAccountRelease, accountReleaseReference } from './accountRestore.mjs'
 import { format, resolveConfig } from 'prettier'
 
 const MODULE = 'src/shared/reference/reference.generated.ts'
@@ -114,8 +115,8 @@ function keyboardDispatch(file, text) {
       errors.push(`Keyboard dispatch bypasses registry: ${file}`)
     if (ts.isCallExpression(node) && node.expression.getText(tree) === 'webviewKey') {
       const context = node.arguments[0]
-      if (!context || !ts.isStringLiteral(context)) errors.push(`Unknown keyboard context: ${file}`)
-      else contexts.add(context.text)
+      if (context && ts.isStringLiteral(context)) contexts.add(context.text)
+      else errors.push(`Unknown keyboard context: ${file}`)
     }
     ts.forEachChild(node, (child) => visit(child, functionName, keyboardParameters))
   }
@@ -147,6 +148,8 @@ export async function referenceSources(root) {
     'src/shared/estimatorProtocol.ts',
     'src/runtime/backends.ts',
     'src/extension.ts',
+    'src/host/compose/conversationDeps.ts',
+    'src/host/vscode/paid/paidHost.ts',
     'src/acp/agent.ts',
     ...readdirSync(path.join(root, 'src/webview'), { recursive: true })
       .filter((name) => /\.tsx?$/.test(name))
@@ -262,7 +265,7 @@ export function referenceFacts(source) {
       clientRequests: [
         ...new Set(
           source.evidence['src/acp/agent.ts']
-            .matchAll(/\.client\.request\('([^']+)'/g)
+            .matchAll(/\.client\.request\(\s*'([^']+)'/g)
             .map((match) => match[1]),
         ),
       ],
@@ -467,10 +470,14 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
     'src/extension.ts': [
       "isModelApi: () => paidBackend === 'modelApi'",
       "feature === 'tab' || paidBackend === 'modelApi' || !isDefaultPaidOn(feature)",
-      "!paid.gate.isOn('voice')",
-      "!usablePaidFeatures(auth.current.backend, isKeyStored).includes('voice')",
-      "currentSettings().dictationEngine === 'system'",
+      'inspect<boolean>(PAID_FEATURE_SETTINGS[feature])?.globalValue === undefined',
       'reserveDaily: (costUsd) => dailyPaid.reserveExact(costUsd)',
+    ],
+    // M104 lane B: Muse Voice's gate moved with the shared mapping that VS Code and the runtime panel both use.
+    'src/host/compose/conversationDeps.ts': [
+      "!paid.gate.isOn('voice')",
+      "!usablePaidFeatures(auth.current.backend, isKeyStored()).includes('voice')",
+      "currentSettings().dictationEngine === 'system'",
       'return museVoiceSetup',
     ],
     'src/acp/agent.ts': ["if (host.info.kind !== 'museCode')"],
@@ -506,7 +513,10 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
       summary: source.referenceDescription(feature.summary),
       description: source.referenceDescription(feature.description),
       details: feature.details.map((text) => source.referenceDescription(text)),
-      paid: paidId !== undefined,
+      // RVCM96B2: honour the catalogue's own paid mark as well as the paid
+      // registry (headless-teams bills the Model API key but has no paid
+      // registry entry of its own).
+      paid: paidId !== undefined || feature.paid === true,
       facts: {
         ...facts[feature.id],
         ...(paidId !== undefined && {
@@ -868,11 +878,12 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
     'max-requests': {
       minimum: 1,
     },
+    // D121: the selected model's own maximum is the only ceiling (refused
+    // where the model is known, naming that maximum); parsing sets none.
     // The parse floor stays 1; the selected model's own provider minimum
     // applies at admission and at the send.
     'max-output-tokens': {
       minimum: 1,
-      maximum: source.MODEL_API_MAX_OUTPUT_TOKENS,
       unit: 'tokens',
     },
     // No default: without `--timeout` a run has no deadline of ours.
@@ -912,6 +923,12 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
       errors.push(`CLI option lacks contract: --${option.name}`)
     const routes = option.routes
     for (const route of routes) {
+      // RVCM96B2: headless teams sit behind the agent-teams availability
+      // switch. Generation leaves the switch off, so `exec: --team` has no
+      // row; tests pass `headlessTeamsAvailable: true` in the source
+      // overrides to cover the on-state row.
+      if (route === 'exec' && option.name === 'team' && source.headlessTeamsAvailable !== true)
+        continue
       let text = {
         cli:
           source.CLI_OPTION_REGISTRY[route]?.text?.[option.name] ??
@@ -1013,6 +1030,10 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
               'allow-dangerously-skip-permissions',
               'web-search',
               'record',
+              // `--team` without acceptEdits is refused (the default-mode
+              // parse B12 exercises); the row's description states the
+              // acceptEdits requirement, so the row says refused.
+              'team',
             ].includes(option.name) && { refused: true }),
             purpose:
               {
@@ -1056,7 +1077,7 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
     // M124: the MCP connector parses its own words in its lazy bundle.
     {
       route: 'mcp',
-      name: 'mcp [--connection ID] | mcp <grant|revoke|kill|resume|status ...>',
+      name: 'mcp [--connection ID] | mcp <grant|revoke|kill|resume|status|serve-http|client ...>',
       description: source.EN.referenceMcpCommand,
       text: { ui: 'referenceMcpCommand' },
     },
@@ -1163,9 +1184,52 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
   const variants = ts.isUnionTypeNode(runtimeType.type)
     ? runtimeType.type.types
     : [runtimeType.type]
+  // A variant may name a command interface declared in cliArgs.ts or reached
+  // through one relative import (M103's maker commands). Anything else is
+  // still rejected: the inventory stays closed and explicit.
+  const resolveCommandMembers = (name) => {
+    const local = runtimeTree.statements.find(
+      (statement) => ts.isInterfaceDeclaration(statement) && statement.name.text === name,
+    )
+    if (local !== undefined) return local.members
+    for (const statement of runtimeTree.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.importClause?.namedBindings === undefined ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+      )
+        continue
+      const imported = statement.importClause.namedBindings.elements.some(
+        (element) => (element.propertyName ?? element.name).text === name,
+      )
+      if (!imported) continue
+      const specifier = statement.moduleSpecifier.text
+      if (!specifier.startsWith('.'))
+        throw new Error(`Non-relative RuntimeCommand import: ${specifier}`)
+      const file = path.join('src', 'runtime', `${specifier}.ts`)
+      const tree = ts.createSourceFile(
+        file,
+        readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+      )
+      const found = tree.statements.find(
+        (candidate) => ts.isInterfaceDeclaration(candidate) && candidate.name.text === name,
+      )
+      if (found !== undefined) return found.members
+    }
+    throw new Error('Invalid RuntimeCommand variant')
+  }
+  const runtimeMembers = (variant) => {
+    if (ts.isTypeLiteralNode(variant)) return variant.members
+    if (ts.isTypeReferenceNode(variant) && ts.isIdentifier(variant.typeName))
+      return resolveCommandMembers(variant.typeName.text)
+    throw new Error('Invalid RuntimeCommand variant')
+  }
   const runtimeNames = variants.flatMap((variant) => {
-    if (!ts.isTypeLiteralNode(variant)) throw new Error('Invalid RuntimeCommand variant')
-    const command = variant.members.find(
+    const members = runtimeMembers(variant)
+    const command = members.find(
       (member) =>
         ts.isPropertySignature(member) &&
         (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) &&
@@ -1237,7 +1301,9 @@ export function buildReference(manifest, nls, source, runtimeSource, readme) {
     const paidId = source.PAID_FEATURES.find(
       (id) => source.PAID_USE_REGISTRY[id].featureId === f.id,
     )
-    const isPaid = paidId !== undefined
+    // RVCM96B2: the catalogue's own paid mark counts (headless-teams bills
+    // the Model API key with no paid registry entry of its own).
+    const isPaid = paidId !== undefined || original.paid === true
     if (original.paid !== isPaid) errors.push(`Paid claim mismatch: ${f.id}`)
     if (
       paidId !== undefined &&
@@ -1478,16 +1544,19 @@ export function publishedReference(model, source) {
         (id) => !['museSpark.modelApiAutoCompaction', 'museSpark.vault.agentFence'].includes(id),
       ),
     'museSpark.scheduleAgentCreation',
-    // CM108ACC published the accounts feature; its three settings stay
-    // compatibility-only until swapping, pooling and placement are bound.
+    // CM108ACC published the accounts feature; swap and parallel stay
+    // compatibility-only until their bindings certify. The several-accounts
+    // setting is read, enforced and switched from the Accounts page
+    // (RLF-M108, D88 b2), so it publishes.
     'museSpark.accountSwap',
     'museSpark.accountParallel',
-    'museSpark.accounts.severalOnThisDevice',
   ])
   const hiddenRoutes = new Set([
     'estimate',
     'vault',
     'vaultHelp',
+    // RLM110A0 (A3): the home node stays held until its phase is proven.
+    'node',
     ...(isScheduleReady ? [] : ['schedule']),
   ])
 
@@ -1524,9 +1593,15 @@ export function publishedReference(model, source) {
 }
 
 export async function generateReference(root, isCheck = false) {
+  const source = await referenceSources(root)
+  await generateAccountRelease(
+    root,
+    source.ACCOUNT_REQUEST_CERTIFICATION.isComplete,
+    source.EN,
+    isCheck,
+  )
   const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   const nls = JSON.parse(readFileSync(path.join(root, 'package.nls.json'), 'utf8'))
-  const source = await referenceSources(root)
   const inventory = buildReference(
     manifest,
     nls,
@@ -1534,7 +1609,10 @@ export async function generateReference(root, isCheck = false) {
     readFileSync(path.join(root, 'src/runtime/cliArgs.ts'), 'utf8'),
     readFileSync(path.join(root, 'README.md'), 'utf8'),
   )
-  const model = publishedReference(inventory, source)
+  const model = publishedReference(
+    accountReleaseReference(inventory, source.ACCOUNT_REQUEST_CERTIFICATION.isComplete),
+    source,
+  )
   const texts = [
     ...model.features.flatMap((f) => [f.name, f.summary, f.description, ...f.details]),
     ...model.commands.map((c) => c.text),

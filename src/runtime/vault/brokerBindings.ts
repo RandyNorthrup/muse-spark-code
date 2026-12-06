@@ -18,15 +18,35 @@ import {
   UI_TEXT,
   VAULT_LIMITS,
   VAULT_AUDIT_MAX_BYTES,
+  VAULT_POLICY_BUNDLE_FILE,
 } from '../../shared/constants'
 import type { KeyringEntryFactory } from '../keyStore'
-import type { VaultProcessIdentity } from '../../core/vault/broker/peer'
+import { hasVaultFeederAncestry, type VaultProcessIdentity } from '../../core/vault/broker/peer'
 import { KeyringVaultAnchor } from './keyringAnchor'
+import {
+  VAULT_ANCHOR_ACCOUNT,
+  legacyVaultAuditAccount,
+  legacyVaultAuditPendingAccount,
+  vaultAuditAccount,
+  vaultAuditPendingAccount,
+  vaultAnchorAccount,
+} from './vaultStoreScope'
 import { FileVaultAnchor, fileRecordEntries, vaultAnchorFile } from './fileAnchor'
 import type { VaultAnchorPort } from '../../core/vault/broker/repository'
 import type { VaultBrokerBindings, VaultBrokerContext } from './vaultBrokerEntry'
 import { isPosixVaultHost } from './posixHost'
-import { holdVaultStartupLock, vaultPeerExecutable, vaultProcessIdentity } from './posixNative'
+import {
+  holdVaultStartupLock,
+  vaultParentIdentity,
+  vaultPeerExecutable,
+  vaultProcessIdentity,
+} from './posixNative'
+import type * as VaultPolicyModule from './vaultPolicyEntry'
+import { createRequire } from 'node:module'
+import { uiLocale } from '../../shared/l10n/text'
+import type { VaultRequester } from '../../shared/vault'
+import type { VaultCeiling } from '../../core/vault/broker/policy'
+import { totpCode } from '../../core/vault/web/totp'
 import type { WindowsBrokerPlatform } from './windowsHost'
 export { setUiText } from '../../shared/l10n/text'
 
@@ -71,8 +91,13 @@ function auditLog(
       }
     })
   const vaultId = repository.current().vaultId
-  const account = `vault-audit-v1:${vaultId}`
-  const pendingAccount = `vault-audit-pending-v1:${vaultId}`
+  // Scoped to this root, with the pre-scoping names as the fallback: a
+  // vault that wrote its checkpoint before scoping reads it once, then its
+  // next write publishes the scoped record and retires the legacy one.
+  const account = vaultAuditAccount(context.dataDir, vaultId)
+  const pendingAccount = vaultAuditPendingAccount(context.dataDir, vaultId)
+  const legacyAccount = legacyVaultAuditAccount(vaultId)
+  const legacyPendingAccount = legacyVaultAuditPendingAccount(vaultId)
   const directory = path.join(context.dataDir, 'audit', vaultId)
   let tail: Promise<unknown> = Promise.resolve()
   const readProtected = async (name: string): Promise<string | null | undefined> => {
@@ -96,6 +121,10 @@ function auditLog(
     try {
       await keyring(KEYRING_SERVICE, account).setPassword(JSON.stringify(record))
       await keyring(KEYRING_SERVICE, pendingAccount).deletePassword()
+      // The first scoped publish retires the pre-scoping records; later
+      // publishes delete what is already gone.
+      await keyring(KEYRING_SERVICE, legacyAccount).deletePassword()
+      await keyring(KEYRING_SERVICE, legacyPendingAccount).deletePassword()
     } catch {
       throw new VaultStoreUnavailableError()
     }
@@ -105,8 +134,16 @@ function auditLog(
     .check(z.refine((value) => value.next.generation === value.previous.generation + 1))
   const anchors: VaultAuditAnchorPort = {
     read: async () => {
-      let record = checkpoint(await readProtected(account))
-      const pendingValue = await readProtected(pendingAccount)
+      const checkpointValue = await readProtected(account)
+      // The scoped checkpoint, once published, is the whole lineage: a
+      // pre-scoping pending intent beside it was already resolved before
+      // the publish. Before that, the pre-scoping records are the base and
+      // either pending intent may be live.
+      const isMigrated = checkpointValue != null
+      let record = checkpoint(checkpointValue ?? (await readProtected(legacyAccount)))
+      let pendingValue = await readProtected(pendingAccount)
+      if (pendingValue == null && !isMigrated)
+        pendingValue = await readProtected(legacyPendingAccount)
       const snapshot = await repository.current().exportSnapshot()
       if (pendingValue != null) {
         const pending = pendingSchema.parse(JSON.parse(pendingValue))
@@ -140,7 +177,9 @@ function auditLog(
             if (physical !== null && physical.hash !== pending.previous.hash)
               throw new VaultError('rollback')
             try {
+              // The discarded intent may live on either account.
               await keyring(KEYRING_SERVICE, pendingAccount).deletePassword()
+              await keyring(KEYRING_SERVICE, legacyPendingAccount).deletePassword()
             } catch {
               throw new VaultStoreUnavailableError()
             }
@@ -161,7 +200,11 @@ function auditLog(
     },
     prepare: async (record) => {
       const parsed = auditAnchorSchema.parse(record)
-      const previous = checkpoint(await readProtected(account))
+      // The same base read() verified: a vault that has not yet published its
+      // scoped checkpoint still stands on its pre-scoping one.
+      const previous = checkpoint(
+        (await readProtected(account)) ?? (await readProtected(legacyAccount)),
+      )
       const pending = pendingSchema.parse({ previous, next: parsed })
       // Protected intent precedes both physical append and the store update.
       try {
@@ -244,25 +287,58 @@ async function resolveBrokerKeyring(
   }
 }
 
+/** This root's rollback anchor: its scoped account, adopting the pre-scoping one. */
+function scopedVaultAnchor(created: KeyringEntryFactory, dataDir: string): KeyringVaultAnchor {
+  return new KeyringVaultAnchor(created, {
+    account: vaultAnchorAccount(dataDir),
+    legacyAccount: VAULT_ANCHOR_ACCOUNT,
+  })
+}
+
 /** Secret Service, the Linux store, with its anchor. */
-async function createSecretServiceKeyring(): Promise<{
+async function createSecretServiceKeyring(dataDir: string): Promise<{
   readonly keyring: KeyringEntryFactory
   readonly anchor: VaultAnchorPort
 }> {
   const { AsyncEntry } = await import('@napi-rs/keyring')
   const created: KeyringEntryFactory = (service, account) =>
     new AsyncEntry(service, account, { linux: { store: 'secret-service' } })
-  return { keyring: created, anchor: new KeyringVaultAnchor(created) }
+  return { keyring: created, anchor: scopedVaultAnchor(created, dataDir) }
 }
 
 /** Credential Manager, the Windows store D61 uses today, with its anchor. */
-async function createCredentialManagerKeyring(): Promise<{
+async function createCredentialManagerKeyring(dataDir: string): Promise<{
   readonly keyring: KeyringEntryFactory
   readonly anchor: VaultAnchorPort
 }> {
   const { AsyncEntry } = await import('@napi-rs/keyring')
   const created: KeyringEntryFactory = (service, account) => new AsyncEntry(service, account)
-  return { keyring: created, anchor: new KeyringVaultAnchor(created) }
+  return { keyring: created, anchor: scopedVaultAnchor(created, dataDir) }
+}
+
+// D243: the policy file half is its own lazy chunk (dist/vaultPolicy.js);
+// the same-build sibling contract is validated before use (PLAN §8). A
+// chunk that cannot load refuses every use with the fixed word, exactly
+// like a damaged policy file.
+const policyModule: { current?: typeof VaultPolicyModule } = {}
+async function loadVaultPolicyCeiling(
+  dataDir: string,
+  requester: VaultRequester,
+): Promise<VaultCeiling> {
+  // A chunk that cannot load is a broken installation: the failure
+  // propagates and the registration refuses, like every other bindings
+  // failure. A damaged policy FILE is the chunk's own named outcome
+  // ('none', refused in words downstream).
+  if (policyModule.current === undefined) {
+    const loaded = createRequire(__filename)(
+      path.join(__dirname, VAULT_POLICY_BUNDLE_FILE),
+    ) as typeof VaultPolicyModule
+    if (typeof loaded.vaultPolicyCeiling !== 'function' || typeof loaded.setUiText !== 'function')
+      throw new TypeError(UI_TEXT.vault.brokerBlocked)
+    loaded.setUiText(UI_TEXT, uiLocale())
+    policyModule.current = loaded
+  }
+  return await policyModule.current.vaultPolicyCeiling(dataDir, requester)
 }
 
 /**
@@ -277,6 +353,11 @@ function baseVaultBrokerBindings(
     readonly slots?: VaultBrokerBindings['slots'] | undefined
     readonly home?: string | undefined
     readonly isHost: (pid: number, hostId: string, hostSession?: string) => Promise<boolean>
+    readonly processIdentity: (pid: number) => Promise<VaultProcessIdentity | null>
+    readonly parentIdentity: (
+      pid: number,
+      expectedStartedAt: number,
+    ) => Promise<VaultProcessIdentity | null>
     readonly isPlatformHost: (
       runDirectory: string,
       identity: VaultProcessIdentity,
@@ -322,6 +403,13 @@ function baseVaultBrokerBindings(
         registration.requester.peerProcessId === peer.processId &&
         registration.requester.hostId === peer.hostId &&
         (await parts.isHost(peer.processId, peer.hostId)),
+      // D243: kernel peer identity (the channel's record of the feeder's
+      // own socket) re-read live, then the ancestry walk to the exact
+      // requester process incarnation, start times checked at every
+      // step so a recycled pid cannot answer for a dead ancestor
+      // (RLF-M109H; the walk itself lives with the peer identities).
+      verifyFeeder: async (feeder, requester) =>
+        await hasVaultFeederAncestry(feeder, requester.peerProcessId, parts),
     },
     identify: async (identity, hostId, hostSession) => {
       if (
@@ -365,19 +453,22 @@ function baseVaultBrokerBindings(
     onAuditFailure: () => {
       process.stderr.write('vault-audit-refused\n')
     },
-    // T/X/S/O transport owners supply provenance and execution before agent use is enabled.
-    ceiling: () => 'none',
-    taint: () => Promise.reject(new Error(UI_TEXT.vault.noAccess)),
-    lifetime: (_requester, socket) => ({
-      close: () => {
-        socket.destroy()
-      },
-      terminate: () => {
-        socket.destroy()
-        return Promise.resolve(false)
-      },
-    }),
-    perform: () => Promise.reject(new Error(UI_TEXT.vault.noAccess)),
+    // D243: the person vault policy owns the ceiling (default none,
+    // refused in words); provenance arrives per proposal over the
+    // registered connection; exec redemption runs on the feeder's own
+    // connection under a delegation. S/O surfaces stay unbound.
+    ceiling: async (requester) => await loadVaultPolicyCeiling(context.dataDir, requester),
+    oneTimeCode: (item) => {
+      const material = item.material
+      if (material.kind !== 'totp') return Promise.reject(new Error(UI_TEXT.vault.noAccess))
+      return Promise.resolve(
+        totpCode(material.seed, Date.now(), {
+          algorithm: material.algorithm,
+          digits: material.digits,
+          periodSeconds: material.periodSeconds,
+        }),
+      )
+    },
     scrub,
   }
 }
@@ -394,10 +485,8 @@ export async function createVaultBrokerBindings(
     return await createWindowsVaultBrokerBindings(context, overrides, platform)
   if (process.platform !== 'linux' && process.platform !== 'darwin')
     throw new Error(UI_TEXT.vault.noAccess)
-  const { keyring, anchor } = await resolveBrokerKeyring(
-    context,
-    overrides,
-    createSecretServiceKeyring,
+  const { keyring, anchor } = await resolveBrokerKeyring(context, overrides, () =>
+    createSecretServiceKeyring(context.dataDir),
   )
   const helper = vaultPeerExecutable(context.installRoot)
   const isHost = async (pid: number, hostId: string, hostSession?: string) => {
@@ -414,6 +503,9 @@ export async function createVaultBrokerBindings(
     slots: overrides.slots,
     home: overrides.home,
     isHost,
+    processIdentity: async (pid) => await vaultProcessIdentity(helper, pid),
+    parentIdentity: async (pid, expectedStartedAt) =>
+      await vaultParentIdentity(helper, pid, expectedStartedAt),
     isPlatformHost: isPosixVaultHost,
   })
 }
@@ -428,7 +520,7 @@ async function createWindowsVaultBrokerBindings(
   const { keyring, anchor } = await resolveBrokerKeyring(
     context,
     overrides,
-    createCredentialManagerKeyring,
+    () => createCredentialManagerKeyring(context.dataDir),
     // Modes set no DACL on Windows: the pipe-helper guard protects the
     // anchor directory and file after each write, like the vault files.
     (file, kind) => platform.guard.protect(file, kind),
@@ -447,6 +539,9 @@ async function createWindowsVaultBrokerBindings(
     slots: overrides.slots,
     home: overrides.home,
     isHost,
+    processIdentity: async (pid) => await platform.identify(pid),
+    parentIdentity: async (pid, expectedStartedAt) =>
+      await platform.parentIdentify(pid, expectedStartedAt),
     isPlatformHost: (runDirectory, identity, hostId, hostSession) =>
       platform.isHost(runDirectory, identity, hostId, hostSession),
     auditPlatform: {

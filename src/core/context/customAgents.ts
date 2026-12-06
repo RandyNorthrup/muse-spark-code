@@ -53,6 +53,7 @@ import {
   SECOND_OPINION_AGENT_EFFORT,
 } from '../../shared/constants'
 import { effortLevelsFor } from '../../shared/effort'
+import type { BackendKind } from '../../shared/protocol'
 import { type ApprovalMode, mspApprovalMode } from '../../shared/permissionModes'
 import type { ContextIo } from './contextFiles'
 import {
@@ -453,8 +454,8 @@ export function offeredAgents(catalogue: AgentCatalogue): readonly AgentDefiniti
 }
 
 /** The model a spawn with this agent runs on: the agent's, else the session's. */
-export function resolveAgentModel(sessionModel: string, agentModel: string | undefined): string {
-  return agentModel ?? sessionModel
+export function resolveAgentModel(sessionModel: string, agentModel: string = sessionModel): string {
+  return agentModel
 }
 
 /**
@@ -506,8 +507,9 @@ default, dropped the same way when the model does not serve it (D10).
 export function resolveAgentEffort(
   modelId: string,
   agentEffort: EffortLevel | undefined,
+  backend: BackendKind,
 ): EffortLevel {
-  const served = effortLevelsFor(modelId)
+  const served = effortLevelsFor(modelId, undefined, backend)
   const wanted = agentEffort ?? DEFAULT_EFFORT
   return served.includes(wanted) ? wanted : (served.at(-1) ?? DEFAULT_EFFORT)
 }

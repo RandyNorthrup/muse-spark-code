@@ -11,7 +11,7 @@
 // entry: a live one means another holder, and it gives its own up and waits.
 // Dead entries are removed only after the PID in their name is proven gone.
 // Age cannot prove death: a process can be suspended between bind and listen.
-// A live process's not-yet-listening entry must never be unlinked. The grant lock (chatGptRefreshLock.ts) and the credential store's
+// A live process's not-yet-listening entry must never be unlinked. The grant lock (subscriptionRefreshLock.ts) and the credential store's
 // per-account owner (keyStore.ts) are two names on this mechanism.
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { lstat, mkdir, readdir, unlink } from 'node:fs/promises'
@@ -87,6 +87,20 @@ export function personScope(): string {
   const getuid = process.getuid
   const who = getuid === undefined ? `user:${userInfo().username}` : `uid:${String(getuid())}`
   return createHash('sha256').update(who).digest('hex').slice(0, CHATGPT_GRANT_LOCK_SCOPE_CHARS)
+}
+
+/**
+The person-scoped names one grant lock is taken on. Both subscription
+wrappers build their rendezvous here, so the editor and the runtime can
+never drift onto different locks.
+*/
+export function grantLockNames(names: NamedLockNames): NamedLockNames {
+  const scope = personScope()
+  return {
+    pipe: `${names.pipe}-${scope}`,
+    folder: `${names.folder}-${scope}`,
+    file: names.file,
+  }
 }
 
 /** One contender's own socket file: the lock's file name, a dot, and a random suffix nobody else uses. */

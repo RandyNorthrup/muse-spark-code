@@ -17,7 +17,7 @@
   max-width: 880px;
 }
 
-.models-panel :where(button, input, select, textarea) {
+:where(.models-panel) :where(button, input, select, textarea) {
   font: inherit;
   color: inherit;
 }
@@ -38,6 +38,7 @@
 
 .models-nav {
   display: flex;
+  flex-wrap: wrap;
 
   /* RVCM1091D P3: the gap clears the focus ring's reach (width + offset),
    * as the other panels' var(--ms-gap) rows do. */
@@ -45,6 +46,11 @@
   margin-bottom: 12px;
   border-bottom: 1px solid var(--vscode-panel-border);
   padding-bottom: 8px;
+}
+
+.models-nav-team {
+  flex-wrap: wrap;
+  gap: var(--ms-space-8);
 }
 
 .models-nav-item {
@@ -144,58 +150,11 @@
   margin: 8px 0;
 }
 
-.models-button {
-  background: var(--vscode-button-secondaryBackground);
-  color: var(--vscode-button-secondaryForeground);
-  border: 1px solid var(--ms-boundary);
-  border-radius: 4px;
-  padding: 4px 12px;
-  cursor: pointer;
-}
-
-.models-button-primary {
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
-  border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 4px 12px;
-  cursor: pointer;
-}
-
-.models-button:disabled,
-.models-button-primary:disabled {
-  opacity: 55%;
-  cursor: default;
-}
-
-.models-link {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--vscode-textLink-foreground);
-  cursor: pointer;
-  text-decoration: underline;
-}
-
 .models-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 8px 0;
-}
-
-.models-field input,
-.models-field select,
-.models-field textarea,
-.models-search input,
-.models-facet select,
-.models-range input,
-.models-select input {
-  background: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
-  border: 1px solid var(--vscode-input-border);
-  border-radius: 4px;
-  padding: 4px 8px;
 }
 
 .models-check,

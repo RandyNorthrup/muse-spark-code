@@ -11,6 +11,11 @@
 import * as z from 'zod/mini'
 import { TEAM_BOOTSTRAP_MODEL_TEXT, VERIFY_TOOLS } from './constants'
 export { TEAM_BOOTSTRAP_MODEL_TEXT } from './constants'
+import {
+  isSameTeamModelId,
+  partitionTeamCandidates,
+  type TeamAvailabilityCandidate,
+} from './teamAvailability'
 
 import type { TeamDecisionSource } from '../core/team/teamSeams'
 
@@ -34,6 +39,17 @@ export interface TeamConversationDecision {
 }
 
 /**
+The person's own switch (D227): teams are off only while explicitly set
+`false`. An absent setting counts as on: the two-model rule, not a
+default, keeps teams off until a second model is set up. Every entry
+point asks this function and the shared availability rule together, so an
+explicit off opens nothing on any surface.
+*/
+export function isTeamAvailable(setting: unknown): boolean {
+  return setting !== false
+}
+
+/**
 Decides a conversation's mode when it starts, from the latest probe
 results already known. An entry counts only when it is both a different
 model from the orchestrator slot's (after `sameModel` dedupe) and
@@ -50,18 +66,17 @@ export function decideTeamConversationMode(source: TeamDecisionSource): TeamConv
   if (source.customEntries.length === 0) {
     return { mode: 'single-model', reason: 'nothing-configured' }
   }
-  const distinct = source.customEntries.filter(
-    (entry) => !source.isSameModel(entry.modelId, source.orchestratorModelId),
-  )
+  const { distinct, runnable } = partitionTeamCandidates(source.customEntries, {
+    leadModelId: source.orchestratorModelId,
+    isSameModel: source.isSameModel,
+    teamWorkersOn: source.teamWorkersOn,
+  })
   if (distinct.length === 0) {
     return { mode: 'single-model', reason: 'duplicate-models' }
   }
   if (distinct.every((entry) => entry.billsKey) && !source.teamWorkersOn) {
     return { mode: 'single-model', reason: 'key-entries-off' }
   }
-  const runnable = distinct.filter(
-    (entry) => entry.isAvailable && (!entry.billsKey || source.teamWorkersOn),
-  )
   if (runnable.length === 0) {
     return { mode: 'single-model', reason: 'unavailable' }
   }
@@ -75,9 +90,9 @@ export function decideTeamConversationMode(source: TeamDecisionSource): TeamConv
 export const TEAM_WORKSPACE_KEYS = {
   /** The workspace team (lanes R/A own the shape): template, roles and pools. */
   team: 'museSpark.team.config',
-  /** The orchestrator slot's workspace override (lane T owns the shape). */
-  orchestratorOverride: 'museSpark.team.orchestrator',
   conversationModes: 'museSpark.team.conversations',
+  /** Durable `command_id` answers per Muse Code conversation (the `team` MCP server's retries). */
+  commandRecords: 'museSpark.team.commandRecords',
 } as const
 
 /** The narrowest workspace-state read: `get` only, never `update`. */
@@ -96,17 +111,68 @@ export function readTeamWorkspaceHint(state: TeamWorkspaceStateReader): {
   readonly hasStoredTeam: boolean
 } {
   const stored: unknown = state.get(TEAM_WORKSPACE_KEYS.team)
-  if (stored === undefined || stored === null) {
-    return { soloTemplate: false, hasStoredTeam: false }
-  }
-  if (typeof stored !== 'object') {
+  if (stored === undefined || stored === null || typeof stored !== 'object') {
     return { soloTemplate: false, hasStoredTeam: false }
   }
   const template: unknown = 'template' in stored ? stored.template : undefined
   return {
-    soloTemplate: template === 'Solo',
+    soloTemplate: template === 'Solo' || template === 'solo',
     hasStoredTeam: true,
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+Whether the stored team names an entry that could make a conversation a
+team one: an agent this surface runs, a model other than the
+orchestrator's (model ids compared trimmed, lane R's `sameModel`), and,
+when it bills a key, `teamWorkers` on. The stored-state form of the one
+availability rule: read in the activation bundle from workspace state
+alone, without such an entry nothing loads and nothing is probed (Solo,
+single-model, key entries with `teamWorkers` off; acceptance 1 and 47).
+`canRunAgent` narrows `canRunKind` where dispatch looks past the kind
+(headless refuses subscription workers); absent, the kind alone decides.
+*/
+export function hasRunnableTeamEntry(
+  state: TeamWorkspaceStateReader,
+  options: {
+    readonly orchestratorModelId: string
+    readonly isTeamWorkersOn: boolean
+    readonly canRunKind: (kind: string) => boolean
+    readonly canRunAgent?: (agent: { readonly kind: string; readonly pays: unknown }) => boolean
+  },
+): boolean {
+  const stored: unknown = state.get(TEAM_WORKSPACE_KEYS.team)
+  if (!isRecord(stored) || stored['template'] === 'Solo') return false
+  const roles: unknown = stored['roles']
+  if (!Array.isArray(roles)) return false
+  const candidates: TeamAvailabilityCandidate[] = []
+  for (const role of roles) {
+    if (!isRecord(role)) continue
+    const pool: unknown = role['pool']
+    if (!Array.isArray(pool)) continue
+    for (const entry of pool) {
+      const agent = isRecord(entry) ? entry['agent'] : undefined
+      if (!isRecord(agent)) continue
+      const { kind, model, pays } = agent
+      if (typeof kind !== 'string' || typeof model !== 'string') continue
+      candidates.push({
+        modelId: model,
+        billsKey: pays === 'key',
+        isAvailable: options.canRunAgent?.({ kind, pays }) ?? options.canRunKind(kind),
+      })
+    }
+  }
+  return (
+    partitionTeamCandidates(candidates, {
+      leadModelId: options.orchestratorModelId,
+      isSameModel: isSameTeamModelId,
+      teamWorkersOn: options.isTeamWorkersOn,
+    }).runnable.length > 0
+  )
 }
 
 const conversationModesSchema = z.record(z.string(), z.enum(['single-model', 'team']))

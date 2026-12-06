@@ -811,3 +811,418 @@ After: 3,563,591 bytes, 1,567 bytes under the gate.
 - `npm run check:reference`: exit 0.
 - `planReader` + `planCitation` + `autoCompact` + `paidMoneyStructure`: 135
   passed.
+
+## 2026-10-22: room for the RLACP join (lane RLACP)
+
+The RLACP join's D214 decision record (numbered D212 until the int/recovery
+join) put `PLAN.md` at 3,567,376 bytes, 2,218 over the `check:plan` gate
+(85% of the 4 MiB bound, 3,565,158). The
+record moved to `docs/plan-archive/decisions.md` in the same change, as the
+standing rule requires of a new design record; `PLAN.md` keeps the rule in
+force with `Full record` pointing at it:
+
+| Block                 | Lines (at `62a29535c`) | Bytes | SHA-256     |
+| --------------------- | ---------------------- | ----- | ----------- |
+| D214 ACPGAPS decision | 15270–15314            | 2,881 | `c78b2811…` |
+
+After: 3,564,873 bytes, 285 bytes under the gate.
+
+### Proofs
+
+- Reassembly: the command rebuilt the old `PLAN.md` before the write,
+  SHA-256 `31bca438…`.
+- Parsed facts: identical; format drift after: 0.
+- `npx prettier --check PLAN.md docs/plan-archive/decisions.md`: clean.
+- `npm run check:plan`: `plan-format-v1; 223 milestones; 0 drift`.
+- `npm run roadmap:generate`: `ROADMAP.md` rewritten for the lane's own
+  `entries.json` change (ACPDOG entry added), not for the archive move.
+- `npm run check:reference`: exit 0.
+- `planReader` + `planCitation` + `autoCompact` + `paidMoneyStructure`: 135
+  passed (after the numeric-cost rework below, which the joined branches
+  forced: the money gate fired before this record was written).
+
+## 2026-10-22: room for merge 04 (lane RLACP)
+
+Merge `04-fix-acp-refusal-honesty` added the DFACPERR milestone record
+(~4.1 KB), putting `PLAN.md` at 3,569,528 bytes, 4,370 over the
+`check:plan` gate. Two closed-history moves in the same change, both
+verified byte-identical on reassembly with zero format drift:
+
+| Block                                    | Lines (at `b49b4ecc2`) | Bytes | SHA-256     |
+| ---------------------------------------- | ---------------------- | ----- | ----------- |
+| D34 paid-features as-built design record | 2865–2937              | 4,883 | `c8cc75be…` |
+| M122 roadmap-process bullets             | 17743–17776            | 2,410 | `4a3d456b…` |
+
+D34 (2026-09-25) is superseded as-built history: its prices and wire
+shapes moved on (Tab, TypeSafe, image generation), the paid gate now
+lives in the standing rules and the code's tariffs, and nothing cites
+it. `PLAN.md` keeps the heading and the owner's "do it" rule with
+`Full record` pointing at the archive. M122 (public roadmap, built
+2026-10-08, certified) keeps its heading and status row; the whole
+bullet list (Goal, Sections, Gate, Release step) moved, with
+`Full record` pointing at the archive
+(the M122 fact change is the moved prose itself, accepted for a closed
+milestone; roadmap generation reads only ids, headings and statuses).
+
+After: 3,562,889 bytes, 2,269 bytes under the gate.
+
+### Proofs
+
+- Reassembly: the command rebuilt the old `PLAN.md` before each write
+  (SHA-256 `4c380da2…` for D34, `3b7d1d41…` for M122).
+- D34 parsed facts: identical. M122 parsed facts: changed only in M122;
+  format drift after: 0.
+- `npx prettier --check PLAN.md docs/plan-archive/decisions.md
+docs/plan-archive/milestones.md`: clean.
+- `npm run check:plan`: `plan-format-v1; 224 milestones; 0 drift`.
+- `npm run roadmap:generate`: `ROADMAP.md` rewritten for the lane's own
+  `entries.json` change, not for the archive moves.
+
+## RLM100: room for the M100 landing (2026-10-22)
+
+The M100 first-slice merge put `PLAN.md` at 3,633,473 bytes, 68,315 over
+the `check:plan` gate (85% of the 4 MiB bound, 3,565,158). Twenty-five
+§7 blocks moved to `docs/plan-archive/gates.md` with four summaries (no
+`--allow-fact-change`; §7 parses as no facts). All line numbers are at
+`5d64f91ce`.
+
+| Entry                                                                                                | Lines                                                                                                               | Bytes  |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |
+| M95 section-7 gate view (2026-10-04/05, superseded by the section-6 record)                          | 35309–35783                                                                                                         | 49,768 |
+| Candidate-lane gate records (2026-10-10/11), 9 blocks incl. CM971R4 and the verbatim second CM1091A3 | 34829–34836, 34894–34931, 34952–34964, 34966–34973, 34975–34983, 34985–34994, 34996–35008, 35010–35025, 35120–35136 | 9,568  |
+| Finished lane gate records (2026-10-06/11), 9 blocks                                                 | 35027–35035, 35037–35047, 35062–35080, 35140–35148, 35184–35193, 35261–35269, 36367–36373, 36375–36384, 36386–36395 | 6,775  |
+| Closed gate items (LEDGER, MSM9M35, TOOLCAP, FIXM101), 6 blocks                                      | 34840–34862, 36491–36507, 36513, 36528–36535, 36537–36546, 36548–36555                                              | 7,484  |
+
+After: 3,562,273 bytes (84.9%), 2,885 bytes of room; the lane's M100
+status update (~1.4 KiB) fits inside it. Gross moved 73,597 bytes.
+
+What each summary keeps: Move 1 points at the live §6 M95 record and
+keeps W's gates (B-W-host-api deferral, M95-K summary), the STAR
+ledger-format deferral, T-finding 5 (§9) and the lead's full quality.
+Move 2 keeps delivery registration (C-M115-1), the Linux-desktop
+companionMediaBrowser run (PORTM105), the five native-queue failures
+(`m115-cm1152.md`), MSM115-DELIVERY's waits (M113 rows, M115w), the
+lead's OAuth/visual/Windows steps, whatsnew-budget (§6 M115) and the
+windowsTrustedPath deferral. Move 3 notes the test-overhaul deletion
+(m114Panel), the in-main focus-steal fix, D140's Q67 answer and the
+kept RVM94KR3G deferral. Move 4 keeps M101's still-owed full-tree
+quality receipt.
+
+Closed-verdict evidence: LEDGER superseded by D208; MSM9M35 fixed with
+no cap change (deferral closed in the record); TOOLCAP and M101
+compaction shipped in 0.19.0; CM971R4 resolved per §3; the CM1091A3
+copies are byte-identical; Q67 answered by D140; paidHost counts are in
+the refreshed host-API record; the focus-steal fix and test-overhaul
+are ancestors of this head. M100's own §7 records stay (unreleased
+milestone, and this lane's active work); so do the open/deferred items
+(M114PANEL's case excepted), the R10/REDM106L1/FIXM106L2 cluster, the
+CIFIX017W blocker, the M95 capture fragment and every record a live
+branch implicates (below).
+
+Proofs:
+
+- Reassembly: identical to the old `PLAN.md` (SHA-256
+  `ca0aed67ff30da47b06c5ca76fb35c032c6b959bf0602d5351f52f0ee250b650`),
+  parsed facts identical, drift 0 (dry-run and write agree).
+- `npx prettier --check PLAN.md docs/plan-archive/gates.md`: clean.
+- `npm run check:plan`: `plan-format-v1; 222 milestones; 0 drift`.
+- `npm run roadmap:generate`: `ROADMAP.md` unchanged (no
+  milestone/status change); `npm run check:reference`: current.
+- `plan-archive status`: decisions 125, gates 279 (+25), milestones
+  185 blocks, all intact.
+- Suites at the repository's own timeout: `planReader` +
+  `planCitation` + `autoCompact` (89 passed); `paidMoneyStructure`
+  (45 passed, 1 failed) and `estimatorPlanSnapshotRealPlan` (35
+  passed, 8 failed) fail identically on the pre-move file (same test
+  names; pre-existing, out of scope).
+- Merge proof over the 56 unmerged branches: 15 touch no `PLAN.md`
+  against their merge base (no PLAN conflict possible); 40 merge with
+  byte-identical PLAN conflict sets before and after (0–6 pre-existing
+  hunks each, counted per file from `git merge-tree`). One branch,
+  `release/0.19.0-revnotes`, is excluded: `git cherry` against this
+  head is empty (all its content already merged; Oct-18 head, predates
+  the Oct-21 release), so it is not open work. Had it been live, its
+  LEDGER-adjacent edit would have implicated Move 4's LEDGER range.
+  Ranges the live branches implicate were dropped before the write:
+  CIFIX017W (rec/rlm120's and the M107 branches' insertion anchors
+  there) and the M95INT-r1/KNIPC/DEFLAKE4/DEFLAKE3/FIXM94L0/MRG78/FIXM98J
+  records (rec/rlm96b deletes the same passages itself).
+
+## 2026-10-22: the RLM100 archive at the int/recovery join
+
+int/recovery and RLM100 each archived many of the same §7 records into
+`docs/plan-archive/gates.md` from different commits (int/recovery at
+`c7bdd3e94`, RLM100 at `5d64f91ce`), so a text merge interleaved two sets
+of markers. The joined file is int/recovery's archive plus the 19 RLM100
+blocks whose body hash it did not already hold (260 were byte-identical
+passages already archived), each rendered by `renderBlock` under its own
+heading with `addToArchive`; `archiveProblems` reports none.
+
+## 2026-10-22: room for RLM110B's plan additions
+
+The lane's decision records, escape-hatch row and milestone status put
+`PLAN.md` at 3,565,766 bytes, 608 over the `check:plan` gate (85% of
+the 4 MiB bound, 3,565,158). One §7 block of four closed M106 lane
+records (2026-10-06/10-10) moved to `docs/plan-archive/gates.md` with
+a pointer; no test, script or live branch cites or touches it (all
+342 live lane branches' `PLAN.md` copies hold it byte-identical, so
+no open merge can conflict). The four lanes are verified and closed
+(their cert records stand in `docs/certification/m106-*.md`); M106
+itself still builds, so only these §7 receipts moved:
+
+| Block                                           | Lines (at `2bd7a2093`) | Bytes | SHA-256     |
+| ----------------------------------------------- | ---------------------- | ----- | ----------- |
+| C-M106-2 R5 + REDM106L1 + FIXM106L2 + FIXM106R2 | 34560–34595            | 2,591 | `996e0aec…` |
+
+After: 3,563,282 bytes, 1,876 bytes under the gate.
+
+### Proofs
+
+- Reassembly: the command rebuilt the old `PLAN.md` before the write,
+  SHA-256 `00c1cce6…`.
+- Parsed facts: identical; format drift after: 0.
+- `npx prettier --check PLAN.md docs/plan-archive/gates.md`: clean.
+- `npm run check:plan`: `plan-format-v1; 222 milestones; 0 drift`.
+- `npm run roadmap:generate`: `ROADMAP.md` unchanged.
+- `npm run check:reference`: exit 0.
+- `planReader` + `planCitation` + `autoCompact` (89) +
+  `paidMoneyStructure` (46): 135 passed.
+
+### At the int/recovery join (2026-10-23)
+
+RLINTFIX's earlier archive pass had already moved the first of the four
+records (C-M106-2 R5, block `gates-b96bda2b6-35300`); the other three
+were still in `PLAN.md`. This block lands as it was moved (hash
+verified), so C-M106-2 R5 now stands in two hashed blocks and the three
+M106 records left `PLAN.md` at the join, behind this block's pointer.
+
+## 2026-10-23: eight §2 design records for int/recovery (branch cc/plan)
+
+At int/recovery `d81327d36` `PLAN.md` stood at 3,737,114 bytes (89.1% of
+the 4 MiB bound), 171,956 over the `check:plan` gate. The integrator named
+the decisions no unmerged branch works in: D89, D83, D87, D107, D88, D100,
+D80 and D104. One `move --batch` (dry run first, same report) moved their
+design records to `docs/plan-archive/decisions.md`, each under its own
+heading; `PLAN.md` keeps each heading and a paragraph that states the rule
+in force, written from the decision with its amendments, ending with
+`Full record`. No `--allow-fact-change`. gates.md and milestones.md are
+untouched, so C-M106-2 R5's two hashed blocks stand as they were.
+
+| Decision | Block                       | Lines (at `d81327d36`) |  Bytes | SHA-256     |
+| -------- | --------------------------- | ---------------------- | -----: | ----------- |
+| D83      | `decisions-d81327d36-6716`  | 6716–7022              | 29,456 | `3f211964…` |
+| D80      | `decisions-d81327d36-7356`  | 7356–7531              | 13,095 | `9021df86…` |
+| D87      | `decisions-d81327d36-7766`  | 7766–8090              | 21,074 | `4331b4a8…` |
+| D88      | `decisions-d81327d36-8096`  | 8096–8410              | 19,843 | `cb1ca309…` |
+| D89      | `decisions-d81327d36-8416`  | 8416–8997              | 50,946 | `bb9727ce…` |
+| D100     | `decisions-d81327d36-13256` | 13256–13473            | 15,122 | `aa6dcb2a…` |
+| D104     | `decisions-d81327d36-13800` | 13800–14005            | 12,364 | `0925da37…` |
+| D107     | `decisions-d81327d36-14137` | 14137–14447            | 21,036 | `874fd5a6…` |
+
+Moved 182,936 bytes; the eight paragraphs add 8,882. After: 3,563,060
+bytes (84.9%), 2,098 bytes under the gate.
+
+Kept in place: D87's opening paragraph (the owner's 2026-10-05 quote),
+because `ms/msm107` inserts its unlanded 2026-10-17 "every resource limit
+is the person's" amendment between D87's heading and that paragraph; the
+`---` rules between decisions; D86, D90, D91, D92 and D93 (`rec/rlplan`
+touches D86, D92 and D93).
+
+### Proofs
+
+- Reassembly: the command rebuilt the old `PLAN.md` before the write,
+  SHA-256 `2bd1f8f5…`. Parsed facts identical; format drift after: 0.
+- `npx prettier --check PLAN.md docs/plan-archive/decisions.md`: clean.
+- `npm run check:plan`: `plan-format-v1; 240 milestones; 0 drift`.
+- `npm run roadmap:generate`: `ROADMAP.md` unchanged; `npm run
+check:roadmap`: 240 entries, current.
+- `npm run check:reference`: current.
+- `plan-archive status`: decisions 135 blocks (+8), gates 328, milestones
+  186, all intact.
+- `planReader` + `planCitation` + `autoCompact` + `paidMoneyStructure`:
+  135 passed. `devices`: passed. `estimatorPlanSnapshotRealPlan`: 8
+  failed, 35 passed, the same 8 test names failing on the pre-move file
+  (§6 lane data; pre-existing).
+- Merge proof (`git merge-file --diff-algorithm=histogram`, each
+  unmerged branch's `PLAN.md` onto the old file and onto the new, a
+  region counted new when no old region's branch side holds its branch
+  lines): 96 unmerged branches, 41 change no `PLAN.md`, 55 merged twice.
+  52 merge with the same or fewer conflicts; the branches that append
+  decisions after D107 (the limits, drops, azure, datedfacts, mcpgaps,
+  keystore and CLI-help heads) now merge there with fewer conflicts or
+  none. A first run that also moved D87's opening paragraph gave
+  `ms/msm107` a new region, so that paragraph stayed.
+  Three refs gain regions in D104 and D107: `src/RLM109/02-c-m109-lease`,
+  `03-c-m109-lease` and `04-c-m109-join`, inputs of RLM109, which landed
+  as `rec/rlm109`. At their merge base (`52a37ad49`) neither decision
+  exists; they carry the train's copies (D107 byte-identical to
+  int/recovery's, D104 without its 2026-10-16 amendment), so any archive
+  of D104 or D107 conflicts there. Each already has 64 or 65 conflict
+  regions against int/recovery.
+
+## 2026-10-23: room for RLM116's re-land (branch cc/rlm116)
+
+Merging RLM116's MSM116 landing (`9244225a4e`) brought 35,798 bytes into
+`PLAN.md` (3,563,600 to 3,599,398, 34,240 over the gate). Moved:
+
+- **decisions.md**, under "D96 — The orchestrator playbook": D96's whole
+  design record, lines 11276-11690 at `bf0015ba2` (the owner's quote, what
+  existed, rules 1 to 12, the amendments 13 to 15 and the lane's 16 and 17),
+  one block of 28,443 bytes. The summary paragraph (2,881 bytes) states the
+  rule in force, D121's `patchRoundsMax` included.
+- Not to the archive, at the lead's direction (summaries in PLAN.md, details
+  in the certification record): the lane's §6 series (9,113 bytes), its §6
+  bundle measurements (1,174) and its §9 FIXM116P3 closure (8,346), each
+  replaced by a short paragraph and kept verbatim in
+  `docs/certification/msm116.md`, "PLAN record", with its §7 timing receipt.
+  The merge's re-indent of int's Q-VIS0171/Q-CMICCOMP paragraph is undone;
+  the lane's open question stays as its own §3 item.
+
+After: 3,557,449 bytes, 7,709 under the gate, before the lane's D218-D221.
+
+### Proofs
+
+- Reassembly: the command rebuilt the pre-move `PLAN.md`, SHA-256
+  `5d51f696…`. Parsed facts identical; format drift after: 0.
+- `npx prettier --check PLAN.md docs/plan-archive/decisions.md
+docs/certification/msm116.md`: clean. `npm run check:plan`:
+  `plan-format-v1; 240 milestones; 0 drift`. `npm run roadmap:generate`:
+  `ROADMAP.md` unchanged. `npm run check:reference`: current.
+- `plan-archive status`: decisions 136 blocks (+1), gates 328, milestones
+  186, all intact.
+- `planReader` + `planCitation` + `autoCompact` + `paidMoneyStructure`:
+  135 passed.
+- Open work: none of the 19 unmerged hub branches (`cc/gates`, `cc/tests`,
+  `cc/rlm95c`, `rec/rlf-a11y`, `rec/rlf-m120ui`, `rec/rlf-recording`,
+  `rec/rlm95c`, `rec/rlplan`, `rec/rlsched`, `rec/rlusage`, `rec/rvint4`,
+  the RLM104/RLF-M104 heads, `rec/rlf-mcp2`, `rec/rlm96c`) changes D96, the
+  M116 section, FIXM116P3 or the §3 paragraph against its merge base.
+  RLF-TEAMWIRE (on its rig) merged `rec/rlm116`, so it carries
+  `9244225a4e`'s D96.16/D96.17 too; once this branch lands that text is
+  common history.
+
+## 2026-10-24: D75's design record and D73's kept blocks (branch cc/plan2)
+
+At int/recovery `de0c671a28` `PLAN.md` stood at 3,564,712 bytes, 446 bytes
+under the `check:plan` gate (85% of the 4 MiB bound, 3,565,158), so the next
+lane to add plan text would fail it. One `move --batch` (dry run first, same
+report) moved two §2 design records that no open branch touches to
+`docs/plan-archive/decisions.md`. No `--allow-fact-change`; gates.md and
+milestones.md are untouched.
+
+| Measure                                | Before    | After     |
+| -------------------------------------- | --------- | --------- |
+| `PLAN.md` bytes                        | 3,564,712 | 3,364,322 |
+| Share of the reader's bound            | 85.0%     | 80.2%     |
+| Room under the gate's line (3,565,158) | 446       | 200,836   |
+| Hashed blocks in `decisions.md`        | 136       | 141       |
+| Bytes moved (5 blocks)                 |           | 213,074   |
+
+| Decision | Block                      | Lines (at `de0c671a2`) |  Bytes | SHA-256     |
+| -------- | -------------------------- | ---------------------- | -----: | ----------- |
+| D75      | `decisions-de0c671a2-3379` | 3379–4013              | 40,776 | `8d90c2cf…` |
+| D75      | `decisions-de0c671a2-4023` | 4023–4804              | 45,564 | `1399c36d…` |
+| D75      | `decisions-de0c671a2-4806` | 4806–5962              | 70,096 | `fe198d55…` |
+| D75      | `decisions-de0c671a2-5964` | 5964–6616              | 41,806 | `8c2f7939…` |
+| D73      | `decisions-de0c671a2-6813` | 6813–7051              | 14,832 | `16052ce8…` |
+
+- **D75, the agent roles and team design (M96, M96b, M96c).** Its body had
+  no heading of its own: it stood under D82's heading after the rule, as the
+  2026-10-11 record says. Its 3,241 lines date from 2026-10-04 (3,150 lines),
+  2026-10-05 (53) and 2026-10-17 (38, the no-limits wording applied in
+  place), and no unmerged hub branch changes or stands next to them. The four
+  blocks now stand under `## D75 — Agent roles: a team the main agent leads
+(M96, 2026-10-04)` in the archive. `PLAN.md` keeps four paragraphs in
+  their place (roles, tools and workspaces; orchestrator, workers and ledger;
+  team panel and scheduler; integration pipeline, runners and decisions),
+  each stating the rule in force with its amendments and ending with
+  `Full record`. Each was drafted from its range by a reader that had to copy
+  exact supporting quotes with line numbers (66 quotes, checked mechanically
+  against the frozen file, 0 mismatches), then every unquoted claim was read
+  back against the text. Where the record contradicts its own 2026-10-17
+  amendments, the paragraph states the amended rule (no depth limit, no
+  command-slot count and no ceiling of ours), and the `delegate` count follows
+  D121 A28 (`TEAM_DELEGATE_MAX` removed).
+- **Kept in place:** the Team intensity table (a live table of budgets and
+  limits per level), between the first and second paragraphs; D75's opening
+  under D74's heading (the owner's pattern and the "Words" block), which
+  stands next to the D74 lines `rec/rlplan` touches; the `---` rule.
+- **One hand edit beside the move.** D82's paragraph said the D75 text "stays
+  here in place"; its last sentence now says the rule in force follows the
+  rule, beside the intensity table, and the record is archived under D75's
+  heading (99 bytes added).
+- **D73's kept blocks.** D73 already opened with its rule-in-force paragraph
+  and link (2026-10-11); the owner's quote and the three bullet blocks after
+  it stayed then because open branches touched them. None does now, so they
+  moved `--linked` under D73's existing archive heading, and the paragraph
+  stands alone.
+- **Not moved:** D86, D90, D91, D92 and D93 (the stale `rec/rlplan` touches
+  them); D3 and D6; D121 and the later §2 decisions (a live limits list, and
+  the limits and train heads append there).
+
+### Proofs
+
+- Reassembly: the command rebuilt the old `PLAN.md` before the write, SHA-256
+  `b24d93fd4a7f5232ef409c3dbd0c58fc5e1b1ad1ff911107f86ed96566841c2c`. With the
+  D82 sentence reverted, the final file plus the five blocks as written in
+  `decisions.md` rebuild the same bytes, and the command's output plus that
+  sentence is the final file byte for byte (`4f87f5f5…fab50f`).
+  `decisions.md` after: `f64e9b22…186035`.
+- Parsed facts: identical; format drift after: 0.
+- `npx prettier --check PLAN.md docs/plan-archive/decisions.md`: clean
+  (exit 0).
+- `npm run check:plan`: `plan-format-v1; 240 milestones; 0 drift` (exit 0).
+- `npm run roadmap:generate`: `ROADMAP.md` unchanged; `npm run
+check:roadmap`: 240 entries, current (exit 0).
+- `npm run check:reference`: current (exit 0).
+- `npm run plan:archive -- status`: decisions 141 blocks (+5), gates 328,
+  milestones 186, all intact (exit 0).
+- `planReader` + `planCitation` + `autoCompact` + `paidMoneyStructure` +
+  `devices`: 5 files, 229 passed (exit 0). `estimatorPlanSnapshotRealPlan`:
+  8 failed, 35 passed, the same 8 test names failing on the pre-move file
+  (§6 lane data; pre-existing).
+- Merge proof (`git merge-file --diff-algorithm=histogram`, each unmerged
+  hub ref's `PLAN.md` onto the old file and onto the new, its merge base with
+  int/recovery as the base; a region counts new when no old region's branch
+  side holds its branch lines):
+
+  |                                        | Old file | New file |
+  | -------------------------------------- | -------: | -------: |
+  | Unmerged refs                          |       98 |       98 |
+  | Refs that change no `PLAN.md`          |       44 |       44 |
+  | Open heads merged (not RLM109 inputs)  |       47 |       47 |
+  | Open heads that merge with no region   |       12 |       12 |
+  | Conflict regions, open heads           |       76 |       76 |
+  | Branch lines in conflict, open heads   |    2,392 |    2,392 |
+  | Open heads with a new or larger region |          |        0 |
+
+  The seven `src/RLM109/*` refs are inputs of RLM109, which landed as
+  `rec/rlm109` (merged at `7dc8aaa085`); `02-c-m109-lease`,
+  `03-c-m109-lease` and `04-c-m109-join` gain three regions each (211 to 220
+  in all, branch lines 14,454 to 15,111): the D82 sentence and D73's moved
+  blocks, which their 2026-10-11 base carries as the train's copies. They
+  already hold 64 regions each against int/recovery, and 227, 226 and 224 of
+  their commits past the merge base are patch-equivalent in int/recovery
+  (`git cherry`). `chore/split-shared-files` deletes nearly all of `PLAN.md`
+  and conflicts in one region before and after.
+
+### Noted while summarising D75
+
+The record still states three bounds that its own 2026-10-17 amendments
+replaced, and the code still defines them: depth "1, or 2 through
+`delegates`, never more" (`TEAM_MAX_DEPTH = 2` in `src/shared/constants.ts`)
+against "no depth limit of ours"; `TEAM_MAX_CONCURRENT_COMMANDS` (`= 1`) as a
+per-window cap against "no command-slot count of ours"; and
+`TEAM_SHARED_RESOURCE_DEFAULT_LIMIT = 2` against a shared-server limit "that
+the user sets (none by default)". The archive keeps the record as it was; the
+paragraphs state the amended rule; the code is the M96 lanes' to reconcile.
+
+## 2026-11-04: room for the next lanes (lane RLF-PLANARCH)
+
+`PLAN.md` stood at 3,565,178 bytes, 20 over the gate. One `move --batch` at
+`3d7811fc9` moved seven §2 design-record blocks, 143,142 bytes (§6 and §7: 0),
+from D49, D90, D91, D93 and D94 to `decisions.md`, with no
+`--allow-fact-change`. After: 3,432,359 bytes (81.8%), 132,799 under the gate;
+`decisions.md` 149 blocks. The proofs (reassembly, parsed facts, merge proof over
+1,202 unmerged refs, 330 file pairs with 0 worse), every passage and what stayed
+are in [`rlf-planarch.md`](rlf-planarch.md).

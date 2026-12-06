@@ -1,6 +1,7 @@
 import type { EstimateViewState } from '../../shared/estimateDiagnostic'
 import type { modelApiStatusSchema } from '../../shared/serviceStatus'
 import type { JudgeStatus } from '../../shared/judge'
+import type { JudgePanelSnapshot } from '../../shared/judgePanel'
 import { workflowChildSchema } from '../../shared/workflowChild'
 // Webview UI state: a pure reducer over host messages and local edits. No DOM
 // access here; the components apply focus and caret changes. Timestamps come
@@ -11,6 +12,11 @@ import { workflowChildSchema } from '../../shared/workflowChild'
 import * as z from 'zod/mini'
 import { reportCommandArguments } from '../../shared/reportCommand'
 import { redactSecrets } from '../../shared/redact'
+import {
+  quotaTurnFailureText,
+  quotaWaitText,
+  transientTurnFailureText,
+} from '../../shared/turnFailure'
 import {
   type AgentEvent,
   type ItemSnapshot,
@@ -25,6 +31,10 @@ import {
   type CheckpointRestoreBlocker,
   CHECKPOINT_INITIAL_AVAILABILITY,
   DEFAULT_EFFORT,
+  GOAL_STATUS,
+  MODEL_API_BUDGET_ERROR_KIND,
+  RATE_LIMITED_ERROR_KIND,
+  RESUME_LIMIT_DEFAULT_DELAY_MS,
   type DictationEngine,
   type DictationUiStatus,
   type EffortLevel,
@@ -71,7 +81,10 @@ import type { LegalFixPreviewMessage, LegalFixResultMessage } from '../../shared
 import type { ScheduleView } from '../../shared/schedule'
 import type { BestOfNRun } from '../../shared/bestOfN'
 import type { BoardRow } from '../../shared/sessionBoard'
+import type { BackgroundTaskRow, SessionHookRow, SessionPluginRow } from '../../shared/sessionLists'
 import type { SessionRow } from '../../shared/sessions'
+import type { BookmarkRecord } from '../../shared/protocol'
+import type { SavedSequence, SequenceRunView } from '../../shared/sequences'
 import type {
   AccountFacts,
   ProviderUsageRow,
@@ -96,9 +109,11 @@ import {
   withSendFailed,
 } from './gitState'
 import { backgroundRun } from '../toolDetails'
+import { resumeOfferFor } from '../../shared/resumeOffer'
 import {
   type ChildTranscript,
   type ContextSummary,
+  type ErrorResumeOffer,
   hasImageAttachment,
   type NoticeLevel,
   type OutputRef,
@@ -139,6 +154,8 @@ export interface UsageReport {
   readonly subscription: SubscriptionUsage | undefined
   readonly account: AccountFacts | undefined
   readonly insights: { readonly day: UsageInsights; readonly week: UsageInsights } | undefined
+  /** The trace read's state: `empty` alone allows the "no logs" sentence. */
+  readonly insightsState?: 'empty' | 'behind' | 'unavailable' | undefined
   /** This window's tallies per BYO provider (M95); undefined until one is used. */
   readonly providers: readonly ProviderUsageRow[] | undefined
   /** The Team section (M96 lane U2); absent where the team cannot run. */
@@ -208,8 +225,16 @@ export interface ReportDialogState {
   /** The VS Code reporter action shows only while its command exists. */
   readonly canUseVscodeReporter: boolean
   readonly recordingUnavailable: boolean
+  /** Nothing can connect (lane REPORTFLOW): the dialog offers the landing screen's own two actions. */
+  readonly connectHint: boolean
   /** The last export attempt's answer; cleared by the next draft. */
   readonly exportStatus: ReportExportStatus | undefined
+  /**
+  The last rebuild refused (lane REPORTFLOW R2): the dialog shows the
+  previous draft with the failure in its status line. Cleared by the next
+  fresh draft.
+  */
+  readonly rebuildFailed: boolean
 }
 
 export interface OutputPage {
@@ -263,6 +288,21 @@ export interface CheckpointView {
   readonly turnIds: readonly string[]
 }
 
+/** One stored session's recap as History shows it (M127). */
+export interface SessionRecapView {
+  readonly outcome: string
+  readonly title?: string | undefined
+  readonly text?: string | undefined
+  readonly reason?: string | undefined
+}
+
+/** The current session's live lists as the dialog shows them (M127). */
+export interface SessionListsView {
+  readonly tasks?: readonly BackgroundTaskRow[] | undefined
+  readonly hooks?: readonly SessionHookRow[] | undefined
+  readonly plugins?: readonly SessionPluginRow[] | undefined
+}
+
 export interface UiState {
   readonly pendingReportCommand:
     { readonly requestId: string; readonly draftRevision: number } | undefined
@@ -275,6 +315,8 @@ export interface UiState {
   readonly resourceStatus: string | null | undefined
   /** The latest Show resources open the host offered, and the document it named. */
   readonly resourceOffer: { readonly seq: number; readonly nonce: string } | undefined
+  /** Account & usage's Judge rows (M98 lane FP). The host sends `judgeUsage`. */
+  readonly judgeUsage: JudgePanelSnapshot | undefined
   /** Newest resolutions whose tool rows have not arrived yet; never saved. */
   readonly pendingApprovalResolutions: readonly Extract<AgentEvent, { type: 'approvalResolved' }>[]
   readonly phase: 'connecting' | 'ready'
@@ -290,10 +332,24 @@ export interface UiState {
   readonly canEditSessions: boolean
   /** False where the host cannot delete a stored session (D26: no Muse Code CLI from 1.4.4 on). */
   readonly canDeleteSessions: boolean
+  /** False where the backend keeps no recaps (M127: the Model API backend). */
+  readonly canRecapSessions: boolean
+  /** One stored session's recap, once History asked (M127). */
+  readonly recaps: Readonly<Record<string, SessionRecapView>>
+  /** The current session's live lists, once the dialog asked (M127). */
+  readonly sessionLists: SessionListsView | undefined
   readonly checkpoints: CheckpointView
   /** The workspace's stored sessions, once the History dialog asked (M6). */
   readonly sessions: readonly SessionRow[] | undefined
   readonly archivedIds: readonly string[]
+  /** This workspace's bookmarks, once the host posted them (M88). */
+  readonly bookmarks: readonly BookmarkRecord[] | undefined
+  /** The prompt sequences, once the dialog asked (M88). */
+  readonly sequences: readonly SavedSequence[] | undefined
+  /** Whether a workspace scope exists for new sequences (M88). */
+  readonly sequenceHasWorkspace: boolean
+  /** The run in this conversation, if one is going (M88). */
+  readonly sequenceRun: SequenceRunView | undefined
   /** The session board's rows, once the board asked (M77). */
   readonly board: readonly BoardRow[] | undefined
   /** The best-of-N run this surface last heard of (M77). */
@@ -348,6 +404,11 @@ export interface UiState {
   /** Incremented per host `openEstimator`; the composer takes `/estimate ` when it changes (M117). */
   readonly estimatorRequests: number
   readonly helpRequests: number
+  /** Incremented per host `openDeveloper`; the Developer options page opens when it changes. */
+  readonly developerRequests: number
+  /** The latest developer reply with the install's version, for the page and the header badge. */
+  readonly developerReply:
+    { readonly version: string; readonly badge: string | null; readonly reply: unknown } | undefined
   readonly referenceValues:
     | {
         readonly model: string
@@ -382,6 +443,7 @@ export interface UiState {
   readonly isThinkingEnabled: boolean
   readonly isFastEnabled: boolean
   readonly permissionMode: PermissionMode
+  readonly isHardwareWorkspace: boolean
   readonly attachments: readonly AttachmentSummary[]
   /** Invalidates browser reads when the composer changes conversations or clears. */
   readonly attachmentEpoch: number
@@ -493,6 +555,12 @@ export interface UiState {
   readonly todos: readonly TodoItem[]
   /** The session goal (M45, PLAN.md D38): the strip above the composer while there is one. */
   readonly goal: SessionGoal | undefined
+  /**
+  Resume offers read from usage (M88, D67 item 16): failed turns whose
+  offer waits on the host's usage read. `pending` waits for the App to
+  send the request, `requested` for the host's answer.
+  */
+  readonly usageResume: Record<string, 'pending' | 'requested'>
   /** Extension-owned Model API schedules for this session (M52). */
   readonly schedules: readonly ScheduleView[]
   /** The v2 schedules surface (M115); posted when a schedule command opens it. */
@@ -560,6 +628,12 @@ export interface UiState {
   */
   readonly report: ReportDialogState | undefined
   /**
+  The report's draft is on its way (lane REPORTFLOW R2): set when the
+  report is asked for, cleared by the draft, its failure, or closing.
+  The dialog opens working while this is set with no draft yet.
+  */
+  readonly reportLoading: boolean
+  /**
   The newest report session the user closed (0 for none): a draft still on
   its way for it, or for an older one, never reopens the dialog.
   */
@@ -592,6 +666,8 @@ export type UiAction =
   | { readonly type: 'schedulesSurfaceClosed' }
   | { readonly type: 'insertRequested'; readonly text: string }
   | { readonly type: 'insertApplied' }
+  /** The App sent the host's usage read for one failed turn (M88, D67 item 16). */
+  | { readonly type: 'usageResumeSent'; readonly turnId: string }
   | { readonly type: 'focusRequested' }
   | {
       readonly type: 'submitted'
@@ -604,6 +680,22 @@ export type UiAction =
       /** What the message replies to or quotes (M17); absent for a plain send. */
       readonly reference?: ChatReference | undefined
       /** When it was sent (M87): the card's time until the host's arrives. */
+      readonly at?: number | undefined
+    }
+  /**
+  Retry on a failed turn's error row (RLF-ACPTURNS): the failed turn's
+  user card resent under a fresh id. The composer is untouched: its
+  draft, reference and chips stay exactly as the user left them. The
+  chips are the failed card's display copies: the host resends its own
+  remembered parts, so nothing here is tracked as unsent.
+  */
+  | {
+      readonly type: 'retried'
+      readonly localId: string
+      readonly text: string
+      readonly attachments: Extract<TranscriptEntry, { kind: 'user' }>['attachments']
+      readonly contextLabel: string | undefined
+      readonly referenceLabel: string | undefined
       readonly at?: number | undefined
     }
   /** The secret dialog closed for editing (M92e): the draft is already back. */
@@ -640,6 +732,8 @@ export type UiAction =
   | { readonly type: 'redoRequested'; readonly entryId: string }
   /** A fault notice offers one recovery attempt, kept spent in saved state. */
   | { readonly type: 'noticeActionRequested'; readonly entryId: string }
+  /** The stuck chip's Steer (M125 lane C, D107 §6.3): focus the composer for a steering message. */
+  | { readonly type: 'steerRequested' }
   /** An image the composer refused before encoding it (M25): the banner, as a host refusal. */
   | { readonly type: 'attachmentRefused'; readonly name: string; readonly reason: string }
   /** The app asked the host to drop these images (M25). */
@@ -680,6 +774,11 @@ export type UiAction =
   | { readonly type: 'setupCompleteDismissed' }
   /** Cancel (or Escape, the × or the backdrop) on the report dialog (M93 lane W). */
   | { readonly type: 'reportClosed' }
+  /**
+  The report was asked for and its draft is on its way (lane REPORTFLOW
+  R2): the dialog opens working instead of the button doing nothing.
+  */
+  | { readonly type: 'reportOpening' }
   /** The × (or Escape, or the backdrop) on the legal report (M97 lane W). */
   | { readonly type: 'legalReportClosed' }
   | { readonly type: 'legalFixRequested'; readonly requestId: string }
@@ -695,6 +794,9 @@ export const initialUiState: UiState = {
   sessionId: undefined,
   canEditSessions: true,
   canDeleteSessions: true,
+  canRecapSessions: true,
+  recaps: {},
+  sessionLists: undefined,
   checkpoints: {
     availability: CHECKPOINT_INITIAL_AVAILABILITY,
     canRestore: false,
@@ -705,6 +807,10 @@ export const initialUiState: UiState = {
   },
   sessions: undefined,
   archivedIds: [],
+  bookmarks: undefined,
+  sequences: undefined,
+  sequenceHasWorkspace: false,
+  sequenceRun: undefined,
   board: undefined,
   bestOfN: undefined,
   draft: '',
@@ -719,11 +825,14 @@ export const initialUiState: UiState = {
   usageRequests: 0,
   estimatorRequests: 0,
   helpRequests: 0,
+  developerRequests: 0,
+  developerReply: undefined,
   resourceStatus: undefined,
   resourceOffer: undefined,
   referenceValues: undefined,
   pendingInsert: undefined,
   judge: undefined,
+  judgeUsage: undefined,
   auth: { status: 'checking', detail: undefined, backend: undefined, methods: undefined },
   model: undefined,
   models: [],
@@ -732,6 +841,7 @@ export const initialUiState: UiState = {
   isThinkingEnabled: true,
   isFastEnabled: false,
   permissionMode: 'manual',
+  isHardwareWorkspace: false,
   attachments: [],
   attachmentEpoch: 0,
   attachmentSettlements: [],
@@ -769,6 +879,7 @@ export const initialUiState: UiState = {
   paid: { features: [], tally: EMPTY_PAID_TALLY, isKeyStored: false, alwaysAllowed: [] },
   todos: [],
   goal: undefined,
+  usageResume: {},
   schedules: [],
   schedulesSurface: undefined,
   estimator: { status: 'idle' },
@@ -790,6 +901,7 @@ export const initialUiState: UiState = {
   share: undefined,
   setupComplete: undefined,
   report: undefined,
+  reportLoading: false,
   closedReportSession: 0,
   isImported: false,
 }
@@ -844,6 +956,24 @@ function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<
     : record
 }
 
+/**
+Drop "Retrying in Ns" rows (D228): the wait is over. One turn's row when
+named, every row when a new turn starts (a resend or a fresh send ends
+all waits).
+*/
+function withoutRetrying(
+  entries: readonly TranscriptEntry[],
+  turnId: string | undefined,
+): readonly TranscriptEntry[] {
+  const kept = entries.filter(
+    (entry) =>
+      entry.kind !== 'notice' ||
+      entry.retryingTurnId === undefined ||
+      (turnId !== undefined && entry.retryingTurnId !== turnId),
+  )
+  return kept.length === entries.length ? entries : kept
+}
+
 /** Keep only corrections that could still belong to pending user cards. */
 function boundedReplayTurns(
   record: Readonly<Record<string, string>>,
@@ -864,15 +994,22 @@ What the live region says when a turn ends. It is the only live region
 (M25): the rows themselves carry no alert roles, so a failure's reason is
 read out here.
 */
-function turnAnnouncement(terminal: string, reason: string | undefined): string | undefined {
-  switch (terminal) {
+function turnAnnouncement(event: {
+  readonly terminal: string
+  readonly reason?: string | undefined
+  readonly quota?: { readonly resetsAtMs: number } | undefined
+}): string | undefined {
+  switch (event.terminal) {
     case COMPLETED: {
       return UI_TEXT.announceTurnCompleted
     }
     case 'failed': {
-      return reason === undefined
+      // A spent window is announced with its reset, never as raw text (D252).
+      const quota = quotaTurnFailureText(event)
+      if (quota !== undefined) return `${UI_TEXT.announceTurnFailed}: ${quota}`
+      return event.reason === undefined
         ? UI_TEXT.announceTurnFailed
-        : `${UI_TEXT.announceTurnFailed}: ${reason}`
+        : `${UI_TEXT.announceTurnFailed}: ${event.reason}`
     }
     case 'cancelled': {
       return UI_TEXT.announceTurnCancelled
@@ -928,7 +1065,7 @@ export function hasLandedEdits(entry: {
 
 /** Whether a tool status is an outcome the row shows as a failure (not running, done or cut off). */
 export function isFailedStatus(status: string): boolean {
-  return status !== IN_PROGRESS && status !== COMPLETED && status !== TOOL_STATUS_INTERRUPTED
+  return ![IN_PROGRESS, COMPLETED, TOOL_STATUS_INTERRUPTED].includes(status)
 }
 
 /** "Rejected", "Stopped" (M46) or "Failed": how a row that did not complete ended. */
@@ -1313,7 +1450,15 @@ function entryFor(item: ItemSnapshot, at: number, seq: number): TranscriptEntry 
           id: item.itemId,
           itemKind: item.kind,
           status: item.status,
-          text: item.fallbackText ?? item.text,
+          // With pins to list on their own (RLF-PINNED), the row's line is
+          // the short text; the fallback carries the pins for other surfaces.
+          text:
+            item.pinnedConstraints === undefined
+              ? (item.fallbackText ?? item.text)
+              : (item.text ?? item.fallbackText),
+          ...(item.pinnedConstraints !== undefined && {
+            pinnedConstraints: item.pinnedConstraints,
+          }),
         }
       )
     }
@@ -1416,10 +1561,22 @@ function mergeItem(entry: TranscriptEntry, item: ItemSnapshot, at: number): Tran
         fallbackText: item.fallbackText ?? entry.fallbackText,
         children: reported === undefined ? entry.children : mergeChildren(entry.children, reported),
         message: item.message ?? entry.message,
+        // A settled run is neither paused nor resumable (RLF-M47).
+        pausedByUser: item.status === IN_PROGRESS ? entry.pausedByUser : undefined,
       }
     }
     case 'item': {
-      return { ...entry, status: item.status, text: item.fallbackText ?? item.text ?? entry.text }
+      return {
+        ...entry,
+        status: item.status,
+        text:
+          item.pinnedConstraints === undefined
+            ? (item.fallbackText ?? item.text ?? entry.text)
+            : (item.text ?? item.fallbackText ?? entry.text),
+        // The latest card wins whole (RLF-PINNED): an unpin re-emits the
+        // compaction item without the pin, or without the field at all.
+        pinnedConstraints: item.pinnedConstraints,
+      }
     }
     case 'teamPlan':
     case 'teamSwitch':
@@ -1469,9 +1626,9 @@ function settleEntry(entry: TranscriptEntry, at: number): TranscriptEntry {
         argumentPreview: undefined,
         approval: undefined,
         question:
-          entry.question?.state !== undefined && entry.question.state !== 'waiting'
-            ? entry.question
-            : undefined,
+          entry.question?.state === undefined || entry.question.state === 'waiting'
+            ? undefined
+            : entry.question,
         elicitation: undefined,
         // A Move to background the turn's end overtook asks nothing any more (M46).
         taskRequest: isCutOff ? undefined : entry.taskRequest,
@@ -1941,6 +2098,34 @@ function admitQueued(
     : transcript
 }
 
+/**
+The failed turn's resume offer (M88, D67 item 16): a spent budget offers
+its setting and Continue, never a timer; a rate limit or a spent window
+offers Resume later at the fitted default, or says when the limit lifts
+when it lifts more than six days out. Anything else offers nothing.
+*/
+function resumeOfferOf(
+  event: Extract<AgentEvent, { type: 'turnCompleted' }>,
+  at: number,
+): ErrorResumeOffer | undefined {
+  if (event.terminal !== 'failed') return undefined
+  if (event.errorKind === MODEL_API_BUDGET_ERROR_KIND) {
+    return { kind: 'budget', turnId: event.turnId }
+  }
+  let liftsAtMs = event.quota?.resetsAtMs
+  if (liftsAtMs === undefined && event.errorKind === RATE_LIMITED_ERROR_KIND) {
+    liftsAtMs = at + (event.retryAfterMs ?? RESUME_LIMIT_DEFAULT_DELAY_MS)
+  }
+  if (liftsAtMs === undefined || !Number.isFinite(liftsAtMs) || liftsAtMs < 0) {
+    return undefined
+  }
+  const kind = event.quota === undefined ? 'rateLimit' : 'quota'
+  const offer = resumeOfferFor(at, liftsAtMs)
+  return offer.kind === 'timer'
+    ? { kind, turnId: event.turnId, defaultAtMs: offer.defaultAtMs }
+    : { kind, turnId: event.turnId, liftsAtMs: offer.liftsAtMs }
+}
+
 /** A turn of the conversation ended (M25 settles the rows it left behind). */
 function completeTurn(
   state: UiState,
@@ -1953,15 +2138,35 @@ function completeTurn(
     // A subagent's own turn ended: its transcript settles, the conversation runs on.
     return mapChildEntries(state, child.childSessionId, (entries) => settleAll(entries, at))
   }
+  const resume = resumeOfferOf(event, at)
+  // A failed Muse Code turn at a usage-limited goal, with no typed
+  // offer (M88, D67 item 16): the host reads the usage for a
+  // report-based offer. Any other failure stays ordinary, even at
+  // 100%.
+  const usageResume =
+    resume === undefined &&
+    event.terminal === 'failed' &&
+    state.auth.backend === 'museCode' &&
+    state.usageResume[event.turnId] === undefined &&
+    state.goal?.status === GOAL_STATUS.usageLimited
+      ? { ...state.usageResume, [event.turnId]: 'pending' as const }
+      : state.usageResume
   const failure: readonly TranscriptEntry[] =
     event.terminal === 'failed'
       ? [
           {
             kind: 'error',
             id: `error:${event.turnId}`,
-            text: event.reason ?? event.errorKind ?? UI_TEXT.turnFailed,
+            text:
+              quotaTurnFailureText(event) ??
+              transientTurnFailureText(event) ??
+              event.reason ??
+              event.errorKind ??
+              UI_TEXT.turnFailed,
             ...(reportRef !== undefined && { reportRef }),
             ...(event.errorKind !== undefined && { errorKind: event.errorKind }),
+            ...(event.retryable === true && { retryTurnId: event.turnId }),
+            ...(resume !== undefined && { resume }),
           },
         ]
       : []
@@ -1970,17 +2175,21 @@ function completeTurn(
       ...state,
       activeTurnId: undefined,
       lastCompletedTurnId: event.turnId,
+      usageResume,
       dismissedPlanTurnId: event.terminal === 'completed' ? undefined : state.dismissedPlanTurnId,
       strayItems: without(state.strayItems, event.turnId),
       transcript: [
         ...settleAll(
-          admitQueued(state.transcript, (entry) => entry.turnId === event.turnId),
+          admitQueued(
+            withoutRetrying(state.transcript, event.turnId),
+            (entry) => entry.turnId === event.turnId,
+          ),
           at,
         ),
         ...failure,
       ],
     },
-    turnAnnouncement(event.terminal, event.reason),
+    turnAnnouncement(event),
   )
 }
 
@@ -1997,7 +2206,10 @@ function applyAgentEvent(
             ...state,
             activeTurnId: event.turnId,
             strayItems: without(state.strayItems, event.turnId),
-            transcript: admitQueued(state.transcript, (entry) => entry.turnId === event.turnId),
+            transcript: admitQueued(
+              withoutRetrying(state.transcript, undefined),
+              (entry) => entry.turnId === event.turnId,
+            ),
           }
         : state
     }
@@ -2005,7 +2217,15 @@ function applyAgentEvent(
     case 'toolArgumentPreview':
     case 'itemUpdated':
     case 'itemCompleted': {
-      const next = applyItem(state, event.item, at)
+      // The turn speaks again: its retry wait fired (D228).
+      const unwaited =
+        event.item.turnId === undefined
+          ? state
+          : {
+              ...state,
+              transcript: withoutRetrying(state.transcript, event.item.turnId),
+            }
+      const next = applyItem(unwaited, event.item, at)
       const resolution = state.pendingApprovalResolutions.find(
         (pending) => pending.itemId === event.item.itemId,
       )
@@ -2065,23 +2285,38 @@ function applyAgentEvent(
       }
     }
     case 'turnRetry': {
-      const seconds = Math.round(event.retryDelayMs / MILLISECONDS_PER_SECOND)
-      // Lane RETRYLIMITS: no cap to name when neither the provider nor the
-      // person sets a retry limit.
-      const text =
+      // D228: one "Retrying in Ns (attempt K of N)" row per turn, replaced
+      // in place by each further attempt (never a row per wait), offering
+      // Stop. It clears when the turn speaks or ends (below). A wait
+      // until the subscription window resets (D252) names the reset
+      // instead of a seconds count; the row still offers Stop.
+      const seconds = Math.max(1, Math.round(event.retryDelayMs / MILLISECONDS_PER_SECOND))
+      const retrying =
         event.maxAttempts === undefined
-          ? fill(UI_TEXT.turnRetryingUncapped, {
-              attempt: event.attempt,
-              reason: event.reason,
-              seconds,
-            })
+          ? fill(UI_TEXT.turnRetryingUncapped, { attempt: event.attempt, seconds })
           : fill(UI_TEXT.turnRetrying, {
               attempt: event.attempt,
               maxAttempts: event.maxAttempts,
-              reason: event.reason,
               seconds,
             })
-      return withNotice(state, 'warning', text)
+      const text = event.quota === undefined ? retrying : quotaWaitText(event.quota)
+      const id = `retry:${event.turnId}`
+      const entry: TranscriptEntry = {
+        kind: 'notice',
+        id,
+        level: 'warning',
+        text,
+        retryingTurnId: event.turnId,
+      }
+      const index = state.transcript.findIndex((item) => item.id === id)
+      return {
+        ...state,
+        localSequence: state.localSequence + 1,
+        transcript:
+          index === -1
+            ? [...state.transcript, entry]
+            : [...state.transcript.slice(0, index), entry, ...state.transcript.slice(index + 1)],
+      }
     }
     case 'tokenUsage': {
       return {
@@ -2336,8 +2571,29 @@ function applyAgentEvent(
     }
     case 'goalChanged': {
       const goal = event.goal ?? undefined
+      // The goal flipped to usage-limited after the turn failed (M88,
+      // D67 item 16): the latest failure gets the usage read, when it
+      // has no typed offer of its own.
+      const failedTurnId = state.lastCompletedTurnId
+      const failedEntry =
+        failedTurnId === undefined
+          ? undefined
+          : state.transcript.find(
+              (entry) =>
+                entry.kind === 'error' &&
+                entry.id === `error:${failedTurnId}` &&
+                entry.resume === undefined,
+            )
+      const usageResume =
+        failedTurnId !== undefined &&
+        failedEntry !== undefined &&
+        state.auth.backend === 'museCode' &&
+        state.usageResume[failedTurnId] === undefined &&
+        goal?.status === GOAL_STATUS.usageLimited
+          ? { ...state.usageResume, [failedTurnId]: 'pending' as const }
+          : state.usageResume
       return announce(
-        { ...state, goal, ...goalEditorFor(state, goal) },
+        { ...state, goal, usageResume, ...goalEditorFor(state, goal) },
         goalAnnouncement(state.goal, goal),
       )
     }
@@ -2375,10 +2631,11 @@ function applyAgentEvent(
     }
     case 'turnWithdrawn': {
       // Only the message that will never run is marked (D26); the running
-      // turn keeps its rows and its Stop.
+      // turn keeps its rows and its Stop. The withdrawn turn's retry wait,
+      // if any, ends with it (D228).
       return {
         ...state,
-        transcript: state.transcript.map((entry) =>
+        transcript: withoutRetrying(state.transcript, event.turnId).map((entry) =>
           entry.kind === 'user' && entry.turnId === event.turnId
             ? { ...entry, status: 'failed', reason: event.reason }
             : entry,
@@ -2386,8 +2643,14 @@ function applyAgentEvent(
       }
     }
     case 'viewGap':
-    case 'backendNotice': {
-      // The controller's own (PLAN.md D26): it reloads or posts a notice instead.
+    case 'backendNotice':
+    case 'judgeStuck':
+    case 'judgeFastSkip':
+    case 'judgeFastTurn': {
+      // The controller's own (PLAN.md D26): it reloads or posts a notice
+      // instead; the fast judge's stuck chip is its notice, the skip audit
+      // goes to the report recorder and the turn record to the judge usage
+      // snapshot it posts (M125, D107).
       return state
     }
   }
@@ -2427,8 +2690,8 @@ function reviewHunkSettled(
 
 /**
 A pending user card at the end of the transcript, its chips kept until
-the host accepts or refuses it: the composer's Send, or a message the host
-sent itself (M79).
+the host accepts or refuses it: the composer's Send, a message the host
+sent itself (M79), or a Retry resending a failed turn's card.
 */
 function withPendingCard(
   state: UiState,
@@ -2438,10 +2701,18 @@ function withPendingCard(
     readonly attachments: readonly AttachmentSummary[]
     readonly contextLabel?: string | undefined
     readonly reference?: ChatReference | undefined
+    /**
+    A retry's copied reply-to label (RLF-ACPTURNS): the failed card kept
+    the label, not the reference, while the host resends the parts.
+    */
+    readonly referenceLabel?: string | undefined
     readonly isPlanTurn?: boolean
     readonly at?: number | undefined
+    readonly scheduled?: boolean | undefined
   },
 ): UiState {
+  const shownReference =
+    card.reference === undefined ? card.referenceLabel : referenceLabel(card.reference)
   return {
     ...state,
     unsentAttachments:
@@ -2459,9 +2730,10 @@ function withPendingCard(
         status: 'pending',
         attachments: card.attachments,
         ...(card.contextLabel !== undefined && { contextLabel: card.contextLabel }),
-        ...(card.reference !== undefined && { referenceLabel: referenceLabel(card.reference) }),
+        ...(shownReference !== undefined && { referenceLabel: shownReference }),
         ...(card.isPlanTurn === true && { isPlanTurn: true }),
         ...(card.at !== undefined && { atMs: card.at }),
+        ...(card.scheduled === true && { scheduled: true }),
       },
     ],
   }
@@ -2529,6 +2801,8 @@ function clearedConversation(state: UiState): UiState {
     banner: undefined,
     title: undefined,
     sessionId: undefined,
+    // The host ends the run with the conversation; the row goes with it (M88).
+    sequenceRun: undefined,
     openQuestions: [],
     submittedQuestions: [],
     questionNavigation: undefined,
@@ -2543,6 +2817,7 @@ function clearedConversation(state: UiState): UiState {
     context: undefined,
     todos: [],
     goal: undefined,
+    usageResume: {},
     schedules: [],
     estimator: { status: 'idle' },
     estimatorStartRequestId: undefined,
@@ -2570,6 +2845,9 @@ function clearedAccountView(state: UiState): UiState {
     auth: initialUiState.auth,
     canEditSessions: initialUiState.canEditSessions,
     canDeleteSessions: initialUiState.canDeleteSessions,
+    canRecapSessions: initialUiState.canRecapSessions,
+    recaps: {},
+    sessionLists: undefined,
     checkpoints: initialUiState.checkpoints,
     sessions: [],
     openQuestionCounts: {},
@@ -2912,6 +3190,15 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
     case 'openHelp': {
       return { ...state, helpRequests: state.helpRequests + 1 }
     }
+    case 'openDeveloper': {
+      return { ...state, developerRequests: state.developerRequests + 1 }
+    }
+    case 'developerReply': {
+      return {
+        ...state,
+        developerReply: { version: message.version, badge: message.badge, reply: message.reply },
+      }
+    }
     case 'referenceValues': {
       return {
         ...state,
@@ -2935,6 +3222,21 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
     }
     case 'surfaceState': {
       return reconcile(state, message, at)
+    }
+    case 'workflowPaused': {
+      // A resumed run re-emits under a new item, so every entry of the
+      // run takes the mark, not just the latest (RLF-M47).
+      return {
+        ...state,
+        transcript: state.transcript.map((entry) =>
+          entry.kind === 'workflow' && entry.workflowRunId === message.workflowRunId
+            ? {
+                ...entry,
+                pausedByUser: message.paused ? true : undefined,
+              }
+            : entry,
+        ),
+      }
     }
     case 'insertText': {
       return withInsert(state, message.text)
@@ -3101,7 +3403,45 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
         archivedIds: message.archivedIds,
         openQuestionCounts: { ...state.openQuestionCounts, ...message.openQuestionCounts },
         canDeleteSessions: message.canDeleteSessions ?? true,
+        canRecapSessions: message.canRecapSessions ?? true,
       }
+    }
+    case 'sessionRecap': {
+      return {
+        ...state,
+        recaps: {
+          ...state.recaps,
+          [message.sessionId]: {
+            outcome: message.outcome,
+            ...(message.title !== undefined && { title: message.title }),
+            ...(message.text !== undefined && { text: message.text }),
+            ...(message.reason !== undefined && { reason: message.reason }),
+          },
+        },
+      }
+    }
+    case 'sessionLists': {
+      return {
+        ...state,
+        sessionLists: {
+          ...(message.tasks !== undefined && { tasks: message.tasks }),
+          ...(message.hooks !== undefined && { hooks: message.hooks }),
+          ...(message.plugins !== undefined && { plugins: message.plugins }),
+        },
+      }
+    }
+    case 'bookmarks': {
+      return { ...state, bookmarks: message.bookmarks }
+    }
+    case 'sequenceLibrary': {
+      return {
+        ...state,
+        sequences: message.sequences,
+        sequenceHasWorkspace: message.hasWorkspace,
+      }
+    }
+    case 'sequenceState': {
+      return { ...state, sequenceRun: message.run }
     }
     case 'sessionBoard': {
       return { ...state, board: message.rows }
@@ -3131,10 +3471,48 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
           ...(message.serviceStatus !== undefined && { serviceStatus: message.serviceStatus }),
           account: message.account,
           insights: message.insights,
+          insightsState: message.insightsState,
           team: message.team,
           providers: message.providers === undefined ? undefined : [...message.providers],
           plans: message.plans,
         },
+      }
+    }
+    case 'resumeUsage': {
+      // The host's usage read for one failed turn's resume offer (M88,
+      // D67 item 16): a window at 100% gives the reset the offer rests
+      // on, said as a usage report's. Anything else leaves the row
+      // ordinary. An answer nobody waits for changes nothing.
+      if (state.usageResume[message.turnId] === undefined) return state
+      const usageResume = Object.fromEntries(
+        Object.entries(state.usageResume).filter(([turnId]) => turnId !== message.turnId),
+      )
+      const resetsAtMs = message.usage?.window.resetsAtMs
+      const usedPercent = message.usage?.window.usedPercent
+      if (
+        usedPercent === undefined ||
+        resetsAtMs === undefined ||
+        usedPercent < 100 ||
+        resetsAtMs < 0 ||
+        !Number.isFinite(resetsAtMs)
+      ) {
+        return { ...state, usageResume }
+      }
+      const fitted = resumeOfferFor(at, resetsAtMs)
+      const resume: ErrorResumeOffer =
+        fitted.kind === 'timer'
+          ? { kind: 'usage', turnId: message.turnId, defaultAtMs: fitted.defaultAtMs }
+          : { kind: 'usage', turnId: message.turnId, liftsAtMs: fitted.liftsAtMs }
+      return {
+        ...state,
+        usageResume,
+        transcript: state.transcript.map((entry) =>
+          entry.kind === 'error' &&
+          entry.id === `error:${message.turnId}` &&
+          entry.resume === undefined
+            ? { ...entry, resume }
+            : entry,
+        ),
       }
     }
     case 'uploadedFilesReport': {
@@ -3228,6 +3606,9 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
     }
     case 'judgeState': {
       return { ...state, judge: message.state }
+    }
+    case 'judgeUsage': {
+      return { ...state, judgeUsage: message.usage }
     }
     case 'paidState': {
       return { ...state, paid: message.state }
@@ -3571,6 +3952,10 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
       // surface's props below.
       return state
     }
+    case 'playbook': {
+      // The Agent map's lazy playbook chunk owns this channel.
+      return state
+    }
     case 'schedulesSurface': {
       return { ...state, schedulesSurface: message }
     }
@@ -3581,10 +3966,17 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
         isThinkingEnabled: message.isThinkingEnabled,
         isFastEnabled: message.isFastEnabled,
         permissionMode: message.permissionMode,
+        isHardwareWorkspace: message.isHardwareWorkspace ?? state.isHardwareWorkspace,
       }
     }
     case 'mentionResults': {
       return { ...state, mentionResults: { requestId: message.requestId, items: message.items } }
+    }
+    case 'feedbackPreview':
+    case 'feedbackOutcome': {
+      // Answered by the dialog's own bridge, which correlates request ids;
+      // the shared state keeps nothing.
+      return state
     }
     case 'attachmentAdded': {
       const others = state.attachments.filter((entry) => entry.id !== message.attachment.id)
@@ -3666,7 +4058,15 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
         return state
       }
       const { type: _draft, ...draft } = message
-      return { ...state, report: { ...draft, exportStatus: undefined } }
+      return {
+        ...state,
+        reportLoading: false,
+        report: {
+          ...draft,
+          rebuildFailed: message.rebuildFailed ?? false,
+          exportStatus: undefined,
+        },
+      }
     }
     case 'reportExported': {
       // An export attempt's answer in fixed words (M93 lane W): shown on
@@ -3688,6 +4088,12 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
           },
         },
       }
+    }
+    case 'reportFailed': {
+      // The open found no draft (lane REPORTFLOW R2): the wait is over and
+      // no dialog owns this failure. The transcript notice already said
+      // why, so this only stops the working dialog.
+      return { ...state, reportLoading: false }
     }
     case 'outputPage': {
       const key = outputPageKey(message.itemId, message.outputRef)
@@ -3746,9 +4152,9 @@ function applyHostMessage(state: UiState, message: HostToWebviewMessage, at: num
       )
     }
     case 'legalFixPreview': {
-      return message.requestId !== undefined && message.requestId !== state.legalFixRequestId
-        ? state
-        : { ...state, legalFixPreview: message }
+      return message.requestId === undefined || message.requestId === state.legalFixRequestId
+        ? { ...state, legalFixPreview: message }
+        : state
     }
     case 'legalFixResult': {
       return { ...state, legalFixResult: message }
@@ -3844,6 +4250,13 @@ export function uiReducer(state: UiState, action: UiAction): UiState {
 
     case 'hostMessage': {
       return applyHostMessage(state, action.message, action.at)
+    }
+    case 'usageResumeSent': {
+      if (state.usageResume[action.turnId] !== 'pending') return state
+      return {
+        ...state,
+        usageResume: { ...state.usageResume, [action.turnId]: 'requested' as const },
+      }
     }
     case 'draftChanged': {
       return { ...state, draft: action.draft, draftRevision: state.draftRevision + 1 }
@@ -3946,6 +4359,11 @@ export function uiReducer(state: UiState, action: UiAction): UiState {
         ),
       }
     }
+    case 'steerRequested': {
+      // The click already holds the surface: the composer's landing rule
+      // takes the keyboard from here.
+      return { ...state, focusRequests: state.focusRequests + 1 }
+    }
     case 'redoRequested': {
       return {
         ...state,
@@ -4000,6 +4418,38 @@ export function uiReducer(state: UiState, action: UiAction): UiState {
           isPlanTurn: state.permissionMode === 'plan',
         },
       )
+    }
+    case 'retried': {
+      const next = withPendingCard(
+        {
+          ...state,
+          pendingSendDrafts: {
+            ...state.pendingSendDrafts,
+            [action.localId]: {
+              localId: action.localId,
+              text: action.text,
+              revision: state.draftRevision,
+            },
+          },
+        },
+        {
+          localId: action.localId,
+          text: redactSecrets(action.text),
+          attachments: [],
+          ...(action.contextLabel !== undefined && { contextLabel: action.contextLabel }),
+          ...(action.referenceLabel !== undefined && { referenceLabel: action.referenceLabel }),
+          isPlanTurn: state.permissionMode === 'plan',
+          ...(action.at !== undefined && { at: action.at }),
+        },
+      )
+      // The resent card shows the failed card's chips, but tracks nothing
+      // as unsent: the host holds no bytes for this send.
+      return {
+        ...next,
+        transcript: updateEntry(next.transcript, action.localId, (entry) =>
+          entry.kind === 'user' ? { ...entry, attachments: action.attachments } : entry,
+        ),
+      }
     }
     case 'secretPromptDismissed': {
       const prompt = state.secretPrompt
@@ -4145,8 +4595,14 @@ export function uiReducer(state: UiState, action: UiAction): UiState {
       return {
         ...state,
         report: undefined,
+        reportLoading: false,
         closedReportSession: Math.max(state.closedReportSession, state.report?.session ?? 0),
       }
+    }
+    case 'reportOpening': {
+      // The dialog opens working while the host gathers: bounded by the
+      // snapshot's deadline, cleared by the draft or its failure.
+      return { ...state, reportLoading: true }
     }
     case 'legalFixRequested': {
       return {

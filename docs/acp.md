@@ -1,5 +1,13 @@
 # Muse Spark in other editors (ACP)
 
+M103's integration runtime adds `--hardware`, `/hardware`, `/machines` and
+`/stop-machine`, plus terminal registration and companion commands. Hardware
+requires a host-owned workspace grant and a fresh once-only permission for
+each action. Plan, Bypass and unattended contexts cannot widen that grant;
+Stop remains independent. See the [runtime command guide](../README.md) and
+[M103R receipts and integration limits](certification/m103-r.md) before
+claiming installed maker support.
+
 > The package's npm landing page is [`muse-spark-code-acp`](https://www.npmjs.com/package/muse-spark-code-acp); this file is the full guide.
 
 `muse-spark-code-acp` runs Muse Spark as an agent for editors that speak
@@ -48,11 +56,20 @@ The v3 ledger imports old history once without modifying it. Simultaneous spendi
 from an old build is outside the new shared-cap guarantee; upgrade both hosts
 before relying on one cap across versions.
 
+Account-bound interactive consent is revoked when another agent starts
+without the feature's flag: an open question's older answer cannot restore
+Always, and a previous Once cannot survive the changed generation. The
+agent's data-folder budget is user-owned; changing it keeps account Always
+while the hard daily cap still binds. Interactive non-default account
+selection remains unavailable until its account owner is connected.
+
 The configuration below names the command and its arguments. Where each
 editor keeps its agent settings is in that editor's documentation, linked
 from [the compatibility plan](https://github.com/RandyNorthrup/muse-spark-code/blob/main/docs/ide-compatibility.md#32-ides-and-editors-reached-through-a-shared-acp-agent);
 [hosts.md](https://github.com/RandyNorthrup/muse-spark-code/blob/main/docs/ide-compatibility/hosts.md) records which editors have been
 tested, at which version, and what was found.
+
+[Enjoying Muse Spark Code? A star on GitHub helps other people find it.](https://github.com/RandyNorthrup/muse-spark-code)
 
 ## Install
 
@@ -163,10 +180,30 @@ remain. See [the receipt example](../README.md#legal-scan-m97).
 The agent runs on one backend, chosen when the editor starts it; it never
 switches on its own.
 
-| Backend                             | Arguments            | Who pays                     | Needs                                                    |
-| ----------------------------------- | -------------------- | ---------------------------- | -------------------------------------------------------- |
-| Muse Code (the default)             | (none)               | Your Muse Code subscription  | The Muse Code CLI, signed in                             |
-| Meta Model API (bring your own key) | `--backend modelApi` | Your Model API key, per call | A key stored with `muse-spark-code-acp auth set` (below) |
+| Backend                             | Arguments                           | Who pays                      | Needs                                                    |
+| ----------------------------------- | ----------------------------------- | ----------------------------- | -------------------------------------------------------- |
+| Muse Code (the default)             | (none)                              | Your Muse Code subscription   | The Muse Code CLI, signed in                             |
+| Meta Model API (bring your own key) | `--backend modelApi`                | Your Model API key, per call  | A key stored with `muse-spark-code-acp auth set` (below) |
+| Meta Model API (on your plan)       | `--backend modelApi --subscription` | Your Muse Code plan, per call | The Muse Code CLI, signed in with a subscription key     |
+
+`--subscription` reads the subscription key the Muse Code CLI already holds
+after a browser or device-code sign-in
+and bills Model API calls to the plan instead of a key: no `auth set`
+needed, nothing extra to store. A pay-as-you-go `muse auth set` key never
+counts: it is refused, never billed as plan. Usage records these calls as
+**Muse Code plan** with
+no dollar price. A missing or unreadable CLI sign-in refuses with the fix
+instead of billing a stored key; a macOS Keychain-only sign-in cannot be
+read, so turn off subscription mode to use a key there. Billing and the
+credential are bound per attempt; changing the billing account during
+admission refuses before sending. Rotation preserves saved-session ownership.
+Paid images, enabled search, subagents and Auto review need a stored Model API
+key and normal consent. Search also bills that response's model tokens to the
+key, disclosed before use; denial keeps chat on the plan. Disabled extras stay
+quiet. `exec --subscription` refuses with `--key-stdin` (one
+credential per run); a subscription run still needs `--max-budget-usd` and
+`--max-requests`, and its receipt reports `$0` billed for the plan-covered
+chat requests.
 
 Configure two agents in the editor if you want both.
 
@@ -215,14 +252,33 @@ the extension. Fake-server inference now passes; installed-editor and live
 success certification remain open. Copilot requires VS Code and is unavailable
 in the standalone agent.
 
+**Grok subscription sign-in (awaiting xAI's registration):** the agent
+advertises `providers add grok` as a terminal sign-in method, and
+`providers add grok --device` for SSH and remote hosts (it prints a code
+and address instead of opening a browser). Maintenance remains available
+through `providers remove grok` and `providers status grok` in the
+terminal. The OAuth client id travels on the command line
+(`--client-id <id>`, with `--scopes <scopes>` where xAI names
+app-specific scopes); until xAI issues this app a client id, sign-in
+refuses before any request with the registration notice. These use the
+same runtime adapter, OS credential store and process lock as ChatGPT.
+Add prints the SuperGrok/X Premium subscription notice before the
+browser URL and writes only the subscription catalogue's models to the
+user-level providers file. Status makes no network request; Remove
+attempts revocation and clears the local grant and configuration.
+
 Configured API-key and local providers use the same captured codecs and
 pinned request factory as VS Code, reading the user-level `providers.json`
 and origin-bound records from this agent's OS credential store. Mistral's
 captured plan-key preset is marked **plan**, links its limits, and records
 request/token tallies outside USD caps. No Meta key is needed for its
-inference. General `providers list|add|test|remove` commands,
+inference. General `providers list|add|test|refresh|remove` commands,
 `providers models <entry> [--add <model>] [--remove <model>]` and
 `auth set|status|clear --provider <id>` use the same origin-bound records.
+A provider's model list freezes at `providers add`: `providers refresh <id>`
+stores every live id the file lacks (filed ids the list lacks stay, reported
+as still configured), and a run asked for a model the live list has admits it
+and files it on use.
 `muse-spark-code-acp providers connect openrouter` prints OpenRouter’s
 PKCE authorization URL. Open it, authorize, then paste the displayed
 single-use code at the hidden prompt; the returned key is never printed.
@@ -372,6 +428,29 @@ require("codecompanion").setup({
 `:CodeCompanionChat` opens a chat; a permission prompt lists its keys
 (Accept, Reject, Cancel) in the chat buffer.
 
+In classic Vim (not Neovim), the agent package carries its own plugin,
+`editors/vim` (tested with Vim 9.1 and the 0.19.0 package: pure Vimscript,
+no Python or Lua). Copy it beside your Vim packages and restart Vim:
+
+```sh
+mkdir -p ~/.vim/pack/musespark/start
+cp -r <agent-package>/editors/vim ~/.vim/pack/musespark/start/muse-spark
+```
+
+where `<agent-package>` is the installed `muse-spark-code-acp` folder
+(`npm root -g` holds it after a global install). `:MuseSpark` opens the
+chat and starts the agent; write each prompt below the last `You:` line
+and run `:MuseSparkSend`. A permission prompt lists its numbered options
+in the chat; answer with `:MuseSparkAllow {n}` or `:MuseSparkDeny`.
+`:MuseSparkModel` and `:MuseSparkMode` switch the running session (pick a
+contributor model only with `--allow-contributor-models` in
+`g:muse_spark_args`, which lists them). Before `:MuseSpark`,
+`g:muse_spark_args` takes extra agent arguments (e.g.
+`['--trust-workspace']`; the interactive options above, never `--model`,
+which only `exec` takes), and `g:muse_spark_command` the agent itself
+when it is not on `PATH`. `:help muse_spark` lists every command and
+option.
+
 In JupyterLab 4, [Jupyter AI](https://github.com/jupyterlab/jupyter-ai) 3
 (`pip install jupyter-ai`; tested with 3.2.0 and JupyterLab 4.6.3) runs
 ACP agents as chat personas. Save this as
@@ -407,40 +486,96 @@ Other editors take the same command and arguments in their own agent or
 ACP settings (JetBrains AI Assistant, Xcode's Intelligence settings, Qt
 Creator's ACP Client, sublime-acp, Devin Desktop's custom agents).
 
+## Xcode 26.3
+
+Xcode 26.3 lends its own tools (build, test, project, simulator, file
+access) to external agents over MCP; the agent reaches them through
+Apple's bridge, a local stdio server ([Apple's
+guide](https://developer.apple.com/documentation/xcode/giving-agentic-coding-tools-access-to-xcode)).
+In Xcode, open the project and switch on "Allow external agents to use
+Xcode tools" (Settings → Intelligence). Then offer the bridge to the
+session from your ACP client:
+
+```json
+{
+  "type": "stdio",
+  "name": "xcode",
+  "command": "/usr/bin/xcrun",
+  "args": ["mcpbridge"],
+  "env": []
+}
+```
+
+In classic Vim's plugin that object goes in `g:muse_spark_mcp_servers`;
+other clients take the same command and arguments in their own MCP-server
+settings. The bridge finds Xcode itself (`MCP_XCODE_PID` names one
+process when several run); keep the project open while the session runs,
+and Xcode shows the connection while the agent is active. The tools need
+no key of their own; the session's turns bill its own backend as usual.
+Headless `exec` takes no MCP servers, so this route needs an ACP client.
+
 ## Interactive ACP options
 
-| Argument                               | Effect                                                                                                                  |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `--backend museCode\|modelApi`         | Which backend, and so who pays (default `museCode`)                                                                     |
-| `--trust-workspace`                    | Load the folder's rules, skills and memory, as Muse Code's own flag does. Without it the folder is treated as untrusted |
-| `--muse-binary <path>`                 | The Muse Code CLI to run; by default the agent looks where the VS Code extension looks                                  |
-| `--shell-sandbox auto\|muse\|off`      | Muse Code's shell sandbox, as the extension's `museSpark.shellSandbox` setting                                          |
-| `--questions-defer-after <seconds>`    | M112: 60 by default; 0 waits indefinitely; 1–9 become 10; maximum 3600. Clients without forms defer immediately.        |
-| `--allow-dangerously-skip-permissions` | Offer the Bypass permissions mode                                                                                       |
-| `--allow-contributor-models`           | List contributor-tier models, whose content Meta may train on; they are hidden otherwise                                |
-| `--web-search`                         | Offer paid web search (Model API backend only); each prompt asks in the editor first, naming the price                  |
-| `--image-generation`                   | Offer paid image generation (Model API backend only); each image asks in the editor first, naming the price             |
-| `--verbose`                            | Log every detail to stderr (the editor's agent log)                                                                     |
-| `--auto-compaction`                    | Accepted; automatic compaction is already on by default once evaluated, so the flag changes nothing on its own          |
-| `--no-auto-compaction`                 | Turn the default-on automatic compaction off (also accepted by exec, where it wins over `--auto-compaction`)            |
+| Argument                               | Effect                                                                                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--backend museCode\|modelApi`         | Which backend, and so who pays (default `museCode`)                                                                                                   |
+| `--trust-workspace`                    | Load the folder's rules, skills and memory, as Muse Code's own flag does. Without it the folder is treated as untrusted                               |
+| `--muse-binary <path>`                 | The Muse Code CLI to run; by default the agent looks where the VS Code extension looks                                                                |
+| `--shell-sandbox auto\|muse\|off`      | Muse Code's shell sandbox, as the extension's `museSpark.shellSandbox` setting                                                                        |
+| `--questions-defer-after <seconds>`    | M112: no limit unless you set one (0, the default, waits indefinitely; any other whole seconds used as set). Clients without forms defer immediately. |
+| `--allow-dangerously-skip-permissions` | Offer the Bypass permissions mode                                                                                                                     |
+| `--allow-contributor-models`           | List contributor-tier models, whose content Meta may train on; they are hidden otherwise                                                              |
+| `--team`                               | Offer the stored team in ACP sessions: the orchestrator can delegate to its workers, and merges ask in the editor                                     |
+| `--web-search`                         | Offer paid web search (Model API backend only); each prompt asks in the editor first, naming the price                                                |
+| `--image-generation`                   | Offer paid image generation (Model API backend only); each image asks in the editor first, naming the price                                           |
+| `--verbose`                            | Log every detail to stderr (the editor's agent log)                                                                                                   |
+| `--no-user-mcp-servers`                | Serve only while your Muse Code settings turn on no MCP server; otherwise refuse the session                                                          |
+| `--auto-compaction`                    | Accepted; automatic compaction is already on by default once evaluated, so the flag changes nothing on its own                                        |
+| `--no-auto-compaction`                 | Turn the default-on automatic compaction off (also accepted by exec, where it wins over `--auto-compaction`)                                          |
+
+## When the editor leaves
+
+The agent ends when its editor leaves, whichever way it goes: it closes the
+agent's input, it stops the agent (SIGTERM, SIGINT or SIGHUP), or it crashes
+and its pipes close. The agent first stops the Muse Code it started, even
+while that is still starting, and then exits with code 0. A Muse Code that
+never answered is stopped at once: SIGTERM to its process group (macOS and
+Linux), two seconds to exit, then SIGKILL. A Muse Code that answered is closed
+as before: it is given time to finish what it is doing before it is stopped. A
+Muse Code another program started is never touched.
 
 ## What the editor sees
 
 - **Modes**: Manual, Edit automatically, Plan, Auto (and Bypass permissions
   with its flag), as in the panel, except that Auto runs without the panel's
-  Auto reviewers. A session loaded or resumed runs in the
+  Auto reviewers. The same modes are also a `mode` settings selector, so an
+  editor on settings selectors keeps working after the dedicated mode
+  methods go away; either way the editor is told when the mode changes.
+  A session loaded or resumed runs in the
   mode the editor is told, not the one it last ran in.
   Stored sessions marked imported start in Manual (the agent has no option
   for another initial mode) before mode mapping and history replay; an imported
   Auto or Bypass choice is never restored automatically.
-- **Settings**: the model and the reasoning effort. A session loaded or
+- **Settings**: the model and the reasoning effort, plus, where the editor
+  renders boolean settings, "Allow Always in This Workspace": off, paid uses
+  offer only Allow once and Deny in that session, and no workspace grant is
+  stored from it. A session loaded or
   resumed runs on the model and effort the editor is shown; one last run
   on a model the agent does not list moves to the default. A session the
   agent cannot set up this way is let go, and the editor's request fails.
 - **Commands**: the session's skills, run as `/name arguments`, plus M112's
   `/questions` and `/answer <n> <text>` (reserved ahead of skills), and
-  M116's `/playbook <status|record|settings ...>`, answered locally with no
-  model turn.
+  M116's `/playbook <status|record|settings ...>` and M115w's
+  `/watchdog <list|status|pause|resume|poll|policy|evidence|apply|decide|resolve ...>`,
+  each answered locally with no model turn. The command list (`available_commands_update`) arrives with the
+  new or loaded session, so the editor builds its slash menu before the
+  first prompt; a skill that settles later is announced through the
+  backend's skill-change event. A slash message that names no local command,
+  no advertised command and no installed skill is answered locally with the
+  nearest known commands and never reaches the model. `/help <command>`
+  explains one command, or says there is no such topic. A message that must
+  start with a slash starts with `\/`, which the agent strips and sends to
+  the model with a literal leading slash.
   Scheduled prompt delivery remains unavailable pending shared certification.
   M117's `/estimate <goal> [--by <date>] [--fleet current|minimum|optimum]`
   when the estimator binding is present; it runs the same engine as the
@@ -480,10 +615,22 @@ Creator's ACP Client, sublime-acp, Devin Desktop's custom agents).
   or fewer than the question allows (at least one where it sets no
   bound, as in the panel), is declined; an invalid late answer keeps the
   open question available.
-- **Sessions**: listed, loaded with their history, resumed and closed.
+- **Sessions**: listed, loaded with their history, resumed, closed and
+  deleted. Deleting removes the stored session so listing stops showing
+  it; deleting what is already gone succeeds quietly. Signing out
+  (`logout`) stops every session and, on the Model API backend, removes
+  the stored key, so the next turn asks to sign in again; the Muse Code
+  sign-in itself is ended with `muse logout`, as it is started with
+  `muse login`. A session can be opened with further workspace roots
+  (`additionalDirectories`); they are reported back on listing, while
+  tools keep running in the session folder.
   Closing a session (or loading it again) ends its running prompt as
   cancelled and stops that turn, and an answer you give it afterwards
-  decides nothing.
+  decides nothing. Cancelling one request (`$/cancel_request`) ends its
+  prompt the same way a session cancel does, and a cancel in turn stops
+  the editor's own waiting requests (permission, forms). Loading an id no
+  host holds answers resource-not-found, the same shape as a prompt on an
+  unknown session, never an internal error.
 - **Prompts**: text, files as @mentions, attached excerpts, and PNG, JPEG,
   GIF and WebP images at any size (reads bounded only by host memory; the
   selected model's capability record and the provider answer for the rest).
@@ -491,6 +638,21 @@ Creator's ACP Client, sublime-acp, Devin Desktop's custom agents).
   notebook tools): passed to Muse Code for the session, over stdio or
   HTTP, and optional, so one that fails to start does not stop the
   session. SSE servers are not taken; the Model API backend runs none.
+- **Failed prompts**: the prompt error's `data.retryable` is the backend's
+  retry judgment: true where sending the prompt again may work, false
+  where it cannot (a failure beyond retrying, or a dead backend, whose
+  session is released with it). The agent never resubmits by itself.
+- **Spent subscription windows**: a turn that ran out of subscription quota
+  fails with code `-32014` and `data.kind: "quota_exhausted"`, never as an
+  internal error. The message states the reset in the person's language and
+  local time; `data.resetsAt` is the reset instant (ISO 8601, UTC) and
+  `data.retryable` is false. Wait until `data.resetsAt`, then send again —
+  resending before the reset fails again, and the agent never resubmits by
+  itself.
+- **One-shot notices**: a product notice the client cannot show as a
+  notice goes out as its own message with its own id, so a client that
+  groups by message id starts a new message instead of folding it into
+  the model's answer; elsewhere it stands as its own paragraph.
 
 ## Questions
 
@@ -541,9 +703,9 @@ the sent notice follows its admission with the next prompt. The next prompt
 bills as usual.
 
 Add `--questions-defer-after` and its seconds value to the editor's configured
-agent arguments. The default is 60; 0 disables the interactive deadline;
-1–9 are read as 10; values above 3600, negatives, fractions and nonnumeric
-values are refused. This does not change immediate deferral without forms,
+agent arguments. The default is 0 (never defers the interactive deadline);
+any whole number of seconds at or above zero is used as set, while negatives,
+fractions and nonnumeric values are refused. This does not change immediate deferral without forms,
 immediate scheduled/unattended deferral, or `exec`'s immediate decline.
 Open questions are bounded to 20 per session by the shared registry and are
 kept in owner-only storage, removed with their session and excluded from
@@ -565,6 +727,48 @@ MCP elicitation forms retain their separate five-minute deadline and cannot
 be answered late. Ordinary approvals and paid-use permission prompts retain
 their existing behavior and never enter the question clock.
 
+### Makers safety (Unreleased)
+
+The portable guard is shared with the extension and Model API backend.
+Detected connect, program and actuate calls offer allow-once/reject-once only;
+Typed device tools refuse Plan and unattended runs; irreversible operations
+are always refused. Unresolved
+shell syntax plus a device signal or host-designated hardware workspace asks
+once, including encoded/interpreter commands and HTTP config files. All
+HTTP transfers and device destinations are checked; reading a file from a
+board retains ordinary policy. Failed decisions cannot renew or replay an
+expired or consumed approval. Exact parsed command, original text and
+host-observed target are bound to its digest.
+
+The runtime composition root supplies one hardware-context owner to both
+backends, ACP and headless execution. Planned project markers, connected serial
+boards and host-observed registered targets latch the workspace. Missing or
+unreadable roots fail closed; disappearing markers/devices never clear the
+latch. Windows currently refuses agent shells until discovery is qualified; unknown
+inventory cannot be reset away.
+
+Model API hardware shells require exact, single-use approval, with frozen
+identity/payload/expiry checked immediately before native spawn. Bypass and
+unattended commands are refused. Muse Code hardware turns and approval grants
+are unavailable because the captured MSP has no synchronous process-start
+contract; use the Model API backend. No allow frame is sent blindly.
+This also refuses steering, child follow-ups and autonomous goal wakes after
+the workspace latches. A stored hardware session can be read for history,
+but cannot be resumed: read-only preflight refuses before the CLI can restart
+queued work. Each session uses its actual workspace's shared owner.
+
+Registered canonical Stop is normalized from the command, ignoring staged
+subject extras. The trusted host adapter directly executes absolute curl with
+startup config disabled and no inherited environment, or writes exact serial
+bytes. It needs no approval even unattended. The external CLI copy is rejected.
+Failed or uncertain transport delivery produces an unconfirmed Stop notice;
+check the machine and use its physical E-stop.
+USB identity acquisition, the full device registry/UI and editor/hardware
+qualification remain the other maker lanes' work. Webview focus/visibility is
+checked by the extension; ACP editor presence remains the editor's own boundary.
+These notes do not claim those tools or controls ship in the released ACP
+package. The guard does not sandbox an approved program.
+
 ## Playbook
 
 `/playbook status`, `/playbook record` and `/playbook settings ...` read the
@@ -582,6 +786,49 @@ answers, and failed sends release without writing. Panel enforcement
 [the milestone certification](certification/m116.md) for what is bound and
 what waits for M96's planner.
 
+The standalone command also runs one of the workspace's check commands:
+`playbook run <name>` reads `museSpark.checkCommands` from the
+workspace's `.vscode/settings.json` (JSONC, as the panel reads it) and
+runs the named check through the same admission, journal and record as
+the panel: a paused resource governor refuses with its why-note and the
+check never spawns, and the record follows the outcome line either way.
+`--heavy` and `--full-gate` mark the check for the offload rule; with no
+workers and no CI in reach, a headless run always runs locally. The
+command exits with the check's own exit code, 1 when the run is refused
+or fails, and 2 for misuse. `run` is not part of `/playbook`: the ACP
+surface stays read-only.
+
+## Issue watchdog (M115w)
+
+`/watchdog ...` in an editor and `muse-spark-code-acp watchdog ...` in a
+terminal run the same commands, with no model turn: `list` and `status`
+show the watched repositories and each issue's stage, verdict and what it
+waits for; `pause` and `resume` stop and restart watching; `poll
+<owner/name>` lists the repository's issues and posts the acknowledgement
+on each new one; `policy <owner/name> [key value]` shows or sets the
+acknowledgement label and template, the watched labels, the ignored
+authors, whether posts ask, always or never, and when issues close;
+`evidence <owner/name> <number>` prints the triage charter with the
+fenced issue and the evidence rows; `apply` records the triage's findings
+(`triageFindings` v1, refused unless each verdict carries its evidence);
+`decide` and `resolve` carry the findings to a reply, a plan draft or the
+fixed-reply after a passing verification.
+
+Reading and posting use your own GitHub sign-in (`auth github`), read
+silently and only by the commands that call GitHub. Until M109's taint
+lane merges the watchdog is report only: it posts the acknowledgement (the
+template, the label, an automated note and an invisible marker) and
+nothing else. `decide` and `resolve` show the findings, the plan draft and
+the reply they would post, and say that nothing was posted. Issue text is
+data: the evidence pack fences it and names instruction-like phrases in
+it, and nothing in the watchdog runs a command or opens a path from an
+issue. A reporter's answer or an edit of the issue sends it back to be
+triaged again; each post carries a marker naming its flow, round and kind,
+and the step that reads, posts and records holds the repository's lock, so
+two windows post once. Records live beside the schedules, one file per
+repository, under the agent data folder. `report issues [--repo
+<owner/name>]` lists the watched issues with what waits on you first.
+
 ## Several accounts per provider (M108)
 
 On the Model API backend `/accounts list`, `/accounts current` and
@@ -595,7 +842,10 @@ when their metadata cannot be read.
 
 The terminal's `providers accounts` commands manage metadata, ordering,
 thresholds and stored API keys. Keys are read only from standard input,
-never an argument or file.
+never an argument or file. Meta's Model API entry is built in, so it works
+with no pre-existing file; any other provider needs its stored metadata
+row, and the command names a provider that has none instead of reporting
+the account service as unconnected.
 
 ## Paid features
 
@@ -656,6 +906,61 @@ that schedule. Workspace grants do not authorize scheduled spending. Changes to
 payer, model, key, tariff or shared budget require renewal. The running runtime
 neither asks this candidate question nor reserves its caps while delivery is
 uncertified. Headless exec cannot create or host schedules.
+
+## Teams in ACP sessions
+
+With `--team`, a session runs as the VS Code panel's orchestrator does
+(on either backend): it can delegate briefs to the stored team's
+workers, collect their reports, and merge a finished task's branch
+with your approval. Without the flag there is no team in ACP sessions
+at all.
+
+The team is the stored one: `team.json` under `acp/<workspace hash>/`
+in the agent's data folder (the same file headless `exec --team`
+reads), lowered by the repository's own `team.json`. Set the team up
+in the VS Code panel's Roles section, or edit that file; the editor
+has no Roles section. The board (tasks, conversation modes, the
+scheduler's records) is `team-board.json` beside it, and task copies
+live under its `team/` folder.
+
+- A new session is admitted on the two-model rule: the session's
+  model plus at least one stored entry on a different usable model.
+  With nothing stored, or only the session's own model, `session/new`
+  refuses with "Agent teams need a second model" rather than running
+  on silently. Entries this agent cannot dispatch (anything but
+  engine entries) do not count.
+- On the Model API backend the orchestrator is offered the team tools
+  natively; on the Muse Code backend its session start carries the
+  `team` MCP endpoint, as in the panel. Workers are engine
+  conversations in their own copies either way. A worker starts only
+  in a trusted workspace (`--trust-workspace`). A key-billed entry
+  asks the paid question in the editor before each delegate, like the
+  other paid features.
+- The session shows its team state as a **Team** config option
+  (`on`/`off`). It is chosen when the session starts, because its
+  tools are declared then: asking to change it mid-session refuses in
+  words, and a new session is how you change it. A stored team
+  conversation you load again keeps its stored mode; if its team is
+  no longer admissible it resumes single-model and says why in the
+  session.
+- Running tasks ride the session's `plan`, and each task is one tool
+  call titled `role · agent: brief`; its report is the call's content
+  when it finishes, with its change as whole-file diffs (a task that
+  ends without a copy still closes its call). A task waiting on
+  admission asks through the editor's permission prompt with its four
+  answers by name (Queue It, Raise a Limit…, Main Agent Does It,
+  Cancel). A merge asks the same way in every mode, carrying the
+  diff: **Merge** lands it, anything else discards it, and no answer
+  discards it too. In Bypass the merge is shown as a completed call
+  and lands without asking.
+- `session/cancel` and closing the session stop every worker that
+  session delegated. They also drop a merge that is still waiting and
+  remove its copy, so a Merge answer that arrives afterwards does not
+  land. Another session in the same folder does not see that
+  session's tasks, briefs or diffs. A task whose own report is not
+  done is not reported finished. If the editor cannot answer a team
+  step, the session says so rather than dropping it quietly. Ending
+  the agent stops every workspace's team.
 
 ## Networks and proxies
 
@@ -726,6 +1031,9 @@ not trust.
   unsaved changes in the editor; save before asking it to edit a file you
   have open.
 - MCP servers on the Model API backend.
+- The `node` subcommand initializes, reports on and wipes a home node
+  (`docs/node/home.md`); serving still awaits its binding, so `serve`,
+  `stop`, `lock` and `unlock` refuse.
 
 ## Headless execution and scanner (M80, not yet certified)
 
@@ -753,6 +1061,10 @@ resolved output cap (1024 by default), including cache-write premiums. The refus
 shows the arithmetic. Contributor requires explicit
 opt-in and training eligibility. Images require Model API, explicit flag,
 acceptEdits, budget and per-use admission/tally; no grant store is used.
+Headless `exec` offers no subagent tools, by design: child tasks are paid
+and headless has no one to consent, so the agent has no flag for them —
+the built-in explore/second-opinion agents and custom agents (roles)
+cannot run headless.
 
 Outputs are text, one JSON result, or versioned JSONL. Exits: completed 0,
 internal 1, usage/input 2 (no result), auth/backend unavailable 3, failed 4,
@@ -792,11 +1104,33 @@ ACP advertises `/compact` alongside skills. An exact text-only `/compact`
 prompt calls the backend's shared compaction core and waits for its updates
 before returning. Cancellation stops the compaction; another prompt is refused
 while it runs. The headless runtime uses this same ACP dispatch and its existing
-request/budget ledger. On an empty headless session, `/compact` is a no-op and
-sends no model request. Its exec result retains the response-proof contract:
+request/budget ledger. Every `/compact` ends with a message saying what it
+did: what was compacted, that there was nothing to compact yet, that it
+stopped, or that it failed. On an empty session it answers that there is
+nothing to compact yet and sends no model request. Its exec result retains the response-proof contract:
 `incomplete` (exit 8), null terminal and `no_compactable_history`, rather than
 claiming a completed model response. Attachments or additional arguments remain ordinary
-prompts, rather than being silently discarded as command input.
+prompts, rather than being silently discarded as command input. While automatic
+compaction stays off by design, the turn says nothing about it: no status of
+that feature is sent as answer text or as a notice.
+
+## Local judge setup (M125)
+
+```text
+muse-spark-code-acp judge scan
+muse-spark-code-acp judge setup [--yes]
+muse-spark-code-acp judge remove [--yes]
+```
+
+`scan` prints the OS, RAM, CPU, GPU backend, free disk, any existing
+Ollama and the model recommendation; it writes nothing and makes no
+network call. `setup` installs the recommended model and `remove`
+deletes only what setup added; both change nothing without `--yes`.
+`setup` refuses when nothing fits the machine (`Cannot set up
+(fits-nothing).`); `remove` answers `No local judge installed.` when
+there is nothing to remove. Exit codes: 0 done, 2 usage, 4 failed.
+No model is downloaded without the owner's go. The editor's **Muse:
+Set Up Local Judge** wizard manages the same install.
 
 ## Local usage history
 
@@ -834,11 +1168,16 @@ network or model call. It reads only the agent's own failure journals and
 gathers local facts: the agent and Node versions, the platform, whether the
 Muse Code CLI was found and is signed in (from the credential file's
 structure only), and whether a Model API key is stored or `META_API_KEY`
-was set (yes or no only). The report goes to stdout, or with `--out` it is
+was set (yes or no only), where the panel was when a dialog opened the
+report, the last notice shown, the last sign-in attempt and how the backend
+choice resolved (fixed words only; the terminal names no panel state). The
+report goes to stdout, or with `--out` it is
 written to `<file>` and nothing goes to stdout. `--no-facts` and
 `--no-events` leave those sections out. `report` creates no activation
-marker and consumes none. Exits: 0 printed or saved, 1 the report could not
-be built or written, 2 bad arguments.
+marker and consumes none. `--description` is optional and never refused;
+`--out` writes the file. An exit-1 failure names the field and the fixed
+reason on stderr and in the log. Exits: 0 printed or saved, 1 the report
+could not be built or written, 2 bad arguments.
 
 Each agent process writes its own journal,
 `<data folder>/reports/journal-<process>.jsonl`, through the extension's own
@@ -856,7 +1195,8 @@ Linux.
 - Symbolic links, hard links and unexpected files in `reports/` are
   refused.
 - A journal that was never written reads as no recent events. When the
-  folder cannot be used, the report says "event recording was unavailable".
+  folder cannot be used, the report says why its recording was unavailable
+  (a fixed reason, `unknown` until the capture lane names it).
 
 In ACP mode (`muse-spark-code-acp` serving an editor) the agent records its
 own failures there as fixed words (`updateNotSent`, `skillsUnavailable`,
@@ -868,10 +1208,17 @@ no crash offer.
 
 The standalone report says `vscode: none (standalone agent)`, gives the
 backend and sandbox as `auto`, and lists no setting names. A credential
-store the process cannot read reads as no stored key. Anything typed into
-`--description` is capped at 2,000 characters and scrubbed with the rest of
-the draft, but like shell history it still passes through the terminal, so
-keep secrets out of it.
+store the process cannot read reads as no stored key. The draft carries its
+build time (the events' anchor), the backend actually chosen and the Model
+API sign-in state, and counts the records it left out (invalid, too old,
+over the cap, rate-limited). Anything typed into `--description` is capped
+at 2,000 characters and scrubbed with the rest of the draft, but like shell
+history it still passes through the terminal, so keep secrets out of it.
+
+Inside an ACP editor, `/report problem <what happened>` answers the same
+scrubbed draft in the reply with the issue link: an empty description
+still answers its draft, and a report that cannot be built says so in the
+reply. Nothing leaves the editor: no browser, no model or vendor call.
 
 ## Local prompts and sharing
 
@@ -939,13 +1286,30 @@ Muse Spark Code's prompt library, share previews, schedules, reports and
 Stop within a grant you make with `muse-spark-code-acp mcp grant` in your
 own terminal. Writes wait for your approval on Muse Spark Code's loopback
 approval page; the client cannot approve them. The connector loads from
-`connector.js` only for this command. Setup per client, tools, limits and
+`connector.js` only for this command; `mcp serve-http` and `mcp client …`
+serve the same grant over HTTPS with OAuth from your own PC and load from
+`connectorRemote.js`. Setup per client, tools, limits and
 records:
 [docs/mcp.md](https://github.com/RandyNorthrup/muse-spark-code/blob/main/docs/mcp.md).
 
 ## Help and reference
 
-Send `/help` in an ACP session for its local command list and the [generated reference](reference.md). Run `muse-spark-code-acp help reference` in a terminal for the complete reference. Help starts no backend and makes no model request.
+Send `/help` in an ACP session for its local command list and the [generated reference](reference.md). Run `muse-spark-code-acp help --all` (or `help reference`) in a terminal for the complete reference. Help starts no backend and makes no model request. `/help <command>` explains one command; unknown slash commands and the `\/` escape are answered the same local way (see [What the editor sees](#what-the-editor-sees)).
+
+### Maker OS presence (M103R)
+
+The maker runtime requires OS authentication for hardware enable, machine add,
+panel open and each exact physical payload. Agent-marked shells refuse enable,
+add and panel before asking for authentication. The panel launcher receives only
+a public loopback URL; the page gets its single-use launch code through a
+same-origin loopback exchange, never a process argument. ACP permission replies
+alone grant nothing. Linux uses the shipped auth_self polkit policy and a graphical session
+agent; its administrator installs the policy with @UID@ replaced by the intended
+account’s numeric UID. macOS LocalAuthentication and Windows Hello join through
+M109’s native helper port and refuse as unavailable until installed. Grants last
+five seconds and work once; terminal ancestry and multiplexer state confer no
+authority. Stop requires neither presence nor workspace storage. See the
+[repository guide](../README.md) for installation and qualification details.
 
 ## Resource status and resume
 
@@ -980,7 +1344,11 @@ tool `_meta`. It needs the injected runtime resource port. `/usage resources`,
 `resources history` and `usage resources` print the machine's resource journal,
 the same summary as the usage page's Resources section (`--json`: the
 validated aggregate). The agent records its own governor's minute readings and
-events there while usage history is on; one-shot commands only read. An
+events there while usage history is on, with the CPU time and peak memory of
+the processes it started as harness work (not yet on macOS); one-shot commands
+only read. Each agent process has one governor: a conversation's turn hears
+about its own waiting work, and a headless run's own spawns share its v2
+resource events. An
 unreadable journal is an explicit error, never empty history. Zed, Xcode,
 Neovim, Emacs, Sublime and native editor plugins
 have equivalent routes; see the [resource matrix](ide-compatibility/resources.md).
@@ -988,8 +1356,8 @@ These component receipts do not certify installed-editor resource behavior.
 
 Stop and permission/paid prompts remain responsive at pause. Unknown readings
 are neither a fabricated zero nor evidence of recovery. No resource action
-changes model capabilities, paid consent or the shared budget. Runtime spawn,
-native control, journal and relocation bindings remain named in
+changes model capabilities, paid consent or the shared budget. Native control,
+tool-call correlation and relocation bindings remain named in
 [M107's integration record](certification/m107.md).
 
 ## Structured headless answers
@@ -1035,7 +1403,7 @@ limits apply equally to every ACP editor and to headless execution.
 as the editor. `report quality`, `report milestone M113`, `report release
 latest`, `report changes`, `report keybindings`, `report usage`,
 `report session`, `report accounts`, `report security`, `report estimate M113`,
-`report playbook` and `report schedules` select other local reports.
+`report playbook`, `report issues` and `report schedules` select other local reports.
 `report history`
 lists verified, workspace-scoped saved entries. Bare `report`, and `report
 problem`, retain M93's problem report.
@@ -1102,3 +1470,102 @@ browser/free speech-helper receipts and assigned editor bindings/receipts pass. 
 `docs/certification/m35-companion.md` in the source repository distinguishes
 Linux fake-device/agent evidence from the remaining real editor and platform
 checks. This does not change the supported voice routes in this guide.
+
+## Turn accounting
+
+The agent sends `session_info_update` notifications during a turn and includes
+`_meta["museSpark.usage"]` on `session/prompt` responses. These are ACP 1.8.0
+extensions: clients may ignore the metadata and still read `stopReason`.
+The final notification also precedes a failed prompt's typed refusal; that
+refusal carries the same metadata in `data._meta`.
+
+Counts and cost come from settled usage-journal entries, including recorded
+child calls. USD amounts are decimal strings. `settledUsd` excludes upper
+bounds and retained uncertain liability; those have separate fields.
+`missingTokenCounters` names counters the provider did not report. Session
+totals cover retained journal entries; history can age out or be deleted.
+Unavailable or disabled history returns `{ "v": 1, "available": false }`,
+never a claim of free usage. Daily and session budgets use the ledger's canonical decimal amounts,
+including its liabilities, without converting the numeric display fields. A `null` cap/remaining amount means no session cap is configured.
+
+A first completed turn with a $1 daily cap can return:
+
+```json
+{
+  "stopReason": "end_turn",
+  "_meta": {
+    "museSpark.usage": {
+      "v": 1,
+      "available": true,
+      "turn": {
+        "requests": 1,
+        "tokens": {
+          "input": 100,
+          "cached": 20,
+          "cacheWrite": 30,
+          "cacheWrite5m": 20,
+          "cacheWrite1h": 10,
+          "output": 10,
+          "reasoning": 2
+        },
+        "missingTokenCounters": [],
+        "settledUsd": "0.000548",
+        "upperBoundUsd": "0",
+        "retainedLiabilityUsd": "0",
+        "unknownRequests": 0,
+        "planRequests": 0,
+        "legacyNumericCosts": false
+      },
+      "session": {
+        "requests": 1,
+        "tokens": {
+          "input": 100,
+          "cached": 20,
+          "cacheWrite": 30,
+          "cacheWrite5m": 20,
+          "cacheWrite1h": 10,
+          "output": 10,
+          "reasoning": 2
+        },
+        "missingTokenCounters": [],
+        "settledUsd": "0.000548",
+        "upperBoundUsd": "0",
+        "retainedLiabilityUsd": "0",
+        "unknownRequests": 0,
+        "planRequests": 0,
+        "legacyNumericCosts": false
+      },
+      "budgets": [
+        {
+          "scope": "daily",
+          "capUsd": "1",
+          "spentUsd": "0.000548",
+          "remainingUsd": "0.999452",
+          "uncertainUsd": "0",
+          "hasUnknownCost": false
+        }
+      ]
+    }
+  }
+}
+```
+
+Backend advisories use ACP's `notice` channel only when
+`clientCapabilities.session.notices` is advertised, once per advisory per
+session. They do not enter model answer text.
+
+## Workspace file boundaries
+
+Writes outside the workspace are refused before any permission request.
+Approval cannot widen the write boundary. Read, edit, list and search failures
+likewise return an `outside_workspace` tool error to the model and a failed
+client tool row with `_meta["museSpark.refusal"]` containing its code and
+localized reason. Explicit permission-profile extra read roots retain their
+existing read-only semantics; they do not authorize writes.
+
+Accounting metadata reads the session's journal records on both backends;
+Muse Code records carry plan pricing, so their requests count as plan
+requests instead of settling dollars. Disabled or unavailable history
+reports `available: false`; retained history can be pruned, so session
+figures describe retained records. Clients requiring a complete lifetime
+total must treat that limit as unavailable evidence.

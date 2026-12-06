@@ -8,6 +8,9 @@ import { nonnegativeUsdSchema } from './usdSchema'
 
 import * as z from 'zod/mini'
 import { agentEvidenceSchema, agentFileSchema } from './agentEvidence'
+import { USAGE_CERTAINTIES } from './usageJournal'
+import { fastPathAuditSchema } from './fastPathAudit'
+import { judgeFastTurnSchema } from './judgeFastTurn'
 
 import { scheduleViewSchema } from './schedule'
 import {
@@ -42,7 +45,7 @@ One check command as a row reports it (M68): its name, how it ended, why
 it did not run, and that reason's detail (the user's feedback on Reject,
 or a hook's words).
 */
-export const checkSummarySchema = z.object({
+const checkSummarySchema = z.object({
   name: stringSchema,
   outcome: z.enum(CHECK_OUTCOMES),
   skip: z.optional(z.enum(CHECK_SKIPS)),
@@ -81,6 +84,24 @@ export type CitationSummary = z.infer<typeof citationSchema>
 
 /** A stored-output handle (`item/readOutput` fetches the bytes by `id`). */
 export const outputRefSchema = z.object({ id: stringSchema, byteLen: numberSchema })
+
+/**
+A user message's image, as the durable log echoes it (MSP
+`MessageAttachment`, whose vocabulary "grows additively"), or a PDF the
+Model API backend sent (M54, `type: "file"`): its name, size and pages.
+*/
+
+/**
+Which child the CLI's own reviewer decided for (M116, PLAN.md D96.17):
+the captured `subagentOrigin` of its approval frames, kept by the Muse
+Code mapper and read by the conversation. A validation type only — the
+shared event schemas leave it off, so no bundle carries it.
+*/
+export interface SubagentOrigin {
+  readonly childRunId?: string | undefined
+  readonly childSessionId?: string | undefined
+  readonly subagentId?: string | undefined
+}
 
 /**
 A user message's image, as the durable log echoes it (MSP
@@ -155,11 +176,18 @@ export const itemSnapshotFields = {
   /** `toolCall` / `userShell`: transcript-visible result text (streams as `output`). */
   visibleOutput: optionalString,
   failureReason: optionalString,
+  refusalCode: z.optional(z.literal('outside_workspace')),
   outputRef: z.optional(outputRefSchema),
   patchRef: z.optional(outputRefSchema),
   patchSummary: z.optional(patchSummarySchema),
   /** Server one-liner for kinds the UI does not know. */
   fallbackText: optionalString,
+  /**
+  `compaction`: the person's pinned side constraints, verbatim in stated
+  order (RLF-PINNED), so the card can show each one with its unpin.
+  Absent where nothing is pinned.
+  */
+  pinnedConstraints: z.optional(z.array(stringSchema)),
   /** `userMessage`: image attachment metadata (no bytes), for replayed history (M6). */
   attachments: z.optional(z.array(messageAttachmentSchema)),
   /** `subagent`: the child as spawned, its control state and transitive usage (M14). */
@@ -275,7 +303,7 @@ export type RequirementRef = z.infer<typeof requirementRefSchema>
 One stage of a multi-command shell approval (`a; b` is two stages, each
 decided in turn; verified live 2026-09-22).
 */
-export const approvalStageSchema = z.object({
+const approvalStageSchema = z.object({
   requirementId: requirementRefSchema,
   position: numberSchema,
   totalStages: numberSchema,
@@ -303,7 +331,7 @@ export const approvalSubjectSchema = z.object({
 })
 export type ApprovalSubject = z.infer<typeof approvalSubjectSchema>
 
-export const questionOptionSchema = z.object({
+const questionOptionSchema = z.object({
   label: stringSchema,
   description: optionalString,
 })
@@ -331,6 +359,8 @@ export type QuestionAnswer = z.infer<typeof answerSchema>
 /** One field of an MCP elicitation form (M91 lane M): the schema, never values. */
 export const elicitationFieldSchema = z.object({
   name: z.string(),
+  /** The field's name asks for a secret (SEC-MCP-PIN): it renders masked, named as one. */
+  isSecret: z.optional(z.boolean()),
   title: z.optional(z.string()),
   description: z.optional(z.string()),
   type: z.enum(['string', 'number', 'integer', 'boolean']),
@@ -347,15 +377,10 @@ export const elicitationFieldSchema = z.object({
 export type ElicitationField = z.infer<typeof elicitationFieldSchema>
 
 /** How an elicitation form settles (M91 lane M): accept, decline or cancel. */
-export const elicitationReplySchema = z.union([
-  z.object({
-    kind: z.literal('accepted'),
-    values: z.record(z.string(), z.unknown()),
-  }),
-  z.object({ kind: z.literal('declined') }),
-  z.object({ kind: z.literal('cancelled') }),
-])
-export type ElicitationReply = z.infer<typeof elicitationReplySchema>
+export type ElicitationReply =
+  | { kind: 'accepted'; values: Record<string, unknown> }
+  | { kind: 'declined' }
+  | { kind: 'cancelled' }
 
 export const todoItemSchema = z.object({
   text: stringSchema,
@@ -387,7 +412,7 @@ SessionTokenUsageParams): raw counters verbatim, counted-once prompt
 tokens, the call's own wall time and the effective model that produced
 it. All but input/output stay optional so older frames still parse.
 */
-export const tokenUsageCompletionSchema = z.object({
+const tokenUsageCompletionSchema = z.object({
   inputTokens: numberSchema,
   outputTokens: numberSchema,
   cachedTokens: optionalNumber,
@@ -398,6 +423,19 @@ export const tokenUsageCompletionSchema = z.object({
 })
 export type TokenUsageCompletion = z.infer<typeof tokenUsageCompletionSchema>
 
+/**
+The CLI's typed quota-exhaustion detail (MSP `TurnError.quota`, ADR 50047
+D2/D3: present iff the stopping failure was the quota class): which quota
+ran out (open vocabulary; `tierLimit` is the subscription usage window)
+and the provider's reset instant in epoch milliseconds. Only the Muse
+Code backend sets it, only with a usable instant, so every reader
+branches on presence alone (PLAN.md D252).
+*/
+const turnQuotaSchema = z.object({
+  limitKind: stringSchema,
+  resetsAtMs: numberSchema,
+})
+export type TurnQuota = z.infer<typeof turnQuotaSchema>
 const agentEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('turnStarted'), turnId: stringSchema }),
   /** An accepted steer needed its own later turn after the previous one ended. */
@@ -431,7 +469,28 @@ const agentEventSchema = z.discriminatedUnion('type', [
     terminal: stringSchema,
     reason: optionalString,
     errorKind: optionalString,
+    // Whether resubmitting the turn may work: the CLI's own judgment on
+    // its failures (TurnError.retryable, present where the wire reports
+    // it; RLWINFIX2), the Model API backend's judgment on its
+    // (RLF-ACPTURNS). Absent where the producer cannot judge (a cancelled
+    // turn, a background turn no surface resubmits): never read as
+    // retryable.
+    retryable: optionalBoolean,
     durationMs: optionalNumber,
+    // The provider refused the reply that ended the turn (its `refusal`
+    // stop; D261): a team task may move to its role's next candidate.
+    // Absent on every other ending, including a producer that cannot say.
+    refused: optionalBoolean,
+    // A spent subscription window (D252): the typed quota detail the
+    // CLI's `turn/completed` carried, present only with a usable reset
+    // instant. Its own outcome downstream — never internal, never
+    // transient — whatever `retryable` says.
+    quota: z.optional(turnQuotaSchema),
+    // A rate limit that ended the turn (M88, D67 item 16): the last
+    // Retry-After's wait in ms, present only with errorKind
+    // 'rateLimited' and only when the provider named one. Quota and
+    // balance refusals carry nothing and stay ordinary failures.
+    retryAfterMs: z.optional(numberSchema),
   }),
   z.object({
     type: z.literal('turnRetry'),
@@ -451,6 +510,11 @@ const agentEventSchema = z.discriminatedUnion('type', [
     system: optionalString,
     errorKind: optionalString,
     httpStatus: optionalNumber,
+    // A wait until the subscription window resets (D252): the panel
+    // controller forwards the held turn's quota detail on the wait it
+    // names, so the row says when the turn continues instead of a
+    // seconds count.
+    quota: z.optional(turnQuotaSchema),
   }),
   // The session's totals on both backends (PLAN.md D26): prompt tokens counted
   // once and output tokens. Cached and reasoning totals only where the
@@ -472,6 +536,16 @@ const agentEventSchema = z.discriminatedUnion('type', [
     packedTokensAvoided: optionalNumber,
     hookTokensAdded: z.optional(z.int().check(z.nonnegative())),
     completion: z.optional(tokenUsageCompletionSchema),
+    // The settled cost of the requests behind these totals (R5, Model API
+    // only): each request priced at the model actually billed, with its
+    // certainty. Absent while any of it is unpriced, so readers never show
+    // a partial tally as the answer's cost.
+    cost: z.optional(
+      z.object({
+        usd: nonnegativeUsdSchema,
+        certainty: z.enum(USAGE_CERTAINTIES),
+      }),
+    ),
   }),
   z.object({
     type: z.literal('contextUsage'),
@@ -551,6 +625,18 @@ const agentEventSchema = z.discriminatedUnion('type', [
     /** Why the one who answered allowed it (the Auto reviewer on Muse Code, M90); the extension's own. */
     reason: optionalString,
   }),
+  z.object({
+    /** A held action skipped the reviewer and ran confined (M125, D107 §9.6): its audit facts, never content. */
+    type: z.literal('judgeFastSkip'),
+    itemId: stringSchema,
+    audit: fastPathAuditSchema,
+  }),
+  z.object({
+    /** The fast judge named a stuck turn (M125 lane C, D107 §6.3): the pattern, never content. */
+    type: z.literal('judgeStuck'),
+    pattern: z.enum(['repeat', 'oscillation', 'same-failure']),
+  }),
+  judgeFastTurnSchema,
   // The agent asked the user something (`request_user_input`).
   z.object({
     type: z.literal('questionRequested'),

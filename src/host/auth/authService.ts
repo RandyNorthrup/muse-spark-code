@@ -8,7 +8,11 @@
 // `markAuthRequired`. All VS Code interactions (terminals, input boxes) are
 // injected so the flow is unit-tested end to end.
 
-import { isCliSignInConsulted, selectBackend } from '../../core/backendSelection'
+import {
+  describeBackendResolution,
+  isCliSignInConsulted,
+  selectBackend,
+} from '../../core/backendSelection'
 import type { BackendKind } from '../../core/agent/agentBackend'
 import type { CliSignIn } from '../../core/backends/musecode/credentialFile'
 import { wireWordForLog } from '../../core/logging'
@@ -18,8 +22,10 @@ import {
   type BackendMode,
   MUSE_INSTALL_POLL_INTERVAL_MS,
   MUSE_INSTALL_TIMEOUT_MS,
+  MODEL_API_KEY_PATTERN,
   MUSE_LOGOUT_ARGS,
   UI_TEXT,
+  type ReportEventKind,
 } from '../../shared/constants'
 import { fill } from '../../shared/l10n/text'
 import type { AuthStatus, HostToWebviewMessage, SignInMethod } from '../../shared/protocol'
@@ -115,6 +121,14 @@ export interface AuthServiceDeps {
   readonly sleep: (ms: number) => Promise<void>
   readonly now: () => number
   readonly log: Logger
+  /**
+  The flight recorder's facts-only way in (lane REPORTFLOW, PLAN.md M93):
+  sign-in starts and ends, the CLI probe, the install's start and re-check
+  (RSCH-MUSE-G, #157) and the backend resolution, so a signed-out person's
+  report is not "Recent events (0)". Absent in tests and where no recorder
+  runs; recording never throws into the flow.
+  */
+  readonly report?: ((kind: ReportEventKind, code: string) => void) | undefined
 }
 
 /** `signOut` options (M95 acceptance 15). */
@@ -127,8 +141,11 @@ export interface AuthSnapshot {
   readonly planAccount?: Extract<HostToWebviewMessage, { type: 'authState' }>['planAccount']
   readonly status: AuthStatus
   readonly detail: string | undefined
-  /** The backend the window uses (known once the facts are in). */
-  readonly backend?: BackendKind | undefined
+  /**
+  The sign-in backend the window uses (known once the facts are in): never
+  `external`, which is a conversation host kind, not a sign-in (D250).
+  */
+  readonly backend?: Exclude<BackendKind, 'external'> | undefined
   /** The sign-in paths the gate offers. */
   readonly methods?: readonly SignInMethod[] | undefined
   readonly verificationUrl?: string | undefined
@@ -202,6 +219,38 @@ function endedSignInText(
   }
 }
 
+/** A device-flow ending in the report's fixed words (lane REPORTFLOW, PLAN.md M93). */
+function signInFailureCode(outcome: DeviceSignInOutcome): string {
+  switch (outcome) {
+    case 'cancelled': {
+      return 'cancelled'
+    }
+    case 'expired': {
+      return 'expired'
+    }
+    case 'denied': {
+      return 'denied'
+    }
+    case 'failed': {
+      return 'saveFailed'
+    }
+    case 'timedOut': {
+      return 'timedOut'
+    }
+    default: {
+      return 'unknown'
+    }
+  }
+}
+
+/** The CLI probe's answer in the report's fixed words (lane REPORTFLOW). */
+function cliProbeCode(hasCli: boolean, hasCliSession: boolean): string {
+  if (!hasCli) {
+    return 'cliMissing'
+  }
+  return hasCliSession ? 'cliSignedIn' : 'cliSignedOut'
+}
+
 /** One browser sign-in, as its steps see it. */
 interface CliSignInFlow {
   /** What the panel showed when the flow began. */
@@ -254,12 +303,18 @@ export class AuthService {
   /** The browser sign-in's code is on screen: a refresh leaves the panel to that flow. */
   private isDeviceFlowWaiting = false
   /**
+  The last probe and resolution recorded (lane REPORTFLOW): `choose`
+  records only a change, so a refresh loop cannot crowd the journal out.
+  */
+  private lastProbeCode: string | undefined
+  private lastResolutionCode: string | undefined
+  /**
   The backend conversations were last admitted on: the backend of the
   last signed-in state published, until a restart ends its conversations.
   The panel may show another state meanwhile (a sign-in's code) while a
   conversation still runs there.
   */
-  private liveBackend: BackendKind | undefined
+  private liveBackend: Exclude<BackendKind, 'external'> | undefined
   /** Moves each time `liveBackend` is recorded: a restart clears only what it ended. */
   private liveVersion = 0
   /** Counts logout-hold writes: only the latest one's outcome is kept. */
@@ -468,6 +523,29 @@ export class AuthService {
   }
 
   /**
+  The recorder's facts-only way in (lane REPORTFLOW): a fixed kind and a
+  catalogue code, never detail text. Absent where no recorder runs, and
+  never allowed to throw into the sign-in flow.
+  */
+  private recordReport(kind: ReportEventKind, code: string): void {
+    try {
+      this.deps.report?.(kind, code)
+    } catch (error: unknown) {
+      // Recording must not fail a sign-in; the log keeps that it did.
+      this.deps.log.warn(`report recording failed (${failureForLog(error)})`)
+    }
+  }
+
+  /** Records once per change: a refresh loop must not crowd the journal out. */
+  private recordReportOnce(kind: ReportEventKind, code: string, last: string | undefined): string {
+    if (last !== code) {
+      this.recordReport(kind, code)
+      return code
+    }
+    return last
+  }
+
+  /**
   The backend selection from the current facts. With the backend forced
   to the Model API the CLI is not asked at all (Codex on 328efb52).
   */
@@ -477,6 +555,29 @@ export class AuthService {
     const { hasCliSession, isUnsupportedFile } = isCliSignInConsulted(setting)
       ? await this.cliCredential(isUserAction)
       : { hasCliSession: false, isUnsupportedFile: false }
+    // A provider's secret counts as a Model API credential (M95, D74).
+    // Could-not-read counts as present (fail closed): the choice never
+    // offers sign-in as if no key existed.
+    const hasStoredKey = this.storedKeyMayExist(
+      await this.deps.credentials.readModelApiCredential(),
+      'authService.choose',
+    )
+    // The probe result and how the choice resolved (lane REPORTFLOW): facts
+    // about this window before any conversation exists. Recorded once per
+    // change, so a refresh loop cannot crowd the journal out.
+    const probeCode = cliProbeCode(cli.ok, hasCliSession)
+    this.lastProbeCode = this.recordReportOnce('cliProbe', probeCode, this.lastProbeCode)
+    const resolutionCode = describeBackendResolution({
+      setting,
+      hasCli: cli.ok,
+      hasCliSession,
+      hasStoredKey,
+    })
+    this.lastResolutionCode = this.recordReportOnce(
+      'backendResolved',
+      resolutionCode,
+      this.lastResolutionCode,
+    )
     return {
       cli,
       hasCliSession,
@@ -485,13 +586,7 @@ export class AuthService {
         setting,
         hasCli: cli.ok,
         hasCliSession,
-        // A provider's secret counts as a Model API credential (M95, D74).
-        // Could-not-read counts as present (fail closed): the choice never
-        // offers sign-in as if no key existed.
-        hasStoredKey: this.storedKeyMayExist(
-          await this.deps.credentials.readModelApiCredential(),
-          'authService.choose',
-        ),
+        hasStoredKey,
       }),
     }
   }
@@ -567,6 +662,7 @@ export class AuthService {
     const { abort } = flow
     const cli = this.deps.backend.resolveCli()
     if (!cli.ok) {
+      this.recordReport('signInFailed', 'cliMissing')
       return await this.finishFailedCliSignIn(flow, 'noCli', cli.reason, 'warning')
     }
     // Cancel and sign-out reach this flow from here on, before any await.
@@ -575,6 +671,7 @@ export class AuthService {
     try {
       const outcome = await this.awaitDeviceRunner(flow)
       if (outcome === UNSUPPORTED_FILE) {
+        this.recordReport('signInFailed', 'unsupportedFile')
         return await this.finishFailedCliSignIn(
           flow,
           'error',
@@ -583,9 +680,11 @@ export class AuthService {
         )
       }
       if (outcome === 'cancelled') {
+        this.recordReport('signInFailed', 'cancelled')
         return await this.finishCancelledCliSignIn(flow)
       }
       if (outcome === 'timedOut') {
+        this.recordReport('signInFailed', 'timedOut')
         return await this.finishFailedCliSignIn(
           flow,
           'signedOut',
@@ -594,6 +693,7 @@ export class AuthService {
         )
       }
       if (outcome !== 'signedIn') {
+        this.recordReport('signInFailed', signInFailureCode(outcome))
         return await this.finishFailedCliSignIn(
           flow,
           'signedOut',
@@ -607,9 +707,14 @@ export class AuthService {
       // What the CLI said before this sign-in no longer holds, even where
       // the file did not change (a Keychain sign-in; the review of PR #49).
       this.deps.backend.forgetCliAnswers()
-      return await this.confirmCliSignIn(flow)
+      const confirmed = await this.confirmCliSignIn(flow)
+      if (confirmed.status === 'signedIn') {
+        this.recordReport('signInSucceeded', 'browser')
+      }
+      return confirmed
     } catch (error: unknown) {
       this.deps.log.warn(`In-panel sign-in failed: ${failureForLog(error)}`)
+      this.recordReport('signInFailed', 'unknown')
       return await this.finishFailedCliSignIn(flow, 'error', UI_TEXT.signInFailed, 'warning')
     } finally {
       this.deviceAbort = undefined
@@ -778,6 +883,11 @@ export class AuthService {
       status = 'signedIn'
       detail = undefined
     }
+    // The install's own probe row (RSCH-MUSE-G, #157): forced, never
+    // deduped. `choose` already said the CLI is missing, but that row cannot
+    // say the person pressed Install. One start row and one outcome row per
+    // attempt, so an install cannot crowd the journal out.
+    this.recordReport('cliProbe', 'cliMissing')
     this.set({
       ...this.snapshot,
       status,
@@ -797,14 +907,24 @@ export class AuthService {
         }
         await this.deps.sleep(MUSE_INSTALL_POLL_INTERVAL_MS)
       }
-      return await this.installFailed(UI_TEXT.installTimedOut, epoch)
+      return await this.installFailed(UI_TEXT.installTimedOut, epoch, 'cliMissing')
     } catch (error: unknown) {
       this.deps.log.warn(`Muse Code installer terminal failed: ${failureForLog(error)}`)
-      return await this.installFailed(UI_TEXT.installStartFailed, epoch)
+      return await this.installFailed(UI_TEXT.installStartFailed, epoch, 'unknown')
     }
   }
 
-  private async installFailed(detail: string, epoch: number): Promise<AuthSnapshot> {
+  private async installFailed(
+    detail: string,
+    epoch: number,
+    probeCode: string,
+  ): Promise<AuthSnapshot> {
+    // The re-check's answer beside the start row: `cliMissing` when the wait
+    // ran out with the CLI still missing, `unknown` when the installer never
+    // started. Recorded even when a sign-out supersedes the publication (as a
+    // failed sign-in is): the re-check concluded either way, and the pair's
+    // ages separate "never tried" from "tried and failed".
+    this.recordReport('cliProbe', probeCode)
     // The install's error path publishes what it asks here only if nothing
     // newer was published while it asked (Codex on 86d63652).
     const ticket = this.nextTicket()
@@ -934,7 +1054,16 @@ export class AuthService {
     if (epoch !== this.signOutEpoch) {
       return this.snapshot
     }
-    await this.deps.credentials.setApiKey(key)
+    try {
+      await this.deps.credentials.setApiKey(key)
+    } catch (error: unknown) {
+      // The key's shape or the store refused it: a code only, never the key.
+      this.recordReport(
+        'signInFailed',
+        MODEL_API_KEY_PATTERN.test(key.trim()) ? 'keyRefused' : 'keyInvalid',
+      )
+      throw error
+    }
     if (epoch !== this.signOutEpoch) {
       return this.snapshot
     }
@@ -946,9 +1075,14 @@ export class AuthService {
     }
     const selected = await this.selectedSnapshot(true)
     // A key can move conversations off Muse Code (a CLI no longer signed in).
-    return epoch === this.signOutEpoch
-      ? await this.publishSelection(selected, undefined, () => epoch === this.signOutEpoch)
-      : this.snapshot
+    const published =
+      epoch === this.signOutEpoch
+        ? await this.publishSelection(selected, undefined, () => epoch === this.signOutEpoch)
+        : this.snapshot
+    if (published.status === 'signedIn') {
+      this.recordReport('signInSucceeded', 'apiKey')
+    }
+    return published
   }
 
   /**
@@ -1223,7 +1357,7 @@ export class AuthService {
   }
 
   /** The backend the next conversation runs on; undefined without any credential. */
-  public get backend(): BackendKind | undefined {
+  public get backend(): Exclude<BackendKind, 'external'> | undefined {
     return this.snapshot.status === 'signedIn' &&
       !this.isLogoutHeld &&
       !this.isSigningOut &&
@@ -1379,11 +1513,19 @@ export class AuthService {
       const key = await this.deps.promptForApiKey()
       if (key === undefined) {
         this.deps.log.info('Sign-in with an API key cancelled')
+        // A dismissed key box cancels the sign-in it offered (RSCH-MUSE-G,
+        // #157): the browser flow records its cancels, so the key flow
+        // records its own, and the report tells an abandoned offer from one
+        // never made.
+        this.recordReport('signInFailed', 'cancelled')
         return this.snapshot
       }
       if (epoch !== this.signOutEpoch) {
         return this.snapshot
       }
+      // A refused or invalid key records its code only (lane REPORTFLOW),
+      // never the key: the report then says what the person tried.
+      this.recordReport('signInStarted', 'apiKey')
       const activation = this.activateApiKey(key, epoch)
       this.keyActivations.add(activation)
       try {
@@ -1392,6 +1534,7 @@ export class AuthService {
         this.keyActivations.delete(activation)
       }
     }
+    this.recordReport('signInStarted', 'browser')
     return await this.joinDeviceSignIn()
   }
 

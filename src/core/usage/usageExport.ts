@@ -69,6 +69,7 @@ export function exportUsageCallsCsv(
       'cacheWrite',
       'cacheWrite5m',
       'cacheWrite1h',
+      'cacheWrite12h',
       'output',
       'reasoning',
       'estimated',
@@ -88,6 +89,8 @@ export function exportUsageCallsCsv(
       'retryDelayMs',
       'session',
       'packedAvoided',
+      'definitionTokens',
+      'rulesTokens',
     ],
     ...records.map((record) => [
       record.v,
@@ -107,6 +110,7 @@ export function exportUsageCallsCsv(
       record.tokens.cacheWrite,
       record.tokens.cacheWrite5m,
       record.tokens.cacheWrite1h,
+      record.tokens.cacheWrite12h,
       record.tokens.output,
       record.tokens.reasoning,
       record.tokens.estimated,
@@ -126,6 +130,8 @@ export function exportUsageCallsCsv(
       record.retryDelayMs,
       record.session,
       record.packedAvoided,
+      record.definitionTokens,
+      record.rulesTokens,
     ]),
   ])
 }
@@ -145,6 +151,7 @@ export function exportUsageSummaryCsv(input: UsagePageState): string {
       'cacheWrite',
       'cacheWrite5m',
       'cacheWrite1h',
+      'cacheWrite12h',
       'output',
       'reasoning',
       'estimated',
@@ -162,6 +169,8 @@ export function exportUsageSummaryCsv(input: UsagePageState): string {
       'retries',
       'rateLimited',
       'packedAvoided',
+      'definitionTokens',
+      'rulesTokens',
     ],
     ...state.breakdown.flatMap((row) =>
       (row.totals.costs.length === 0 ? [undefined] : row.totals.costs).map((cost, index) => {
@@ -179,6 +188,7 @@ export function exportUsageSummaryCsv(input: UsagePageState): string {
           totals?.tokens.cacheWrite,
           totals?.tokens.cacheWrite5m,
           totals?.tokens.cacheWrite1h,
+          totals?.tokens.cacheWrite12h,
           totals?.tokens.output,
           totals?.tokens.reasoning,
           totals?.tokens.estimated,
@@ -196,6 +206,8 @@ export function exportUsageSummaryCsv(input: UsagePageState): string {
           totals?.retries,
           totals?.rateLimited,
           totals?.packedAvoided,
+          totals?.definitionTokens,
+          totals?.rulesTokens,
         ]
       }),
     ),

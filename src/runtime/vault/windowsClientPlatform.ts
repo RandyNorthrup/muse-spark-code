@@ -1,15 +1,10 @@
-import { connect } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isVaultFileMissing } from '../../core/vault/broker/files'
 import { VaultBrokerDiscovery } from '../../core/vault/broker/discovery'
-import {
-  WindowsVaultPeerVerifier,
-  type VaultPipeDialPort,
-  type VaultProcessIdentity,
-} from '../../core/vault/broker/peer'
+import { WindowsVaultPeerVerifier, type VaultProcessIdentity } from '../../core/vault/broker/peer'
 import {
   isVaultPipeServerTrusted,
   windowsVaultPipeNameSchema,
@@ -21,11 +16,12 @@ import {
   windowsPipeExecutable,
   windowsVaultExecutable,
 } from '../../host/vault/slots/windowsVaultBuild'
-import { inspectWindowsPipeServer, startWindowsPipeFiles, type PipeRelay } from './windowsPipeRelay'
+import { startWindowsPipeFiles, windowsVaultPipeDial, type PipeRelay } from './windowsPipeRelay'
 import { registerWindowsVaultHost, windowsProcessIdentity } from './windowsHost'
+import { vaultBrokerDataDir } from './vaultStoreScope'
 
 /** The pipe and slot sources every Windows package ships; the slot helper compiles as one unit. */
-const SLOT_SOURCES = [
+export const WINDOWS_VAULT_SLOT_SOURCES = [
   'native/windows/MuseSparkVault.cs',
   'native/windows/MuseSparkVaultCng.cs',
   'native/windows/MuseSparkVaultHello.cs',
@@ -51,7 +47,7 @@ export async function windowsVaultClientPlatform(
   // the serve relay and the owner-only files, the slot helper seals.
   const storageDir = path.join(context.dataDir, 'vault', 'helpers')
   const slotParts = await Promise.all(
-    SLOT_SOURCES.map((name) => readFile(path.join(installRoot, name), 'utf8')),
+    WINDOWS_VAULT_SLOT_SOURCES.map((name) => readFile(path.join(installRoot, name), 'utf8')),
   )
   const slotSource = slotParts.join('\n')
   const slotHelper = await windowsVaultExecutable({
@@ -62,7 +58,7 @@ export async function windowsVaultClientPlatform(
   const pipeHelper = await windowsPipeExecutable({
     storageDir,
     systemRoot,
-    readSlotSource: () => readFile(path.join(installRoot, SLOT_SOURCES[0]), 'utf8'),
+    readSlotSource: () => readFile(path.join(installRoot, WINDOWS_VAULT_SLOT_SOURCES[0]), 'utf8'),
     readPipeSource: () => readFile(path.join(installRoot, PIPE_SOURCE), 'utf8'),
   })
   const plainPipeHelper = {
@@ -154,20 +150,7 @@ export async function windowsVaultClientPlatform(
     context.hostId,
     context.hostSession,
   )
-  const dial: VaultPipeDialPort = {
-    verifyPipe: async (pipe) => {
-      const answer = await inspectWindowsPipeServer(relay, pipe)
-      if (!isVaultPipeServerTrusted(answer, ownerSid) || answer.server === null)
-        throw new Error(UI_TEXT.vault.noAccess)
-      return {
-        processId: answer.server.processId,
-        userId: answer.server.userId,
-        startedAt: answer.server.startedAt,
-        executable: answer.server.executable,
-      }
-    },
-    connectPipe: (pipe) => connect(pipe),
-  }
+  const dial = windowsVaultPipeDial(relay, ownerSid)
   return {
     dispose: () => {
       removeHost()
@@ -201,7 +184,7 @@ export async function windowsVaultClientPlatform(
         const ready = launchSessionBroker({
           script: path.join(context.distDir, 'vaultBroker.js'),
           payload: {
-            dataDir: path.join(context.dataDir, 'vault'),
+            dataDir: vaultBrokerDataDir(context.dataDir),
             runDirectory,
             installRoot,
             userSession,

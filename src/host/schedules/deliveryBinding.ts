@@ -3,6 +3,7 @@ import path from 'node:path'
 import { workspaceKey } from '../../runtime/dataFolder'
 import type { ShellDialect } from '../../core/backends/modelapi/shellSyntax'
 import type { ScheduleDeliveryDeps, ScheduleRunSettlement } from '../../core/schedules/delivery'
+import type { ScheduleTeamBoards } from '../../core/schedules/boardDelivery'
 import type { ScheduleAuthorityStore } from '../../core/schedules/grantAudit'
 import { ScheduleGrants } from '../../core/schedules/grant'
 import { UnattendedRun, type ScheduleRunDeps } from '../../core/schedules/unattended'
@@ -25,6 +26,8 @@ type Terminal = Extract<AgentEvent, { type: 'turnCompleted' | 'turnWithdrawn' }>
 
 export interface ScheduleEditorDeliveryPorts {
   readonly billing?: ScheduleBillingPorts
+  /** The host's team core for role/team targets (C-M115-8); absent, they refuse. */
+  readonly teamBoards?: ScheduleTeamBoards
   readonly caller?: () => ScheduleCallerContext
   readonly workspaceRoot: string
   readonly platform: NodeJS.Platform
@@ -37,6 +40,10 @@ export interface ScheduleEditorDeliveryPorts {
   generation?(): number
   readonly host: ScheduleBackgroundTargetDeps['host']
   readonly options: ScheduleBackgroundTargetDeps['options']
+  /** A host's per-fire admission (M88 lane C); absent admits. */
+  readonly admit?: ScheduleBackgroundTargetDeps['admit']
+  /** Told with every final settlement (M88 lane C); must never throw. */
+  readonly settled?: ScheduleDeliveryDeps['settled']
   readonly bindSession?: ScheduleBackgroundTargetDeps['bindSession']
   readonly releaseOptions?: ScheduleBackgroundTargetDeps['releaseOptions']
   readonly publish: ScheduleBackgroundTargetDeps['publish']
@@ -94,13 +101,17 @@ interface PendingRun {
   consent?: ScheduleV2['paidConsent']
 }
 
+/** The board prompt's event fence (C-M115-8): the delivery bundle supplies
+the schedule model text's sentence, so the schedules bundle never carries it. */
+export const scheduleBoardEventFence = SCHEDULE_MODEL_TEXT.eventUntrusted
+
 /** Lazy host composition. The scheduler owns claims and ordering; the backend
 owns unattended safety and the final turn. No ordinary send can bypass it. */
 export function createScheduleDeliveryBinding(
   ports: ScheduleEditorDeliveryPorts,
   authority: ScheduleAuthorityStore,
   billing?: ReturnType<typeof createScheduleBilling>,
-): Pick<ScheduleDeliveryDeps, 'targets' | 'runs' | 'prompt'> {
+): Pick<ScheduleDeliveryDeps, 'targets' | 'runs' | 'prompt' | 'settled'> {
   const pending = new Map<string, PendingRun>()
   const contexts: ScheduleContextSubmitter = {
     async submit(agent, context, dispatch): Promise<TurnSubmission> {
@@ -111,10 +122,10 @@ export function createScheduleDeliveryBinding(
         !ports.isActive() ||
         ports.signal.aborted ||
         entry.signal.aborted ||
-        entry.schedule.workspaceKey !== workspaceKey(path.resolve(ports.workspaceRoot))
+        entry.schedule.workspaceKey !== workspaceKey(path.resolve(ports.workspaceRoot)) ||
+        agent.sendScheduledTurn === undefined ||
+        agent.steerScheduledTurn === undefined
       )
-        throw new Error(UI_TEXT.scheduleV2.messages.targetUnavailable)
-      if (agent.sendScheduledTurn === undefined || agent.steerScheduledTurn === undefined)
         throw new Error(UI_TEXT.scheduleV2.messages.targetUnavailable)
       entry.agent = agent
       entry.signal = AbortSignal.any([entry.signal, ports.signalFor?.(agent) ?? ports.signal])
@@ -165,7 +176,9 @@ export function createScheduleDeliveryBinding(
             authority.generation?.(entry.schedule.workspaceKey, entry.schedule.id) ===
               authorityGeneration,
           checkDispatch: async () => {
-            const live = await authority.read(entry.schedule.workspaceKey, entry.schedule.id)
+            const live = await authority.read(entry.schedule.workspaceKey, entry.schedule.id, {
+              signal: entry.signal,
+            })
             const check = () => {
               isAuthorityIsCurrent =
                 live !== undefined &&
@@ -180,7 +193,9 @@ export function createScheduleDeliveryBinding(
             return check
           },
           readGrant: async () => {
-            const current = await authority.read(entry.schedule.workspaceKey, entry.schedule.id)
+            const current = await authority.read(entry.schedule.workspaceKey, entry.schedule.id, {
+              signal: entry.signal,
+            })
             return current === undefined ||
               current.paused ||
               current.mode !== entry.schedule.mode ||
@@ -248,6 +263,7 @@ export function createScheduleDeliveryBinding(
     contexts,
     host: (backend, key) => ports.host(backend, key),
     options: (schedule) => ports.options(schedule),
+    ...(ports.admit !== undefined && { admit: ports.admit }),
     ...(ports.bindSession !== undefined && {
       bindSession: (session: BackendSession, options) => ports.bindSession?.(session, options),
     }),
@@ -279,6 +295,7 @@ export function createScheduleDeliveryBinding(
   })
   return {
     targets,
+    ...(ports.settled !== undefined && { settled: ports.settled }),
     prompt: (schedule, event) => {
       if (schedule.action.kind !== 'prompt')
         throw new Error(UI_TEXT.scheduleV2.runtime.invalidRequest)
@@ -364,9 +381,9 @@ export function createScheduleDeliveryBinding(
                   : 'failed',
               reason:
                 entry.run?.dispatchRefusal ??
-                (entry.run !== undefined && !entry.run.isActive()
-                  ? UI_TEXT.scheduleV2.messages.changedConsent
-                  : UI_TEXT.scheduleCommandFailed),
+                (entry.run === undefined || entry.run.isActive()
+                  ? UI_TEXT.scheduleCommandFailed
+                  : UI_TEXT.scheduleV2.messages.changedConsent),
               refusedActions: entry.run?.refusedActions ?? [],
             }
         } finally {

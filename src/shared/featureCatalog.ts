@@ -1,7 +1,98 @@
 import { PAID_USE_REGISTRY } from './paid'
+
+// Documentation inventory. Availability is explicit until installed-host qualification.
+interface DevicesFeature {
+  readonly id: string
+  readonly titleKey: keyof UiText['devices']
+  readonly detailKey: keyof UiText['devices']
+  readonly availability: 'unshipped'
+}
+export const FEATURE_CATALOG: readonly DevicesFeature[] = [
+  { id: 'devices.setup', titleKey: 'title', detailKey: 'offHelp', availability: 'unshipped' },
+  { id: 'devices.pair', titleKey: 'pair', detailKey: 'pairingHelp', availability: 'unshipped' },
+  {
+    id: 'devices.invitation',
+    titleKey: 'copyInvitation',
+    detailKey: 'scan',
+    availability: 'unshipped',
+  },
+  {
+    id: 'devices.confirmation',
+    titleKey: 'copyConfirmation',
+    detailKey: 'compare',
+    availability: 'unshipped',
+  },
+  { id: 'devices.offer', titleKey: 'offer', detailKey: 'grantHelp', availability: 'unshipped' },
+  {
+    id: 'devices.checks',
+    titleKey: 'offerChecks',
+    detailKey: 'scopeHelp',
+    availability: 'unshipped',
+  },
+  { id: 'devices.caps', titleKey: 'saveOffer', detailKey: 'capHelp', availability: 'unshipped' },
+  {
+    id: 'devices.discovery',
+    titleKey: 'discovery',
+    detailKey: 'discoveryDescription',
+    availability: 'unshipped',
+  },
+  {
+    id: 'devices.address',
+    titleKey: 'manualAddress',
+    detailKey: 'blockedHelp',
+    availability: 'unshipped',
+  },
+  {
+    id: 'devices.approval',
+    titleKey: 'waitingApproval',
+    detailKey: 'localApprovalHelp',
+    availability: 'unshipped',
+  },
+  {
+    id: 'devices.makerApproval',
+    titleKey: 'makerApprovalTitle',
+    detailKey: 'makerApprovalClosed',
+    availability: 'unshipped',
+  },
+  { id: 'devices.costs', titleKey: 'payer', detailKey: 'costOwnership', availability: 'unshipped' },
+  {
+    id: 'devices.status',
+    titleKey: 'lastObservation',
+    detailKey: 'observationHelp',
+    availability: 'unshipped',
+  },
+  { id: 'devices.pause', titleKey: 'pause', detailKey: 'capacityHelp', availability: 'unshipped' },
+  {
+    id: 'devices.resume',
+    titleKey: 'resume',
+    detailKey: 'unresolvedHelp',
+    availability: 'unshipped',
+  },
+  {
+    id: 'devices.route',
+    titleKey: 'rolesModels',
+    detailKey: 'scopeHelp',
+    availability: 'unshipped',
+  },
+  {
+    id: 'devices.results',
+    titleKey: 'taskBranch',
+    detailKey: 'scopeHelp',
+    availability: 'unshipped',
+  },
+  { id: 'devices.unlink', titleKey: 'unlink', detailKey: 'unlinkHelp', availability: 'unshipped' },
+  {
+    id: 'devices.hosts',
+    titleKey: 'offer',
+    detailKey: 'unsupportedHost',
+    availability: 'unshipped',
+  },
+]
+
 // HELPREF: reviewed feature relationships. The generator validates every id
 // against the manifest and reuses its translated text and the palette's tips.
 import {
+  ACCOUNT_REQUEST_CERTIFICATION,
   COMMAND_IDS,
   type SETTING_DEFAULTS,
   PROMPT_COMMAND_IDS,
@@ -45,6 +136,7 @@ const UI_CONDITIONS: Readonly<
   referenceSchedulePaidConsentCertified: 'scheduleDeliveryCertified=true',
   referenceSchedulePaidConsent: 'scheduleDeliveryCertified=false',
   referenceRuntimeSchedules: 'scheduleDeliveryCertified=false',
+  referenceTeamFiles: 'teamIntegration=incomplete&workerNativeHelper=available',
   referenceVaultPanel: 'vaultBroker=absent',
   referenceNativeAgentsConditions: 'run.subagent_delegation_mode',
   resourceCpuMaxPercentDescription: 'resourceCpuThreshold',
@@ -54,11 +146,13 @@ const UI_CONDITIONS: Readonly<
   privacyNoRetentionDetail: 'provider=openrouter&privacy=zdr',
   referenceOutputCapMinimum: 'outputMinimum=known',
   referenceSandbox: 'platform=win32&shellSandbox',
-  autoCompactionAwaitingEvaluation: 'autoCompactionEvaluation',
   referenceBrowser: 'workspaceTrust',
   referenceBestOfNRequirements: 'bestOfNAdmission',
+  referenceMuseCodeSubscriptionSummary: 'useMuseCodeSubscription&paidFeatureConsent',
   referenceSecretPrompt: 'secretDetected',
   referenceTabMenu: 'copilotYield',
+  referenceTeamConfiguration:
+    'teamWorkerBinding=engine|teamConfigurationBinding=captured|teamPreview=paid',
   referenceConversationActions: 'turnState',
   referencePermissionLimits: 'backend&permissionMode&autoReviewer',
   museCodeReviewerNotice: 'permissionMode=auto&museCodeAutoReviewer=true',
@@ -107,7 +201,11 @@ const SETTING_CONDITIONS: Readonly<
 
   modelApiObservationPacking: 'conversationStart',
   modelApiMaxToolOutputBytes: 'conversationStart',
+  modelApiMcpDeferTokens: 'conversationStart',
+  modelApiMcpAlwaysLoad: 'conversationStart',
   modelApiAutoCompaction: 'conversationStart&modelPricing',
+  modelApiAutoCompactThresholdTokens: 'immediate',
+  modelApiAutoCompactTailTokens: 'immediate',
   modelApiStrictTools: 'conversationStart&tools.strict',
   modelApiParallelReads: 'conversationStart',
   webSearchMaxPerRequest: 'conversationStart&hosted.webSearch',
@@ -212,19 +310,31 @@ export const COMMAND_REFERENCE: Readonly<Record<CommandKey, CommandReference>> =
   legalScan: { description: { ui: 'legalScanItemDetail' }, canRun: false },
   connectChatGpt: { description: { ui: 'startWithOwnModelDetail' }, canRun: false },
   connectCopilot: { description: { ui: 'startWithOwnModelDetail' }, canRun: false },
+  connectGrok: { description: { ui: 'startWithOwnModelDetail' }, canRun: false },
   openInSidebar: { description: { ui: 'referenceSidebar' }, canRun: true },
   openInNewTab: { description: { ui: 'referenceNewTab' }, canRun: true },
   focusInput: { description: { ui: 'referenceFocus' }, canRun: false },
   openTasks: { description: { ui: 'referenceTasks' }, canRun: false },
+  openDevices: { description: { ui: 'referenceDevices' }, canRun: true },
+  enableHardware: { description: { command: COMMAND_IDS.enableHardware }, canRun: false },
+  disableHardware: {
+    description: { command: COMMAND_IDS.disableHardware },
+    canRun: true,
+  },
+  addMachine: { description: { command: COMMAND_IDS.addMachine }, canRun: false },
+  removeMachine: { description: { command: COMMAND_IDS.removeMachine }, canRun: false },
+  stopMachine: { description: { command: COMMAND_IDS.stopMachine }, canRun: true },
+  openDeviceLog: { description: { command: COMMAND_IDS.openDeviceLog }, canRun: true },
   insertMentionReference: { description: { tip: 'mentionFile' }, canRun: false },
   toggleFocusView: { description: { tip: 'focusView' }, canRun: false },
   toggleThinking: { description: { ui: 'referenceThinking' }, canRun: false },
   setUpSandbox: { description: { ui: 'referenceSandbox' }, canRun: false },
+  setUpLocalJudge: { description: { ui: 'referenceJudgeSetup' }, canRun: false },
   showLogs: { description: { tip: 'log' }, canRun: true },
   diagnostics: { description: { ui: 'referenceDiagnostics' }, canRun: true },
   reportProblem: { description: { ui: 'referenceReport' }, canRun: true },
   showReport: { description: { ui: 'reportSlashDescription' }, canRun: true },
-  estimate: { description: { ui: 'referenceEstimate' }, canRun: false },
+  estimate: { description: { ui: 'referenceEstimate' }, canRun: true },
   newConversation: { description: { tip: 'clear' }, canRun: false },
   signOut: { description: { tip: 'signOut' }, canRun: false },
   openInTerminal: { description: { ui: 'referenceTerminal' }, canRun: false },
@@ -267,6 +377,10 @@ export const COMMAND_REFERENCE: Readonly<Record<CommandKey, CommandReference>> =
   sharePrompt: { description: { ui: 'shareReviewPrivacy' }, canRun: false },
   shareChat: { description: { ui: 'shareReviewPrivacy' }, canRun: false },
   openHelp: { description: { ui: 'referenceIntro' }, canRun: true },
+  developerOptions: {
+    description: { command: COMMAND_IDS.developerOptions },
+    canRun: true,
+  },
   attachScreenRecording: { description: { ui: 'referenceScreenRecording' }, canRun: false },
   attachLatestScreenRecording: { description: { ui: 'referenceLatestRecording' }, canRun: false },
   deleteUploadedFiles: { description: { ui: 'referenceUploadedFiles' }, canRun: false },
@@ -292,8 +406,9 @@ export const COMMAND_REFERENCE: Readonly<Record<CommandKey, CommandReference>> =
   },
   // Import completions reconcile changes on failure too; Lock cancels sent imports.
   // Reset detects impossible public framing/anchor state, needs a terminal, and retires the exact anchor.
-  vault: { description: { ui: 'referenceVaultPanel' }, canRun: false },
-  lockVault: { description: { ui: 'referenceVaultPanel' }, canRun: false },
+  vault: { description: { ui: 'referenceVaultPanel' }, canRun: true },
+  lockVault: { description: { ui: 'referenceVaultLock' }, canRun: true },
+  vaultUndoRetired: { description: { ui: 'referenceVaultUndoRetired' }, canRun: true },
 }
 
 function feature(
@@ -318,7 +433,14 @@ function feature(
     backends,
     paid: isPaid,
     surfaces: editors.flatMap((editor) => backends.map((backend) => `${editor}:${backend}`)),
-    details: [],
+    details:
+      id === 'judge' || id === 'judge-subscription'
+        ? [
+            { ui: 'judgeStatusBoth' },
+            { ui: 'judgeAutoNoEvidence' },
+            { ui: 'paidConfirmJudgeEmbedding' },
+          ]
+        : [],
     facts: {},
     editors,
   }
@@ -332,30 +454,34 @@ export const REFERENCE_IN_PROGRESS_FEATURES: readonly string[] = [
   'team-workers',
   'vault',
   'estimator',
+  'toolchains',
 ]
 
 export function featureCatalog(): readonly Feature[] {
   return [
-    feature(
-      'resources',
-      { ui: 'resourceTitle' },
-      { ui: 'referenceResources' },
-      ['showResources', 'resumeResources'],
-      [
-        'resourceGovernor',
-        'resourceCpuMaxPercent',
-        'resourceMemoryMaxPercent',
-        'resourceMemoryMinFreeGiB',
-        'resourceGpuMaxPercent',
-        'resourceDiskBusyMaxPercent',
-        'resourceDiskMinFreeGiB',
-        'resourceRelocate',
-      ],
-      'keeping-your-machine-responsive',
-      undefined,
-      false,
-      ['vscode', 'acp'],
-    ),
+    {
+      ...feature(
+        'resources',
+        { ui: 'resourceTitle' },
+        { ui: 'referenceResources' },
+        ['showResources', 'resumeResources'],
+        [
+          'resourceGovernor',
+          'resourceCpuMaxPercent',
+          'resourceMemoryMaxPercent',
+          'resourceMemoryMinFreeGiB',
+          'resourceGpuMaxPercent',
+          'resourceDiskBusyMaxPercent',
+          'resourceDiskMinFreeGiB',
+          'resourceRelocate',
+        ],
+        'keeping-your-machine-responsive',
+        undefined,
+        false,
+        ['vscode', 'acp'],
+      ),
+      details: [{ ui: 'resourceRelocateAskDescription' }, { ui: 'resourceRelocateOffDescription' }],
+    } satisfies Feature,
     feature(
       'agent-outcomes',
       { ui: 'agentReceipt' },
@@ -380,6 +506,7 @@ export function featureCatalog(): readonly Feature[] {
         'addModelProvider',
         'connectChatGpt',
         'connectCopilot',
+        'connectGrok',
       ],
       // OpenRouter Connect is composed with the pinned exchange transport;
       // local callbacks need no paste and remote/ACP terminal flows paste an
@@ -408,11 +535,23 @@ export function featureCatalog(): readonly Feature[] {
       // client survives sign-out); "Use a Different ChatGPT Account" (the
       // panel, the ACP sign-in method, `providers add chatgpt --new-account`)
       // registers another account instead.
-      ['suggestedProvider', 'modelApiSessionBudgetUsd'],
+      ['suggestedProvider', 'modelApiSessionBudgetUsd', 'grokClientId'],
       'backends',
       ['museCode', 'modelApi'],
       false,
       ['vscode', 'acp'],
+    ),
+    feature(
+      'editor-chat',
+      // Native Muse and BYO rows share recorded price confirmation and M102 accounting.
+      { ui: 'editorChatTitle' },
+      { ui: 'referenceEditorChat' },
+      ['modelsAndAgents'],
+      ['editorChatModels'],
+      'editor-chat',
+      ['museCode', 'modelApi'],
+      true,
+      ['vscode'],
     ),
     feature(
       'reports',
@@ -445,12 +584,27 @@ export function featureCatalog(): readonly Feature[] {
     ),
     // M121: exact costs and period changes; unproved historical months are
     // withheld with a translated notice in editor and portable usage views.
+    // M102 recovery: trace and journal failures are disclosed independently;
+    // trace snapshots retain every file and byte without an app-owned ceiling.
     feature(
       'usage',
       { ui: 'usagePageTitle' },
       { ui: 'paletteUsagePage' },
       ['openUsagePage'],
       ['usageHistory', 'usageHistoryDays'],
+      'usage-and-cost',
+      ['museCode', 'modelApi'],
+      false,
+      ['vscode', 'acp'],
+    ),
+    // PROVSPEND: what the provider itself reports was spent, next to our
+    // estimate. Display and reconciliation only; never feeds a cap.
+    feature(
+      'provider-spend',
+      { ui: 'referenceProvidersUsage' },
+      { ui: 'referenceProvidersUsage' },
+      [],
+      [],
       'usage-and-cost',
       ['museCode', 'modelApi'],
       false,
@@ -468,9 +622,27 @@ export function featureCatalog(): readonly Feature[] {
       ['vscode', 'acp'],
     ),
     feature(
+      'team-configuration',
+      { ui: 'teamRolesTitle' },
+      { ui: 'referenceTeamConfiguration' },
+      ['modelsAndAgents'],
+      ['teamExternalAgents'],
+      'team-configuration',
+      ['modelApi', 'museCode'],
+    ),
+    feature(
+      'refusal-fallback',
+      { setting: 'refusalFallback' },
+      { setting: 'refusalFallback' },
+      [],
+      ['refusalFallback'],
+      'team-configuration',
+      ['modelApi', 'museCode'],
+    ),
+    feature(
       'team-workers',
       { ui: 'paidTeamWorkersName' },
-      { setting: 'modelApiTeamWorkers' },
+      { ui: 'referenceTeamFiles' },
       [],
       ['modelApiTeamWorkers'],
       'the-panel',
@@ -541,6 +713,9 @@ export function featureCatalog(): readonly Feature[] {
       'session-board-and-best-of-n',
       ['modelApi'],
       true,
+      // The shared comparison and take notice report each attempt's usage;
+      // ACP/native best-of-N bindings remain C-M77-3 work, not a catalog claim.
+      ['vscode'],
     ),
     feature(
       'auto-subscription',
@@ -613,9 +788,9 @@ export function featureCatalog(): readonly Feature[] {
       { setting: 'modelApiMaxRetries' },
       { setting: 'modelApiMaxRetries' },
       [],
-      ['modelApiMaxRetries'],
+      ['modelApiMaxRetries', 'museCodeMaxRetries', 'museCodeQuotaContinue'],
       'agent-loop-guarantees',
-      ['modelApi'],
+      ['museCode', 'modelApi'],
       false,
       ['vscode'],
     ),
@@ -625,14 +800,33 @@ export function featureCatalog(): readonly Feature[] {
         { ui: 'autoCompactionName' },
         { setting: 'modelApiAutoCompaction' },
         [],
-        ['modelApiAutoCompaction'],
+        [
+          'modelApiAutoCompaction',
+          'modelApiAutoCompactThresholdTokens',
+          'modelApiAutoCompactTailTokens',
+        ],
         'agent-loop-guarantees',
         ['modelApi'],
         true,
         ['vscode', 'acp'],
       ),
-      details: [{ setting: 'modelApiAutoCompaction' }],
+      details: [
+        { setting: 'modelApiAutoCompaction' },
+        { setting: 'modelApiAutoCompactThresholdTokens' },
+        { setting: 'modelApiAutoCompactTailTokens' },
+      ],
     },
+    feature(
+      'pinned-constraints',
+      { ui: 'pinnedConstraintsName' },
+      { ui: 'referencePinnedConstraints' },
+      [],
+      [],
+      'agent-loop-guarantees',
+      ['modelApi'],
+      false,
+      ['vscode', 'acp'],
+    ),
     feature(
       'argument-preview',
       { ui: 'toolArgumentPreviewLabel' },
@@ -665,6 +859,17 @@ export function featureCatalog(): readonly Feature[] {
       ['modelApi'],
       false,
       ['vscode', 'acp'],
+    ),
+    feature(
+      'headless-teams',
+      { ui: 'paidTeamWorkersName' },
+      { cli: 'team' },
+      [],
+      [],
+      'headless-runs',
+      ['modelApi'],
+      true,
+      ['acp'],
     ),
     feature(
       'output-schema',
@@ -700,6 +905,15 @@ export function featureCatalog(): readonly Feature[] {
       ['modelApi'],
     ),
     feature(
+      'native-feedback',
+      { ui: 'feedbackTitle' },
+      { ui: 'feedbackPrivacy' },
+      [],
+      [],
+      'agent-loop-guarantees',
+      ['museCode'],
+    ),
+    feature(
       'native-deletion',
       { ui: 'memoryDeleteAction' },
       { ui: 'historyLabel' },
@@ -708,9 +922,19 @@ export function featureCatalog(): readonly Feature[] {
       'agent-loop-guarantees',
       ['museCode'],
     ),
-    // Deep CLI help follows the public command table; full reference is explicit.
-    // ACP and exec use the selected provider summary's known effort levels.
-    feature('effort', { ui: 'effortItem' }, { tip: 'effort' }, [], [], 'the-panel'),
+    // The effort item serves the VS Code panel and the ACP agent; the
+    // selected provider summary's known effort levels apply in both.
+    feature(
+      'effort',
+      { ui: 'effortItem' },
+      { tip: 'effort' },
+      [],
+      [],
+      'the-panel',
+      ['museCode', 'modelApi'],
+      false,
+      ['vscode', 'acp'],
+    ),
     feature(
       'custom-agents',
       { ui: 'agentsCommand' },
@@ -753,6 +977,7 @@ export function featureCatalog(): readonly Feature[] {
       ['modelApi'],
     ),
     feature(
+      // ACPDOG: negotiated notices, journal accounting metadata and typed workspace refusals.
       'acp',
       { ui: 'helpReferenceTitle' },
       { ui: 'referenceAcp' },
@@ -783,6 +1008,24 @@ export function featureCatalog(): readonly Feature[] {
       [],
       [],
       'web-fetch',
+    ),
+    feature(
+      'makers',
+      { ui: 'makerTitle' },
+      { ui: 'referenceMakers' },
+      [
+        'enableHardware',
+        'disableHardware',
+        'addMachine',
+        'removeMachine',
+        'stopMachine',
+        'openDeviceLog',
+      ],
+      ['serialPythonPath'],
+      'makers',
+      undefined,
+      false,
+      ['vscode', 'acp'],
     ),
     feature(
       'code-intelligence',
@@ -886,19 +1129,46 @@ export function featureCatalog(): readonly Feature[] {
       ],
       'get-started',
     ),
+    feature(
+      'muse-code-subscription',
+      { ui: 'referenceMuseCodeSubscriptionName' },
+      { ui: 'referenceMuseCodeSubscriptionSummary' },
+      [],
+      [
+        'useMuseCodeSubscription',
+        'modelApiWebSearch',
+        'modelApiSubagents',
+        'modelApiAutoReviewer',
+        'modelApiBestOfN',
+        'modelApiHookModels',
+        'judge.engine',
+      ],
+      'muse-code-subscription',
+      ['modelApi'],
+      false,
+      ['vscode', 'acp'],
+    ),
     {
       ...feature(
         'accounts',
         { ui: 'referenceAccountsTitle' },
         { ui: 'referenceAccounts' },
-        [],
+        ['developerOptions'],
+        // RLF-M108 publishes the several-accounts setting: it is read,
+        // enforced and switched from the Accounts page. Swap and parallel
+        // stay compatibility-only and the shared daily budget is not an
+        // accounts setting in Help.
         ['accountSwap', 'accountParallel', 'accounts.severalOnThisDevice'],
         'several-accounts-per-provider',
-        undefined,
+        ['modelApi'],
         false,
-        ['vscode', 'acp'],
+        // CM108ACC: the terminal and ACP sessions serve accounts; the
+        // editor's Accounts page mounts only once C-M108-2 certifies.
+        ACCOUNT_REQUEST_CERTIFICATION.isComplete ? ['vscode', 'acp'] : ['acp'],
       ),
-      details: [{ ui: 'referenceDeveloper' }] as const,
+      details: (ACCOUNT_REQUEST_CERTIFICATION.isComplete
+        ? [{ ui: 'referenceDeveloper' }, { ui: 'referenceAccountRequests' }]
+        : [{ ui: 'referenceDeveloper' }]) satisfies readonly ReferenceText[],
     },
     feature(
       'permissions',
@@ -921,6 +1191,22 @@ export function featureCatalog(): readonly Feature[] {
       [],
       ['archiveInactiveSessions', 'cleanupPeriodDays'],
       'the-panel',
+    ),
+    feature(
+      'bookmarks',
+      { ui: 'bookmarkAdd' },
+      { ui: 'referenceBookmarks' },
+      [],
+      ['syncPromptsAndBookmarks'],
+      'bookmarks',
+    ),
+    feature(
+      'prompt-sequences',
+      { ui: 'sequenceLibrary' },
+      { ui: 'referenceSequences' },
+      [],
+      [],
+      'prompt-sequences',
     ),
     feature(
       'windows-paths',
@@ -958,12 +1244,25 @@ export function featureCatalog(): readonly Feature[] {
       'rules-skills-and-memory',
     ),
     feature('memory', { ui: 'memoryItem' }, { tip: 'memory' }, ['memory'], [], 'memory'),
+    // M110t TA: the model reads the installed toolchains (versions, pack
+    // provenance) through one read-only tool; no commands or settings yet.
+    feature(
+      'toolchains',
+      { ui: 'toolchainsFeatureName' },
+      { ui: 'referenceToolchains' },
+      [],
+      [],
+      'the-panel',
+      ['modelApi'],
+      false,
+      ['vscode', 'acp'],
+    ),
     feature(
       'mcp',
       { ui: 'mcpItem' },
       { ui: 'referenceMcp' },
       ['mcpServers'],
-      [],
+      ['modelApiMcpDeferTokens', 'modelApiMcpAlwaysLoad'],
       'rules-skills-and-memory',
     ),
     feature(
@@ -1001,6 +1300,14 @@ export function featureCatalog(): readonly Feature[] {
       ['openTasks', 'moveToBackground', 'stopBackgroundTasks'],
       ['notifyOnBackgroundTurn'],
       'tasks',
+    ),
+    feature(
+      'devices',
+      { command: COMMAND_IDS.openDevices },
+      { ui: 'referenceDevices' },
+      ['openDevices'],
+      [],
+      'paired-devices-integration-in-development',
     ),
     feature(
       'exports',
@@ -1071,6 +1378,8 @@ export function featureCatalog(): readonly Feature[] {
         'modelApiPermissionProfiles',
         'modelApiPermissionProfile',
         'modelApiRepositoryRules',
+        'modelApiSensitiveReads',
+        'modelApiMemoryAfterUntrustedAsk',
       ],
       'auto-rules-and-permission-profiles-model-api',
       ['modelApi'],
@@ -1212,7 +1521,7 @@ export function featureCatalog(): readonly Feature[] {
       { setting: 'modelApiPromptCacheRetention' },
       { setting: 'modelApiPromptCacheRetention' },
       [],
-      ['modelApiPromptCacheRetention'],
+      ['modelApiPromptCacheRetention', 'modelApiPromptCacheTtl', 'modelApiPromptCacheBreakpoints'],
       'paid-features',
       ['modelApi'],
       false,
@@ -1241,6 +1550,7 @@ export function featureCatalog(): readonly Feature[] {
         'modelApiTab',
         'tabModel',
         'tabDailyBudgetUsd',
+        'tabMaxOutputTokens',
         'tabLanguages',
         'tabMultiline',
         'tabTrigger',
@@ -1255,8 +1565,8 @@ export function featureCatalog(): readonly Feature[] {
       'judge',
       { ui: 'paidJudgeName' },
       { tip: 'paid:judge' },
-      [],
-      ['judge.engine'],
+      ['setUpLocalJudge'],
+      ['judge.engine', 'judge.separate', 'judge.fastPathOff'],
       'muse-judge',
       ['modelApi'],
       true,
@@ -1267,7 +1577,7 @@ export function featureCatalog(): readonly Feature[] {
       { ui: 'paidJudgeName' },
       { ui: 'judgeSubscriptionNotice' },
       [],
-      ['judge.engine'],
+      ['judge.engine', 'judge.separate', 'judge.fastPathOff'],
       'muse-judge',
       ['museCode'],
       false,
@@ -1325,7 +1635,7 @@ export function featureCatalog(): readonly Feature[] {
       'vault',
       { command: COMMAND_IDS.vault },
       { ui: 'referenceVaultPanel' },
-      ['vault', 'lockVault'],
+      ['vault', 'lockVault', 'vaultUndoRetired'],
       [
         'vault.enabled',
         'vault.protection',
@@ -1364,7 +1674,10 @@ export function featureCatalog(): readonly Feature[] {
           ),
         ),
       ],
-      paid: Object.values(PAID_USE_REGISTRY).some((paid) => paid.featureId === entry.id),
+      // RVCM96B2: keep the feature's own paid mark (headless-teams bills
+      // the Model API key but has no paid registry entry of its own).
+      paid:
+        entry.paid || Object.values(PAID_USE_REGISTRY).some((paid) => paid.featureId === entry.id),
       // Feature-level details (schedules, accounts) and REFERENCE_DETAILS
       // combine: neither source may silently erase the other.
       details: isInProgress
@@ -1382,10 +1695,11 @@ export function featureCatalog(): readonly Feature[] {
 }
 
 export const REFERENCE_SURFACES: Readonly<Record<string, readonly string[]>> = {
-  'orchestrator-playbook': ['acp:museCode', 'acp:modelApi'],
-  // CM108ACC: the terminal and ACP sessions on the Model API backend; the
-  // editor's Accounts page is not mounted.
-  accounts: ['acp:modelApi'],
+  // M116: the CLI, ACP and the VS Code composer answer /playbook from the
+  // journal; the panel's Agent map opens its status, record and settings.
+  'orchestrator-playbook': ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi'],
+  // Accounts ride the certification switch in the catalog entry above, not a
+  // static override here, so the open switch publishes the editor's page.
   'web-fetch': ['vscode:museCode', 'vscode:modelApi', 'acp:modelApi'],
   search: ['vscode:modelApi', 'acp:modelApi'],
   images: ['vscode:museCode', 'vscode:modelApi', 'acp:modelApi'],
@@ -1397,6 +1711,7 @@ const REFERENCE_DETAILS: Readonly<
 > = {
   // Reset also recovers unknown writer ownership through its confirmed path.
   vault: ['referenceVault'],
+  resources: ['referenceResourceMemory'],
   providers: [
     'providerOpenRouterServices',
     'pricePerMillion',
@@ -1404,10 +1719,13 @@ const REFERENCE_DETAILS: Readonly<
     'referenceOutputCapMinimum',
     'customLimitsMissing',
     'localContextWindowHint',
+    'referenceProviderLifecycle',
   ],
   acp: ['referenceBriefHelp'],
-  // The estimator also exposes the exclusive whole-plan check in ESTIMATE_OPTIONS.
-  estimator: ['estimateDiagnosticHelp', 'estimateCliHelp'],
+  // The estimator also exposes the exclusive whole-plan check in ESTIMATE_OPTIONS;
+  // owned facts and authentication fences are documented with the lazy estimator help.
+  estimator: ['estimateDiagnosticHelp', 'estimateCliHelp', 'referenceEstimateFacts'],
+  'team-configuration': ['referenceTeamPoolKeys'],
   // Includes Muse Code's permission-rule exceptions, shared with localized settings.
   permissions: ['referencePermissionLimits'],
   'native-agents': ['referenceAgentControls', 'referenceNativeAgentsConditions'],
@@ -1419,11 +1737,20 @@ const REFERENCE_DETAILS: Readonly<
   exports: ['referenceExports'],
   imports: ['agentImportDetailEvery', 'referenceResumeAgents'],
   plans: ['referencePlanModes'],
+  // M116: Muse Code starts subagents without asking; the playbook counts
+  // their rounds and reviews their work, and cannot stop a start.
+  'orchestrator-playbook': ['playbookMuseCodeStarts'],
   browser: ['referenceBrowser'],
   images: ['referencePaidContexts'],
   search: ['referencePaidContexts'],
   git: ['structuredOutputRepair', 'structuredOutputRetry', 'structuredOutputFallback'],
-  judge: ['structuredOutputRepair', 'structuredOutputRetry', 'structuredOutputFallback'],
+  judge: [
+    'structuredOutputRepair',
+    'structuredOutputRetry',
+    'structuredOutputFallback',
+    'judgeAdvisoryMissing',
+  ],
+  'judge-subscription': ['judgeAdvisoryMissing'],
   'structured-side-calls': [
     'structuredOutputRepair',
     'structuredOutputRetry',

@@ -1,0 +1,16 @@
+{
+  "host": "qtcreator",
+  "outcome": "excepted",
+  "editorVersion": "Qt Creator 18.0.2",
+  "reason": "no MHP surface: the shim is excepted from MHP scenarios and qualifies via its own harness",
+  "harness": {
+    "command": "python3 -m unittest discover -s hosts/qtcreator/test",
+    "exitCode": 0,
+    "summary": "6 tests OK"
+  },
+  "provenance": {
+    "observedAt": "2026-11-02T13:39:16.641Z",
+    "observedOn": "randy-lt (linux)",
+    "command": "python3 -m unittest discover -s hosts/qtcreator/test"
+  }
+}

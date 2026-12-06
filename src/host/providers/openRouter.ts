@@ -16,6 +16,7 @@ import type { ProviderEntry } from './providerPorts'
 import { fill } from '../../shared/l10n/text'
 import { unlessAborted } from '../../core/timeouts'
 import { UI_TEXT } from '../../shared/constants'
+import { exchangeCodeForStoredKey } from './codeExchange'
 import { isOriginBound, type CredentialRecord } from './credentialRecords'
 import type { OAuthLoopback } from './oauthLoopback'
 import type { CodeExchanger, KeyUsageReader, KeyUsageSnapshot, PkceSource } from './providerPorts'
@@ -141,24 +142,70 @@ export async function connectOpenRouterAccount(
       deps.signal?.removeEventListener('abort', close)
     }
   }
-  deps.signal?.throwIfAborted()
-  const key = await deps.exchange.exchange({
+  return await exchangeCodeForStoredKey({
+    exchange: deps.exchange,
     code,
     verifier: pair.verifier,
     redirectUri,
+    origin: OPENROUTER_ORIGIN,
+    connectFailed: UI_TEXT.providerConnectFailed,
     ...(deps.signal !== undefined && { signal: deps.signal }),
+    ...(deps.onDiscardedKey !== undefined && { onDiscardedKey: deps.onDiscardedKey }),
   })
-  if (deps.signal?.aborted && key.trim() !== '') deps.onDiscardedKey?.()
-  deps.signal?.throwIfAborted()
-  if (key.trim() === '') {
-    throw new Error(UI_TEXT.providerConnectFailed)
-  }
-  const secret = key.trim()
-  return { key: secret, record: { v: 1, auth: 'apiKey', origin: OPENROUTER_ORIGIN, secret } }
 }
 
 function isValidUsage(value: number | string): boolean {
   return legacyUsdSchema.safeParse(value).success
+}
+
+/**
+The credit balance from OpenRouter's `GET /api/v1/key` body (the key test
+already fetches it; openrouter.ai/openapi.json `getCurrentKey` example,
+read 2026-10-12: `data.usage` with daily/weekly/monthly parts,
+`data.limit`, `data.limit_remaining`, and the newer
+`data.effective_budget.{limit_usd, remaining_usd}`). Legacy fields win
+where both are present; anything invalid or absent is no snapshot, never
+a guess. The key's own numbers until the capture (OR-C1) confirms them
+against a real reply.
+*/
+export function parseOpenRouterKeyUsageBody(value: unknown): KeyUsageSnapshot | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const data: unknown =
+    'data' in value && typeof value.data === 'object' && value.data !== null ? value.data : value
+  if (typeof data !== 'object' || data === null) return undefined
+  const read = (record: Record<string, unknown>, key: string): number | undefined => {
+    const found: unknown = record[key]
+    return typeof found === 'number' && isValidUsage(found) ? found : undefined
+  }
+  const record = data as Record<string, unknown>
+  const budget: unknown = record['effective_budget']
+  const budgetRecord: Record<string, unknown> =
+    typeof budget === 'object' && budget !== null ? (budget as Record<string, unknown>) : {}
+  const usage = read(record, 'usage')
+  const usedToday = read(record, 'usage_daily') ?? usage
+  const usedThisWeek = read(record, 'usage_weekly') ?? usage
+  const usedThisMonth = read(record, 'usage_monthly') ?? usage
+  if (usedToday === undefined || usedThisWeek === undefined || usedThisMonth === undefined)
+    return undefined
+  const limit = read(record, 'limit') ?? read(budgetRecord, 'limit_usd')
+  const remaining = read(record, 'limit_remaining') ?? read(budgetRecord, 'remaining_usd')
+  // A present-but-invalid number poisons the snapshot (`null` means no
+  // limit and stays absent): invalid usage never reaches a budget or tally.
+  const hasInvalidNumber = (key: string): boolean => {
+    const found: unknown = record[key]
+    return (
+      found !== undefined && found !== null && !(typeof found === 'number' && isValidUsage(found))
+    )
+  }
+  if (hasInvalidNumber('limit') || hasInvalidNumber('limit_remaining') || hasInvalidNumber('usage'))
+    return undefined
+  return {
+    usedToday,
+    usedThisWeek,
+    usedThisMonth,
+    limit,
+    remaining,
+  }
 }
 
 /**

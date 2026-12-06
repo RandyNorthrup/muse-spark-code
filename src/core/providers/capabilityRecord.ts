@@ -13,6 +13,7 @@ import {
   PROMPT_CACHE_RETENTIONS,
 } from '../../shared/constants'
 import { outputTokenMinimumMessage } from '../../shared/providerRouting'
+import { metaMediaCapture } from '../media/metaMediaEvidence'
 import { effortLevelsFor } from '../../shared/effort'
 
 const sourceSchema = z.strictObject({
@@ -128,7 +129,35 @@ const modalitiesSchema = z.strictObject({
       maxCount: z.optional(count),
     }),
   ),
+  // D85.1: video is a capability of the selected model, never of a vendor.
+  // The evidence names the formats it takes, the longest measured turn,
+  // the frame rates tried and whether it hears the soundtrack; a model
+  // with no such evidence stays unknown and the media gate refuses it.
+  video: known(
+    z.strictObject({
+      mimes: strings,
+      maxBytes: z.optional(count),
+      maxDurationSeconds: z.optional(count),
+      fps: z.optional(z.strictObject({ min: count, max: count })),
+      hearsSoundtrack: flag,
+    }),
+  ),
   audio: flag,
+})
+// Whether the provider's Files API takes an upload once and a file id per
+// request (OPENAI-G15, GAPANTH-G16): which upload/receipt dialect to speak,
+// the documented per-file bound, and whether files expire on their own or
+// live until deleted. Unknown stays off: nothing uploads without evidence.
+const filesSchema = z.strictObject({
+  upload: known(
+    z.strictObject({
+      wire: z.enum(['meta-files', 'openai-files', 'anthropic-files']),
+      maxBytes: z.optional(count),
+      // How long a file lives when the provider documents it; absent stays
+      // unknown and the uploader deletes explicitly (OPENAI-G15, GAPANTH-G16).
+      retention: z.optional(z.enum(['until-deleted', 'expiring'])),
+    }),
+  ),
 })
 const logprobsSchema = known(
   z.strictObject({
@@ -153,26 +182,49 @@ const groups = {
   output: outputSchema,
   limits: limitsSchema,
   modalities: modalitiesSchema,
+  files: filesSchema,
   sampling: samplingSchema,
   hosted: hostedSchema,
+}
+/**
+The served version and the model's lifecycle from its list (AC3):
+`active`, `deprecated` or `retired`, with the deprecation and
+scheduled-retirement instants where the list carries them. `beta` is the
+catalogue's own status word where it says `beta`: orthogonal to the
+lifecycle, a beta model is active-but-beta. The record's identity and
+its overrides read the same fields.
+*/
+const lifecycleFields = {
+  servedVersion: z.optional(z.string()),
+  lifecycle: z.optional(z.enum(['active', 'deprecated', 'retired'])),
+  deprecatedAt: z.optional(z.string()),
+  retiresAt: z.optional(z.string()),
+  beta: z.optional(z.boolean()),
 }
 const recordSchema = z.strictObject({
   identity: z.strictObject({
     provider: z.string(),
     nativeModel: z.string(),
     format: z.enum(['responses', 'chat', 'anthropic', 'gemini', 'ollama']),
-    servedVersion: z.optional(z.string()),
+    ...lifecycleFields,
   }),
   ...groups,
   logprobs: logprobsSchema,
   completion: completionSchema,
+  /**
+  M101-GENERATION-RECORD (lane N): the model's Gemini generation (2, 3,
+  ...), from evidence — the person's override, a capture, the catalogue —
+  never parsed from the id at the codec. Absent means no evidence spoke
+  and the codec keeps its id heuristic as the fallback.
+  */
+  generation: z.optional(count),
   sources: z.record(z.string(), sourceSchema),
 })
 export type ModelCapabilityRecord = Readonly<z.infer<typeof recordSchema>>
 /** Any policy family may be overridden; identity's route remains registry-owned. */
 export const capabilityOverridesSchema = z
   .strictObject({
-    servedVersion: z.optional(z.string()),
+    ...lifecycleFields,
     tools: z.optional(z.partial(toolsSchema)),
     reasoning: z.optional(
       z.extend(z.partial(reasoningSchema), { replay: z.optional(z.partial(replaySchema)) }),
@@ -181,10 +233,12 @@ export const capabilityOverridesSchema = z
     output: z.optional(z.partial(outputSchema)),
     limits: z.optional(z.partial(limitsSchema)),
     modalities: z.optional(z.partial(modalitiesSchema)),
+    files: z.optional(z.partial(filesSchema)),
     sampling: z.optional(z.partial(samplingSchema)),
     hosted: z.optional(z.partial(hostedSchema)),
     logprobs: z.optional(logprobsSchema),
     completion: z.optional(completionSchema),
+    generation: z.optional(count),
   })
   .check((payload) => {
     const { output } = payload.value
@@ -265,8 +319,9 @@ export function resolveModelCapabilities(
 ): ModelCapabilityRecord {
   const unknown = { state: 'unknown' }
   const sources: Record<string, CapabilitySource> = {}
+  const mergedIdentity: Record<string, unknown> = { ...identity }
   const result: Record<string, unknown> = {
-    identity: { ...identity },
+    identity: mergedIdentity,
     sources,
     tools: {
       calling: unknown,
@@ -287,7 +342,8 @@ export function resolveModelCapabilities(
     cache: { mode: 'none', acceptsKey: false, retention: [], ttls: [] },
     output: { formats: unknown, acceptsLimit: unknown },
     limits: {},
-    modalities: { image: unknown, pdf: unknown, audio: unknown },
+    modalities: { image: unknown, pdf: unknown, video: unknown, audio: unknown },
+    files: { upload: unknown },
     logprobs: unknown,
     sampling: { temperature: unknown, topP: unknown, nativeCandidates: unknown },
     completion: unknown,
@@ -295,7 +351,8 @@ export function resolveModelCapabilities(
   }
   const ordered = evidence.toSorted((a, b) => PRIORITY[a.source.kind] - PRIORITY[b.source.kind])
   for (const item of ordered) {
-    const { servedVersion, ...patch } = capabilityOverridesSchema.parse(item.fields)
+    const { servedVersion, lifecycle, deprecatedAt, retiresAt, beta, ...patch } =
+      capabilityOverridesSchema.parse(item.fields)
     const modes = patch.reasoning?.modes
     if (
       modes !== undefined &&
@@ -309,9 +366,14 @@ export function resolveModelCapabilities(
           : { state: 'no', source: item.source }
     }
     overlay(result, patch, sourceSchema.parse(item.source), sources)
-    if (servedVersion === undefined) continue
-    result['identity'] = { ...identity, servedVersion }
-    sources['identity.servedVersion'] = item.source
+    // Identity facts accumulate per field in priority order, like the
+    // overlay: a later source wins only the fields it speaks.
+    const identityFacts = { servedVersion, lifecycle, deprecatedAt, retiresAt, beta }
+    for (const [key, value] of Object.entries(identityFacts)) {
+      if (value === undefined) continue
+      mergedIdentity[key] = value
+      sources[`identity.${key}`] = item.source
+    }
   }
   const record = recordSchema.parse(result)
   if (
@@ -346,6 +408,12 @@ export function metaCapabilityRecord(nativeModel: string): ModelCapabilityRecord
     ref: 'https://dev.meta.ai/docs/file-handling',
   }
   const pdfYes = <T>(value: T) => ({ state: 'yes' as const, value, source: pdfSource })
+  const mediaSource: CapabilitySource = {
+    kind: 'capture',
+    ref: 'docs/certification/m105-captures.md',
+  }
+  const mediaYes = <T>(value: T) => ({ state: 'yes' as const, value, source: mediaSource })
+  const mediaCapture = metaMediaCapture(nativeModel)
   return resolveModelCapabilities({ provider: 'meta', nativeModel, format: 'responses' }, [
     {
       source,
@@ -360,7 +428,7 @@ export function metaCapabilityRecord(nativeModel: string): ModelCapabilityRecord
         },
         reasoning: {
           modes: yes(['level']),
-          effortLevels: yes([...effortLevelsFor(nativeModel)]),
+          effortLevels: yes([...effortLevelsFor(nativeModel, undefined, 'modelApi')]),
           replay: { envelope: 'responses-encrypted', prefixEditPolicy: 'keep' },
         },
         limits: { contextTokens: MODEL_API_CONTEXT_WINDOW },
@@ -396,12 +464,45 @@ export function metaCapabilityRecord(nativeModel: string): ModelCapabilityRecord
             maxCount: MODEL_API_MEDIA_PER_REQUEST,
           }),
         },
+        // Meta's Files API speaks the meta dialect and always expires
+        // (expires_after rides every upload); the record carries no per-file
+        // bound the provider did not document.
+        files: {
+          upload: yes({ wire: 'meta-files', retention: 'expiring' }),
+        },
       },
     },
     {
       source: { kind: 'capture', ref: 'docs/certification/min-output-cap.md' },
       fields: { output: { minTokens: MODEL_API_MIN_OUTPUT_TOKENS } },
     },
+    // D85.1 captures (docs/certification/m105-captures.md, the shared
+    // evidence in core/media/metaMediaEvidence): the two contributor
+    // models take mp4 and mov video; 1.2 hears the soundtrack and 1.3
+    // does not (U4). `input_audio` is accepted and silently ignored on
+    // both (U7), so standalone audio is 'no': sound routes to
+    // transcription, never to an unheard part. A Meta model with no
+    // captures keeps unknown video and audio, which the gate refuses.
+    ...(mediaCapture === undefined
+      ? []
+      : [
+          {
+            source: mediaSource,
+            fields: {
+              modalities: {
+                video: mediaYes({
+                  mimes: [...mediaCapture.videoFormats],
+                  maxDurationSeconds: mediaCapture.maxDurationSeconds,
+                  fps: { ...mediaCapture.fps },
+                  hearsSoundtrack: mediaCapture.hearsSoundtrack
+                    ? mediaYes(true as const)
+                    : { state: 'no' as const, source: mediaSource },
+                }),
+                audio: { state: 'no' as const, source: mediaSource },
+              },
+            },
+          },
+        ]),
   ])
 }
 /** Native effort names for the picker, without manufacturing Meta tiers. */

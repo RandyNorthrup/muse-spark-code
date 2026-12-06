@@ -2,9 +2,14 @@ import type { ExecFileOptionsWithStringEncoding } from 'node:child_process'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import {
+  GOVERNED_COMMAND_FAILED,
+  GOVERNED_COMMAND_UNAVAILABLE,
   ResourceCapRefusedError,
+  ResourceForkStopError,
   ResourceMemoryLimitError,
   type ResourceHandoffUntil,
+  type ResourcePipedProcess,
+  type ResourceProcessOptions,
 } from './launch'
 import { NO_WORKSPACE, type GuardedChildEnv } from '../executables'
 import {
@@ -76,8 +81,8 @@ function resolveCommand(
         command,
       )
     )
-      throw new Error('Governed command unavailable')
-    if (!existsSync(command)) throw new Error('Governed command unavailable')
+      throw new Error(GOVERNED_COMMAND_UNAVAILABLE)
+    if (!existsSync(command)) throw new Error(GOVERNED_COMMAND_UNAVAILABLE)
     return command
   }
   const file = resolveExecutable(command, {
@@ -86,7 +91,7 @@ function resolveCommand(
     fileExists: existsSync,
     scope,
   })
-  if (file === undefined || !existsSync(file)) throw new Error('Governed command unavailable')
+  if (file === undefined || !existsSync(file)) throw new Error(GOVERNED_COMMAND_UNAVAILABLE)
   return file
 }
 
@@ -105,10 +110,11 @@ function childEnvironment(
 
 /**
 Hand a URL, file or text to a fixed OS adapter (opener, clipboard). Waits for
-the adapter's own exit inside RESOURCE_HANDOFF_TIMEOUT_MS; one still running
-then is detached and counts as launched. Never waits for, or stops, what the
-OS started for the user. `until: 'spawn'` is for a foreground handler
-(xdg-open), launched once started; it takes no input.
+the adapter's own exit; one still running at the deadline is detached and
+counts as launched. The caller's deadline wins when passed; otherwise the
+safety default (RESOURCE_HANDOFF_TIMEOUT_MS) ends the wait. Never waits
+for, or stops, what the OS started for the user. `until: 'spawn'` is for
+a foreground handler (xdg-open), launched once started; it takes no input.
 */
 export async function handoffResourceFile(
   command: string,
@@ -118,6 +124,8 @@ export async function handoffResourceFile(
     readonly input?: string
     signal?: AbortSignal
     readonly until?: ResourceHandoffUntil
+    /** A deadline the caller passes (D121); the safety default is armed without one. */
+    readonly timeoutMs?: number | undefined
     /**
     The workspace the child runs in (guards its lookup and PATH).
     Defaults to the spawn's own working directory, else this process's.
@@ -134,6 +142,7 @@ export async function handoffResourceFile(
     env: childEnvironment(options.env, workspace),
     ...(options.signal !== undefined && { signal: options.signal }),
     ...(options.until !== undefined && { handoffUntil: options.until }),
+    ...(options.timeoutMs !== undefined && { handoffTimeoutMs: options.timeoutMs }),
   })
   const { stdin } = child
   if (stdin === null) {
@@ -156,7 +165,78 @@ export async function handoffResourceFile(
   })
 }
 
-/** execFile-compatible bounded results, using the ordinary governed command runner. */
+/**
+One governed process the caller drives over its pipes (a helper it speaks
+to, a server it keeps): the command resolves outside the workspace the
+child runs in, and the child gets the guarded environment for it, as every
+bare-name launch does. The caller owns the process and the stop that
+covers its tree. `bootstrap` keeps the bootstrap admission for a trusted
+helper the launcher itself depends on.
+*/
+export async function spawnResourceFile(
+  profile: 'contained' | 'probe' | 'bootstrap',
+  command: string,
+  args: readonly string[],
+  options: Pick<ResourceProcessOptions, 'cwd' | 'signal' | 'beforeSpawn'> & {
+    readonly env: NodeJS.ProcessEnv
+    /**
+    The workspace the child runs in (guards its lookup and PATH).
+    Defaults to the spawn's own working directory, else this process's.
+    */
+    readonly workspaceRoot?: string | undefined
+  },
+): Promise<ResourcePipedProcess> {
+  const workspace =
+    options.workspaceRoot === undefined
+      ? defaultGovernedWorkspace(typeof options.cwd === 'string' ? options.cwd : process.cwd())
+      : { workspaceRoot: options.workspaceRoot }
+  return await spawnResourceProcess(
+    profile,
+    resolveCommand(command, options.env, workspace),
+    args,
+    {
+      env: childEnvironment(options.env, workspace),
+      ...(options.cwd !== undefined && { cwd: options.cwd }),
+      ...(options.signal !== undefined && { signal: options.signal }),
+      ...(options.beforeSpawn !== undefined && { beforeSpawn: options.beforeSpawn }),
+    },
+  )
+}
+
+/**
+One governed helper launch: resolve, confine and spawn, returning the
+process and the stop that covers it. `execResourceFile` and
+`execResourceFileBytes` share it; only their output collection differs.
+*/
+async function launchGovernedFile(
+  profile: 'contained' | 'probe',
+  command: string,
+  args: readonly string[],
+  options: ExecFileOptionsWithStringEncoding & {
+    /**
+    The workspace the child runs in (guards its lookup and PATH).
+    Defaults to the spawn's own working directory, else this process's.
+    */
+    readonly workspaceRoot?: string | undefined
+  } & Pick<ResourceProcessOptions, 'beforeSpawn'>,
+): Promise<{
+  readonly launched: ResourcePipedProcess
+  readonly signal: AbortSignal | undefined
+}> {
+  // Only the caller's own cancel or `timeout` stops the command, as with
+  // execFile: no deadline of ours (a cold Windows PowerShell can take longer).
+  // An absent, 0 or Infinity timeout names none (as `src/host/git.ts` reads it).
+  const signal = callerStop(options.signal, options.timeout)
+  const launched = await spawnResourceFile(profile, command, args, {
+    env: options.env ?? process.env,
+    ...(options.cwd !== undefined && { cwd: options.cwd }),
+    ...(signal !== undefined && { signal }),
+    ...(options.beforeSpawn !== undefined && { beforeSpawn: options.beforeSpawn }),
+    ...(options.workspaceRoot !== undefined && { workspaceRoot: options.workspaceRoot }),
+  })
+  return { launched, signal }
+}
+
 export async function execResourceFile(
   profile: 'contained' | 'probe',
   command: string,
@@ -167,24 +247,9 @@ export async function execResourceFile(
     Defaults to the spawn's own working directory, else this process's.
     */
     readonly workspaceRoot?: string | undefined
-  },
+  } & Pick<ResourceProcessOptions, 'beforeSpawn'>,
 ): Promise<{ stdout: string; stderr: string }> {
-  const env = options.env ?? process.env
-  const workspace =
-    options.workspaceRoot === undefined
-      ? defaultGovernedWorkspace(typeof options.cwd === 'string' ? options.cwd : process.cwd())
-      : { workspaceRoot: options.workspaceRoot }
-  const file = resolveCommand(command, env, workspace)
-  const childEnv = childEnvironment(env, workspace)
-  // Only the caller's own cancel or `timeout` stops the command, as with
-  // execFile: no deadline of ours (a cold Windows PowerShell can take longer).
-  // An absent, 0 or Infinity timeout names none (as `src/host/git.ts` reads it).
-  const signal = callerStop(options.signal, options.timeout)
-  const launched = await spawnResourceProcess(profile, file, args, {
-    env: childEnv,
-    ...(options.cwd !== undefined && { cwd: options.cwd }),
-    ...(signal !== undefined && { signal }),
-  })
+  const { launched, signal } = await launchGovernedFile(profile, command, args, options)
   const { child, stop } = launched
   child.stdin.end()
   return await new Promise((resolve, reject) => {
@@ -227,6 +292,7 @@ export async function execResourceFile(
         // A refused child or an enforced memory cap is a typed failure, even after exit 0.
         const memory = outcome?.limits.find((limit) => limit !== 'activeProcess')
         if (memory !== undefined) throw new ResourceMemoryLimitError(memory)
+        if (outcome?.forkStop !== undefined) throw new ResourceForkStopError(outcome.forkStop)
         if (outcome !== undefined && outcome.capRefusals > 0)
           throw new ResourceCapRefusedError(outcome.capRefusals)
         const result = {
@@ -234,14 +300,98 @@ export async function execResourceFile(
           stderr: Buffer.concat(err).toString('utf8'),
         }
         if (code === 0 && !isFailed) resolve(result)
-        else
+        else {
+          const failureCode = isFailed ? -1 : code
           reject(
-            Object.assign(new Error('Governed command failed'), {
+            Object.assign(new Error(GOVERNED_COMMAND_FAILED), {
               ...result,
-              code: isFailed ? -1 : code,
+              code: bytesRead > max ? 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' : failureCode,
             }),
           )
+        }
       })().catch(reject)
     })
+  })
+}
+
+/**
+Binary-safe bounded helper commands through the same governed boundary:
+stdout stays a Buffer (git reads blobs and arbitrary filenames), stderr is
+text for the typed failure. Same admission, deadline and combined cap.
+*/
+export async function execResourceFileBytes(
+  profile: 'contained' | 'probe',
+  command: string,
+  args: readonly string[],
+  options: ExecFileOptionsWithStringEncoding & {
+    readonly input?: string | Uint8Array | undefined
+    readonly workspaceRoot?: string | undefined
+  },
+): Promise<{ stdout: Buffer; stderr: string }> {
+  const { input } = options
+  // A launch failure rejects here, where the caller awaits, instead of
+  // escaping the promise executor below as an unhandled rejection.
+  const { launched } = await launchGovernedFile(profile, command, args, options)
+  return await new Promise((resolve, reject) => {
+    {
+      const { child, stop } = launched
+      child.stdin.end(input)
+      const out: Buffer[] = []
+      const err: Buffer[] = []
+      const cap = options.maxBuffer ?? CLI_OUTPUT_MAX_BYTES
+      let bytes = 0
+      let isFailed = false
+      let stopping: Promise<void> | undefined
+      const abort = (): void => {
+        if (isFailed) return
+        isFailed = true
+        stopping ??= stop()
+        void stopping.catch(() => {
+          reject(new Error('Governed command tree stop failed'))
+        })
+      }
+      const push = (chunk: Buffer, to: Buffer[]): void => {
+        bytes += chunk.length
+        if (bytes > cap) abort()
+        else to.push(chunk)
+      }
+      child.stdout.on('data', (chunk: Buffer) => {
+        push(chunk, out)
+      })
+      child.stderr.on('data', (chunk: Buffer) => {
+        push(chunk, err)
+      })
+      child.once('error', abort)
+      child.once('close', (code) => {
+        void (async () => {
+          await stopping
+          let report: Awaited<ReturnType<typeof launched.outcome>> | undefined
+          try {
+            report = await launched.outcome()
+          } catch {
+            // The limits report is best-effort: without it the memory-limit
+            // throw below is skipped and the outcome still resolves.
+            report = undefined
+          }
+          const memory = report?.limits.find((limit) => limit !== 'activeProcess')
+          if (memory !== undefined) throw new ResourceMemoryLimitError(memory)
+          if (report?.forkStop !== undefined) throw new ResourceForkStopError(report.forkStop)
+          if (report !== undefined && report.capRefusals > 0)
+            throw new ResourceCapRefusedError(report.capRefusals)
+          const result = {
+            stdout: Buffer.concat(out),
+            stderr: Buffer.concat(err).toString('utf8'),
+          }
+          if (code === 0 && !isFailed) resolve(result)
+          else
+            reject(
+              Object.assign(new Error(GOVERNED_COMMAND_FAILED), {
+                ...result,
+                code,
+              }),
+            )
+        })().catch(reject)
+      })
+    }
   })
 }

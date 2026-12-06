@@ -66,7 +66,6 @@
       "id": "M9",
       "title": "Voice dictation",
       "summary": "Dictate at no cost with tap, hold or Ctrl+D on Windows and macOS, with an offline Linux helper downloading on consent as same-tag release assets (never in the package).",
-
       "area": "voice-media",
       "release": "0.1.0"
     },
@@ -254,7 +253,6 @@
       "id": "M35",
       "title": "Muse Voice dictation",
       "summary": "Optional dictation billed to your Meta key on either backend and conversation model, with isolated three-minute recordings admitted before capture, drained on restart or shutdown, and settled from reported duration; free system dictation remains the default.",
-
       "area": "voice-media",
       "release": "0.9.0"
     },
@@ -346,7 +344,7 @@
     {
       "id": "M47",
       "title": "Workflow progress cards",
-      "summary": "Multi-agent workflows that Muse Code runs appear as live, read-only cards with each agent's state, time, tokens and result, without Cancel, Skip or Retry controls yet.",
+      "summary": "Multi-agent workflows that Muse Code runs appear as live cards with each agent's state, time, tokens and result, with Cancel, Pause and Resume on a live run and Skip and Retry on a running agent.",
       "area": "agents",
       "release": "0.9.0"
     },
@@ -449,7 +447,7 @@
     {
       "id": "M62",
       "title": "VS Code-based editors and Open VSX",
-      "summary": "The extension installs and runs in editors built on VS Code 1.99 or later, such as VSCodium, Cursor and Positron, and is published on Open VSX; Eclipse Theia and code-server ran it only against a stand-in for Muse Code, so they are not yet tried for real.",
+      "summary": "The extension installs and runs in editors built on VS Code 1.99 or later, such as VSCodium, Cursor and Positron, and is published on Open VSX; Devin Desktop, Eclipse Theia and code-server have run it for real, up to the panel, with no conversation yet.",
       "area": "editors",
       "release": "0.10.0",
       "labels": ["preview"]
@@ -537,7 +535,7 @@
     {
       "id": "M77",
       "title": "Session board and best-of-N",
-      "summary": "A session board lists open and saved conversations with their state, branch, changed files and waiting approvals, and paid best-of-N runs one prompt in several worktrees so you can apply the best result.",
+      "summary": "In VS Code, the session board lists state, branch, edits and approvals, while paid Model API best-of-N tries a prompt in several worktrees and applies and stages the chosen result; per-editor bindings and three-OS qualification remain in progress.",
       "area": "agents",
       "release": "0.12.0"
     },
@@ -685,7 +683,7 @@
     {
       "id": "M95b",
       "title": "ChatGPT and Copilot sign-in",
-      "summary": "Eligible ChatGPT Plus or Pro accounts sign in through the browser and compatible editors can use Copilot models, with the plan's own limits instead of a dollar cap, though a successful reply from either real service has not been checked yet.",
+      "summary": "Eligible ChatGPT Plus or Pro accounts sign in through the browser and Copilot models stay usable, with the plan limits instead of a dollar cap; plan models use their own windows and effort, refusals name recovery, and limit windows show in Plan Usage.",
       "area": "models-providers",
       "release": "0.15.0",
       "labels": ["preview"]
@@ -693,31 +691,31 @@
     {
       "id": "M95c",
       "title": "More providers and integrations",
-      "summary": "More providers such as Amazon Bedrock, chosen models offered to the editor's own chat under a daily cap, providers' own paid search, and Tab completions on other providers.",
+      "summary": "More providers such as Amazon Bedrock, native Muse and BYO models in VS Code-family chat with recorded price confirmation, complete cost accounting and a shared daily cap, providers’ own paid search, and Tab completions on other providers.",
       "area": "models-providers"
     },
     {
       "id": "M96",
       "title": "Agent roles and teams",
-      "summary": "Team integration is in progress.",
+      "summary": "Hidden Roles and Agents bind charters and overrides; leading with an external ACP agent, Muse Code and external workers and their governed checks are built but not yet used through the packed product; certification is in progress.",
       "area": "agents"
     },
     {
       "id": "M96b",
       "title": "Teams in other editors and headless runs",
-      "summary": "Team integration in other editors and headless runs is in progress.",
+      "summary": "Headless exec --team runs engine teams on the two-model rule with hard budgets, keyless local workers, denied questions and checked merges; the ACP agent serves the stored team in its sessions behind --team; certification and other editors are in progress.",
       "area": "agents"
     },
     {
       "id": "M96c",
       "title": "Team scheduler and traffic",
-      "summary": "Team scheduling and traffic integration is in progress.",
+      "summary": "Scheduler, merge queue and Traffic run on the team core: window-owned admission, retirement, governor joins and checked landing recovery; teams stay off until a second model is set up, and certification is in progress.",
       "area": "agents"
     },
     {
       "id": "M96d",
       "title": "Machine-wide agent coordination",
-      "summary": "Machine-wide agent coordination is in progress.",
+      "summary": "A machine-wide worker and heavy-command limit across windows, editors and ACP is built with its scheduler optimisations, while integration, native qualification and independent acceptance are in progress.",
       "area": "agents"
     },
     {
@@ -744,13 +742,13 @@
     {
       "id": "M100",
       "title": "Paired devices",
-      "summary": "Link your devices on the local network to take independent agent lanes and hand back reviewable branches, without moving credentials; only two unwired halves are written so far, the receiving admission check and the sender-side account pool.",
+      "summary": "Link your devices on the local network to take independent agent lanes and hand back reviewable branches, without moving credentials; pairing, machine-send approval and simulators built, awaiting owner binding and qualification.",
       "area": "devices"
     },
     {
       "id": "M101",
       "title": "Long-task context upgrades",
-      "summary": "Ships cache-stable prompts, packed-output recall and manual ACP compaction; automatic compaction evaluated and on after the binding run passed, while remaining upstream ports are in progress.",
+      "summary": "Ships cache-stable prompts, packed-output recall and manual ACP compaction; automatic compaction evaluated and on, summaries use each model's own output limit in its window, while remaining upstream ports are in progress.",
       "area": "agents",
       "release": "0.15.0"
     },
@@ -790,20 +788,20 @@
     {
       "id": "M107",
       "title": "Resource limits for your machine",
-      "summary": "CPU, memory and disk limits narrow then pause new background work without stopping running work; macOS headroom is unknown before libuv 1.52, and moving work to another device is unavailable.",
+      "summary": "CPU, memory and disk limits pause new background work through one governor per process with cancellable waits, signed-helper macOS headroom, consent-aware history, and SSH relocation once the teams wiring binds a route.",
       "area": "platform",
       "release": "0.16.0"
     },
     {
       "id": "M108",
       "title": "Several accounts per provider",
-      "summary": "Several-account integration is in progress.",
+      "summary": "Accounts pin to devices with headroom routing and Send to {device}; developer options unlock from the palette, the version line or the terminal with a badge, expiry and audit; the several-accounts setting and profile processes are in progress.",
       "area": "models-providers"
     },
     {
       "id": "M109",
       "title": "Credential vault for agents",
-      "summary": "A credential vault gives agents approved, logged uses through POSIX brokers: setup, imports and confirmed reset with damaged-document retention, a crash-recoverable writer lease and a mounted panel with window commands; key-store migration is in progress.",
+      "summary": "A credential vault gives agents approved, logged uses through POSIX brokers: setup, imports, confirmed reset, a crash-recoverable writer lease and a mounted panel; key-store migration runs in every host on unlock; agent secret use is in progress.",
       "area": "security"
     },
     {
@@ -848,7 +846,7 @@
     {
       "id": "M116",
       "title": "Orchestrator playbook",
-      "summary": "The orchestration rules ship as a built-in skill, and /playbook shows status, records and settings locally in the CLI and ACP editors; the VS Code panel integration is in progress.",
+      "summary": "The built-in skill and CLI/ACP journal commands ship; VS Code panel integration counts and reviews Muse Code children but cannot stop their starts; Model API child work is admitted before dispatch.",
       "area": "agents",
       "release": "0.17.0"
     },
@@ -875,7 +873,7 @@
     {
       "id": "M120",
       "title": "Preferred agents and handoff",
-      "summary": "Preferred agents for each role, with work going to the next one when the preferred agent is unavailable, the reason shown, and tasks that move to another agent partway through without losing work.",
+      "summary": "Preferred agents with live availability, rechecked loans, retained readiness wakes, recall delivered once, reviewer shortages blocking merge, retained handoffs, and namespace and real file ownership checks for scheduler, team and runners within original caps.",
       "area": "agents"
     },
     {
@@ -893,7 +891,7 @@
     {
       "id": "M123",
       "title": "Git and pull requests in every editor",
-      "summary": "Commit drafts, confirmed pushes, pull requests and held checkouts of other people's pull requests in every supported editor, signing in to GitHub through your editor, a one-time code or your gh login.",
+      "summary": "Commit drafts, confirmed pushes, pull requests and held checkouts with git diagnostics and reservation checks in every supported editor, signing in through your editor, a one-time code or gh.",
       "area": "editors"
     },
     {
@@ -984,6 +982,11 @@
       "id": "DEP138",
       "public": false,
       "note": "development dependency updates"
+    },
+    {
+      "id": "DFACPERR",
+      "public": false,
+      "note": "honest ACP, headless and editor prompt refusals; safe initialization retry and contextual account scrubbing; goal tracked by M63"
     },
     {
       "id": "DIET1",
@@ -1247,6 +1250,96 @@
       "note": "release preparation (0.16.0)"
     },
     {
+      "id": "RLLIMITS",
+      "public": false,
+      "note": "recovery port of fix/limits-int2's rule-abiding parts onto 0.19.0"
+    },
+    {
+      "id": "RLFMACPATH",
+      "public": false,
+      "note": "recovery: the spaces app-data path stays whole, pinned by real-code tests"
+    },
+    {
+      "id": "RLTESTDRIVE",
+      "public": false,
+      "note": "recovery: the owner's 0.19.0 test-drive defects, fixed"
+    },
+    {
+      "id": "RLMCPERA",
+      "public": false,
+      "note": "MCP client for both protocol eras (recovery)"
+    },
+    {
+      "id": "RLFNOLIMITS",
+      "public": false,
+      "note": "recovery: the three bounds RLTESTDRIVE kept, plus the checkout's own, removed under D121"
+    },
+    {
+      "id": "RLTESTDRIVE2",
+      "public": false,
+      "note": "recovery: the owner's 0.19.0 test-drive items 11-15, fixed"
+    },
+    {
+      "id": "RLGROKAUTH",
+      "public": false,
+      "note": "Grok subscription sign-in (xAI OAuth), pending xAI's registration"
+    },
+    {
+      "id": "RLINTFIX",
+      "public": false,
+      "note": "recovery: int/recovery gates, build and unit suite green on the owner PC"
+    },
+    {
+      "id": "RLFSECSCAN",
+      "public": false,
+      "note": "recovery: the five SAST findings fixed, the secret-scan history triaged"
+    },
+    {
+      "id": "RVSEC",
+      "public": false,
+      "note": "security review: Grok sign-in, connector grants, vault anchors and migration"
+    },
+    {
+      "id": "RLFREFRESHLOCK",
+      "public": false,
+      "note": "one refresh lock for the editor and the CLI (ChatGPT and Grok)"
+    },
+    {
+      "id": "RLFSAFELIMITS",
+      "public": false,
+      "note": "recovery: safety limits the too-broad D121 reading removed, restored"
+    },
+    {
+      "id": "RLFNOTICES",
+      "public": false,
+      "note": "recovery: every shipped dependency in the notices, the release read grants reviewed"
+    },
+    {
+      "id": "RLFNOSTUBS",
+      "public": false,
+      "note": "recovery: older stub-style test seams rewritten over real parts"
+    },
+    {
+      "id": "RLFJUDGEP2",
+      "public": false,
+      "note": "recovery: the judge delivery suite batched and bounded, green in minutes"
+    },
+    {
+      "id": "RLFACPRECOVER",
+      "public": false,
+      "note": "recovery: the ACP agent re-attaches after Muse Code dies under it, or says so in words"
+    },
+    {
+      "id": "RLFSECTEXT",
+      "public": false,
+      "note": "recovery: hidden-character warnings on rules and skills load, fresh review fences, flag-aware rm forbids"
+    },
+    {
+      "id": "RLFGEMPRIVACY",
+      "public": false,
+      "note": "recovery: Gemini store opt-out, shutdown dates, status badges, reroute pricing"
+    },
+    {
       "id": "SDK142",
       "public": false,
       "note": "Muse Code CLI fingerprint and documentation update"
@@ -1351,6 +1444,164 @@
       "title": "Answers survive model-call limits",
       "summary": "Long Model API turns retain a final summary at their call limit; headless request caps determine the turn allowance.",
       "area": "chat"
+    },
+    {
+      "id": "RLVAULTANCHOR",
+      "title": "Vault rollback record isolated per vault",
+      "summary": "Each vault keeps its own rollback record in the system credential store, so a vault can never report itself lost because of another vault.",
+      "area": "security"
+    },
+    {
+      "id": "RVCRED",
+      "public": false,
+      "note": "review of retired-vault undo, secret-gist publish, and the macOS credential file"
+    },
+    {
+      "id": "RLWINFIX",
+      "title": "Windows defects found in real use",
+      "summary": "Fixes five Windows defects found using 0.19.0 for real: the Resources view, CPU readings, usage history, judge cleanup, and stale helper builds.",
+      "area": "platform"
+    },
+    {
+      "id": "RLWINFIX2",
+      "title": "Fleet defects found in real use",
+      "summary": "Fixes four defects found running 0.19.0 as the fleet overnight: concurrent starts sharing the registry, failure words instead of bare errors, recoverable service timeouts, and honest usage records.",
+      "area": "chat"
+    },
+    {
+      "id": "RLFAUTORETRY",
+      "title": "Transient failures retry themselves",
+      "summary": "A transiently failed request retries automatically with industry-standard backoff, showing Retrying in Ns with Stop; the per-backend retry maxima are person-settable.",
+      "area": "chat"
+    },
+    {
+      "id": "RLFSECDEFAULTS",
+      "title": "Sensitive files ask before they reach the model",
+      "summary": "Reading .env files, keys, .npmrc or AWS credentials asks first, naming the file, and Auto asks before saving a memory after reading the web or an MCP result; both are the person's settings.",
+      "area": "security"
+    },
+    {
+      "id": "RLFQUOTA",
+      "title": "A spent subscription window is said with its reset time",
+      "summary": "A subscription window that ran out ends the turn as its own outcome, never an internal error, with the reset time in words on every surface; continuing at the reset is the person's opt-in.",
+      "area": "chat"
+    },
+    {
+      "id": "RLFFALLBACK",
+      "title": "A refused team task moves to the next agent in its role",
+      "summary": "Turn it on and a team task an agent refuses moves to the next agent in its role, across accounts and providers: one try each, a paid agent asks first, and the transcript says who refused and who took over; off, it ends with the refusal.",
+      "area": "models-providers"
+    },
+    {
+      "id": "ACPDOG",
+      "public": false,
+      "note": "implementation complete; dependent validation pending"
+    },
+    {
+      "id": "USAGEFIELDS",
+      "public": false,
+      "note": "provider usage and price fields (cached, reasoning, tiers, upstreams, credit balance)"
+    },
+    {
+      "id": "RLFHYGIENE",
+      "title": "Build and test defects found along the way",
+      "summary": "The release build ignores leftover downloads and bundles, the headless subcommands show their own flag words, and the integration suite passes on the oldest supported editor.",
+      "area": "platform"
+    },
+    {
+      "id": "RLFA11Y",
+      "title": "Accessibility gates green, sandboxes' axe runs done",
+      "summary": "Fixes the failing axe rules and no-result pages so both a11y gates exit 0, and runs the handed-off axe scenes and the companion look on a browser rig.",
+      "area": "platform"
+    },
+    {
+      "id": "RLFGOVFORK",
+      "title": "The governor's per-job fork limit against supervised agents",
+      "summary": "Decides the runaway-only fork bound with cited industry values that say why when they stop something, and governs supervised runs like every other launch.",
+      "area": "platform"
+    },
+    {
+      "id": "RLFACPHONEST",
+      "title": "What the agent tells editors is true",
+      "summary": "Editors hear the approval mode the CLI runs, closing a conversation stops its background tasks first, and started sessions appear in the list.",
+      "area": "editors"
+    },
+    {
+      "id": "RLFSHUTDOWN",
+      "title": "The ACP agent ends when its client leaves, even while Muse Code is starting",
+      "summary": "Closing the editor, stopping the agent or a crashed editor ends the agent and the Muse Code it started in every state, with no process left behind.",
+      "area": "platform"
+    },
+    {
+      "id": "RLFSMALLFIX1",
+      "title": "A missing native helper says what is missing; the serial helper starts a python3 found by its full path",
+      "summary": "A shipped helper that is missing or will not run is named with the way out (reinstall, or the build command), and serial access no longer runs a python3 planted in the project.",
+      "area": "platform"
+    },
+    {
+      "id": "RLFSMALLFIX2",
+      "title": "A session that cannot start says why; more missing helpers are said; the serial Python is a machine setting",
+      "summary": "Editors hear why a session could not start (Muse Code's sign-in file, its exit, the folder), the Linux portal helper, the Mac group check and the judge peer say when they are missing, and museSpark.serialPythonPath names the Python for serial access.",
+      "area": "platform"
+    },
+    {
+      "id": "RLFOUTPUTCAP",
+      "title": "Output-token ceilings follow the provider and the person",
+      "summary": "Headless --max-output-tokens, session budgets and judge reservations use the model's own documented output maximum, and the 32,768 legacy cap stays a default only.",
+      "area": "chat"
+    },
+    {
+      "id": "RLFEDITFUZZ",
+      "title": "Fuzzy edit parity plus overflow and strict-tool error sync",
+      "summary": "Edits land when quotes, dashes or spacing differ slightly; over-long requests read as full context windows, including LiteLLM and 413 answers; a strict-tool-limit refusal is sent once more with plain schemas.",
+      "area": "chat"
+    },
+    {
+      "id": "RLFEMPTYCAT",
+      "title": "An empty model list is said, not obeyed",
+      "summary": "When Meta’s list comes back empty, the last known models stay on display with one plain sentence, retries ask again on Meta’s backoff, and the panel recovers without a restart when the list returns.",
+      "area": "chat"
+    },
+    {
+      "id": "RLFFIRSTRUN",
+      "public": false,
+      "note": "recovery: first-run dead-ends leave flight-recorder facts"
+    },
+    {
+      "id": "RLFUNPROVEN",
+      "public": false,
+      "note": "recovery: the unproven backlog as run-ready real-life scenarios plus the scenario index"
+    },
+    {
+      "id": "RSCHPERF",
+      "title": "Faster agent startup, measured against the alternatives",
+      "summary": "The terminal agent starts without loading the Model API engine, and a performance survey records measured startup, memory, token and disk figures beside six rival CLIs.",
+      "area": "platform"
+    },
+    {
+      "id": "M129",
+      "title": "Security posture: scanning, OpenSSF silver and post-quantum readiness",
+      "summary": "Every code scanner GitHub offers runs on the project, the project works toward the OpenSSF Best Practices silver badge, and a published cryptography inventory and readiness statement show where it stands against NSA's CNSA 2.0 post-quantum suite.",
+      "area": "security"
+    },
+    {
+      "id": "M128",
+      "title": "Deferred MCP loading and prefix meters",
+      "summary": "MCP tools are always offered in one sorted, cache-stable order, and past a threshold you set their schemas load on demand through tool search instead of riding every request; Account & usage shows what tool definitions and rules files cost per request.",
+      "area": "models-providers"
+    },
+    {
+      "id": "M130",
+      "title": "Opt-in sandboxed Code Mode",
+      "summary": "When enabled, the agent can run a short isolated JavaScript script to batch and filter approved tool and MCP calls before returning a compact result, keeping large intermediate outputs out of the prompt cache.",
+      "area": "agents",
+      "labels": ["experimental"]
+    },
+    {
+      "id": "M131",
+      "title": "Release roles for your team",
+      "summary": "Team roles and loops for shipping a release: fix rounds until review says mergeable, big merges split across helpers, real use of the packed product within a call and cost cap you set, failure triage, and audits of tests, security and notes.",
+      "area": "agents"
     }
   ]
 }

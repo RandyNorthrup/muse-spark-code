@@ -6,6 +6,7 @@ import * as z from 'zod/mini'
 import { imagesResponseSchema, streamEventSchema } from '../../core/backends/modelapi/schemas'
 import { readImageInfo } from '../../core/imageDimensions'
 import { modelApiPaidTier } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import {
   EXEC_ENDPOINTS,
   EXEC_USD_DECIMALS,
@@ -17,7 +18,6 @@ import {
   MODEL_API_BASE_URL,
   MODEL_API_REQUEST_TIMEOUT_MS,
   MODEL_API_IMAGE_MODEL,
-  MODEL_API_PRICES_PER_MILLION,
   UI_TEXT,
 } from '../../shared/constants'
 import type { ExecEventBody, LastResponse, Refusal } from './execProtocol'
@@ -69,6 +69,15 @@ export function execFetch(input: {
   selectedModel: string
   readonly externalResponseAccounting?: boolean
   imageGeneration: boolean
+  /** Batch transcription of attached sound, admitted against the run ledger before its POST. */
+  voiceTranscription?: boolean
+  /** Team engine clients own concurrent response admission; this transport still pins egress. */
+  readonly responsesThroughEngine?: boolean
+  /**
+  C-M95-SUB: plan-billed chat requests admit at zero dollars and settle
+  at $0 billed; requests are still counted against the run's maximum.
+  */
+  planBilling?: boolean | undefined
   lifecycle: Lifecycle
   onLatch: (cause: StopCause, message?: string) => void
   emit: (event: ExecEventBody) => void
@@ -78,11 +87,16 @@ export function execFetch(input: {
   let barrier = Promise.resolve()
   let stopActive: (() => void) | undefined
   let isClosed = false
-  const refuse = (reason: Refusal, isImage = false, message = UI_TEXT.execRequestShape): never => {
-    if (isImage)
+  const refuse = (
+    reason: Refusal,
+    isImage = false,
+    message = UI_TEXT.execRequestShape,
+    isVoice = false,
+  ): never => {
+    if (isImage || isVoice)
       input.emit({
         type: 'paid_use',
-        feature: 'imageGeneration',
+        feature: isVoice ? 'voice' : 'imageGeneration',
         n: null,
         phase: 'refused',
         units: 1,
@@ -92,9 +106,8 @@ export function execFetch(input: {
     if (reason !== 'closed') input.onLatch({ kind: reason }, message)
     throw new Error(message)
   }
-  const forward = async (url: string, init?: RequestInit) => {
-    if (isClosed || input.lifecycle.signal.aborted) return refuse('closed')
-    return await input.lifecycle.race(
+  const racedFetch = async (url: string, init?: RequestInit): Promise<Response> =>
+    await input.lifecycle.race(
       input.fetch(url, {
         ...init,
         redirect: 'error',
@@ -104,7 +117,11 @@ export function execFetch(input: {
         ]),
       }),
     )
-  }
+  const forward = async (url: string, init?: RequestInit) =>
+    isClosed || input.lifecycle.signal.aborted ? refuse('closed') : await racedFetch(url, init)
+  // Team engine clients own concurrent response admission; the transport
+  // still pins egress the same way.
+  const pinnedFetch = racedFetch
   const transport: typeof fetch = async (url, init) => {
     if (typeof url !== 'string') return refuse('request_shape')
     let parsed: URL
@@ -116,13 +133,20 @@ export function execFetch(input: {
       return refuse('request_shape')
     }
     const base = new URL(MODEL_API_BASE_URL)
+    const isTranscriptionSearch =
+      parsed.pathname === EXEC_ENDPOINTS.transcribe &&
+      /^\?sessionId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(
+        parsed.search,
+      )
+    const hasForeignSearch =
+      parsed.search !== '' && parsed.pathname !== EXEC_ENDPOINTS.files && !isTranscriptionSearch
     if (
+      hasForeignSearch ||
       parsed.origin !== base.origin ||
       parsed.protocol !== 'https:' ||
       parsed.username !== '' ||
       parsed.password !== '' ||
-      parsed.hash !== '' ||
-      (parsed.search !== '' && parsed.pathname !== EXEC_ENDPOINTS.files)
+      parsed.hash !== ''
     )
       return refuse('request_shape')
     const method = init?.method ?? 'GET'
@@ -157,6 +181,24 @@ export function execFetch(input: {
         signal: input.lifecycle.signal,
       })
     }
+    if (parsed.pathname === EXEC_ENDPOINTS.transcribe) {
+      // The batch transcription POST (U18): its exact bounded cost was
+      // admitted against the run ledger at reserve, before dispatch, and
+      // settles from the receipt through that same claim — admitted
+      // like every other paid use. This transport only lets the POST
+      // through while that reservation is held, its flag is on and the
+      // captured route and multipart shape hold; it never admits twice.
+      const contentType = new Headers(init?.headers).get('content-type') ?? ''
+      return method !== 'POST' ||
+        !isTranscriptionSearch ||
+        input.voiceTranscription !== true ||
+        !contentType.startsWith('multipart/form-data; boundary=') ||
+        init?.body == null ||
+        typeof init.body === 'string' ||
+        !input.ledger.hasActiveTranscription()
+        ? refuse('request_shape', false, UI_TEXT.execRequestShape, true)
+        : await forward(url, init)
+    }
     const isResponse = parsed.pathname === EXEC_ENDPOINTS.responses
     const endpoint =
       parsed.pathname === EXEC_ENDPOINTS.imageGenerations ? 'images.generations' : 'images.edits'
@@ -178,7 +220,8 @@ export function execFetch(input: {
     if (
       isResponse &&
       (!responseShape.success ||
-        responseShape.data.model !== input.selectedModel ||
+        (input.responsesThroughEngine !== true &&
+          responseShape.data.model !== input.selectedModel) ||
         'background' in responseShape.data ||
         'previous_response_id' in responseShape.data)
     )
@@ -191,10 +234,21 @@ export function execFetch(input: {
       )
     if (isImage && (!input.imageGeneration || !imageRequestSchema.safeParse(data).success))
       return refuse('request_shape', true)
-    const tier = modelApiPaidTier(input.selectedModel)
+    const tier = modelApiPaidTier(
+      input.responsesThroughEngine === true && responseShape.success
+        ? responseShape.data.model
+        : input.selectedModel,
+    )
     if (isResponse && tier === undefined) return refuse('unpriced')
     if (isResponse && input.externalResponseAccounting === true)
       return await input.fetch(url, { ...init, redirect: 'error' })
+    if (isResponse && input.responsesThroughEngine === true) {
+      return isClosed || input.lifecycle.signal.aborted
+        ? refuse('closed')
+        : await pinnedFetch(url, init)
+    }
+    const zeroUsd = Usd.from(0).toAmount()
+    const zeroPrice = { input: zeroUsd, cachedInput: zeroUsd, output: zeroUsd }
     // Each caller captures the current tail synchronously. Rechecking after
     // this wait and reserving have no intervening await.
     const previous = barrier
@@ -223,7 +277,7 @@ export function execFetch(input: {
         ? input.ledger.admitResponse({
             model: input.selectedModel,
             maxOutputTokens: responseShape.data.max_output_tokens,
-            price: MODEL_API_PRICES_PER_MILLION[tier],
+            price: input.planBilling ? zeroPrice : metaTierPrice(tier),
           })
         : input.ledger.admitImage(endpoint)
     if ('refused' in ticket) {

@@ -1,8 +1,8 @@
-// The browser check's tunables (M81, PLAN.md D49; A1, design spec v4),
-// re-exported by constants.ts. This module imports nothing: the check's own
-// bundle (dist/browserCheck.js, capped at 50 KiB) and the runtime's
+// The browser check's tunables (M81, PLAN.md D49; A1, design spec v4).
+// This module imports nothing: the check's own bundle
+// (dist/browserCheck.js, capped at 50 KiB) and the runtime's
 // (dist/browserRuntime.js) read it directly, without the rest of
-// constants.ts.
+// constants.ts, and every other module reads it from here too.
 //
 // The model opens a local page in the pinned Chrome-for-Testing headless
 // shell and gets back a screenshot (Model API only), the console errors and
@@ -251,5 +251,5 @@ export const BROWSER_RUNTIME_EOCD_SEARCH_BYTES = 65_557
 // fallback (processTree.ts, M27) and the browser check's kill.
 // A plain string: the same characters String.raw would give, without the call,
 // so bundles that never kill a tree drop it.
-// eslint-disable-next-line unicorn/prefer-string-raw -- a plain string drops out of bundles that never kill a tree; String.raw is a call and pins it.
+
 export const WINDOWS_TASKKILL_RELATIVE_PATH = 'System32\\taskkill.exe'

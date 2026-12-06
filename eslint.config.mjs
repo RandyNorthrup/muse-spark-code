@@ -484,18 +484,47 @@ const config = tseslint.config(
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {
       // fetch and WebSocket are Node 22 globals (scripts/capture-themes.mjs).
+      // Request, Headers, Blob and setTimeout are too (the companion launch
+      // test drives the real fetch transport).
       globals: {
         console: 'readonly',
         process: 'readonly',
         URL: 'readonly',
         fetch: 'readonly',
         WebSocket: 'readonly',
+        Request: 'readonly',
+        Headers: 'readonly',
+        Blob: 'readonly',
+        setTimeout: 'readonly',
       },
     },
     rules: {
       '@typescript-eslint/no-magic-numbers': 'off',
       'no-console': 'off',
       'unicorn/no-process-exit': 'off',
+    },
+  },
+
+  {
+    // A script asks scripts/lib/entryPoint.mjs whether it is the entry point and
+    // never reads its own start path: compared as typed, a start path through a
+    // symlink or a Windows junction never matches, and the script then ends
+    // without a word and with exit 0, a gate that passes by not running.
+    files: ['scripts/**/*.mjs'],
+    ignores: ['scripts/lib/entryPoint.mjs'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          "MemberExpression[computed=true][property.value=1][object.object.name='process'][object.property.name='argv']",
+          "CallExpression[callee.property.name='at'][arguments.0.value=1][callee.object.object.name='process'][callee.object.property.name='argv']",
+          "VariableDeclarator[id.type='ArrayPattern'][init.object.name='process'][init.property.name='argv']",
+        ].map((selector) => ({
+          selector,
+          message:
+            'Ask isEntryPoint(import.meta.url) from scripts/lib/entryPoint.mjs; a start path compared as typed fails through a symlink or junction and the script ends without running (exit 0).',
+        })),
+      ],
     },
   },
 
@@ -526,6 +555,7 @@ const config = tseslint.config(
   {
     ignores: [
       'dist/**',
+      'out/**',
       'coverage/**',
       'node_modules/**',
       '.vscode-test/**',

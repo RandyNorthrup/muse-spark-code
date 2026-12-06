@@ -1,11 +1,12 @@
 import { ResourceEvents } from '../../core/resources/events'
 import { ResourceGovernor } from '../../core/resources/governor'
+import type { ResourceLaunchHost, ResourceTreeUsageRow } from '../../core/resources/launchHost'
 import {
   ResourceQueue,
   type ResourcePermit,
   type ResourceRunningWork,
 } from '../../core/resources/queue'
-import { RESOURCE_OVERRIDE_MS, UI_TEXT } from '../../shared/constants'
+import { RESOURCE_OVERRIDE_MS, RESOURCE_SAMPLE_MS, UI_TEXT } from '../../shared/constants'
 import { resourceHistorySchema } from '../../shared/resourceHistory'
 import {
   resourceSettingsSchema,
@@ -23,7 +24,7 @@ import type {
   RuntimeResourceNotice,
   RuntimeResources,
 } from './port'
-import { resourceNoticeText, resourceStatusText } from './text'
+import { readResource, ResourceReadingError, resourceNoticeText, resourceStatusText } from './text'
 
 export interface RuntimeResourceHostOptions {
   clock: ResourceClock
@@ -37,14 +38,38 @@ export interface RuntimeResourceHostOptions {
   /** R provides approved availability; headless never does. Absent: no relocation route. */
   hasRelocationTarget?: () => boolean
   onError: (error: unknown) => void
+  /**
+  H–C1: builds this process's governed launch host around this host's one
+  governor, once, at the first governed launch. Its registered work is then
+  this queue's occupancy and its trees are history's harness-work rows.
+  */
+  launches?: ((share: RuntimeGovernorShare) => ResourceLaunchHost) | undefined
+}
+
+/** H–C1: what the process's launch host borrows; nothing here is a second governor. */
+export interface RuntimeGovernorShare {
+  readonly governor: ResourceGovernor
+  readonly events: ResourceEvents
+  /** The settings this host last synced: machine values and the run's flags. */
+  readonly settings: () => ResourceSettings
+  /** Registered work changed: this host's queue reads occupancy again. */
+  readonly workChanged: () => void
+}
+
+/** The runtime host as its process uses it (H–C1); surfaces see only RuntimeResources. */
+export interface RuntimeResourceProcess extends RuntimeResources {
+  /** The process's governed launches, built on first use; absent without a builder. */
+  readonly launches?: () => ResourceLaunchHost
+  /** Their harness-work rows for history; none before the first governed launch. */
+  readonly launchRows: () => readonly ResourceTreeUsageRow[]
 }
 
 /** One process owns this host; C1/T retain permits until observed retirement. */
 export async function createRuntimeResourceHost(
   options: RuntimeResourceHostOptions,
-): Promise<RuntimeResources> {
+): Promise<RuntimeResourceProcess> {
   let settings = resourceSettingsSchema.parse({
-    ...(await options.machine.readSettings()),
+    ...(await readResource('resources.settings', () => options.machine.readSettings())),
     ...options.overrides,
   })
   const events = new ResourceEvents(options.onError)
@@ -64,11 +89,13 @@ export async function createRuntimeResourceHost(
       ),
   }
   const sync = async () => {
-    const next = resourceSettingsSchema.parse({
-      ...(await options.machine.readSettings()),
-      ...options.overrides,
-    })
-    const until = await options.machine.readResumeUntil()
+    const next = await readResource('resources.settings', async () =>
+      resourceSettingsSchema.parse({
+        ...(await options.machine.readSettings()),
+        ...options.overrides,
+      }),
+    )
+    const until = await readResource('resources.resume', () => options.machine.readResumeUntil())
     if (isDisposed) throw new Error(UI_TEXT.resourceUnavailable)
     if (JSON.stringify(next) !== JSON.stringify(settings)) {
       settings = next
@@ -76,7 +103,7 @@ export async function createRuntimeResourceHost(
     }
     const now = options.clock.now()
     if (until !== null && until > now + RESOURCE_OVERRIDE_MS)
-      throw new Error(UI_TEXT.resourceUnavailable)
+      throw new ResourceReadingError('resources.resume')
     if (until === null || until === appliedUntil || !settings.enabled || until <= now) return
 
     appliedUntil = until
@@ -93,7 +120,10 @@ export async function createRuntimeResourceHost(
     sampler: {
       async sample() {
         await sync()
-        return await options.sampler.sample()
+        return await readResource('resources.sample', () => options.sampler.sample())
+      },
+      dispose() {
+        options.sampler.dispose?.()
       },
     },
     settings,
@@ -101,11 +131,14 @@ export async function createRuntimeResourceHost(
     hasRelocationTarget: options.hasRelocationTarget ?? null,
     onError: options.onError,
   })
+  // H–C1: once the process's launches exist, every admitted spawn is theirs, so
+  // their registered work is the occupancy (unknown trees still count as busy).
+  let launch: ResourceLaunchHost | undefined
   const queue = new ResourceQueue({
     clock,
     events,
     capacity: (kind) => governor.capacity(kind),
-    running: options.running,
+    running: { backgroundCount: (kind) => (launch ?? options.running).backgroundCount(kind) },
   })
   const snapshot = () => governor.status(queue.counts())
   const onSample = options.onSample
@@ -143,13 +176,47 @@ export async function createRuntimeResourceHost(
   const ensureOpen = () => {
     if (isDisposed) throw new Error(UI_TEXT.resourceUnavailable)
   }
-  const host: RuntimeResources = {
+  // One sample interval on a referenced timer: the second CPU reading's
+  // baseline. Referenced, unlike the host clock's timers, so a one-shot
+  // command waits out the interval instead of exiting with the loop drained.
+  const settleForCpu = async (): Promise<void> => {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, RESOURCE_SAMPLE_MS)
+    })
+  }
+  const build = options.launches
+  const host: RuntimeResourceProcess = {
+    ...(build !== undefined && {
+      launches() {
+        ensureOpen()
+        launch ??= build({
+          governor,
+          events,
+          settings: () => settings,
+          workChanged: () => {
+            queue.wake()
+          },
+        })
+        return launch
+      },
+    }),
+    launchRows: () => launch?.workRows() ?? [],
     async command(action, json) {
       if (action === 'history') {
         const history = await host.history()
         return json ? JSON.stringify(history) : resourceHistoryText(history)
       }
       const status = await (action === 'resume' ? host.resume() : host.status())
+      // A fresh sampler's first CPU read has no baseline: take the second
+      // reading one sample interval later, so the answer shows CPU use
+      // instead of Unknown. A warm sampler never waits (RLWINFIX). Only the
+      // asked-for status waits: admission stays on the unwaited status, so
+      // work is never held for a reading.
+      if (action === 'status' && status.sample?.cpuPercent === null) {
+        await settleForCpu()
+        const settled = await host.status()
+        return json ? JSON.stringify(settled) : resourceStatusText(settled)
+      }
       return json ? JSON.stringify(status) : resourceStatusText(status)
     },
     async status(signal) {
@@ -162,15 +229,21 @@ export async function createRuntimeResourceHost(
     },
     async history() {
       ensureOpen()
-      if (options.history === undefined) throw new Error(UI_TEXT.resourceUnavailable)
-      const history = await options.history.read()
+      const historyPort = options.history
+      if (historyPort === undefined) throw new Error(UI_TEXT.resourceUnavailable)
+      // A rejected read reaches `respond` as the named branded reading (R3),
+      // never a plain error: every /resources command reports it typed.
+      const history = await readResource('resources.history', () => historyPort.read())
       ensureOpen()
       // A strict copy: private fields or out-of-range dates never reach a surface.
       return resourceHistorySchema.parse(history)
     },
     async resume() {
       ensureOpen()
-      await options.machine.writeResumeUntil(options.clock.now() + RESOURCE_OVERRIDE_MS)
+      // A rejected persistence write reports as the named branded reading too.
+      await readResource('resources.resume', () =>
+        options.machine.writeResumeUntil(options.clock.now() + RESOURCE_OVERRIDE_MS),
+      )
       await sync()
       return snapshot()
     },
@@ -243,6 +316,8 @@ export async function createRuntimeResourceHost(
     },
     dispose() {
       isDisposed = true
+      // Its owned trees are stopped first; the shared governor goes last.
+      launch?.dispose()
       unsubscribe()
       listeners.clear()
       work.clear()

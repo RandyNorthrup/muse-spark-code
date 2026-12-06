@@ -1,11 +1,13 @@
 // The usage journal's live writers for Muse Code frames (PLAN.md D26): each
-// cumulative report's known delta and each completion's own counters. This
-// module has no value imports, so the activation bundle keeps only the loader
-// (MuseCodeHost.usageNotesLoader) while these writers load with
-// dist/usageService.js on the first session.
+// cumulative report's known delta and each completion's own counters. The
+// activation bundle keeps only the loader (MuseCodeHost.usageNotesLoader)
+// while these writers load with dist/usageService.js on the first session;
+// the one value import is the dependency-free epoch brand, rounded at the
+// note boundary so a fractional clock can never reach the journal.
 import type { AgentEvent, TokenUsageCompletion } from '../../../shared/agentEvents'
 import type { SubscriptionUsage } from '../../../shared/usage'
-import type { UsageRecording } from '../../usage/recording'
+import type { OwnedLimitInput, UsageRecording } from '../../usage/recording'
+import { toEpochMs, type EpochMs } from '../../../shared/epochMs'
 
 /** What dist/usageService.js serves the activation bundle for live journaling. */
 export interface UsageNotesBundle {
@@ -13,32 +15,36 @@ export interface UsageNotesBundle {
   readonly museCodeLimitInput: typeof museCodeLimitInput
 }
 
+/** The two usage windows (current + weekly) every Muse Code limit snapshot
+carries: one builder so the host and the journal cannot drift apart. */
+export function museCodeLimitWindows(usage: SubscriptionUsage): OwnedLimitInput['windows'] {
+  return [
+    {
+      id: 'window',
+      usedPercent: usage.window.usedPercent,
+      resetsAt: usage.window.resetsAtMs,
+      windowMins: usage.window.windowDurationMins,
+    },
+    {
+      id: 'weekly',
+      usedPercent: usage.weekly.usedPercent,
+      resetsAt: usage.weekly.resetsAtMs,
+    },
+  ]
+}
+
 /** The journal's limit snapshot for one `usage/changed` meter reading: the
 meter's tier names the subscription plan, except an empty tier, which the
 label reader falls back from. Exported for the exact-assertion test. */
-export function museCodeLimitInput(
-  usage: SubscriptionUsage,
-): Parameters<UsageRecording['limit']>[0] {
+export function museCodeLimitInput(usage: SubscriptionUsage): OwnedLimitInput {
   return {
     backend: 'museCode',
     provider: 'museCode',
     source: 'museCode',
-    observedAt: usage.observedAtMs,
+    observedAt: toEpochMs(usage.observedAtMs),
     // An empty tier names no plan; the label reader falls back then.
     ...(usage.tier !== '' && { plan: usage.tier }),
-    windows: [
-      {
-        id: 'window',
-        usedPercent: usage.window.usedPercent,
-        resetsAt: usage.window.resetsAtMs,
-        windowMins: usage.window.windowDurationMins,
-      },
-      {
-        id: 'weekly',
-        usedPercent: usage.weekly.usedPercent,
-        resetsAt: usage.weekly.resetsAtMs,
-      },
-    ],
+    windows: museCodeLimitWindows(usage),
   }
 }
 
@@ -62,7 +68,8 @@ export class MuseUsageDeltas {
   private noteCompletion(
     event: Extract<AgentEvent, { type: 'tokenUsage' }>,
     model: string,
-    startedAt: number,
+    served: string | undefined,
+    startedAt: EpochMs,
     at: number,
   ): void {
     const completion: TokenUsageCompletion | undefined = event.completion
@@ -91,6 +98,7 @@ export class MuseUsageDeltas {
         backend: 'museCode',
         provider: 'museCode',
         model,
+        ...(served !== undefined && { served }),
         session: this.sessionId,
         kind: 'turn',
         pricing: { kind: 'plan' },
@@ -99,7 +107,11 @@ export class MuseUsageDeltas {
           completion.durationMs !== undefined && Number.isFinite(completion.durationMs)
             ? Math.max(0, completion.durationMs)
             : Math.max(0, at - startedAt),
-        outcome: 'incomplete',
+        // The frame exists because the model call completed (SDK
+        // SessionTokenUsageParams: one per completion that reports
+        // usage); a failed, cancelled or refused call reports no usage
+        // and journals no record.
+        outcome: 'completed',
       },
     )
   }
@@ -137,7 +149,10 @@ export class MuseUsageDeltas {
     // The tier the request was really sent as is this completion's own
     // effective model; the standing model is only the fallback for frames
     // that predate it. A later model change must not rename an earlier call.
+    // The frame's effective model is also the served model, where the CLI
+    // reports one; the standing model is the selection, never served.
     const model = event.completion?.modelId ?? event.modelId ?? this.currentModel
+    const served = event.completion?.modelId ?? event.modelId
     if (event.completion !== undefined) {
       const at = this.now()
       // The CLI can deliver the same completion-bearing frame twice; its
@@ -156,11 +171,12 @@ export class MuseUsageDeltas {
       // so later requests in one turn do not overlap the first. Frames
       // without a duration keep the turn start (then the receipt time).
       const ownDuration = event.completion.durationMs
-      const completionStartedAt =
+      const completionStartedAt = toEpochMs(
         ownDuration !== undefined && Number.isFinite(ownDuration)
           ? Math.max(0, at - Math.max(0, ownDuration))
-          : (this.startedAt ?? at)
-      this.noteCompletion(event, model, completionStartedAt, at)
+          : (this.startedAt ?? at),
+      )
+      this.noteCompletion(event, model, served, completionStartedAt, at)
       return
     }
     if (
@@ -189,7 +205,7 @@ export class MuseUsageDeltas {
     )
       cached = nextCached - priorCached
     const at = this.now()
-    const startedAt = this.startedAt ?? at
+    const startedAt = toEpochMs(this.startedAt ?? at)
     this.recording.note(
       {
         input_tokens: input,
@@ -200,12 +216,14 @@ export class MuseUsageDeltas {
         backend: 'museCode',
         provider: 'museCode',
         model,
+        ...(served !== undefined && { served }),
         session: this.sessionId,
         kind: 'turn',
         pricing: { kind: 'plan' },
         startedAt,
         durationMs: Math.max(0, at - startedAt),
-        outcome: 'incomplete',
+        // One frame per model call that completed, as above.
+        outcome: 'completed',
       },
     )
   }

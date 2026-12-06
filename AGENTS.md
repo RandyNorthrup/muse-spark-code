@@ -188,7 +188,7 @@ above.
      declared readers, and a new block the split check does not guard
      (PLAN.md D6, 2026-10-03 and 2026-10-04).
    - **Node bundles share English fallback** (`dist/uiText.js` and its generated
-     runtime/hooks/surfaces/media regions, PLAN.md D6).
+     runtime/hooks/surfaces/media/desktop regions, PLAN.md D6).
      Each bundle keeps its own installed-language state; lazy factories install
      the caller's table before use. Production chat splits optional account/developer/help/runtime English
      behind `loadDeferredEnglish`; its generated validation templates preserve
@@ -249,6 +249,13 @@ above.
      and the redactor catches only keys. Log a protocol word through
      `wireWordForLog`, an MSP failure through `failureForLog`, stderr
      through `stderrForLog`, or fixed words.
+   - **The home node (M110a0).** The node's secrets — the one-time setup
+     code, the key slots, the identity — live only in the state root on the
+     person's own PC, never in settings, logs, telemetry, tests or
+     fixtures. The setup code is printed once, at `init`, and never logged;
+     `wipe --confirm-wipe` destroys the key slots, the identity, the state
+     root and the recorded workspace volume together. The LAN installer
+     takes no credential and stores none.
    - **Logging.** Log through the `LogOutputChannel`; never `console.log`
      in the host.
 9. **Dependencies are deliberate.** Before adding one: check peer ranges
@@ -315,6 +322,13 @@ above.
   voice, subagents and schedules stay unavailable. The conditional budget
   theorem, price, returned/uncertain tally and retained liability are visible;
   the subscription pays none of it.
+
+- **Headless teams (M96b):** `exec --team` requires `acceptEdits` and the
+  hard run budget. Every engine worker request/retry reserves against that
+  same ledger. Questions and protected merges deny. Local models run keyless;
+  Muse Code, external and subscription workers never start. Engine workers
+  run in-process; no stored or CI key reaches a child. Run-owned board/copies
+  and task refs are removed only after worker handoff drains.
 
 13. **Keep the reference current.** Every new command, setting or feature
     updates `src/shared/featureCatalog.ts` in the same PR. Update the CLI table
@@ -405,6 +419,10 @@ src/host/**           VS Code adapters (views, conversation, backend managers,
                       dist/whatsNew.json made from CHANGELOG.md by the build),
                       the search worker and web fetch's page converter worker
                       (dist/pageWorker.js, started for each page), the
+                      window's playbook (playbook/: dist/playbook.js, the
+                      window's client on the first playbook request and, as
+                      its worker thread, the governor with the Windows job
+                      runner for its git and hook calls; M116), the
                       browser check's processes (the verified pinned runtime
                       only, behind its own proxy; no system browser, no
                       policy reads) and bundle entry (dist/browserCheck.js,
@@ -418,10 +436,18 @@ src/host/**           VS Code adapters (views, conversation, backend managers,
                       the vendored workflows, including the M116
                       orchestrator-playbook reviewer charter),
                       Tab's lazy provider, ledger and menu (dist/tab.js),
+                      account-bound paid consent and its file store
+                      (paid/accountPaidEntry.ts, dist/accountPaid.js, shared
+                      with the ACP agent and loaded on the first use billed
+                      to another account; M108 lane P),
                       shared schema conversion (dist/structuredSchema.js),
                       Model API code intelligence and MCP pools
                       (dist/modelApiCodeIntel.js and dist/mcpPool.js),
                       with its status item in the activation shim,
+                      the maker host adapter (maker/, dist/makerHost.js,
+                      loaded on the first maker UI or device tool) and its
+                      preview host (dist/makerPreviewHost.js, loaded on the
+                      first maker preview),
                       media attachments (dist/media.js: the attach port, the
                       recording picker and the uploaded-files list, loaded on
                       the first attach or recording action; M105), the
@@ -449,6 +475,10 @@ src/host/**           VS Code adapters (views, conversation, backend managers,
                       extension and GitHub sign-in, and the verify loop's editor
                       side: settled diagnostics, format on edit and turn
                       checkpoints' shadow repository)
+src/host/vscode/**    the only modules beside extension.ts that import
+                      `vscode`, type-only imports included (D84, M104 lane A;
+                      `npm run check:host-api` refuses one anywhere else), so
+                      the rest of src/host stays loadable by other adapters
 src/core/**           backend-agnostic logic; must not import `vscode`
                       (media/inspectEntry.ts, the portable first-use inspector
                       shared by VS Code and ACP through dist/media.js;
@@ -476,7 +506,12 @@ src/core/**           backend-agnostic logic; must not import `vscode`
                       restore plan, the paired efficiency evaluation,
                       observation packing, Tab's context windows, requests,
                       filters, typing-through cache, scheduler and spend, the flight recorder policy
-                      and problem report builder and second scrub)
+                      and problem report builder and second scrub,
+                      makers (maker/: ports, lease, session guard, approval
+                      and shell guards in guard/, serial sessions; the guard
+                      split's dist/hardwareGuard.js, loaded on the first
+                      guarded hardware action, and dist/hardwareShell.js,
+                      loaded on the first shell classification))
 src/core/resources/** portable machine sampler, governor, queue, registered-tree
                       accounting/actions, disk and created-root policy;
                       dist/resourceGovernor.js loads on first governed use,
@@ -487,7 +522,8 @@ src/webview/resources/** shared chip/popover via injected source and lazy loader
 src/webview/usage/**  ResourcesSection and lazy history boundary;
                       dist/webview/resourceHistory.js plus its CSS; M102 mount
 src/runtime/resources/** machine settings/status/resume, session port and exec-v2
-                      adapter; active spawn/history bindings remain named
+                      adapter; the process's one governor facade, whose launches
+                      (H–C1) are its occupancy, events and history rows
 src/acp/**            the ACP agent (D62): the ACP side of a session and the
                       translation of the engine's events, questionDeferral.ts
                       (dist/acpQuestions.js, loaded on the first question,
@@ -519,10 +555,20 @@ src/runtime/**        the agent's process: arguments, backends outside VS Code,
                       first accounts, developer or keyed headless command; M108),
                       the vault's CLI, ACP and headless binding
                       (dist/vaultRuntime.js, loaded on the first vault need;
-                      C-M109-1), the journal-backed `playbook` command
+                      C-M109-1), the person vault policy's file half
+                      (dist/vaultPolicy.js, loaded by the broker bindings
+                      and the vault runtime on first use; D243), the
+                      headless vault exec stack — registration/session and
+                      feeder host port (dist/vaultExecHost.js, loaded on
+                      the first headless vault use; D243) — and the feeder
+                      itself (dist/vaultExec.js, spawned in place of a
+                      command; D243), the journal-backed `playbook` command
                       with its ACP `/playbook` surface (M116); the schedule command and settle path
                       (schedules/), and the native background scheduler entry
                       (dist/scheduleBackground.js, run by the OS launcher)
+                      the maker runtime (maker/, dist/runtimeMaker.js: serial,
+                      machines, Stop, companion servers; loaded for maker work
+                      only, never at activation)
 src/shared/**         constants + zod protocol shared by host and webview
 src/shared/l10n/**    the English table (en.ts), fill/plural/Intl helpers, the
                       table checks and the list of translated languages
@@ -533,7 +579,7 @@ src/webview/**        React 19 app (browser project, own tsconfig);
                       TasksApp is the tasks tab's read-only document (M87),
                       mounted by main.tsx for `data-surface="tasks"` and
                       speaking only shared/tasksProtocol; the tab itself is
-                      host/views/tasksPanel (a WebviewPanel behind the
+                      host/vscode/views/tasksPanel (a WebviewPanel behind the
                       controller's TasksTabPort, no serializer, no composer);
                       stepSummary.ts names a folded run of steps;
                       components/GooeyMenu.tsx is the one radial menu (and
@@ -554,6 +600,13 @@ design/tokens/**      the W3C design-token source (muse.tokens.json, M114
 src/runtime/fonts/**  the pinned font pack's verified installer
                       (`fonts install`) and the portable UI/code font and
                       ligature preferences (M114 lane F)
+src/runtime/node/**   the home node's packaged CLI (dist/node.js): the
+                      production binding with its real wipe, the local
+                      stopped-status, and the ACP `node` subcommand (M110a0 S0)
+deploy/install/       the LAN installer's verify-then-layout pair, the two
+                      systemd units and their fixed users (M110a0 S0)
+docs/node/            the home-node operator guides: home, serve, toolhost
+                      (M110a0 J)
 native/windows/**     dictate.ps1, the Windows dictation helper; capture.ps1,
                       Muse Voice's recorder; the job helpers' C#
                       (MuseSparkJob.cs, MuseSparkMcpLauncher.cs and the
@@ -630,28 +683,29 @@ media/                icons, banner, social preview, README screenshots
 
 ## Commands
 
-| Task                           | Command                                              |
-| ------------------------------ | ---------------------------------------------------- |
-| Every local gate in one run    | `npm run quality`                                    |
-| The gates CI runs everywhere   | `npm run quality:gates`                              |
-| Accessibility gate             | `npm run test:a11y` (merge and release, not PRs)     |
-| Token generation / gate        | `npm run build:tokens` / `npm run check:tokens`      |
-| Local UI look                  | `npm run ui:look -- <scene>`                         |
-| Reference gate                 | `npm run check:reference`                            |
-| Roadmap generation / gate      | `npm run roadmap:generate` / `npm run check:roadmap` |
-| Localization gate              | `npm run check:l10n`                                 |
-| Host API record (D60)          | `npm run check:host-api` (`-- --write`)              |
-| Panel in the pseudo-locale     | `npm run ui:look -- <scene> --lang=pseudo`           |
-| Unit tests (no coverage gate)  | `npm run test:unit`                                  |
-| Integration tests              | `npm run test:integration`                           |
-| Dev build / watch              | `npm run build:dev` / `npm run watch`                |
-| Production build + size budget | `npm run build`                                      |
-| Package `.vsix`                | `npm run package`                                    |
-| Package the ACP agent (D62)    | `npm run package:acp`                                |
-| The real-life run              | `npm run real-life -- --list` (docs/testing)         |
-| Exec schemas (M80)             | `npm run schema:exec` (`-- --check`)                 |
-| Scan staged text (M80)         | `muse-spark-code-acp scan-secrets <file>`            |
-| Host checks (hosts.yml)        | `sh test/hosts/<script>.sh`                          |
+| Task                            | Command                                                          |
+| ------------------------------- | ---------------------------------------------------------------- |
+| Every local gate in one run     | `npm run quality`                                                |
+| The gates CI runs everywhere    | `npm run quality:gates`                                          |
+| Accessibility gate              | `npm run test:a11y` (merge and release, not PRs)                 |
+| Token generation / gate         | `npm run build:tokens` / `npm run check:tokens`                  |
+| Local UI look                   | `npm run ui:look -- <scene>`                                     |
+| Reference gate                  | `npm run check:reference`                                        |
+| Roadmap generation / gate       | `npm run roadmap:generate` / `npm run check:roadmap`             |
+| Editor-matrix generation / gate | `npm run editor-matrix:generate` / `npm run check:editor-matrix` |
+| Localization gate               | `npm run check:l10n`                                             |
+| Host API record (D60)           | `npm run check:host-api` (`-- --write`)                          |
+| Panel in the pseudo-locale      | `npm run ui:look -- <scene> --lang=pseudo`                       |
+| Unit tests (no coverage gate)   | `npm run test:unit`                                              |
+| Integration tests               | `npm run test:integration`                                       |
+| Dev build / watch               | `npm run build:dev` / `npm run watch`                            |
+| Production build + size budget  | `npm run build`                                                  |
+| Package `.vsix`                 | `npm run package`                                                |
+| Package the ACP agent (D62)     | `npm run package:acp`                                            |
+| The real-life run               | `npm run real-life -- --list` (docs/testing)                     |
+| Exec schemas (M80)              | `npm run schema:exec` (`-- --check`)                             |
+| Scan staged text (M80)          | `muse-spark-code-acp scan-secrets <file>`                        |
+| Host checks (hosts.yml)         | `sh test/hosts/<script>.sh`                                      |
 
 M80's lanes are integrated; their fake-only suites were deleted on 2026-10-17
 (no fakes). Do not call exec, the scanner or the Action supported until the

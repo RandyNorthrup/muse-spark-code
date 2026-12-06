@@ -1,3 +1,6 @@
+import type { HardwareStop } from '../../core/maker/guard/hardwareCommands'
+import { createHardwareContexts } from '../../core/maker/hardwareContext'
+import type { HardwareContext } from '../../core/maker/guard/httpCommands'
 // Owns the single `muse serve` process for this extension host: locates the
 // CLI, shapes its environment, spawns it through the SDK, and hands out the
 // MuseCodeHost wrapper. Everything platform-specific is delegated to the pure
@@ -55,7 +58,7 @@ import {
   UI_TEXT,
 } from '../../shared/constants'
 import { isContributorModeEnabled } from './museSettings'
-import type { UsageRecording } from '../../core/usage/recording'
+import type { UsageRecording, UsageScopeReader } from '../../core/usage/recording'
 import type { Logger } from '../logger'
 import { requireFile } from '../lazyBundle'
 import { isUsageNotesBundle, museCodeBundleLoader, type MuseCodeBundle } from './museCodeBundle'
@@ -68,6 +71,7 @@ import {
   type MuseLaunch,
   resolveMuseLaunch,
   withLoopbackBypass,
+  withMuseShellKeyDrop,
 } from '../../core/backends/musecode/launch'
 import { buildChildEnvironment, environmentValue } from '../../core/execGuard'
 import { type GuardedChildEnv, NO_WORKSPACE } from '../../core/executables'
@@ -75,6 +79,13 @@ import { resourceEnvironment, type ResourceLease } from '../../core/resources/la
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { failureForLog, stderrForLog } from '../../core/backends/musecode/logText'
+import {
+  museExitOf,
+  museStartFailure,
+  stderrStartFault,
+  type MuseExit,
+  type StderrStartFault,
+} from '../../core/backends/musecode/startFault'
 import { clipForLog } from '../../core/logging'
 import { isSamePath } from '../../core/paths'
 import { resolveWorkspacePath } from '../../core/workspacePath'
@@ -103,6 +114,8 @@ export interface UnresponsiveHostDeps {
 }
 
 export interface BackendManagerDeps {
+  readonly hardwareContext?: (workspaceRoot: string | undefined) => HardwareContext
+  readonly runHardwareStop?: (stop: HardwareStop) => Promise<void>
   readonly shellJobAssembly?: (() => Promise<string | undefined>) | undefined
   /** dist/museCode.js beside the running bundle, required the first time the backend starts. */
   readonly bundlePath: string
@@ -110,6 +123,8 @@ export interface BackendManagerDeps {
   readonly loadBundle?: ((file: string) => unknown) | undefined
   /** This manager's usage recorder, put on the bundle's host class at every bundle load. */
   readonly usageRecording?: UsageRecording | undefined
+  /** This manager's usage owner, put on the bundle's host class at every bundle load. */
+  readonly usageScope?: UsageScopeReader | undefined
   /** One manager per capture-gated CLI account. Absent preserves today's single account. */
   readonly accountHome?: MuseCodeAccountHome
   /** Awaited before any agent host process can edit this workspace. */
@@ -141,6 +156,8 @@ export interface BackendManagerDeps {
   readonly getProxySettings: () => ProxySettings
   /** The commands' deadlines and the watchdog's silence; the constants unless a test shortens them. */
   readonly featurePorts?: MuseCodeFeaturePorts | undefined
+  /** `museSpark.judge.fastPathOff`, read at each fast-judge decision (M125 lane C, D107). */
+  readonly isFastPathOff?: (() => boolean) | undefined
   readonly commandTimeouts?: CommandTimeouts
 }
 
@@ -201,6 +218,12 @@ export class MuseCodeBackendManager {
   carries its own copy of that class and its static.
   */
   public static usageRecording: UsageRecording | undefined
+  /**
+  The window's usage owner when no manager carries its own: forwarded onto
+  the bundle's host class at every bundle load, like the journal above.
+  */
+  public static usageScope: UsageScopeReader | undefined
+  private readonly hardware = createHardwareContexts()
   private hostPromise: Promise<MuseCodeHost> | undefined
   /** The Linux capability probe of the last started host (F91); one probe per start. */
   private linuxSandboxReadiness: LinuxSandboxReadiness | undefined
@@ -237,6 +260,7 @@ export class MuseCodeBackendManager {
       const bundle = load()
       bundle.MuseCodeHost.usageRecording =
         deps.usageRecording ?? MuseCodeBackendManager.usageRecording
+      bundle.MuseCodeHost.usageScope = deps.usageScope ?? MuseCodeBackendManager.usageScope
       // The live journal writers ride with the usage service bundle (PLAN.md
       // D6): sessions construct them on first use instead of carrying them
       // at startup.
@@ -290,8 +314,9 @@ export class MuseCodeBackendManager {
 
   /**
   The SDK reports a host whose schema fingerprint differs from its pin. A
-  build known to be an additive successor is an info line naming it; any
-  other difference stays a warning (0.9.1: every 1.4.0 start warned).
+  build the map knows is an info line naming it, whether it served an
+  older schema or a newer one; any other difference stays a warning
+  (0.9.1: every 1.4.0 start warned).
   */
   private logFingerprint(warning: FingerprintWarning | undefined): void {
     if (warning === undefined) {
@@ -303,16 +328,23 @@ export class MuseCodeBackendManager {
       return
     }
     this.deps.log.info(
-      `MSP schema ${warning.served} is Muse Code ${build}'s, an additive successor of the SDK's ${warning.pinned}`,
+      `MSP schema ${warning.served} is Muse Code ${build}'s known schema; the SDK pins ${warning.pinned}`,
     )
   }
 
-  /** A process that never finished its handshake is ended, not left behind. */
-  private async closeUnstarted(handshake: { close(): Promise<unknown> }): Promise<void> {
+  /**
+  A process that never finished its handshake is ended, not left behind. The
+  exit the close observed rides back, so a start that failed because the host
+  ended on its own can say how.
+  */
+  private async closeUnstarted(handshake: {
+    close(): Promise<unknown>
+  }): Promise<MuseExit | undefined> {
     try {
-      await handshake.close()
+      return museExitOf(await handshake.close())
     } catch (closeError: unknown) {
       this.deps.log.warn(`Closing the unstarted muse serve failed: ${failureForLog(closeError)}`)
+      return undefined
     }
   }
 
@@ -343,11 +375,15 @@ export class MuseCodeBackendManager {
       throw new Error(`${resolution.reason} Searched: ${resolution.searched.join(', ')}`)
     }
     const launch: MuseLaunch = resolution.launch
+    // `dispose` aborts this signal and then replaces it: the attempt keeps the
+    // one it started under, so a dispose that lands while the process is
+    // launching still ends the wait for its answer (RLF-SHUTDOWN).
+    const stop = this.resourceStop.signal
     await this.admitWorkspaceHost()
     // Loaded before the lease is taken: a bundle that will not load must
     // refuse without holding resource admission.
     const backend = this.loadBackend()
-    const resource = await admitResource('museServe', this.resourceStop.signal)
+    const resource = await admitResource('museServe', stop)
     if (this.generation !== generation) {
       resource?.complete(true)
       throw new Error(UI_TEXT.questionCancelled)
@@ -396,12 +432,17 @@ export class MuseCodeBackendManager {
     this.deps.log.info(`Spawning ${launch.command} ${launch.args.join(' ')}`)
     // Spawn to handshake, for the log (M39).
     const spawnedAt = Date.now()
+    // What the CLI was captured writing as it refused to start, kept to say
+    // why the handshake failed (its own text is never shown).
+    let refusal: StderrStartFault | undefined
     const spawnOptions = {
       command: launch.command,
       args: [...launch.args],
       ...(this.deps.workspaceRoot !== undefined && { cwd: this.deps.workspaceRoot }),
       env,
+      refuseDeclaredBreakingSchema: true,
       onStderr: (chunk: string) => {
+        refusal ??= stderrStartFault(chunk)
         // A chatty or looping CLI must not flood the log (PLAN.md D24), and
         // its free text is named in fixed words (the review of PR #49).
         this.deps.log.warn(`muse serve stderr: ${clipForLog(stderrForLog(chunk))}`)
@@ -446,15 +487,15 @@ export class MuseCodeBackendManager {
             experimentalApi: true,
           },
         }),
-        this.resourceStop.signal,
+        stop,
         () => new Error(UI_TEXT.questionCancelled),
         (elapsedMs) => {
           this.deps.log.info(stillWaitingText({ key: 'museServeStarting' }, elapsedMs))
         },
       )
     } catch (error: unknown) {
-      await this.closeUnstarted(handshake)
-      throw error
+      const exit = await this.closeUnstarted(handshake)
+      throw museStartFailure(error, refusal, exit)
     }
     this.logFingerprint(spawned.fingerprintWarning)
     const mspHost: MspHost = {
@@ -470,19 +511,32 @@ export class MuseCodeBackendManager {
     const restartCause = this.failedExit
     try {
       this.deps.accountHome?.assertCurrent()
+      // The native readers ride the shipped bundle, which loads on the first
+      // spawn, never at activation: neither reader enters dist/extension.js.
+      // The captured 1.4.4 effort catalogue preloads from dist/modelEfforts.js
+      // (lane K budget); an injected reader (tests) wins over the preload and
+      // the contributor mode rides on the caller's ports where it speaks.
+      let modelEfforts = this.deps.featurePorts?.modelEfforts
+      if (modelEfforts === undefined) {
+        const entry = await import('../../core/backends/musecode/modelEffortsEntry')
+        modelEfforts = { parseModel: entry.parseModelEffortExtras }
+      }
       host = new backend.MuseCodeHost(
         mspHost,
         this.deps.log,
         this.deps.commandTimeouts,
-        // The per-model effort reader is always on (META-G05); an
-        // injected port still wins where it speaks.
         {
-          ...backend.museCodeEffortPort,
+          ...backend.NATIVE_MUSE_CODE_FEATURE_PORTS,
           ...withContributorMode(this.deps.featurePorts, this.contributorModeEnabled()),
+          modelEfforts,
+          ...(this.deps.isFastPathOff !== undefined && { isFastPathOff: this.deps.isFastPathOff }),
         },
         undefined,
         this.deps.accountHome,
         restartCause,
+        (workspaceRoot) =>
+          this.deps.hardwareContext?.(workspaceRoot) ?? this.hardware(workspaceRoot).current(),
+        this.deps.runHardwareStop,
       )
     } catch (error: unknown) {
       // An initialize result the wrapper cannot read: the process goes too.
@@ -600,22 +654,25 @@ export class MuseCodeBackendManager {
   }
 
   public childEnvironment(): GuardedChildEnv {
-    const env = withLoopbackBypass(
-      buildChildEnvironment({
-        platform: process.platform,
-        baseEnv: process.env,
-        extraVariables: [...this.proxyVariables(), ...this.deps.getEnvironmentVariables()],
-        systemRoot: process.env['SystemRoot'],
-        programFiles: process.env['ProgramFiles'],
-        ...(this.deps.accountHome !== undefined && { accountHome: this.deps.accountHome }),
-        scope:
-          this.deps.workspaceRoot === undefined
-            ? { noWorkspace: NO_WORKSPACE, realpath: realpathSync }
-            : {
-                workspaceRoot: this.deps.workspaceRoot,
-                realpath: realpathSync,
-              },
-      }),
+    const env = withMuseShellKeyDrop(
+      withLoopbackBypass(
+        buildChildEnvironment({
+          platform: process.platform,
+          baseEnv: process.env,
+          extraVariables: [...this.proxyVariables(), ...this.deps.getEnvironmentVariables()],
+          systemRoot: process.env['SystemRoot'],
+          programFiles: process.env['ProgramFiles'],
+          ...(this.deps.accountHome !== undefined && { accountHome: this.deps.accountHome }),
+          scope:
+            this.deps.workspaceRoot === undefined
+              ? { noWorkspace: NO_WORKSPACE, realpath: realpathSync }
+              : {
+                  workspaceRoot: this.deps.workspaceRoot,
+                  realpath: realpathSync,
+                },
+        }),
+        process.platform,
+      ),
       process.platform,
     )
     return this.deps.getAgentFence?.() === false
@@ -659,9 +716,9 @@ export class MuseCodeBackendManager {
   `museSpark.shellSandbox` off after a probe ran reads as not checked.
   */
   public shellSandboxReadiness(): LinuxSandboxReadiness | undefined {
-    return process.platform !== 'linux' || !this.shellSandboxPosture().isSandboxed
-      ? undefined
-      : this.linuxSandboxReadiness
+    return process.platform === 'linux' && this.shellSandboxPosture().isSandboxed
+      ? this.linuxSandboxReadiness
+      : undefined
   }
 
   /**

@@ -225,6 +225,76 @@ describe('mapNotification', () => {
         terminal: 'failed',
         reason: 'not logged in',
         errorKind: 'authRequired',
+        // RLWINFIX2 item 3: the CLI's retryable judgment now rides the
+        // event, so a transient failure can say so.
+        retryable: false,
+      },
+    ],
+    // RLF-ACPTURNS: a failed turn carries the CLI's own retry judgment
+    // (m91-captures/05-linux-msp-failure/turn-completed.jsonl). Where the
+    // CLI says nothing the event says nothing: absent judgment never reads
+    // as retryable, so RLWINFIX2's "the turn kept its work" sentence and
+    // the Retry action follow only the CLI's word.
+    [
+      'turn/completed',
+      {
+        sessionId,
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'refused by exit 2',
+        error: { kind: 'modelError', message: 'refused by exit 2', retryable: true },
+      },
+      {
+        type: 'turnCompleted',
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'refused by exit 2',
+        errorKind: 'modelError',
+        retryable: true,
+      },
+    ],
+    [
+      'turn/completed',
+      {
+        sessionId,
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'broke',
+        error: { kind: 'modelError', message: 'broke' },
+      },
+      {
+        type: 'turnCompleted',
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'broke',
+        errorKind: 'modelError',
+      },
+    ],
+    [
+      'turn/completed',
+      {
+        sessionId,
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'not logged in',
+        error: { kind: 'authRequired', message: 'not logged in' },
+      },
+      {
+        type: 'turnCompleted',
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'not logged in',
+        errorKind: 'authRequired',
+      },
+    ],
+    [
+      'turn/completed',
+      { sessionId, turnId: 't1', terminal: 'failed', reason: 'broke' },
+      {
+        type: 'turnCompleted',
+        turnId: 't1',
+        terminal: 'failed',
+        reason: 'broke',
       },
     ],
     [
@@ -477,6 +547,62 @@ describe('mapNotification', () => {
         resolvedBy: 'user',
       },
     ],
+    // The CLI reviewer's own frames for one child keep who they decided for.
+    [
+      'approval/updated',
+      {
+        sessionId,
+        approvalId: 'a1',
+        currentRequirementId: { approvalId: 'a1', sourceIndex: 1 },
+        subject,
+        availableChoices: choices,
+        change: { kind: 'stageResolved' },
+        subagentOrigin: {
+          childRunId: 'run-9',
+          childSessionId: 'child-9',
+          subagentId: 'subagent-9',
+        },
+      },
+      {
+        type: 'approvalUpdated',
+        approvalId: 'a1',
+        requirementId: { approvalId: 'a1', sourceIndex: 1 },
+        subject: mappedSubject,
+        availableChoices: choices,
+        subagentOrigin: {
+          childRunId: 'run-9',
+          childSessionId: 'child-9',
+          subagentId: 'subagent-9',
+        },
+      },
+    ],
+    [
+      'approval/resolved',
+      {
+        sessionId,
+        approvalId: 'a1',
+        itemId: 'c3',
+        decision: 'denied',
+        resolvedBy: 'llmJudge',
+        subagentOrigin: {
+          childRunId: 'run-9',
+          childSessionId: 'child-9',
+          subagentId: 'subagent-9',
+        },
+      },
+      {
+        type: 'approvalResolved',
+        approvalId: 'a1',
+        itemId: 'c3',
+        decision: 'denied',
+        resolvedBy: 'llmJudge',
+        subagentOrigin: {
+          childRunId: 'run-9',
+          childSessionId: 'child-9',
+          subagentId: 'subagent-9',
+        },
+      },
+    ],
     [
       'userInput/requested',
       {
@@ -720,4 +846,32 @@ it('redacts failed-turn diagnostics before MSP event subscribers receive them', 
   })
   expect(mapped).toMatchObject({ event: { type: 'turnCompleted', reason: '[redacted]' } })
   expect(JSON.stringify(mapped)).not.toContain(secret)
+})
+
+it('forwards a failed turn’s retryable judgment (RLWINFIX2 item 3)', () => {
+  // The reason is the recorded 2026-10-22 02:55 fleet failure; the error
+  // shape is the CLI's own TurnError (msp.schema.json, CLI 1.4.11, plus
+  // SDK TurnError.retryable). The kind value is illustrative, from the
+  // contract's own vocabulary: only the retryable forwarding is asserted.
+  const reason = 'transport error [net-timeout]: timed out waiting for response data (meta stream)'
+  const mapped = mapNotification({
+    method: 'turn/completed',
+    params: {
+      sessionId: 's1',
+      turnId: 't1',
+      terminal: 'failed',
+      reason,
+      error: { kind: 'modelError', message: reason, retryable: true },
+    },
+  })
+  expect(mapped).toMatchObject({
+    sessionId: 's1',
+    event: { type: 'turnCompleted', turnId: 't1', terminal: 'failed', retryable: true },
+  })
+  const older = mapNotification({
+    method: 'turn/completed',
+    params: { sessionId: 's1', turnId: 't1', terminal: 'failed', reason },
+  })
+  expect(older).toMatchObject({ event: { type: 'turnCompleted', reason } })
+  expect(older).not.toMatchObject({ event: { retryable: expect.anything() } })
 })

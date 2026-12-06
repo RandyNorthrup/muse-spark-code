@@ -1,12 +1,52 @@
+import { failureForLog } from '../musecode/logText'
 import { isRequestNotSent } from '../../refusal'
 import { UserRefusalError } from '../../refusal'
 import { isPaidStop } from '../../refusal'
 import { isSpendLedgerError } from '../../paid/spendLedgerError'
+import {
+  billingKeyDigest,
+  conversationOwnerSchema,
+  payerCredentialSchema,
+  resolveAttemptBillingRoute,
+  type AttemptFeature,
+  type BillingRoute,
+  type PayerCredential,
+  type ConversationOwner,
+} from './billingRoute'
+import type { AccountRequestPort, AccountRequestLease } from '../../accounts/requestWriter'
+import { parseUsd as accountUsd } from '../../../shared/accountUsd'
+import { rateLimitResetAt } from '../../../shared/retryPolicy'
+import type { HardwareStop } from '../../maker/guard/hardwareCommands'
+import { createHardwareContexts } from '../../maker/hardwareContext'
+import { HardwareApproval } from '../../maker/ports'
+import { SessionHardwareGuard, type HardwareBinding } from '../../maker/sessionGuard'
+import {
+  hardwareAction,
+  hardwareTargets,
+  isHardwareStop,
+  hardwareStop,
+} from '../../maker/guard/hardwareCommands'
+import {
+  isHardwareWorkspace,
+  isPositivelyHardwareWorkspace,
+  hardwareShellNote,
+} from '../../maker/guard/shellPolicy'
+import { parseShell } from '../../maker/guard/shellParse'
+import type { HardwareContext } from '../../maker/guard/httpCommands'
 import { StorageRefusalError } from '../../checkpoints/storageRefusal'
 import type { GitDraftOutputPort } from '../../git/gitText'
 import type * as CodeIntelEntry from './codeIntelEntry'
 import type * as ModelApiTools from './modelApiToolsEntry'
+import {
+  costField,
+  foldChildCost,
+  newTally,
+  pathRefusal,
+  settleCost,
+  type CostTally,
+} from './modelApiAcpEntry'
 import { Usd, type UsdAmount, sumUsd, multiplyUsd, isPositiveUsd } from '../../../shared/usd'
+import { toEpochMs, type EpochMs } from '../../../shared/epochMs'
 import {
   freezePaidQuote,
   isSamePaidQuote,
@@ -15,10 +55,11 @@ import {
   type SearchSettlement,
   modelApiPaidTier,
   type PaidUseRequest,
+  scheduledRunPrice,
   type SubagentTaskConfirmation,
   type SubagentUsage,
 } from '../../../shared/paid'
-import { redactDiagnosticEvent, redactSecrets } from '../../redact'
+import { redactDiagnosticEvent, redactSecrets, scrubRefusalLeak } from '../../redact'
 import {
   sideCallBody,
   structuredCompaction,
@@ -26,10 +67,12 @@ import {
   type StructuredOutputDeps,
 } from './structuredOutput'
 import { notify } from '../../events/notify'
+import type { ResponseAttemptOutcome } from './transport'
 import { isParallelRead, scheduleTools } from './toolScheduler'
-import { RepeatGuard, toolRepeatKey } from './repeatGuard'
+import { RepeatGuard } from './repeatGuard'
+import { toolRepeatKey } from '../../judge/fast/reflex/loop'
 import { recordPaidUse } from '../../paid/paidFeatures'
-import type { RecordedCall, UsageRecording } from '../../usage/recording'
+import type { RecordedCall, UsageRecording, UsageScopeReader } from '../../usage/recording'
 import type { UsageBudgetRead } from '../../usage/usageService'
 import type { PlanUsageRow, SubscriptionUsage } from '../../../shared/usage'
 import { finishedAgentEvidence } from '../../agent/agentEvidence'
@@ -74,18 +117,22 @@ import {
   AGENT_SOURCE_LABELS,
   IS_AUTO_COMPACTION_EVALUATED,
   AUTO_COMPACTION_MEMORY_PATH_PREFIX,
-  MODEL_API_PRICES_PER_MILLION,
   TOKENS_PER_MILLION,
   SETTING_DEFAULTS,
   type MEDIA_AUDIO_ACTION_OPTIONS,
   AUTH_REQUIRED_ERROR_KIND,
+  CREDENTIAL_STORE_ERROR_KIND,
   CHATGPT_PLAN_LIMIT_ERROR_KIND,
+  MODEL_API_BUDGET_ERROR_KIND,
+  RATE_LIMITED_ERROR_KIND,
   AUTO_REVIEW_ROW_TOOL,
   AUTO_REVIEWER_RECENT_CALLS,
   BACKGROUND_INITIATOR_USER,
-  BROWSER_CHECK_SUBJECT_KIND,
-  BROWSER_CHECK_WIDEN_SUBJECT_KIND,
   type CheckCommandSetting,
+  CACHE_TTL_MS_12H,
+  CACHE_TTL_MS_1H,
+  CACHE_TTL_MS_24H,
+  CACHE_TTL_MS_5M,
   type CheckSkip,
   CLARIFICATION_MAX_CHARS,
   CODE_INTEL_MODEL_TEXT,
@@ -93,9 +140,9 @@ import {
   CODE_INTEL_TOOLS,
   COMPACTION_SUMMARY_MAX_TOKENS,
   COMPACTION_SUMMARY_WINDOW_FRACTION,
-  COMPACTION_TAIL_MAX_TOKENS,
+  isConstraintPinningEvaluated,
   NO_COMPACTABLE_HISTORY,
-  COMPACTION_TAIL_WINDOW_FRACTION,
+  OPENAI_CACHE_WRITE_12H_MULTIPLE,
   type CodeIntelTool,
   CONTEXT_PRESSURE_HIGH,
   CONTEXT_PRESSURE_MEDIUM,
@@ -113,6 +160,7 @@ import {
   HTTP_UNAUTHORIZED,
   IDE_MCP_SERVER_NAME,
   MCP_ELICITATION_TIMEOUT_MS,
+  MILLISECONDS_PER_SECOND,
   MEMORY_INDEX_FILE,
   type MemoryScope,
   MODEL_API_CLOSE_SETTLE_MS,
@@ -122,8 +170,10 @@ import {
   MODEL_API_HOOK_PROVIDER,
   MODEL_API_LEGACY_CONTEXT_MODELS,
   MODEL_API_MAX_OUTPUT_TOKENS,
+  ACCOUNT_DEFAULT_ID,
+  MODEL_API_BASE_URL,
   MODEL_API_MEDIA_PER_REQUEST,
-  MODEL_API_MODEL_PREFIX,
+  isModelApiModelId,
   MODEL_API_MODEL_TEXT,
   MCP_POOL_MODEL_TEXT,
   MODEL_API_OUTPUT_ENCODING,
@@ -146,6 +196,7 @@ import {
   QUESTION_OUTCOME_CLARIFIED,
   QUESTION_OUTCOME_DEFERRED,
   REPO_MAP_PROMPT_TRIES,
+  MAKER_STOP_DEADLINE_MS,
   WEB_SEARCH_MAX_PER_REQUEST,
   webSearchMaxCallsFor,
   SKILL_FILE_NAME,
@@ -164,6 +215,7 @@ import {
   TOOL_RESULT_SPILL_DIR,
   TOOL_ARGUMENT_PREVIEW_INTERVAL_MS,
   TOOL_STATUS_INTERRUPTED,
+  THINKING_OFF_EFFORT,
   UI_TEXT,
   USER_SHELL_ITEM_KIND,
   VERIFY_COMMAND_RULE_KEY,
@@ -171,9 +223,15 @@ import {
   VERIFY_TOOLS,
   WEB_FETCH_SUBJECT_KIND,
   CODEC_IMAGE_WITHOUT_VISION,
+  TEAM_COLLECT_WAIT_MAX_SECONDS_ENGINE,
   TEAM_TOOL_NAMES,
 } from '../../../shared/constants'
+import {
+  BROWSER_CHECK_SUBJECT_KIND,
+  BROWSER_CHECK_WIDEN_SUBJECT_KIND,
+} from '../../../shared/browserCheckConstants'
 import { fill, formatNumber, numberFormat, plural, uiLocale } from '../../../shared/l10n/text'
+import { unknownModelRefText } from '../../unknownModel'
 import type { UnattendedRun, ScheduledAgentSession } from '../../schedules/unattended'
 import { SessionOwner, type SessionToken } from '../../schedules/sessionOwner'
 import {
@@ -223,6 +281,7 @@ import {
   type StartSessionOptions,
   SteerRefusedError,
   PromptSettledError,
+  SessionNotFoundError,
   type TurnPart,
   type TurnSubmission,
   type WithdrawOutcome,
@@ -259,18 +318,17 @@ import { WorkspaceEdits, type WorkspaceEditRecorder } from '../../verify/workspa
 import { fingerprint } from '../../verify/fingerprint'
 import type { McpTool } from '../../mcp'
 import type { WebFetcher, WebFetchResult } from '../../web/webFetch'
-import {
-  type BrowserCheckHost,
-  browserCheckScope,
-  browserScopeKey,
-  extraHostSet,
-  placeBrowserCall,
-} from '../../browser/browserTool'
+import type { BrowserCheckHost } from '../../browser/browserTool'
 import type { CheckAdmission } from '../../browser/browserRun'
-import { browserCheckOutcome, browserCheckRefused, browserCheckRestricted } from './browserCalls'
+import { browserCheckRestricted } from './browserCalls'
 import type { WebFetchFailure } from '../../web/fetchFailure'
 import type { JudgeAdvisory, JudgeFence } from '../../judge/use'
-import type { ModelApiJudgeConnection } from '../../judge/same/modelApiSource'
+import type { ModelApiJudgeConnection, ModelApiSideResponse } from '../../judge/same/modelApiSource'
+import type { FinishedToolOutput, FinishedTurnTexts } from '../../judge/fast/turnEnd'
+import type { FastDecisionPin } from '../../judge/fast/turnRecord'
+import type * as ModelApiFast from './modelApiFastEntry'
+import type { InspectSessionBinding } from '../../judge/fast/inspectExec'
+import type * as ModelApiB1 from './modelApiB1Entry'
 import { approvalHost } from '../../web/hostName'
 import type { PageUrlCheck } from '../../web/pageUrl'
 import {
@@ -310,17 +368,14 @@ import {
   type ResponseAttemptGuard,
 } from './client'
 import { canRetryWithinBudget } from './transport'
-import { scrubRefusalLeak } from './providerRefusal'
+import { refusalOf } from './providerRefusal'
 import { isPersonRetryCap } from '../../../shared/retryPolicy'
-import { UNBOUNDED_RETRIES, noRetryBudget } from './transport'
+import { noRetryBudget } from './transport'
 import {
-  applyGoalCommand,
   type GoalContext,
   goalInstructions,
   goalProgress,
-  goalObjectiveProblem,
   isGoalActive,
-  runGoalTool,
   toSessionGoal,
   withTokensUsed,
 } from './goals'
@@ -337,9 +392,11 @@ import type {
 import { toolMatcherNames } from './hookNames'
 import { planDefaultEffort, planFastTier, planOfferedLevels } from './planFacts'
 import {
+  replayOrigins,
   replayProducer,
   type ReplayProducer,
   effortForPolicy,
+  metaPriceCard,
   metaResolvedModel,
   minOutputTokensForPolicy,
   modelPolicyFor,
@@ -352,6 +409,7 @@ import {
 } from './modelPolicy'
 import type { HookMcpOutcome, HookModelTurn, HookModelDailyBudget } from './hookHandlers'
 import { backgroundNoteId, estimatePackTokens } from './observationPack'
+import { resolveCompactionDefaults, type CompactionUserOverrides } from './compactionDefaults'
 import {
   boundToolResultText,
   callOutputItem,
@@ -383,9 +441,10 @@ import {
   wrapUpFailedLimit,
 } from './sessionBudget'
 
-import { formatUsd } from '../../usage/insights'
+import { estimateCostUsd, formatUsd } from '../../usage/insights'
 
 import { runLegalScanCall } from './legalScanTool'
+import { runToolchainsCall, type ToolchainsReader } from '../../tools/toolchains'
 import { toolHookInput, toolHookOutput } from './toolHookPayload'
 import {
   afterAgentThoughtFields,
@@ -414,10 +473,18 @@ import {
 } from './extensionHooks'
 import type { ImagePlan } from './imageGeneration'
 import type * as ModelApiImage from './modelApiImageEntry'
-import { cacheMissTokens, promptCacheKey } from './promptCache'
+import type * as ModelApiToolRun from './modelApiToolRunEntry'
+import type { McpDeclarations, McpTurnStart } from './mcp/declarations'
+import {
+  cacheMissTokens,
+  changedComponents,
+  prefixComponentHashes,
+  type PrefixComponentHashes,
+  promptCacheKey,
+} from './promptCache'
+import { meterRequestPrefix } from './requestMeters'
 
 import { readImageInfo } from '../../imageDimensions'
-import { resizeImage } from '../../imageResize'
 import type { ModelPricing } from '../../providers/priceCard'
 import type { ModelCapabilities } from '../../providers/capabilities'
 import type { FormatQuirks } from '../../providers/presets'
@@ -437,10 +504,17 @@ import { MediaBudget } from './mediaBudget'
 import { classifyContextOverflow } from '../../context/overflow'
 import {
   AutoCompact,
+  compactionSummaryBudget,
   measureAutoCompactRequest,
   type AutoCompactModel,
   type AutoCompactDecision,
 } from './autoCompact'
+import {
+  extractPinnedConstraints,
+  mergePinnedConstraints,
+  pinnedConstraintsItem,
+  withoutPinnedConstraints,
+} from './constraintPins'
 import {
   AutoCompactionNotAuthorizedError,
   isAutoCompactionNotAuthorizedError,
@@ -455,7 +529,7 @@ import type { MediaReplayPort, MediaReplaySession } from '../../media/replayMedi
 import type { AttachedMediaPort, MediaClaim } from '../../media/attachedMedia'
 import type { ReservePaidExtra } from '../../voice/voiceBatchSeams'
 import type { UploadedMediaRef } from '../../../shared/media'
-import { mcpFunctionDefinition, mcpFunctionName } from './mcp/functions'
+import { heldBackFunctionNames, mcpFunctionDefinition, mcpFunctionName } from './mcp/functions'
 import {
   ALLOW_ELICITATION_SEAM,
   describeElicitationForLog,
@@ -470,7 +544,7 @@ import type {
   McpToolRef,
   McpToolSource,
 } from './mcp/pool'
-import { isMemoryTool, placeMemoryCall, runMemoryCall, type PlacedMemoryCall } from './memoryTools'
+import { isMemoryTool, type PlacedMemoryCall } from './memoryTools'
 
 import {
   APPROVAL_CHOICE_IDS,
@@ -510,6 +584,7 @@ import {
   isFunctionCallItem,
   isMessageItem,
   isReasoningItem,
+  isTerminalResponseEvent,
   isWebSearchCallItem,
   messageText,
   type OutputItem,
@@ -523,10 +598,10 @@ import {
   classifyTool,
   type EditFormatter,
   type FormatTarget,
-  executeTool,
   parseQuestions,
   type ReadMediaFile,
   readSkillArgs,
+  toolSearchArgs,
   webFetchArgs,
   type ShellResult,
   parseShellDirectoryReport,
@@ -553,6 +628,7 @@ import {
   spawnArgs,
   type SpawnArgs,
   statusArgs,
+  type SubagentAdmission,
   type SubagentState,
   targetArgs,
   waitArgs,
@@ -582,6 +658,12 @@ import type { EditedFile, PendingReport } from '../../verify/diagnosticsReport'
 /** Paid state and usage are injected by the host, never read from workspace settings. */
 export interface ModelApiPaidHooks {
   readonly usageRecording?: UsageRecording | undefined
+  /**
+  Where header observations read their current owner for every observation:
+  a host that survives a credential change publishes under the new
+  generation, never the retired one. Undefined publishes nothing.
+  */
+  readonly usageScope?: UsageScopeReader | undefined
   readonly usageKind?: RecordedCall['kind'] | undefined
   /** Headless records paid attempts through its transport settlement tap. */
   readonly hasExternalPaidRecording?: boolean | undefined
@@ -626,6 +708,9 @@ type CompactionAttemptGuard = ResponseAttemptGuard & {
 }
 
 export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDeps {
+  /** Host restriction at both declaration and dispatch. */
+  readonly toolAllowlist?: readonly string[] | undefined
+  readonly hostKind?: 'vscode' | 'acp' | 'cli' | 'exec' | undefined
   /** M105-A: M2 binds the attachment choices to the portable sound router in
   dist/media.js. Absent until that lane is integrated; no eager media load. */
   readonly prepareAudioMessage?: (request: {
@@ -643,14 +728,45 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   readonly noteVaultTaint?: (sessionId: string, taint: VaultTaint) => void
   /** M98: injected same-model source; all paid dispatch admitted by lane A. */
   readonly judge?: JudgeAdvisory | undefined
+  readonly allowsAccountPaidUse?: ModelApiHostDeps['allowsPaidUse']
+  readonly accountRequests?: AccountRequestPort
+  /**
+  D107 §9.3: the B1 confine helper binary for this session. Unset, or a
+  path that is not there, keeps today's reviewer: B1 never races without
+  its confinement, and the helper ships only with certification (§11).
+  */
+  readonly b1HelperPath?: string | undefined
+  /**
+  D107 (M125 lane M): the fast judge's one switch
+  (`museSpark.judge.fastPathOff`), read at each decision. On keeps the
+  same-model caution judge only: no tail note, no triage mark, no effort
+  change and no kept entry. Absent reads as off's opposite: the
+  deterministic checks run.
+  */
+  readonly fastPathOff?: (() => boolean) | undefined
+  /**
+  D107 (M125 lane U): the evaluation pin lane V's arms set, read at
+  each fast decision. True forces the decision to apply, false forces
+  it not to, undefined runs the verdict. Production passes none.
+  */
+  readonly fastDecisionPin?: FastDecisionPin | undefined
   readonly client: ProviderClient
   readonly models?: ModelResolver | undefined
   readonly hasMetaCredential?: (() => boolean) | undefined
   /** The gate's Meta-key probe says the credential store itself is dead. */
   readonly isCredentialStoreDown?: (() => boolean) | undefined
+  /** Stable sign-in identity permits provider transitions in both directions. */
+  readonly subscriptionAccountId?: ConversationOwner | undefined
+  readonly conversationOwner?: ConversationOwner | undefined
+  /** Resolve a frozen Meta route; paid extras use the pasted-key lane. */
+  readonly getBillingRoute?: ((isPaid?: boolean) => Promise<BillingRoute | undefined>) | undefined
   readonly autoCompaction?: (() => boolean) | undefined
+  /** User-configured compaction overrides (0/undefined = provider-recommended default, no cap). */
+  readonly compactionOverrides?: (() => CompactionUserOverrides) | undefined
   /** Lane E's bounded evaluation override; production uses the certified latch. */
   readonly autoCompactionEvaluated?: (() => boolean) | undefined
+  /** RLF-PINNED's bounded evaluation override; production uses the certified latch. */
+  readonly constraintPinning?: (() => boolean) | undefined
   /**
   The context-full stop in the installed language. The editor names the
   manual remedies; ACP names the approval, exec the opt-in flag and the
@@ -738,6 +854,9 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   readonly personalAgentsRoot: string | undefined
   /** VS Code workspace trust: gates rules, skills, memory and the shell (D13). */
   readonly isWorkspaceTrusted: () => boolean
+  /** Host-owned unattended context (headless, workers, candidates and remote lanes). */
+  readonly isUnattended?: () => boolean
+  readonly hardwareContext?: () => HardwareContext
   /** `museSpark.confidentialWorkspace`: contributor-tier agent models are blocked. */
   readonly isConfidentialWorkspace: () => boolean
   /** One explicit yes before a contributor-tier agent model is used (M76). */
@@ -812,6 +931,19 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   absent keeps no guard of ours. Read on every bound so one run can raise it.
   */
   readonly maxToolOutputBytes?: (() => number | undefined) | undefined
+  /**
+  4-H4: `museSpark.modelApiMcpDeferTokens` — MCP definition tokens
+  above which MCP schemas load through `tool_search` instead of
+  riding every request. A display/load preference (D121), never a
+  work cap: 0 never defers; absent reads the setting's default. Read
+  once per user turn, with the turn's catalogue snapshot.
+  */
+  readonly mcpDeferThresholdTokens?: (() => number | undefined) | undefined
+  /**
+  `museSpark.modelApiMcpAlwaysLoad`: the MCP servers whose tools stay
+  declared while the rest defer. Read once per user turn, as the threshold is.
+  */
+  readonly mcpAlwaysLoadServers?: (() => readonly string[] | undefined) | undefined
   /** M106, fixed for the session. Lane W binds modelApiParallelReads in every host. */
   readonly strictTools?: () => boolean
   readonly parallelReads?: () => boolean
@@ -934,6 +1066,8 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   `mcp__ide__<tool>`, the names Muse Code sessions see them by (M50).
   */
   readonly ideTools?: readonly McpTool[] | undefined
+  /** Runtime hardware revocation changes the catalogue at the next request. Workers never receive it. */
+  readonly getIdeTools?: (() => readonly McpTool[]) | undefined
   /**
   Muse Code's memory (M49, PLAN.md D41): the memory tools and the
   session-start snapshot; undefined leaves them out.
@@ -969,6 +1103,11 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   through lane 0's contract; undefined leaves `legal_scan` out.
   */
   readonly legalScan?: LegalScanRunner | undefined
+  /**
+  The installed toolchains (M110t TA, PLAN.md D90.27): the node's pack
+  store through the reader contract; undefined leaves `toolchains` out.
+  */
+  readonly toolchains?: ToolchainsReader | undefined
   /** `museSpark.modelApiRepoMap`, read per turn: the repo map in the system prompt (M67). */
   readonly isRepoMapInPrompt?: (() => boolean) | undefined
   /**
@@ -984,6 +1123,12 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   readonly afterTurnRuns?:
     ((sessionId: string, turnId: string, end: TurnEnd) => Promise<void>) | undefined
   /**
+  The window's playbook (M116, PLAN.md D96.16): a new child, and a new task
+  for one, start through it. Absent (the CLI, the ACP agent, a host with
+  no window playbook): they start exactly as before.
+  */
+  readonly playbook?: SubagentAdmission | undefined
+  /**
   The command rules, permission profiles and repository rules (M78,
   PLAN.md D49), read at each call so a change applies at once; undefined
   means none are set.
@@ -998,12 +1143,15 @@ export interface ModelApiHostDeps extends ModelApiPaidHooks, StructuredOutputDep
   - `teamRunner` runs delegate/collect/cancel/merge (lanes A/W/I);
   - `isTeamInPlaceActive` reports a running `in-place` worker task (lane W).
   */
-  readonly teamDecisionSource?: (() => TeamDecisionSource | undefined) | undefined
+  readonly teamDecisionSource?:
+    ((orchestratorModelId?: string) => TeamDecisionSource | undefined) | undefined
   readonly teamRosterData?:
     | (() =>
         { readonly stable: readonly TeamStableRole[]; readonly live?: TeamRosterLive } | undefined)
     | undefined
   readonly teamRunner?: TeamToolRunner | undefined
+  /** Explicit headless team opt-in; never authorizes the orchestrator's shell or hooks. */
+  readonly isTeamTrusted?: (() => boolean) | undefined
   readonly isTeamInPlaceActive?: (() => boolean) | undefined
   /** Drain only state transitions and config edits; ordinary consumption stays in tool results. */
   readonly takeTeamChanges?:
@@ -1026,6 +1174,9 @@ const NO_PERMISSION_SETTINGS: PermissionSettings = {
   profiles: {},
   profile: '',
   repositoryRules: undefined,
+  // D263: the product defaults, as the settings' own defaults read.
+  sensitiveReads: null,
+  memoryAfterUntrustedAsk: true,
 }
 
 /** A request before its prompt-cache fields are added (M56). */
@@ -1120,6 +1271,8 @@ interface ChildRecord {
   chargedGoalId: string | undefined
   /** Already displayed cost; the child settles its own resolved provider price. */
   costUsd: UsdAmount
+  /** The child's settled cost at the last fold into the parent's answer tally. */
+  mark: UsdAmount
   readonly waiters: Set<() => void>
   readonly pendingMessages: string[]
   followupAfterStop: string | undefined
@@ -1138,6 +1291,7 @@ interface ChildRecord {
 
 /** One consented child task; only in memory, never in the session snapshot. */
 interface ChildTaskGrant {
+  readonly paidRequest?: PaidUseRequest
   /** Captured at task admission; never replaced by a later session's authority. */
   readonly scheduleAuthority?: {
     readonly owner: SessionOwner
@@ -1260,6 +1414,7 @@ export interface ActiveTurn {
   by the request's own retry notices.
   */
   lastRetryRateLimited?: boolean | undefined
+  readonly isGoalWake: boolean
   /** The prompt's answer to the web search popup (M58); false until it is asked. */
   isWebSearchAllowed: boolean
   /** Run as the Reviewer (M70): its prompt, and only the tools that read. */
@@ -1279,6 +1434,8 @@ export interface ActiveTurn {
   didRecoverOverflow?: boolean
   /** TOOLCAP: the turn already resent once after trimming tool results. */
   didTrimOverflow?: boolean
+  /** D261: the reply that ended the turn stopped with the provider's `refusal`. */
+  wasRefused?: boolean
   /** The terminal is selected; checkpoint cleanup cannot cancel this turn. */
   isFinalizing?: boolean
 }
@@ -1409,6 +1566,7 @@ interface Admission {
   readonly isTrusted: boolean
   /** The file policy's revision then (`filePolicyRevision`), for an outcome that cannot name its files. */
   readonly revision: string
+  readonly hardwareBinding?: HardwareBinding
 }
 
 /**
@@ -1511,6 +1669,10 @@ interface ApprovalOutcome {
   readonly isApproved: boolean
   readonly feedback: string | undefined
   readonly deniedByHook?: boolean
+  /** An image spending question deferred to its lease carries this call's
+  forced-ask flag with the approval, never on a shared session field. */
+  readonly requiresImageAsking?: boolean
+  readonly hardwareBinding?: HardwareBinding
 }
 
 /** One wait in a child task's admission (a question, a hook, a popup): its refusal, if any. */
@@ -1545,6 +1707,18 @@ type OpenItem = OpenItemFields &
         previewAt?: number
       }
   )
+
+/** One model call's whole-stream retries: what every attempt of it shares. */
+interface StreamRetry {
+  readonly turnId: string
+  readonly signal: AbortSignal
+  /** The account an attempt was billed to; a failover drops it. */
+  readonly payer: { account?: string }
+  /** The HTTP and whole-stream retries share one budget (the review of PR #28). */
+  readonly budget: RetryBudget
+  /** A media recovery is tried once per call. */
+  hasRecoveredMedia: boolean
+}
 
 /** What a search row shows: the query (or page) as its arguments, the results as its output. */
 function searchPresentation(item: WebSearchCallItem): {
@@ -1623,6 +1797,8 @@ const RUNNING = 'running'
 const NOOP = 'noop'
 const ACCEPTED = 'accepted'
 const COMPACTION_TURN_ID = 'compaction'
+/** The pinned-constraints replay entry's id (RLF-PINNED): no turn owns it. */
+const PINNED_TURN_ID = 'pinned'
 // A replayed picture (`contentPartsFor`): `data:<media type>;base64,<data>`.
 const DATA_URL = /^data:([^;,]+);base64,(.+)$/s
 const MODEL_API_ERROR_KIND = 'modelApi'
@@ -1680,13 +1856,15 @@ function isCountedUsage(usage: Usage): boolean {
       usage.input_tokens_details?.cached_tokens ?? 0,
       usage.input_tokens_details?.cache_write_tokens ?? 0,
       usage.input_tokens_details?.cache_write_tokens_1h ?? 0,
+      usage.input_tokens_details?.cache_write_tokens_12h ?? 0,
       usage.output_tokens_details?.reasoning_tokens ?? 0,
       usage.total_tokens ?? 0,
     ].every((count) => Number.isSafeInteger(count) && count >= 0) &&
     (usage.input_tokens_details?.cached_tokens ?? 0) +
       (usage.input_tokens_details?.cache_write_tokens ?? 0) <=
       usage.input_tokens &&
-    (usage.input_tokens_details?.cache_write_tokens_1h ?? 0) <=
+    (usage.input_tokens_details?.cache_write_tokens_1h ?? 0) +
+      (usage.input_tokens_details?.cache_write_tokens_12h ?? 0) <=
       (usage.input_tokens_details?.cache_write_tokens ?? 0)
   )
 }
@@ -1707,6 +1885,34 @@ class RetryableStreamError extends Error {
     super(message)
     this.name = 'RetryableStreamError'
   }
+}
+
+// A vendor-limit failure on a leased attempt drops the payer pin, so the
+// retry re-admits and the pool fails over to a healthy account: the
+// transport already recorded the durable block that fences the dead
+// account. Without a lease or pooling the 429 keeps its existing path,
+// and the Judge keeps its deliberate pin. A helper, not inline: the retry
+// catch enumerates paths per branch, and this decision must not multiply
+// them. Reporting true drops the pin and implies the vendor check passed,
+// hence the error.
+function shouldFailOverAccount(
+  error: unknown,
+  hasPooling: boolean,
+  payer: { account?: string | undefined },
+): error is ModelApiError {
+  const shouldFailOver =
+    hasPooling &&
+    payer.account !== undefined &&
+    error instanceof ModelApiError &&
+    error.status === HTTP_TOO_MANY_REQUESTS
+  if (shouldFailOver) delete payer.account
+  return shouldFailOver
+}
+
+// A failed-over vendor limit names its status: the 429 reached the host
+// only after the transport refused or exhausted its own budget.
+function retryFailureName(error: RetryableStreamError | ModelApiError): string {
+  return error instanceof ModelApiError ? `HTTP ${String(error.status)}` : error.code
 }
 
 export class ContextOverflowError extends Error {
@@ -1840,6 +2046,22 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function isHardwareBindingRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message === UI_TEXT.hardwareExpired || error.message === UI_TEXT.hardwareUnattended)
+  )
+}
+
+function isShellEntryFailure(error: unknown): boolean {
+  return (
+    error instanceof ShellEntryError ||
+    (error instanceof Error &&
+      (('code' in error && typeof error.code === 'string') ||
+        error.message === UI_TEXT.hardwareUnattended))
+  )
+}
+
 // Incomplete reasons the wire may carry, as the log names them (RVM105B
 // P2-1): the provider's free text never reaches the log. The Responses API
 // documents `max_output_tokens` and `content_filter`; the bundled codecs map
@@ -1926,6 +2148,73 @@ function isAuthFailure(error: unknown): boolean {
     error instanceof MissingApiKeyError ||
     (isModelApiError(error) && error.status === HTTP_UNAUTHORIZED)
   )
+}
+
+/**
+Whether a failed Model API turn may be resubmitted (RLF-ACPTURNS): only
+durable state the turn itself cannot clear says no — a spent session
+budget, an overflowing context, a plan limit, a ledger refusal or a lost
+sign-in. Per-attempt conditions (a refused child, a hook stop, a provider
+or network failure in flight) say yes: the next attempt re-evaluates
+them. A model-call limit completes rather than fails, so it carries no
+judgment.
+*/
+export function modelApiFailureRetryable(error: unknown): boolean | undefined {
+  if (error instanceof ModelCallLimitError) {
+    return undefined
+  }
+  if (error instanceof ChildTaskRefusedError) {
+    return true
+  }
+  // Only durable state the turn itself cannot clear says no: a spent
+  // session budget, an overflowing context, a plan limit, a ledger
+  // refusal or a lost sign-in.
+  return !(
+    error instanceof ContextOverflowError ||
+    (isModelApiError(error) && error.code === CHATGPT_PLAN_LIMIT_ERROR_KIND) ||
+    isSpendLedgerError(error) ||
+    error instanceof SessionBudgetExceededError ||
+    isAuthFailure(error)
+  )
+}
+
+/**
+M88 (PLAN.md D67, item 16): a 429 past the client's retries that the
+refusal classifier still calls a rate limit. Quota and balance
+refusals classify as `credit` or `usageLimit` first, so they never
+read as rate limits here and stay ordinary failures.
+*/
+export function isRateLimitedRefusal(error: unknown): error is ModelApiError {
+  return (
+    isModelApiError(error) &&
+    error.status === HTTP_TOO_MANY_REQUESTS &&
+    refusalOf(error).kind === 'rateLimited'
+  )
+}
+
+export interface ModelApiLimitFailure {
+  readonly errorKind: string
+  readonly retryAfterMs?: number | undefined
+}
+
+/**
+M88 (PLAN.md D67, item 16): the limit a failed turn names, if it names
+one. A spent session budget names `budget` (a model-call limit is the
+turn's own completion, never this); a rate-limit 429 names
+`rateLimited` with the last Retry-After's wait the transport kept,
+when the provider named one. Anything else names nothing.
+*/
+export function modelApiLimitFailureOf(error: unknown): ModelApiLimitFailure | undefined {
+  if (error instanceof SessionBudgetExceededError && !(error instanceof ModelCallLimitError)) {
+    return { errorKind: MODEL_API_BUDGET_ERROR_KIND }
+  }
+  if (isRateLimitedRefusal(error)) {
+    return {
+      errorKind: RATE_LIMITED_ERROR_KIND,
+      ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
+    }
+  }
+  return undefined
 }
 
 function pressureFor(used: number, window: number): string {
@@ -2166,8 +2455,30 @@ type ReviewedAsk =
   | { readonly decision: 'allow' }
   | { readonly decision: 'ask'; readonly note: string | undefined; readonly judgeCaution?: boolean }
 
+/** D107 §9.4: a B1 skip's delivered output, held for perform. */
+interface B1SkipOutput {
+  readonly stdout: string
+  readonly stderr: string
+  readonly exitCode: number
+}
+
 /** Why a card asks beyond the mode, as the card says under the command (M78). */
-function cardNote(judgement: PermissionJudgement | undefined): string | undefined {
+function cardNote(
+  judgement: PermissionJudgement | undefined,
+  query: PermissionQuery,
+  call: FunctionCallItem,
+): string | undefined {
+  if (judgement?.settledBy === 'hardwareDetected') return UI_TEXT.approvalHardwareNote
+  // D263: the card names the file and that its contents go to the model.
+  if (judgement?.settledBy === 'sensitiveRead') {
+    return fill(UI_TEXT.approvalSensitiveReadNote, { path: query.command ?? '' })
+  }
+  // D263: the exact text the memory write would save, as the model wrote it.
+  if (judgement?.settledBy === 'untrustedMemory') {
+    const args = argumentsOf(call)
+    const note = pick(args, 'content') ?? pick(args, 'new_str') ?? ''
+    return fill(UI_TEXT.approvalUntrustedMemoryNote, { note })
+  }
   if (judgement?.settledBy === 'profile') {
     return UI_TEXT.approvalProfileNote
   }
@@ -2285,6 +2596,38 @@ function previewFieldsOfOfferedTool(tool: FunctionToolDefinition): readonly stri
       : undefined
   }
   return declaredPreviewFields(tool)
+}
+
+/**
+The person-facing child result: the summary, plus where the full text lives
+when the shown text is clipped. Read when it runs, never at load.
+*/
+export function visibleChildResultText(
+  result: ChildRecord['result'],
+  kept = result?.summary.length ?? 0,
+): string | undefined {
+  if (result === undefined) {
+    return undefined
+  }
+  const total = result.text?.length ?? result.summary.length
+  return total <= kept
+    ? result.summary
+    : `${result.summary} ${fill(UI_TEXT.subagentResultClipped, { kept, total })}`
+}
+
+/** A transcript row's bounded copy of one child's result: listings stay bounded. */
+export function listedChildResult(
+  result: NonNullable<ChildRecord['result']>,
+): NonNullable<ChildRecord['result']> {
+  if (result.text === undefined || result.text.length <= SUBAGENT_RESULT_TEXT_MAX_CHARS) {
+    return result
+  }
+  const { text, ...rest } = result
+  return {
+    ...rest,
+    summary: `${rest.summary} ${fill(UI_TEXT.subagentResultClipped, { kept: SUBAGENT_RESULT_TEXT_MAX_CHARS, total: text.length })}`,
+    text: text.slice(0, SUBAGENT_RESULT_TEXT_MAX_CHARS),
+  }
 }
 
 function childStateLabel(state: SubagentState): string {
@@ -2554,17 +2897,32 @@ function mcpNotices(snapshot: McpPoolSnapshot): readonly { key: string; text: st
     }
   }
   // A required server's failure fails the turn and says why there.
-  return snapshot.servers.flatMap((server) =>
-    server.state.status === 'failed' && !server.isRequired
-      ? {
-          key: `server:${server.name}:${server.state.reason}`,
-          text: fill(UI_TEXT.mcpServerUnavailable, {
-            name: server.name,
-            reason: server.state.reason,
-          }),
-        }
-      : [],
-  )
+  return snapshot.servers.flatMap((server) => [
+    ...(server.state.status === 'failed' && !server.isRequired
+      ? [
+          {
+            key: `server:${server.name}:${server.state.reason}`,
+            text: fill(UI_TEXT.mcpServerUnavailable, {
+              name: server.name,
+              reason: server.state.reason,
+            }),
+          },
+        ]
+      : []),
+    // One notice per held-back set (SEC-MCP-PIN): an unchanged relist
+    // repeats the same key, so it is said once and never again.
+    ...(server.heldBack.length > 0
+      ? [
+          {
+            key: `heldback:${server.name}:${server.heldBack.map((held) => held.tool).join(',')}`,
+            text: fill(UI_TEXT.mcpToolsHeldBack, {
+              server: server.name,
+              tools: server.heldBack.map((held) => held.tool).join(', '),
+            }),
+          },
+        ]
+      : []),
+  ])
 }
 
 /**
@@ -2657,6 +3015,11 @@ function modelOutputPage(content: string, request: OutputPageRequest): Promise<O
   })
 }
 
+/** A saved setting the model does not serve is refused, never adjusted. */
+function settingUnsupported(modelId: string, setting: string, value: string): string {
+  return fill(UI_TEXT.teamSettingUnsupported, { setting, value, model: modelId })
+}
+
 export class ModelApiSession implements ScheduledAgentSession {
   private lastJudgeBody: CreateResponseBody | undefined
   private readonly listeners = new Set<SessionEventListener>()
@@ -2681,12 +3044,22 @@ export class ModelApiSession implements ScheduledAgentSession {
   /** The real last turn summarized by an accepted compaction, not inferred from replay gaps. */
   private compactedThroughTurnId: string | undefined
   private readonly outputs = new Map<string, string>()
+  private readonly hardwareGuard: SessionHardwareGuard
   private readonly sessionPermissions: PermissionEngine
   private readonly owner: SessionOwner
   /** The command rules and permission profile as the settings stand (M78). */
   private readonly policies: PolicyCache
   /** The Auto reviewer's circuit breaker, reset by each message the user sends (M78). */
   private readonly reviewBreaker = new ReviewBreaker()
+  /**
+  Whether this turn has read the web or an MCP result (D263): set as
+  each such call completes, cleared as each turn starts. Until
+  SEC-PROVENANCE tracks spans, this turn-level fact is what makes a
+  memory write ask in Auto.
+  */
+  private turnReadUntrusted = false
+  /** The host's own last compaction memory flush call (D263): exempt. */
+  private flushCallId: string | undefined
   /** The rules, skills and memory of the workspace (PLAN.md D13). */
   private readonly context: WorkspaceContext
   /** The git facts of the prompt's environment section (D15), read on the first turn. */
@@ -2721,6 +3094,20 @@ export class ModelApiSession implements ScheduledAgentSession {
   */
   private readonly shellSidecarToken = randomUUID()
   private readonly judgeCardFences = new Map<string, JudgeFence>()
+  /**
+  D107 §9.3: the session's B1 runner, opened on the first shell ask that
+  reaches the hold. Undefined keeps today's path; one instance per
+  session, so a failed self-test latches off until a new session.
+  */
+  private b1RunnerTask: Promise<InspectSessionBinding | undefined> | undefined
+  /** The hold's bundle (dist/modelApiB1.js), loaded with the first runner; a failed load is not kept. */
+  private b1Load: Promise<typeof ModelApiB1> | undefined
+  /**
+  D107 §9.4: a B1 skip's delivered output, held for perform keyed by the
+  tool call's item. perform takes and deletes on read; a shell call's
+  ask-to-perform gap holds no await, so no entry orphans.
+  */
+  private readonly b1Skips = new Map<string, B1SkipOutput>()
   private readonly pendingApprovals = new Map<string, Pending<ApprovalDecision>>()
   /** Live cards for a second surface joining while a decision is still pending. */
   private readonly pendingApprovalEvents = new Map<
@@ -2822,10 +3209,17 @@ export class ModelApiSession implements ScheduledAgentSession {
         readonly body: CreateResponseBody
         readonly turnIds: readonly string[]
         contextTokens?: number
+        cachedTokens?: number
       }
     | undefined
+  /** Last ordinary request send timestamp and model, for cold-cache boundary checks. */
+  private lastCacheActivity: { readonly modelId: string; readonly atMs: number } | undefined
+  /** Per-projected-input cache policy handed to `packing.noteSent` at the send boundary. */
+  private readonly projectedPackPolicy = new WeakMap<
+    readonly InputItem[],
+    ModelApiTools.PackCachePolicy
+  >()
   private readonly autoCompact = new AutoCompact()
-  private didReportCompactionEvaluation = false
   private readonly interruptedWork = new WeakSet<AbortController>()
   private modelHooksRuntime: typeof ModelHooksRuntime | undefined
   /** Interrupt survives the turn's abort, but never the session's lifetime. */
@@ -2856,6 +3250,8 @@ export class ModelApiSession implements ScheduledAgentSession {
   /** The imported hooks' adapters, loaded on first use (M91 lane W). */
   private foreignAdapter: Promise<ForeignHookAdapter | undefined> | undefined
   private assistLoad: Promise<typeof ModelApiTools> | undefined
+  /** What a tool call or goal command runs (dist/modelApiToolRun.js), loaded on its first use. */
+  private toolRunLoad: Promise<typeof ModelApiToolRun> | undefined
   /** A SubagentStop hook's documented replacement of this child's reply, by turn (M91). */
   private readonly hookReplies = new Map<string, string>()
   /** FileChanged's per-path quiet window and per-minute cap (M91 lane E). */
@@ -2904,7 +3300,21 @@ export class ModelApiSession implements ScheduledAgentSession {
   private readonly outputContinuation: boolean
   private outputFormat: CreateResponseBody['text']
   private readonly outputCaps = new WeakMap<ResolvedModel, number>()
+  // Explicit per-model output caps (the Roles editor's `outputCap`), kept by
+  // model id across resume and fork; the WeakMap above is only a per-request
+  // memo of the resolved record.
+  private readonly explicitOutputCaps = new Map<string, number>()
   private readonly repeatGuard = new RepeatGuard()
+  /**
+  D107 (M125 lane M): the fast judge's session state: the last request's
+  text the keep-list ranks against, and the judge itself
+  (dist/modelApiFast.js, D6) with its loop episode, tail queue and turn
+  boundary, built when the session's first turn or compaction starts. A
+  load that failed is not kept, so the next one tries again.
+  */
+  private fastLastRequest = ''
+  private fastLoad: Promise<void> | undefined
+  private fastLoaded: ModelApiFast.ModelApiFastJudge | undefined
   /**
   The ledger total a resumed session brought (M73), kept so a save keeps
   it even where this session does not pack; a packing session's store
@@ -2912,6 +3322,15 @@ export class ModelApiSession implements ScheduledAgentSession {
   */
   private restoredPackedTokens: number | undefined
   private restoredPackedCallIds: readonly string[] | undefined
+  /**
+  The person's pinned side constraints (RLF-PINNED), verbatim in stated
+  order: captured from user turns, saved with the session, and re-sent
+  after every accepted compaction's summary. The compaction item that
+  shows them, so an unpin updates the card the person is looking at.
+  */
+  private pinnedConstraints: string[] = []
+  private compactionItemId: string | undefined
+  private compactionItemPaid = false
   private mediaNoticeSent = false
   /**
   The PDFs and images `read_file` read this round (M54): they follow the
@@ -2971,7 +3390,14 @@ export class ModelApiSession implements ScheduledAgentSession {
   /** Settled usage on this session alone: a child's deltas for its parent's display. */
   private usageCostUsd = Usd.from(0).toAmount()
   /** Some call of the conversation went out and reported no usage: its cost is unknown. */
+  /**
+  Settled dollars behind the `tokenUsage` totals, owned by the assist
+  bundle: every priced request at the model actually billed, children
+  included. The host holds one per session and never reads its fields.
+  */
+  private tally: CostTally = newTally()
   private hasUnknownBudgetCost = false
+  private didReportCompactionEvaluation = false
   /** How many calls went out and reported no usage: unknown, never counted as spent. */
   private unknownChargeCalls = 0
   /** The near-limit warning was said for what is left now; said again after a raise. */
@@ -2998,22 +3424,57 @@ export class ModelApiSession implements ScheduledAgentSession {
   The model the request in flight was sent to (M82): its usage is priced
   at that model's rates, whatever the session switched to meanwhile.
   */
+  private accountLease: AccountRequestLease | undefined
   private sendingModelId: string | undefined
+  private workerAttempt:
+    | {
+        readonly settle: (outcome: ResponseAttemptOutcome) => void | Promise<void>
+        isSent: boolean
+        isRefused: boolean
+        hasStarted: boolean
+        usage?: SubagentUsage
+      }
+    | undefined
   private sendingContextModel: ContextModel | undefined
   private isSendingCompaction = false
   /** The request in flight is the wrap-up: its tokens never measure the turn body. */
   private isSendingWrapUp = false
   private previousCacheUsage: { readonly modelId: string; readonly inputTokens: number } | undefined
+  /** 4-H4: the last settled request's prefix digests, for cache-miss attribution (hashes only). */
+  private previousPrefixHashes: PrefixComponentHashes | undefined
+  /** 4-H4: the in-flight request's prefix digests, taken when its body was keyed. */
+  private sendingPrefixHashes: PrefixComponentHashes | undefined
+  /** 4-H4: the in-flight request's prefix meters (definition and rules tokens). */
+  private sendingMeters:
+    { readonly definitionTokens: number; readonly rulesTokens: number } | undefined
+  /** 4-H4: the rules text the last built instructions folded in, for the meters. */
+  private lastRulesText: string | undefined
+  /**
+  4-H4: this session's MCP declarations: the per-turn frozen catalogue
+  (a mid-turn `tools/list` change reaches requests at the next user
+  turn, so the prefix changes once), the defer threshold read with it,
+  and the tools `tool_search` discovered, kept for the session.
+  */
+  private sessionMcpDeclarations: McpDeclarations | undefined
   private approvedSearchQuote: PaidQuote | undefined
   private sendingSearchQuote: PaidQuote | undefined
   private sendingSearchBound: number | undefined
   private chargedSearchCalls = 0
+  /** The request's last search settlement: its spend and whether its count is final. */
+  private sendingSearchSettlement: SearchSettlement | undefined
   private recordedCall: RecordedCall | undefined
   private wasCallSent = false
   private hasAmbiguousCallAttempt = false
   private hasRecordedCall = false
   private packedBaseline = 0
   private sendingModel: ResolvedModel | undefined
+  /**
+  The in-flight attempt's frozen credential/pricing snapshot. Cleared at
+  completion; journal availability never depends on this sending state.
+  */
+  private sendingRoute: BillingRoute | undefined
+  /** Persist verified plan-only history as an explicit zero, never unknown legacy spend. */
+  private hasSubscriptionUsage = false
   private sendingImageCount = 0
   /**
   The preview fields of the tools the request in flight offered, by
@@ -3164,6 +3625,39 @@ export class ModelApiSession implements ScheduledAgentSession {
     // The verify ledger registers with the shared workspace edits on its
     // first load (ensureVerify), never here: the chunk is not loaded yet.
     this.modelId = modelId
+    this.sessionPermissions = new PermissionEngine(
+      approvalMode === 'allowAll' && isPositivelyHardwareWorkspace(deps.hardwareContext?.())
+        ? 'promptUnmatched'
+        : approvalMode,
+    )
+    this.hardwareGuard = new SessionHardwareGuard(
+      () => ({
+        ...deps.hardwareContext?.(),
+        workspaceRoot: deps.workspaceRoot,
+        isCommandActive: this.active !== undefined || this.userShells.size > 0,
+        isUnattended:
+          deps.hardwareContext?.().isUnattended === true ||
+          this.isSubagent ||
+          deps.isUnattended?.() === true ||
+          this.active?.confirmedRequest !== undefined ||
+          this.active?.isGoalWake === true,
+      }),
+      (id) => this.pendingApprovalEvents.get(id),
+      (id) => {
+        const request = this.pendingApprovalEvents.get(id)
+        if (request !== undefined)
+          this.pendingApprovals.get(id)?.resolve({
+            approvalId: id,
+            requirementId: request.requirementId,
+            choiceId: APPROVAL_CHOICE_IDS.abort,
+          })
+      },
+    )
+    if (
+      parentSession !== undefined &&
+      isPositivelyHardwareWorkspace(parentSession.hardwareGuard.current())
+    )
+      this.hardwareGuard.observe({ isHardwareWorkspace: true })
     this.searchMaxPerRequest = deps.webSearchMaxPerRequest?.() ?? WEB_SEARCH_MAX_PER_REQUEST
     // The hook and subagent counts as settings (M127), captured once for
     // the session like the search count above. D121: 0 is no limit of ours;
@@ -3187,6 +3681,13 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.media = deps.createMediaReplay?.(sessionId, {
       isCapped: () => this.isMediaCapped(),
       isClosed: () => this.isDisposed,
+      // The record the selected model resolved to in this session, while
+      // that resolution is current: a prepared item is gated and priced
+      // through it, never through a vendor table alone (D85.1).
+      capabilityRecord: (modelId) => {
+        const resolved = this.resolvedModels.get(modelId)
+        return resolved?.isCurrent() === true ? resolved.capabilityRecord : undefined
+      },
     })
     if (agent !== undefined) {
       this.effort = agent.effort
@@ -3296,13 +3797,30 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.deps.client.isPlanModel?.(ref) === true
         ? await this.deps.client.planModelFacts?.(ref)
         : undefined
-    const model =
+    let model: ResolvedModel | undefined
+    if (
       ref.includes('/') &&
       (this.deps.models !== undefined || this.deps.client.isPlanModel?.(ref) !== true)
-        ? await this.deps.models?.resolve(ref)
-        : metaResolvedModel(ref, this.deps.client, planFacts)
-    if (model?.ref !== ref || !model.isCurrent()) {
-      throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+    )
+      model = await this.deps.models?.resolve(ref)
+    else if (this.accountLease === undefined)
+      model = metaResolvedModel(ref, this.deps.client, planFacts)
+    else
+      model = {
+        ...metaResolvedModel(ref, this.deps.client, planFacts),
+        client: this.accountLease.client,
+        isCurrent: this.accountLease.isCurrent,
+      }
+    if (model?.ref !== ref) {
+      // Unknown: the sentence names the id as typed, the entry that was
+      // asked, and what the person can do. No request was sent.
+      throw new Error(unknownModelRefText(ref))
+    }
+    if (!model.isCurrent()) {
+      // Stale, not unknown: the record changed while resolving, so the
+      // stale sentence and its retry remedy are the true ones (as the
+      // provider registry itself answers a stale record).
+      throw this.staleRecordError()
     }
     if (ref.includes('/')) {
       this.modelKeyDigests.set(ref, await model.client.currentKeyDigest())
@@ -3316,7 +3834,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     const found = this.resolvedModels.get(ref)
     if (found !== undefined) return found
     if (ref.includes('/') && this.deps.client.isPlanModel?.(ref) !== true)
-      throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+      throw new Error(unknownModelRefText(ref))
     return metaResolvedModel(ref, this.deps.client)
   }
 
@@ -3901,13 +4419,40 @@ export class ModelApiSession implements ScheduledAgentSession {
   /**
   The image run-path, loaded with the session side
   (dist/modelApiImage.js, D6) on the first image call: the call checks, the
-  purchase and the paid-use naming. Each caller binds the namespace locally
+  purchase and the paid-use naming, and an attached image's resize to the
+  model's documented bounds. Each caller binds the namespace locally
   so the bundle-split gate can follow every member read to the chunk's
   exports (the toolAssist shape). A bundle that cannot load fails the caller
   that needed it, never an unchecked image and never a default value.
   */
   private async imageFunctions(): Promise<typeof ModelApiImage> {
     return await import('./modelApiImageEntry.js')
+  }
+
+  /**
+  What a tool call or goal command runs (dist/modelApiToolRun.js, D6):
+  the file and shell tools' execution, the memory tool's placing and
+  running, the browser check's placement, scope and report, and the goal
+  tools' and commands' rules, loaded on the first of them. The tool list,
+  the permission classes and every check before a card stay in this
+  bundle. Each caller binds the namespace locally so the bundle-split gate
+  can follow every member read to the chunk's exports (the toolAssist
+  shape). A load that failed is not kept, so the next call tries again;
+  until then the call that needed it fails, never a default outcome.
+  */
+  private async toolRun(): Promise<typeof ModelApiToolRun> {
+    const loading = (this.toolRunLoad ??= import('./modelApiToolRunEntry.js'))
+    let run: typeof ModelApiToolRun
+    try {
+      run = await loading
+    } catch (error) {
+      if (this.toolRunLoad === loading) this.toolRunLoad = undefined
+      throw error
+    }
+    installLanguageOnce('modelApiToolRun', (table, locale) => {
+      run.setUiText(table, locale)
+    })
+    return run
   }
 
   /**
@@ -4002,6 +4547,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     shouldReplayContext = true,
     shouldShowMessages = true,
     foreignContext?: ForeignDispatchContext,
+    shouldSkip = false,
   ): Promise<HookDispatch> {
     const runHook = this.deps.io.runHook?.bind(this.deps.io)
     const hooks = this.enabledHooks()
@@ -4021,7 +4567,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       : undefined
     const runHookHttp = this.deps.io.runHookHttp?.bind(this.deps.io)
     const result = await dispatchHooks(
-      hooks,
+      shouldSkip ? [] : hooks,
       event,
       this.hookPayload(event, turnId, fields),
       matcher,
@@ -4030,8 +4576,22 @@ export class ModelApiSession implements ScheduledAgentSession {
         ? {}
         : {
             runHook: async (...args: Parameters<typeof runHook>) => {
+              if (isPositivelyHardwareWorkspace(this.hardwareGuard.current()))
+                throw new Error(UI_TEXT.hardwareUnattended)
               this.noteProcessRan()
-              return await runHook(...args)
+              const [command, payload, cwd, timeoutMs, hookSignal, extraEnvNames] = args
+              return await runHook(
+                command,
+                payload,
+                cwd,
+                timeoutMs,
+                hookSignal,
+                extraEnvNames,
+                () => {
+                  if (isPositivelyHardwareWorkspace(this.hardwareGuard.current()))
+                    throw new Error(UI_TEXT.hardwareUnattended)
+                },
+              )
             },
           },
       signal,
@@ -4074,19 +4634,20 @@ export class ModelApiSession implements ScheduledAgentSession {
         isHookModelsOn: () => this.deps.isPaidFeatureOn('hookModels'),
         allowsHookModelUse: async (request) =>
           this.active?.scheduleRun === undefined &&
-          (await this.deps.allowsPaidUse(
-            {
-              feature: 'hookModels',
-              event: request.event,
-              kind: request.kind,
-              modelId: request.modelId,
-              ...(this.deps.hookModelDailyBudget !== undefined && {
-                dailyBudgetUsd: this.deps.hookModelDailyBudget.capUsd(),
-              }),
-            },
-            false,
-            this.askingSessionId,
-          )) === true,
+          ((this.deps.accountRequests?.paidClient !== undefined && !this.modelId.includes('/')) ||
+            (await this.deps.allowsPaidUse(
+              {
+                feature: 'hookModels',
+                event: request.event,
+                kind: request.kind,
+                modelId: request.modelId,
+                ...(this.deps.hookModelDailyBudget !== undefined && {
+                  dailyBudgetUsd: this.deps.hookModelDailyBudget.capUsd(),
+                }),
+              },
+              false,
+              this.askingSessionId,
+            )) === true),
         isTurnCallReserved: () => this.isWrapUpSlotReserved(),
         noteHookModelRun: () => {
           this.notifyUsage(() => {
@@ -4165,6 +4726,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       sessionId: this.sessionId,
       workspaceRoot: this.deps.workspaceRoot,
       modelId: this.modelId,
+      // M95b acceptance 10: the envelope names the turn's own provider,
+      // like the sibling hookPayload, so a plan turn reports its plan.
+      providerId: replayProducer(this.modelId).provider,
       permissionMode: this.permissions.currentMode,
       ...(turnId !== undefined && { turnId }),
     }
@@ -4574,8 +5138,14 @@ export class ModelApiSession implements ScheduledAgentSession {
   smallest request does not fit: it is not sent, and the turn stops with
   the reason. With no limit the body goes as built. Either way nothing is
   written and nothing is held: the request's estimate is only compared.
+  A subscription-billed call draws on the plan, never on the dollar
+  budget, so it skips the fit like a plan model does.
   */
-  private budgeted(body: CreateResponseBody, selected: ResolvedModel): CreateResponseBody {
+  private budgeted(
+    body: CreateResponseBody,
+    selected: ResolvedModel,
+    route?: BillingRoute,
+  ): CreateResponseBody {
     const searchBound = this.webSearchBound()
     if (
       searchBound !== undefined &&
@@ -4584,7 +5154,8 @@ export class ModelApiSession implements ScheduledAgentSession {
       body = { ...body, max_tool_calls: searchBound }
     }
     this.openRequest = undefined
-    if (this.deps.client.isPlanModel?.(body.model) === true) return body
+    if (this.deps.client.isPlanModel?.(body.model) === true || route?.kind === 'museCodePlan')
+      return body
     const capUsd = this.currentBudgetCap()
     const hasCap = isPositiveUsd(capUsd)
     const budgetParts = this.media?.budgetParts(body) ?? requestParts(body)
@@ -4650,13 +5221,18 @@ export class ModelApiSession implements ScheduledAgentSession {
   The request about to be sent (M82): its model, which prices its usage,
   and its estimate, as the log keeps it.
   */
-  private sending(body: CreateResponseBody, resolved: ResolvedModel): OpenRequest | undefined {
+  private sending(
+    body: CreateResponseBody,
+    resolved: ResolvedModel,
+    route?: BillingRoute,
+  ): OpenRequest | undefined {
     this.sendingImageCount = requestImageCount(body)
     this.sendingModel = resolved
     this.sendingModelId = body.model
     this.sendingSearchQuote = this.approvedSearchQuote
     this.sendingSearchBound = body.max_tool_calls
     this.chargedSearchCalls = 0
+    this.sendingSearchSettlement = undefined
     this.hasRecordedCall = false
     this.wasCallSent = false
     this.hasAmbiguousCallAttempt = false
@@ -4672,18 +5248,32 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.offeredPreviewFields = offered
     const parentKind = this.isSideChat ? 'sideChat' : (this.deps.usageKind ?? 'turn')
     const kind = this.isSubagent ? 'subagent' : parentKind
+    const provider = this.sendingModel.policy.identity.provider
+    if (route !== undefined && (provider !== 'meta' || body.model.includes('/')))
+      throw new Error(UI_TEXT.subscriptionKey.billingChanged)
+    // C-M95-SUB: a subscription-billed Meta call prices as plan, so the
+    // usage and cost surfaces label it "Muse Code plan" with no dollar price.
+    const planPricing: typeof this.sendingModel.policy.pricing | undefined =
+      route?.kind === 'museCodePlan' ? { kind: 'plan' } : undefined
+    // The settle math below prices this attempt the same way: plan means no
+    // dollar cost, no journal write and no reply-usd, like a plan model.
+    this.sendingRoute = route
+    // 4-H4: meter this request's fixed prefix and digest its components
+    // (hashes only), for the journal, the per-request log and
+    // cache-miss attribution at settle.
+    this.sendingMeters = meterRequestPrefix(body.tools, this.lastRulesText)
+    this.sendingPrefixHashes = prefixComponentHashes(body)
     this.recordedCall = {
       backend: 'modelApi',
-      provider: this.sendingModel.policy.identity.provider,
+      provider,
       model: body.model,
       session: this.sessionId,
-      startedAt: this.deps.now(),
+      startedAt: toEpochMs(this.deps.now()),
       kind,
-      pricing:
-        this.sendingModel.policy.identity.provider === 'meta'
-          ? undefined
-          : this.sendingModel.policy.pricing,
+      pricing: planPricing ?? (provider === 'meta' ? undefined : this.sendingModel.policy.pricing),
       outcome: 'failed',
+      definitionTokens: this.sendingMeters.definitionTokens,
+      rulesTokens: this.sendingMeters.rulesTokens,
     }
     const open = this.openRequest
     if (open?.hasCap === true) {
@@ -4719,6 +5309,23 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.getScheduledRun() !== undefined ||
       Usd.from(this.currentBudgetCap()).compare(Usd.from(0)) > 0
     )
+  }
+
+  /** Only Meta-direct requests may receive the subscription credential. */
+  private async attemptBillingRoute(
+    modelId = this.modelId,
+    feature: AttemptFeature = 'ordinary',
+  ): Promise<BillingRoute | undefined> {
+    const isMetaDirect =
+      !modelId.includes('/') && this.selectedModel(modelId).policy.identity.provider === 'meta'
+    if (!isMetaDirect) return
+    const result = await resolveAttemptBillingRoute({
+      feature,
+      paidFeature: this.deps.admitResponseAttempt?.paidFeature,
+      isMetaDirect,
+      resolve: this.deps.getBillingRoute,
+    })
+    return result.billing
   }
 
   /**
@@ -4807,7 +5414,24 @@ export class ModelApiSession implements ScheduledAgentSession {
   counted as spent. One that never went out, or that the provider refused
   before its response began, cost nothing.
   */
-  private endRequest(): void {
+  private async endRequest(isWorkerAttemptOnly = false): Promise<void> {
+    const worker = this.workerAttempt
+    // Consume before persistence: cleanup cannot report the same outcome twice.
+    this.workerAttempt = undefined
+    if (worker !== undefined) {
+      try {
+        await worker.settle(
+          worker.usage === undefined
+            ? { kind: worker.isSent && !worker.isRefused ? 'ambiguous' : 'released' }
+            : { kind: 'billed', usage: worker.usage },
+        )
+      } finally {
+        // Ordinary budget cleanup still runs if worker persistence failed.
+        if (!isWorkerAttemptOnly) await this.endRequest()
+      }
+      return
+    }
+    if (isWorkerAttemptOnly) return
     const open = this.openRequest
     if (!this.hasRecordedCall && this.recordedCall !== undefined) {
       const stoppedOutcome =
@@ -4836,6 +5460,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.sendingSearchBound = undefined
     this.sendingSearchQuote = undefined
     this.sendingModel = undefined
+    this.sendingRoute = undefined
     if (open === undefined || (!open.hasAmbiguousAttempt && (!open.isSent || open.isRefused)))
       return
     this.warnUnknownCharge()
@@ -4864,6 +5489,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     const isRefused =
       isRequestNotSent(error) ||
       (isModelApiError(error) && NON_BILLABLE_HTTP_REJECTIONS.has(error.status))
+    if (this.workerAttempt !== undefined)
+      this.workerAttempt.isRefused ||= !this.workerAttempt.hasStarted && isRefused
     if (isRefused && this.recordedCall !== undefined && open?.hasStarted !== true) {
       this.recordedCall = { ...this.recordedCall, outcome: 'refused' }
     }
@@ -4955,7 +5582,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (decided !== undefined) {
       return decided
     }
-    const source = this.deps.teamDecisionSource?.()
+    const source = this.deps.teamDecisionSource?.(this.modelId)
     const mode: TeamConversationMode =
       source === undefined || this.isSubagent
         ? 'single-model'
@@ -5053,6 +5680,8 @@ export class ModelApiSession implements ScheduledAgentSession {
       !isUntooled && this.toolFlags().hasMemory,
       !isUntooled,
     )
+    // 4-H4: the rules section these instructions carry, for the meters.
+    this.lastRulesText = context.rules
     const environment = this.environment ?? NO_ENVIRONMENT
     if (environment.git !== undefined)
       read(environment, JSON.stringify({ git: environment.git }), {
@@ -5111,6 +5740,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       read(checks, JSON.stringify(checks), { kind: 'harness', operation: 'verify-settings' }, false)
     return {
       instructions: instructionsFor({
+        hostKind: this.deps.hostKind,
         identity: replayProducer(this.modelId),
         workspaceRoot: this.deps.workspaceRoot,
         platform: this.deps.platform,
@@ -5153,11 +5783,37 @@ export class ModelApiSession implements ScheduledAgentSession {
   /** Opaque reasoning never crosses a producing provider/model boundary. */
   private requestReplay(): ReplayItem[] {
     const current = replayProducer(this.modelId)
-    return this.replay.filter(
-      (entry) =>
+    const replay: ReplayItem[] = []
+    for (const entry of this.replay) {
+      if (
         entry.item.type !== 'reasoning' ||
-        (entry.producer?.provider === current.provider && entry.producer.model === current.model),
-    )
+        (entry.producer?.provider === current.provider &&
+          entry.producer.model === current.model &&
+          (this.accountLease === undefined ||
+            (entry.producer.account === this.accountLease.account &&
+              entry.producer.origin === this.accountLease.origin)))
+      ) {
+        replay.push(entry)
+        continue
+      }
+      if (this.accountLease === undefined) continue
+      const text = entry.item.summary?.map((part) => part.text).join('\n') ?? ''
+      if (text === '') continue
+      replay.push({
+        ...entry,
+        item: { type: 'message', role: 'assistant', content: [{ type: OUTPUT_TEXT, text }] },
+      })
+    }
+    return replay
+  }
+
+  /**
+  M101-REPLAY-ORIGIN: this request's replay provenance, from the same
+  filtered replay the request body carries. Only the configured
+  Responses codec reads it; every other client ignores it.
+  */
+  private requestReplayOrigins(): Readonly<Record<string, string>> | undefined {
+    return replayOrigins(this.requestReplay())
   }
 
   private outputCap(resolved: ResolvedModel): number {
@@ -5165,6 +5821,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     // own record, so this memo spans that one request's projections (replay
     // check, context fit, hook view, final body) and never a later turn. A
     // provider-file edit between turns reaches the next request's record.
+    const explicit = this.explicitOutputCaps.get(resolved.ref)
+    if (explicit !== undefined) return explicit
     const cached = this.outputCaps.get(resolved)
     if (cached !== undefined) return cached
     const requested =
@@ -5181,6 +5839,21 @@ export class ModelApiSession implements ScheduledAgentSession {
     return cap
   }
 
+  /**
+  A person-set output cap for this model (R2): the explicit setting first,
+  then the host seam, each validated as turns validate it. Undefined when
+  the person set none, so the summary request's own model budget governs
+  instead of the turn's default cap.
+  */
+  private personOutputCap(resolved: ResolvedModel): number | undefined {
+    const explicit = this.explicitOutputCaps.get(resolved.ref)
+    if (explicit !== undefined) return explicit
+    const requested = this.deps.modelOutputMaxTokens?.(resolved.ref, resolved)
+    if (requested === undefined) return undefined
+    if (!Number.isSafeInteger(requested)) throw new RangeError('invalid output.maxTokens')
+    return outputLimitFor(resolved.policy, requested)
+  }
+
   /** The wrap-up note, with its count noun in the singular when the limit is 1. */
   private wrapUpNote(limit: number): string {
     return fill(MODEL_API_MODEL_TEXT.turnWrapUp, {
@@ -5189,10 +5862,114 @@ export class ModelApiSession implements ScheduledAgentSession {
     })
   }
 
+  /** D107 (M125 lane M): the fast judge's one switch, read at each decision. */
+  private fastOff(): boolean {
+    return this.deps.fastPathOff?.() === true
+  }
+
+  /**
+  The fast judge (dist/modelApiFast.js, D6), built once for the session
+  when its first turn or compaction starts: every decision point runs
+  inside one of those, after this load, so each reads it loaded. A load
+  that failed is not kept, so the next turn tries again; until then the
+  turn or compaction that needed it fails, never one without its
+  decisions.
+  */
+  private async ensureFast(): Promise<void> {
+    const loading = (this.fastLoad ??= (async () => {
+      const entry = await import('./modelApiFastEntry.js')
+      this.fastLoaded = new entry.ModelApiFastJudge({
+        isOff: () => this.fastOff(),
+        pin: (decision) => this.deps.fastDecisionPin?.(decision),
+        read: (turnId) => this.fastTurnTexts(turnId),
+        emit: (event) => {
+          this.emit(event)
+        },
+        noteRepeating: (tool, run) => {
+          this.emit({
+            type: 'backendNotice',
+            level: 'info',
+            text: fill(UI_TEXT.modelApiToolRepeating, { tool, count: formatNumber(run) }),
+          })
+        },
+        markEarly: (callId) => {
+          this.packing?.markEarly(callId)
+        },
+      })
+    })())
+    try {
+      await loading
+    } catch (error) {
+      if (this.fastLoad === loading) this.fastLoad = undefined
+      throw error
+    }
+  }
+
+  /**
+  The loaded fast judge. Throws when the chunk never loaded: every
+  decision point runs inside a turn or a compaction, which load it first,
+  so this is unreachable except on a bug. Never a skipped decision.
+  */
+  private fastJudge(): ModelApiFast.ModelApiFastJudge {
+    const loaded = this.fastLoaded
+    if (loaded === undefined) throw new Error('Model API fast-judge bundle is not loaded')
+    return loaded
+  }
+
+  /**
+  D107 §6.4 and §7.3 (lane M): what a finished turn left for the fast
+  verdicts (`FastTurnBoundary`): its reply and its string tool outputs,
+  each named by its call. A backed done queues its note; an unbacked one
+  is lane U's note under the reply, nothing model-side.
+  */
+  private fastTurnTexts(turnId: string): FinishedTurnTexts {
+    const names = new Map<string, string>()
+    const outputs: FinishedToolOutput[] = []
+    for (const entry of this.replay) {
+      if (entry.turnId !== turnId) continue
+      if (entry.item.type === 'function_call') names.set(entry.item.call_id, entry.item.name)
+      else if (
+        entry.item.type === 'function_call_output' &&
+        typeof entry.item.output === 'string'
+      ) {
+        outputs.push({ tool: names.get(entry.item.call_id) ?? 'tool', output: entry.item.output })
+      }
+    }
+    return {
+      reply: this.transcript.findLast(
+        (entry) => entry.turnId === turnId && entry.item.kind === 'agentMessage',
+      )?.item.text,
+      outputs,
+    }
+  }
+
+  /**
+  D107 §6.6 (lane M): this request's effort, the fast judge's verdict
+  inside a turn with the switch on; the configured level otherwise.
+  */
+  private fastEffort(resolved: ResolvedModel): string {
+    const turn = this.active
+    if (turn === undefined || this.fastOff()) return this.effort
+    return this.fastJudge().effort({
+      request: typedText(turn.inputParts),
+      turnId: turn.turnId,
+      replay: this.replay,
+      configured: this.effort,
+      record: resolved.capabilityRecord,
+      policyLevels: resolved.policy.reasoning.effortLevels,
+    })
+  }
+
   private body(resolved: ResolvedModel, shouldFormatDraft = true): CreateResponseBody {
     this.active?.audioMessage?.assertCurrent()
     this.drainChildResults()
+    // D107 (lane M): first, so a new turn's first request already carries
+    // the finished turn's hints at its tail. Before the session's first
+    // turn or compaction loads the judge no turn has run, so there is
+    // nothing to close.
+    this.fastLoaded?.start(this.active?.turnId)
     const original = this.requestReplay().map((entry) => entry.item)
+    let activePackPolicy: ModelApiTools.PackCachePolicy | undefined
     const recorded = RecordingScope.build(recordProjection, {
       inputs: original.map((item) => ({
         bytes: JSON.stringify(item),
@@ -5220,9 +5997,9 @@ export class ModelApiSession implements ScheduledAgentSession {
         // a later request (or a restore) packs from the full outputs again.
         // Reviewer tools cannot recall packed output, and a playback reports
         // it: retain the full observations.
-        return this.isReviewing() || this.isPlaybackTurn() || !this.canPack()
-          ? fitted
-          : (this.packing?.project(fitted) ?? fitted)
+        if (this.isReviewing() || this.isPlaybackTurn() || !this.canPack()) return fitted
+        activePackPolicy = this.packCachePolicy(resolved)
+        return this.packing?.project(fitted, activePackPolicy) ?? fitted
       },
     })
     this.mediaScope = recorded.scope
@@ -5237,6 +6014,18 @@ export class ModelApiSession implements ScheduledAgentSession {
         type: 'message',
         role: 'developer',
         content: [{ type: 'input_text', text: progress }],
+      })
+    }
+    // D107 (lane M): the fast judge's queued tail notes drain here, one
+    // developer message each, after everything already sent. Empty with
+    // the switch off, every decision abstaining, or no judge loaded yet
+    // (nothing queued): the input then keeps today's bytes.
+    const drained = this.fastLoaded?.drainTail() ?? []
+    for (const note of drained) {
+      input.push({
+        type: 'message',
+        role: note.role,
+        content: [{ type: 'input_text', text: note.text }],
       })
     }
     const prompt = this.promptAndTools(
@@ -5254,24 +6043,28 @@ export class ModelApiSession implements ScheduledAgentSession {
     // client, the Responses codec for configured providers, while the
     // chat, Anthropic, Gemini and Ollama codecs omit what their
     // long-standing shapes omit. Golden 10-turn-limit-wrap-up.
+    const finalInput: InputItem[] =
+      wrapUpLimit === undefined
+        ? input
+        : [
+            ...input,
+            {
+              type: 'message',
+              role: 'developer',
+              content: [{ type: 'input_text', text: this.wrapUpNote(wrapUpLimit) }],
+            } satisfies InputItem,
+          ]
+    if (activePackPolicy !== undefined) {
+      this.projectedPackPolicy.set(finalInput, activePackPolicy)
+    }
     const body = this.keyed({
       model: resolved.ref,
-      input:
-        wrapUpLimit === undefined
-          ? input
-          : [
-              ...input,
-              {
-                type: 'message',
-                role: 'developer',
-                content: [{ type: 'input_text', text: this.wrapUpNote(wrapUpLimit) }],
-              } satisfies InputItem,
-            ],
+      input: finalInput,
       ...prompt,
       ...(wrapUpLimit !== undefined && { tools: [] }),
       tool_choice: 'auto',
       reasoning: {
-        effort: effortForPolicy(resolved.policy, this.effort),
+        effort: effortForPolicy(resolved.policy, this.fastEffort(resolved)),
         // The provider's own client sends no summary where the catalogue
         // says the model takes none; every other request is unchanged.
         ...(resolved.policy.reasoning.planFacts?.supportsReasoningSummary !== false && {
@@ -5380,7 +6173,12 @@ export class ModelApiSession implements ScheduledAgentSession {
   */
   private canRunShell(): boolean {
     const allowed = this.agent?.toolAllowlist
-    return allowed === undefined || allowed.includes(shellToolFor(this.deps.platform).name)
+    const host = this.deps.toolAllowlist
+    const shell = shellToolFor(this.deps.platform).name
+    return (
+      (host === undefined || host.includes(shell)) &&
+      (allowed === undefined || allowed.includes(shell))
+    )
   }
 
   /**
@@ -5389,7 +6187,11 @@ export class ModelApiSession implements ScheduledAgentSession {
   */
   private canRunVerifyCommands(): boolean {
     const allowed = this.agent?.toolAllowlist
-    return this.canRunShell() || allowed?.includes(VERIFY_TOOLS.runChecks) === true
+    return (
+      (this.deps.toolAllowlist === undefined ||
+        this.deps.toolAllowlist.includes(VERIFY_TOOLS.runChecks)) &&
+      (this.canRunShell() || allowed?.includes(VERIFY_TOOLS.runChecks) === true)
+    )
   }
 
   /** Packing needs the selected model's tool-calling capability for recall. */
@@ -5448,23 +6250,41 @@ export class ModelApiSession implements ScheduledAgentSession {
       // A scanner behind the tool, in a trusted workspace: trust lost
       // after the offer refuses the call (M97).
       hasLegalScan: this.deps.legalScan !== undefined && this.deps.isWorkspaceTrusted(),
+      hasToolchains: this.deps.toolchains !== undefined,
     })
-    const mcp = hasShell ? (this.deps.mcpServers?.definitions() ?? []) : []
+    // 4-H4: past the person's defer threshold, `tool_search` and the
+    // discovered tools; else the whole sorted catalogue of this turn.
+    const declarations = this.mcpDeclarations()
+    const mcp =
+      hasShell && declarations !== undefined
+        ? declarations.definitions(this.isToolSearchAllowed())
+        : []
     const offered = [...own, ...this.ideDefinitions(), ...mcp]
     const withSearch: readonly ToolDefinition[] = this.isWebSearchOffered()
       ? [...offered, { type: MODEL_API_WEB_SEARCH_TOOL }]
       : offered
     // A custom agent keeps only its allowlist of the offered tools (M76).
-    if (this.agent?.toolAllowlist === undefined) {
-      return withSearch
-    }
-    const allowed = new Set(this.agent.toolAllowlist)
-    return withSearch.filter((tool) => allowed.has(toolNameOf(tool)))
+    return withSearch.filter(
+      (tool) =>
+        (this.deps.toolAllowlist === undefined ||
+          this.deps.toolAllowlist.includes(toolNameOf(tool))) &&
+        (this.agent?.toolAllowlist === undefined ||
+          this.agent.toolAllowlist.includes(toolNameOf(tool))),
+    )
   }
 
   /** The extension's own IDE tools, as the model calls them (M50). */
+  private liveIdeTools(): readonly McpTool[] {
+    const isRuntimeDenied =
+      this.isSubagent ||
+      this.isSideChat ||
+      this.isReviewing() ||
+      this.permissions.currentMode === 'denyUnmatched' ||
+      this.active?.confirmedRequest !== undefined
+    return isRuntimeDenied ? [] : (this.deps.getIdeTools?.() ?? this.deps.ideTools ?? [])
+  }
   private ideDefinitions(): readonly FunctionToolDefinition[] {
-    return (this.deps.ideTools ?? []).map(
+    return this.liveIdeTools().map(
       (tool) => mcpFunctionDefinition(ideFunctionName(tool), tool).definition,
     )
   }
@@ -5558,6 +6378,22 @@ export class ModelApiSession implements ScheduledAgentSession {
     // An unattended scheduled fire never opens the popup and never searches.
     if (this.active?.scheduleRun !== undefined) return false
     while (!signal.aborted && this.deps.isPaidFeatureOn('webSearch')) {
+      if (
+        this.deps.getBillingRoute !== undefined &&
+        !this.modelId.includes('/') &&
+        (await this.deps.getBillingRoute(true)) === undefined
+      ) {
+        this.emit({
+          type: 'backendNotice',
+          level: 'warning',
+          text: UI_TEXT.subscriptionKey.paidNeedsKey,
+        })
+        return false
+      }
+      const searchBillingRoute = this.modelId.includes('/')
+        ? undefined
+        : await this.deps.getBillingRoute?.()
+      const isSubscriptionSearch = searchBillingRoute?.kind === 'museCodePlan'
       const priceUsd = this.deps.client.searchPriceUsd?.(this.modelId)
       if (priceUsd === undefined || !this.canOfferWebSearch()) {
         this.emit({
@@ -5570,6 +6406,8 @@ export class ModelApiSession implements ScheduledAgentSession {
       const quote = freezePaidQuote({
         id: this.deps.newId(),
         feature: 'webSearch',
+        payerKind: 'payAsYouGo',
+        ...(isSubscriptionSearch && { modelTokenBilling: scheduledRunPrice(this.modelId) }),
         conversationId: this.sessionId,
         ...(this.webSearchBound() !== undefined && { maxCalls: this.webSearchBound() }),
         provider:
@@ -5581,7 +6419,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         capturedAt: this.deps.now(),
       })
       let decision: PaidUseDecision
-      if (this.isSubagent) {
+      if (this.isSubagent && this.accountLease === undefined) {
         const parentQuote = this.childTaskGrant?.searchQuote
         decision =
           this.childTaskGrant?.isWebSearchAllowed === true &&
@@ -5596,6 +6434,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           this.deps.allowsPaidUse(
             {
               feature: 'webSearch',
+              ...(isSubscriptionSearch && { paidModelId: this.modelId }),
               priceUsd,
               quote,
               isCurrent: () =>
@@ -5630,7 +6469,7 @@ export class ModelApiSession implements ScheduledAgentSession {
 
   /** The IDE tool or MCP server tool a function name is, when it is one (M50). */
   private externalTool(name: string): ExternalTool | undefined {
-    const tool = this.deps.ideTools?.find((candidate) => ideFunctionName(candidate) === name)
+    const tool = this.liveIdeTools().find((candidate) => ideFunctionName(candidate) === name)
     if (tool !== undefined) {
       return { kind: 'ide', tool }
     }
@@ -5649,7 +6488,16 @@ export class ModelApiSession implements ScheduledAgentSession {
       return
     }
     await unlessStopped(servers.start(), signal)
+    const start = this.mcpDeclarations()?.beginTurn()
+    if (start !== undefined) {
+      this.sayMcpTurnStart(start)
+    }
     const snapshot = servers.snapshot()
+    // A drifted tool loses the session rules its old text earned the
+    // moment the drift is seen (SEC-MCP-PIN), before anything can call it.
+    for (const functionName of heldBackFunctionNames(snapshot)) {
+      this.permissions.forgetForSession(functionName)
+    }
     for (const notice of mcpNotices(snapshot)) {
       if (this.announcedMcp.has(notice.key)) {
         continue
@@ -5661,6 +6509,44 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (requiredFailure !== undefined) {
       throw requiredFailure
     }
+  }
+
+  /**
+  4-H4: say what freezing this turn's MCP catalogue found: a catalogue
+  that really changed since the last turn, logged once with counts
+  only, and deferral the first turn it applies to a catalogue (the log
+  and a notice in the transcript, never silent).
+  */
+  private sayMcpTurnStart(start: McpTurnStart): void {
+    for (const line of start.log) {
+      this.deps.log.info(line)
+    }
+    if (start.notice !== undefined) {
+      this.emit({ type: 'backendNotice', level: 'info', text: start.notice })
+    }
+  }
+
+  /** 4-H4: this session's MCP declarations, built by the pool on first use. */
+  private mcpDeclarations(): McpDeclarations | undefined {
+    const servers = this.deps.mcpServers
+    if (servers === undefined) {
+      return undefined
+    }
+    this.sessionMcpDeclarations ??= servers.declarations(
+      () => this.deps.mcpDeferThresholdTokens?.() ?? SETTING_DEFAULTS.modelApiMcpDeferTokens,
+      () => this.deps.mcpAlwaysLoadServers?.() ?? SETTING_DEFAULTS.modelApiMcpAlwaysLoad,
+    )
+    return this.sessionMcpDeclarations
+  }
+
+  /** 4-H4: whether the allowlists in force leave `tool_search` reachable. */
+  private isToolSearchAllowed(): boolean {
+    return (
+      (this.deps.toolAllowlist === undefined ||
+        this.deps.toolAllowlist.includes(MODEL_API_TOOLS.toolSearch)) &&
+      (this.agent?.toolAllowlist === undefined ||
+        this.agent.toolAllowlist.includes(MODEL_API_TOOLS.toolSearch))
+    )
   }
 
   private requiredMcpFailure(snapshot: McpPoolSnapshot | undefined): Error | undefined {
@@ -5686,13 +6572,37 @@ export class ModelApiSession implements ScheduledAgentSession {
     isCompaction = false,
     turnId?: string,
     mediaAccounting?: MediaRequestAccounting,
+    route?: BillingRoute,
+    isPaidRoute = false,
   ): ResponseAttemptGuard {
     const token = this.owner.token()
+    const active = this.active
+    const compacting = this.compacting
+    const isLive = () =>
+      this.owner.matches(token) &&
+      this.active === active &&
+      this.compacting === compacting &&
+      active?.abort.signal.aborted !== true &&
+      compacting?.signal.aborted !== true &&
+      !this.isHostClosing() &&
+      !this.isDisposed
     const instructionMaterial = this.instructionMaterial()
     const open = directBudget === undefined ? this.openRequest : undefined
+    const lease = directBudget === undefined ? this.accountLease : undefined
     const expectedKeyDigest = this.modelKeyDigests.get(body.model)
     const revision = this.modelRevision
     const guard: ResponseAttemptGuard = (keyDigest) => {
+      if (
+        isPaidRoute &&
+        !isCompaction &&
+        directBudget === undefined &&
+        !this.isSubagent &&
+        this.deps.admitResponseAttempt?.paidFeature === undefined &&
+        body.tools.every((tool) => tool.type !== MODEL_API_WEB_SEARCH_TOOL)
+      )
+        throw new Error(UI_TEXT.subscriptionKey.billingChanged)
+      if (route !== undefined && keyDigest !== billingKeyDigest(route.credential))
+        throw new Error(UI_TEXT.subscriptionKey.billingChanged)
       const turn = this.active
       if (
         !isCompaction &&
@@ -5719,6 +6629,8 @@ export class ModelApiSession implements ScheduledAgentSession {
         revision !== this.modelRevision ||
         body.model !== requestModelId ||
         !resolved.isCurrent() ||
+        (lease !== undefined &&
+          (!lease.isCurrent() || this.accountLease !== lease || keyDigest !== lease.keyDigest)) ||
         (expectedKeyDigest !== undefined && keyDigest !== expectedKeyDigest)
       ) {
         throw this.staleRecordError(isCompaction)
@@ -5730,17 +6642,31 @@ export class ModelApiSession implements ScheduledAgentSession {
         this.compacting?.abort()
         throw new AbortedError()
       }
-      if (this.deps.budgetScope?.isStillAllowed(keyDigest) === false) {
+      const unleasedDigest =
+        keyDigest === undefined ? undefined : payerCredentialSchema.parse(keyDigest)
+      const budgetDigest =
+        lease === undefined
+          ? unleasedDigest
+          : (this.deps.budgetScope?.accountId ?? this.budgetOwner().conversationAccountId)
+      if (this.deps.budgetScope?.isStillAllowed(budgetDigest) === false) {
         this.active?.abort.abort()
         this.compacting?.abort()
         throw new AbortedError()
       }
       if (this.isSubagent) {
-        this.admitChildAttempt(keyDigest, body)
+        this.admitChildAttempt(budgetDigest, body)
       }
       // The conversation's requests go out under one key: the first pins it.
+      // A routed call carries its own identity in the frozen route (the
+      // billingChanged fence above), so the pin covers routeless calls only.
+      // A leased call's identity is the lease's (checked above), not the pin's.
       const owner = this.budgetOwner()
-      if (keyDigest !== undefined && !body.model.includes('/')) {
+      if (
+        lease === undefined &&
+        route === undefined &&
+        keyDigest !== undefined &&
+        !body.model.includes('/')
+      ) {
         if (owner.conversationAccountId === undefined) owner.conversationAccountId = keyDigest
         else if (keyDigest !== owner.conversationAccountId)
           throw new Error(UI_TEXT.notSignedInReason)
@@ -5762,7 +6688,11 @@ export class ModelApiSession implements ScheduledAgentSession {
       // The person's limit against this attempt's estimate, read live and
       // compared synchronously, immediately before the HTTP try (D208).
       if (directBudget !== undefined) {
-        if (directBudget.scope?.isStillAllowed(keyDigest) === false) {
+        if (
+          directBudget.scope?.isStillAllowed(
+            keyDigest === undefined ? undefined : payerCredentialSchema.parse(keyDigest),
+          ) === false
+        ) {
           throw new AbortedError()
         }
         this.assertEstimateFits(body.model, directBudget.estimateUsd, false)
@@ -5786,7 +6716,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       if (required !== undefined) {
         throw required
       }
-      this.deps.admitResponseAttempt?.(keyDigest)
+      this.deps.admitResponseAttempt?.(budgetDigest)
     }
     let paidFeature = this.deps.admitResponseAttempt?.paidFeature
     if (this.isSubagent) paidFeature = 'subagents'
@@ -5802,22 +6732,74 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     let didAttemptSend = false
     return Object.assign(guard, {
+      beforeRequestStarted: () => lease?.beforeSend(),
       // A retry: the attempt before it went out and reported no usage, so its
       // cost is unknown and adds nothing; the guard checks the retry's own
       // estimate against the limit before it is sent.
-      prepare: () => {
-        if (!didAttemptSend || open === undefined) return Promise.resolve()
-        didAttemptSend = false
-        if (open.isSent && !open.isRefused) {
-          this.warnUnknownCharge()
-          this.chargeBudget(undefined)
+      prepare: async () => {
+        // Finish the previous retry/rebuild before admitting a fresh maximum.
+        await this.endRequest(true)
+        if (!isLive()) throw new AbortedError()
+        await this.deps.admitResponseAttempt?.prepare?.()
+        if (!isLive()) throw new AbortedError()
+        if (didAttemptSend && open !== undefined) {
+          didAttemptSend = false
+          if (open.isSent && !open.isRefused) {
+            this.warnUnknownCharge()
+            this.chargeBudget(undefined)
+          }
+          open.isSent = false
+          open.isRefused = false
+          open.hasAmbiguousAttempt = false
         }
-        open.isSent = false
-        open.isRefused = false
-        open.hasAmbiguousAttempt = false
-        return Promise.resolve()
+        const reserve = this.deps.admitResponseAttempt?.reserveUsage
+        if (reserve === undefined) return
+        // M82's same upper bound: one token per serialized UTF-8 byte;
+        // media uses its calibrated bound. No cache discount is assumed.
+        const inputTokens = estimateInput(
+          this.media?.budgetParts(body) ?? requestParts(body),
+          undefined,
+        ).inputTokens
+        const outputTokens = body.max_output_tokens
+        const costUsd = resolved.price.reserve({ inputTokens, outputTokens })
+        const claim = await reserve({ inputTokens, outputTokens, costUsd })
+        if (!isLive()) {
+          // Stop can finish cleanup while this admission still awaits persistence.
+          if (typeof claim === 'function') await claim({ kind: 'released' })
+          throw new AbortedError()
+        }
+        if (typeof claim === 'function')
+          this.workerAttempt = { settle: claim, isSent: false, isRefused: false, hasStarted: false }
       },
+      // C-M95-SUB: the attempt's frozen route rides the guard, and the retry
+      // re-checks it before a send: a changed credential stops the send.
+      billingRoute: route,
+      confirmBillingRoute:
+        route === undefined
+          ? undefined
+          : async () => {
+              // Compare-only: the fresh credential can stop a send, never replace its snapshot.
+              let current: BillingRoute | undefined
+              try {
+                let feature: AttemptFeature = isCompaction ? 'compaction' : 'ordinary'
+                if (isPaidRoute) feature = paidFeature ?? 'webSearch'
+                current = await this.attemptBillingRoute(body.model, feature)
+              } catch (error: unknown) {
+                throw new Error(UI_TEXT.subscriptionKey.billingChanged, { cause: error })
+              }
+              if (
+                current?.kind !== route.kind ||
+                current.accountId !== route.accountId ||
+                (route.kind === 'payAsYouGo' && current.payerCredential !== route.payerCredential)
+              )
+                throw new Error(UI_TEXT.subscriptionKey.billingChanged)
+            },
       observe: (observation: ResponseObservation) => {
+        if (lease !== undefined && observation.rateLimited === true) {
+          lease.rateLimit(
+            rateLimitResetAt(observation.headers?.['retry-after'] ?? null, this.deps.now()),
+          )
+        }
         if (directBudget !== undefined || this.recordedCall === undefined) {
           return
         }
@@ -5826,14 +6808,27 @@ export class ModelApiSession implements ScheduledAgentSession {
           observation.headers !== undefined &&
           (Object.keys(observation.headers).length > 0 || observation.rateLimited === true)
         ) {
-          this.deps.usageRecording?.limit(
+          // The owner is bound per observation through the live scope, so a
+          // host that survives a credential change publishes under the new
+          // generation, never the retired one.
+          const scope = this.deps.usageScope?.()
+          const producer =
+            scope === undefined
+              ? undefined
+              : this.deps.usageRecording?.scopeLimits?.({ ...scope, backend: 'modelApi' })
+          producer?.limit(
             {
               backend: 'modelApi',
               provider: this.recordedCall.provider,
               source: 'headers',
-              observedAt: this.deps.now(),
+              observedAt: toEpochMs(this.deps.now()),
               windows: [],
               raw: observation.headers,
+              // The account that paid for this response: the scope's budget
+              // identity. A team host's recorder wrapper re-stamps a
+              // bring-your-own model's rows with the credential the attempt
+              // used, so a replaced key stops using its quota.
+              observedAccount: this.deps.budgetScope?.accountId,
             },
             observation.rateLimited === true,
           )
@@ -5841,6 +6836,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         this.recordedCall = {
           ...this.recordedCall,
           ...observation,
+          ...(lease !== undefined && { account: lease.account }),
           rateLimited: this.recordedCall.rateLimited === true || observation.rateLimited === true,
         }
       },
@@ -5920,7 +6916,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         if (directBudget === undefined) {
           // Packing counts the conversation's request only once it is really
           // sent (M73); a direct review's body is not the conversation's.
-          this.packing?.noteSent(body.input)
+          this.packing?.noteSent(body.input, this.projectedPackPolicy.get(body.input))
           if (token.turnId !== undefined) this.providerTurns.add(token.turnId)
           for (const item of body.input) this.noteSent(JSON.stringify(item))
           this.noteSent(body.instructions)
@@ -5930,6 +6926,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           directBudget.isSent = true
         }
         this.deps.admitResponseAttempt?.onRequestStarted?.()
+        if (this.workerAttempt !== undefined) this.workerAttempt.isSent = true
         const turn = this.active
         if (
           turnId === undefined ||
@@ -5957,6 +6954,10 @@ export class ModelApiSession implements ScheduledAgentSession {
   /** A client-generated 429 refusal admitted no work, so the attempt before it cost nothing. */
   private allowRateLimitedRetry(notice: RetryNotice): void {
     const open = this.openRequest
+    if (this.workerAttempt !== undefined)
+      this.workerAttempt.isRefused = notice.reason.startsWith(
+        `HTTP ${String(HTTP_TOO_MANY_REQUESTS)}:`,
+      )
     if (this.wasCallSent && !notice.reason.startsWith(`HTTP ${String(HTTP_TOO_MANY_REQUESTS)}:`)) {
       this.hasAmbiguousCallAttempt = true
     }
@@ -5998,6 +6999,62 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
   }
 
+  private isConstraintPinningOn(): boolean {
+    return this.deps.constraintPinning?.() ?? isConstraintPinningEvaluated()
+  }
+
+  /**
+  The compaction card as the person sees it (RLF-PINNED): what is pinned
+  rides the card verbatim, in `pinnedConstraints` for surfaces that offer
+  unpin and in the fallback text for every other surface.
+  */
+  private compactionItemSnapshot(itemId: string, isPaid: boolean): ItemSnapshot {
+    const pins = this.pinnedConstraints
+    return {
+      itemId,
+      kind: 'compaction',
+      status: COMPLETED,
+      ...(isPaid && { paid: 'autoCompaction' as const }),
+      ...(pins.length > 0 && { pinnedConstraints: [...pins], text: UI_TEXT.compactionDone }),
+      fallbackText:
+        pins.length === 0
+          ? UI_TEXT.compactionDone
+          : `${UI_TEXT.compactionDone}\n${fill(UI_TEXT.pinnedAcrossCompactionList, {
+              items: pins.map((pin) => `- ${pin}`).join('\n'),
+            })}`,
+    }
+  }
+
+  /** Keep a live pinned replay entry byte-for-byte with the session's pins. */
+  private refreshPinnedReplayEntry(): void {
+    const index = this.replay.findIndex((entry) => entry.turnId === PINNED_TURN_ID)
+    if (index === -1) return
+    const item = pinnedConstraintsItem(this.pinnedConstraints)
+    if (item === undefined) {
+      this.replay.splice(index, 1)
+      return
+    }
+    const entry = this.replay[index]
+    if (entry !== undefined) this.replay[index] = { ...entry, item }
+  }
+
+  /** Re-show the compaction card with the pins as they now stand. */
+  private updateCompactionCard(): void {
+    if (this.compactionItemId === undefined) return
+    const item = this.compactionItemSnapshot(this.compactionItemId, this.compactionItemPaid)
+    this.emit({ type: 'itemCompleted', item })
+    this.rerecordTranscript(item)
+  }
+
+  /** The card an unpin updates: the transcript's last finished compaction. */
+  private adoptLastCompactionCard(): void {
+    const last = this.transcript.findLast(
+      (entry) => entry.item.kind === 'compaction' && entry.item.status === COMPLETED,
+    )
+    this.compactionItemId = last?.item.itemId
+    this.compactionItemPaid = last?.item.paid !== undefined
+  }
+
   private async appendUserMessage(
     turnId: string,
     parts: readonly TurnPart[],
@@ -6025,6 +7082,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       .filter((line) => line.length > 0)
       .join('\n')
     this.firstPrompt ??= text
+    // D107 (lane M): the keep-list's ranking query is always the latest
+    // request's text.
+    this.fastLastRequest = text
     const attachments = attachmentsOf(parts)
     this.recordTranscript(turnId, {
       itemId,
@@ -6076,8 +7136,14 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.touch()
   }
 
-  /** A goal tool's call (M45): Muse Code's rules and result shape. */
-  private runGoal(call: FunctionCallItem): ToolOutcome {
+  /**
+  A goal tool's call (M45): Muse Code's rules and result shape, with the
+  rules the caller loaded (dist/modelApiToolRun.js) before its checks.
+  */
+  private runGoal(
+    call: FunctionCallItem,
+    runGoalTool: typeof ModelApiToolRun.runGoalTool,
+  ): ToolOutcome {
     const result = runGoalTool(call.name, call.arguments, this.goal, this.goalContext())
     if (result.goal !== this.goal) {
       // The goal moved (created, progressed, closed): the step probe starts over.
@@ -6171,6 +7237,8 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.compactionPrefix?.body.model === sentModelId
     ) {
       this.compactionPrefix.contextTokens = usage.input_tokens + usage.output_tokens
+      this.compactionPrefix.cachedTokens = billable.cachedTokens ?? 0
+      this.lastCacheActivity = { modelId: sentModelId, atMs: Date.now() }
     }
     const fields =
       this.deps.modelFacts?.(sentModelId)?.quirks.cachedUsageFields ??
@@ -6185,12 +7253,46 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.previousCacheUsage = { modelId: sentModelId, inputTokens: billable.inputTokens }
     if (missed !== undefined) {
       this.deps.log.warn(fill(UI_TEXT.promptCacheMiss, { tokens: missed }))
+      // 4-H4: say which prefix component moved (hashes only, never content).
+      const changed =
+        this.previousPrefixHashes === undefined || this.sendingPrefixHashes === undefined
+          ? []
+          : changedComponents(this.previousPrefixHashes, this.sendingPrefixHashes)
+      this.deps.log.warn(
+        changed.length === 0
+          ? 'Prompt cache miss with an unchanged prefix (same model, instructions and tools hashes)'
+          : `Prompt cache miss after the prefix changed: ${changed
+              .map(
+                (component) =>
+                  `${component} ${this.previousPrefixHashes?.[component] ?? ''} -> ${this.sendingPrefixHashes?.[component] ?? ''}`,
+              )
+              .join(', ')}`,
+      )
     }
-    const cost = (this.sendingModel ?? this.selectedModel(sentModelId)).price.settle(billable, {
-      cost: usage.provider_cost_usd,
-    })
+    this.previousPrefixHashes = this.sendingPrefixHashes
+    // 4-H4: one meter line per counted request (counts only).
+    if (this.sendingMeters !== undefined) {
+      this.deps.log.info(
+        `Request meters: about ${String(this.sendingMeters.definitionTokens)} tool-definition tokens, about ${String(this.sendingMeters.rulesTokens)} rules tokens, ${String(billable.cachedTokens ?? 0)} cached input tokens`,
+      )
+    }
+    const sentModel = this.sendingModel ?? this.selectedModel(sentModelId)
+    // A plan-priced attempt settles no dollar cost: like a plan model, its
+    // usage carries tokens but no price, so the journals, the spend
+    // accumulators and the reply line stay at zero dollars.
+    const cost =
+      this.sendingRoute?.kind === 'museCodePlan'
+        ? undefined
+        : sentModel.price.settle(billable, {
+            cost: usage.provider_cost_usd,
+          })
     const hasKnownPrice = cost !== undefined
-    // An unpriced model's cost is unknown: shown and charged as unknown, never guessed (D208).
+    // The answer's cost is what the usage record computed for this request:
+    // settled here at the model it was sent to and carried on the usage event
+    // below. The assist bundle owns the tally; the ACP translator reads it.
+    // An unpriced model's cost stays unknown: shown and charged as unknown,
+    // never guessed (D208).
+    settleCost(this.tally, usage, cost, sentModel, this.hasAmbiguousCallAttempt)
     const costUsd = cost ?? Usd.from(0).toAmount()
     const nextUsage = {
       inputTokens: this.usage.inputTokens + billable.inputTokens,
@@ -6234,15 +7336,21 @@ export class ModelApiSession implements ScheduledAgentSession {
       })
     }
     this.usage = nextUsage
+    // C-M95-SUB: a plan-billed call spends the subscription, not the
+    // person's dollar budget, so it never joins the running total (D208);
+    // the usage line below still shows its cost.
+    if (this.sendingRoute?.kind === 'museCodePlan') this.hasSubscriptionUsage = true
     const open = this.openRequest
     if (hasKnownPrice) {
       this.usageCostUsd = sumUsd(this.usageCostUsd, costUsd)
       this.turnCostUsd = sumUsd(this.turnCostUsd, costUsd)
     }
     // After the call, its reported cost joins the running total (D208).
-    this.chargeBudget(cost, open?.estimateUsd)
-    // An earlier HTTP attempt of this call that may have run: its cost is unknown.
-    if (open?.hasAmbiguousAttempt === true) this.chargeBudget(undefined)
+    if (this.sendingRoute?.kind !== 'museCodePlan') {
+      this.chargeBudget(cost, open?.estimateUsd)
+      // An earlier HTTP attempt of this call that may have run: its cost is unknown.
+      if (open?.hasAmbiguousAttempt === true) this.chargeBudget(undefined)
+    }
     this.settleEstimate(usage)
     if (this.isSubagent) {
       this.notifyUsage(() => {
@@ -6270,17 +7378,17 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     // An attempt's tally prices the request at the model it was sent to, as the
     // budget does, whatever the session switched to meanwhile (M82).
-    this.notifyUsage(() =>
-      this.deps.noteResponseUsage?.(sentModelId, {
-        ...(sentModelId.includes('/') && {
-          ...billable,
-          costUsd: cost,
-        }),
-        inputTokens: billable.inputTokens,
-        outputTokens: billable.outputTokens,
-        cachedTokens: billable.cachedTokens ?? 0,
+    const reported = {
+      ...((this.workerAttempt !== undefined || sentModelId.includes('/')) && {
+        ...billable,
+        costUsd: cost,
       }),
-    )
+      inputTokens: billable.inputTokens,
+      outputTokens: billable.outputTokens,
+      cachedTokens: billable.cachedTokens ?? 0,
+    }
+    if (this.workerAttempt !== undefined) this.workerAttempt.usage = reported
+    this.notifyUsage(() => this.deps.noteResponseUsage?.(sentModelId, reported))
     this.emitUsage()
     this.noteContext(usage.input_tokens + usage.output_tokens)
   }
@@ -6326,6 +7434,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       type: 'tokenUsage',
       ...this.usage,
       modelId: this.modelId,
+      // One source for cost: the settled dollars behind these totals, each
+      // request priced at the model actually billed. Absent while any of it
+      // is unpriced, so the answer never shows a partial tally.
+      ...costField(this.tally),
       ...(this.packing !== undefined && { packedTokensAvoided: this.packing.savings() }),
       ...(this.hookTokensAdded > 0 && { hookTokensAdded: this.hookTokensAdded }),
     })
@@ -6499,13 +7611,14 @@ export class ModelApiSession implements ScheduledAgentSession {
       ...(isFailed && { failureReason: UI_TEXT.webSearchFailed }),
     }
     entry.isCompleted = true
+    // A hosted search read the web this turn (D263).
+    if (!isFailed) {
+      this.turnReadUntrusted = true
+    }
     this.emit({ type: 'itemCompleted', item: completed })
     this.recordTranscript(turnId, completed)
-    if (this.sendingSearchBound !== undefined) {
-      return
-    }
     // Legacy unbounded requests retain their old tally; bounded requests count returned calls.
-    if (isFailed) {
+    if (isFailed || this.sendingSearchBound !== undefined) {
       return
     }
     const units = searchUnits(item)
@@ -6530,6 +7643,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       .toAmount()
     // Count the returned fees synchronously before any fallible observer or pricing lookup.
     this.chargedSearchCalls = count
+    this.sendingSearchSettlement = settlement
     this.turnCostUsd = sumUsd(this.turnCostUsd, costUsd)
     this.chargeBudget(costUsd)
     this.notifyUsage(() => {
@@ -6855,97 +7969,168 @@ export class ModelApiSession implements ScheduledAgentSession {
     step: number,
     confirmedRequest?: ConfirmedModelRequest,
   ): Promise<StreamedCall> {
+    const requests = this.deps.accountRequests
+    return requests?.withinRequest === undefined
+      ? await this.streamRequest(turnId, signal, step, confirmedRequest)
+      : await requests.withinRequest(this.accountKind(), this.sessionId, () =>
+          this.streamRequest(turnId, signal, step, confirmedRequest),
+        )
+  }
+
+  private accountKind(): 'worker' | 'conversation' {
+    return this.isSubagent ||
+      this.deps.usageKind === 'bestOfN' ||
+      this.deps.usageKind === 'worker' ||
+      this.deps.usageKind === 'schedule'
+      ? 'worker'
+      : 'conversation'
+  }
+
+  private async streamRequest(
+    turnId: string,
+    signal: AbortSignal,
+    step: number,
+    confirmedRequest?: ConfirmedModelRequest,
+  ): Promise<StreamedCall> {
     const modelRevision = this.modelRevision
-    const budget: RetryBudget = { retriesUsed: 0 }
-    let hasRecoveredMedia = false
+    const retry: StreamRetry = {
+      turnId,
+      signal,
+      payer: {},
+      budget: { retriesUsed: 0 },
+      hasRecoveredMedia: false,
+    }
     await this.media?.beginRequest(this.replay.map((entry) => entry.item))
     for (;;) {
       if (this.modelRevision !== modelRevision) throw new AbortedError()
       const open = new Map<string, OpenItem>()
       try {
-        return await this.streamAttempt(turnId, signal, open, budget, step, confirmedRequest)
-      } catch (error: unknown) {
-        // What a failed attempt showed stays in the history, the last one's
-        // too (the review of PR #28); a Stop is the turn's own business.
-        if (signal.aborted) {
-          for (const entry of open.values()) {
-            if (entry.kind !== 'argumentPreview') continue
-            this.interruptArgumentPreview(entry.call.call_id)
-            entry.isCompleted = true
-          }
-        } else {
-          this.settleCutShort(open, turnId)
-        }
-        if (error instanceof WrapUpRequiredError && !signal.aborted) continue
-        if (error instanceof PaidQuoteChangedError && !signal.aborted) {
-          await this.refreshSearchConsent(signal)
-          continue
-        }
-        // Lane RETRYLIMITS: the selected model's own retry limit (the
-        // provider's documented maximum, or the person's setting when set;
-        // unbounded when neither sets one, so the provider governs). A
-        // failure to resolve the model here (it can be the very failure
-        // being handled, before any send) must never mask the original
-        // error, so it rethrows that error instead (review RVRETRYLIMITS).
-        let client: ResolvedModel['client']
-        let allowed: number | undefined
-        try {
-          client = this.selectedModel().client
-          // Lane PR225W1: an aggregate client answers for the model that
-          // handled the request (a subscription route, not Meta).
-          allowed = client.maxRetries(this.modelId)
-        } catch {
-          throw error
-        }
-        if (
-          !hasRecoveredMedia &&
-          !signal.aborted &&
-          this.media !== undefined &&
-          canRetryWithinBudget(budget, budget.retriesUsed) &&
-          budget.retriesUsed < (allowed ?? UNBOUNDED_RETRIES) &&
-          (await this.media.recover(
-            error,
-            this.replay.map((entry) => entry.item),
-            this.modelId,
-            signal,
-          ))
-        ) {
-          hasRecoveredMedia = true
-          budget.retriesUsed += 1
-          continue
-        }
-        if (
-          !(error instanceof RetryableStreamError) ||
-          signal.aborted ||
-          !canRetryWithinBudget(budget, budget.retriesUsed) ||
-          budget.retriesUsed >= (allowed ?? UNBOUNDED_RETRIES)
-        ) {
-          this.notifyRetryCap(error, signal, client.personCap(), allowed)
-          throw error
-        }
-        const attempt = budget.retriesUsed
-        budget.retriesUsed += 1
-        const delayMs = client.retryDelayMs(attempt)
-        this.emit({
-          type: 'turnRetry',
+        return await this.streamAttempt(
           turnId,
-          attempt: attempt + 1,
-          maxAttempts: allowed === undefined ? undefined : allowed + 1,
-          retryDelayMs: delayMs,
-          reason: `${error.code}: ${error.message}`,
-        })
-        this.deps.log.warn(
-          `Model API stream ended with ${error.code}; sending the request again in ${String(delayMs)} ms`,
+          signal,
+          open,
+          retry.budget,
+          step,
+          confirmedRequest,
+          undefined,
+          retry.payer,
         )
-        await client.waitBeforeRetry(delayMs, signal)
-        // Lane PR225W1: the person's limit is live — a change mid-wait (to
-        // 0 during a long wait) refuses the dispatch the check above had
-        // accepted, instead of sending one request past the new ceiling.
-        if (budget.retriesUsed > (client.maxRetries(this.modelId) ?? UNBOUNDED_RETRIES)) {
-          throw error
-        }
+      } catch (error: unknown) {
+        // Every failed attempt is sent again or stands unchanged.
+        if (await this.isStreamRetried(error, open, retry)) continue
+        throw error
       }
     }
+  }
+
+  /**
+  Whether a failed stream attempt is sent again: true once the attempt may
+  go (after any wait its retry needs), false when its failure stands and
+  the caller rethrows it unchanged.
+  */
+  private async isStreamRetried(
+    error: unknown,
+    open: Map<string, OpenItem>,
+    retry: StreamRetry,
+  ): Promise<boolean> {
+    const { turnId, signal, budget, payer } = retry
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      !signal.aborted &&
+      budget.retriesUsed <= this.selectedModel().client.maxRetries(this.modelId) &&
+      this.deps.accountRequests !== undefined &&
+      'code' in error &&
+      error.code === 'accountRequestBoundary'
+    )
+      return true
+    // What a failed attempt showed stays in the history, the last one's
+    // too (the review of PR #28); a Stop is the turn's own business.
+    if (signal.aborted) {
+      for (const entry of open.values()) {
+        if (entry.kind !== 'argumentPreview') continue
+        this.interruptArgumentPreview(entry.call.call_id)
+        entry.isCompleted = true
+      }
+    } else {
+      this.settleCutShort(open, turnId)
+    }
+    if (error instanceof WrapUpRequiredError && !signal.aborted) return true
+    if (error instanceof PaidQuoteChangedError && !signal.aborted) {
+      await this.refreshSearchConsent(signal)
+      return true
+    }
+    const canFailOverAccount = shouldFailOverAccount(
+      error,
+      this.deps.accountRequests !== undefined,
+      payer,
+    )
+    // Lane RETRYLIMITS: the selected model's own retry limit (the
+    // provider's documented maximum, or the person's setting when set;
+    // the industry-standard default (D228) when neither sets one). A
+    // failure to resolve the model here (it can be the very failure
+    // being handled, before any send) must never mask the original
+    // error, so that error stands, and the log names this one's kind
+    // (review RVRETRYLIMITS).
+    let client: ResolvedModel['client']
+    let allowed: number
+    try {
+      client = this.selectedModel().client
+      // Lane PR225W1: an aggregate client answers for the model that
+      // handled the request (a subscription route, not Meta).
+      allowed = client.maxRetries(this.modelId)
+    } catch (error_: unknown) {
+      this.deps.log.warn(
+        `Model API retry limit could not be read (${failureForLog(error_)}); the attempt's failure stands`,
+      )
+      return false
+    }
+    if (
+      !retry.hasRecoveredMedia &&
+      !signal.aborted &&
+      this.media !== undefined &&
+      canRetryWithinBudget(budget, budget.retriesUsed) &&
+      budget.retriesUsed < allowed &&
+      (await this.media.recover(
+        error,
+        this.replay.map((entry) => entry.item),
+        this.modelId,
+        signal,
+      ))
+    ) {
+      retry.hasRecoveredMedia = true
+      budget.retriesUsed += 1
+      return true
+    }
+    if (
+      (!canFailOverAccount && !(error instanceof RetryableStreamError)) ||
+      signal.aborted ||
+      !canRetryWithinBudget(budget, budget.retriesUsed) ||
+      budget.retriesUsed >= allowed
+    ) {
+      this.notifyRetryCap(error, signal, client.personCap(), allowed)
+      return false
+    }
+    const attempt = budget.retriesUsed
+    budget.retriesUsed += 1
+    const delayMs = client.retryDelayMs(attempt)
+    const failureCode = retryFailureName(error)
+    this.emit({
+      type: 'turnRetry',
+      turnId,
+      attempt: attempt + 1,
+      maxAttempts: allowed + 1,
+      retryDelayMs: delayMs,
+      reason: `${failureCode}: ${error.message}`,
+    })
+    this.deps.log.warn(
+      `Model API stream ended with ${failureCode}; sending the request again in ${String(delayMs)} ms`,
+    )
+    await client.waitBeforeRetry(delayMs, signal)
+    // Lane PR225W1: the person's limit is live — a change mid-wait (to
+    // 0 during a long wait) refuses the dispatch the check above had
+    // accepted, instead of sending one request past the new ceiling.
+    return budget.retriesUsed <= client.maxRetries(this.modelId)
   }
 
   private recordContent(
@@ -7005,6 +8190,11 @@ export class ModelApiSession implements ScheduledAgentSession {
     budget: RetryBudget,
     step: number,
     confirmedRequest?: ConfirmedModelRequest,
+    accountRequest?: {
+      readonly lease: AccountRequestLease
+      readonly receipt: (response: ResponseObject) => void
+    },
+    payer?: { account?: string },
   ): Promise<StreamedCall> {
     // The phase is decided where every request is built: first attempts,
     // HTTP-retry rebuilds, whole-stream retries, media recovery and overflow
@@ -7014,6 +8204,132 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (this.active !== undefined) {
       this.enterWrapUpPhase(this.active)
       this.active.lastRetryRateLimited = undefined
+    }
+    if (
+      accountRequest === undefined &&
+      !this.modelId.includes('/') &&
+      this.deps.accountRequests !== undefined &&
+      this.deps.client.isPlanModel?.(this.modelId) !== true
+    ) {
+      const requests = this.deps.accountRequests
+      const resolved = await this.resolveModel()
+      const body = this.body(resolved)
+      const inputTokens = estimateInput(
+        this.media?.budgetParts(body) ?? requestParts(body),
+        undefined,
+      ).inputTokens
+      const outputTokens = body.max_output_tokens
+      let costUsd = resolved.price.reserve({ inputTokens, outputTokens })
+      if (costUsd === undefined) throw new Error(UI_TEXT.execModelUnpriced)
+      const hasSearch = body.tools.some((tool) => tool.type === MODEL_API_WEB_SEARCH_TOOL)
+      let searchReserved = Usd.from(0).toAmount()
+      if (hasSearch) {
+        const bound = this.webSearchBound(),
+          price = this.deps.client.searchPriceUsd?.(body.model)
+        if (bound === undefined || price === undefined)
+          throw new Error(UI_TEXT.sessionBudgetSearchUnavailable)
+        searchReserved = multiplyUsd(price, bound)
+        costUsd = Usd.from(costUsd).add(Usd.from(searchReserved)).toAmount()
+      }
+      const kind = this.accountKind()
+      const token = this.owner.token()
+      const modelRevision = this.modelRevision
+      // The turn's lease is held only here: acquisition, the attempt and the
+      // release in a finally, in one place. No caller receives a bare lease.
+      return await requests.withLease(
+        {
+          retryAccount: payer?.account,
+          owner: this.sessionId,
+          budgetOwner: this.deps.budgetScope?.sessionId ?? this.budgetOwner().sessionId,
+          modelId: body.model,
+          kind,
+          account: requests.current(kind, this.sessionId) ?? ACCOUNT_DEFAULT_ID,
+          estimate: { costUsd: accountUsd(costUsd), inputTokens, outputTokens, requests: 1 },
+          isInteractive: true,
+          isCurrent: () =>
+            !signal.aborted &&
+            !this.isDisposed &&
+            !this.isHostClosing() &&
+            this.owner.matches(token) &&
+            this.modelRevision === modelRevision,
+          checkSharedCaps: () => {
+            this.assertEstimateFits(body.model, costUsd, false)
+          },
+        },
+        resolved.origin,
+        async (lease, report) => {
+          if (payer !== undefined) payer.account ??= lease.account
+          this.accountLease = lease
+          // Search authorization belongs to this lease's payer, including a user
+          // selection made before the first request. The consent service owns
+          // remembered grants; a turn quote never crosses account boundaries.
+          this.approvedSearchQuote = undefined
+          try {
+            return await requests.within(lease, async () => {
+              const grant = this.childTaskGrant
+              const paidRequest =
+                grant?.paidRequest ??
+                this.deps.admitResponseAttempt?.paidRequest ??
+                confirmedRequest?.paidRequest
+              if (
+                (kind === 'worker' || paidRequest !== undefined) &&
+                lease.account !== ACCOUNT_DEFAULT_ID
+              ) {
+                if (paidRequest === undefined) throw new Error(UI_TEXT.accounts.unavailable)
+                const allows = this.deps.allowsAccountPaidUse ?? this.deps.allowsPaidUse
+                if (
+                  (await allows(paidRequest, false, this.askingSessionId)) !== true ||
+                  !lease.isCurrent()
+                )
+                  throw new Error(UI_TEXT.accounts.unavailable)
+                if (
+                  grant !== undefined &&
+                  (this.childTaskGrant !== grant ||
+                    this.parentSession?.childGrantRefusal(grant, grant.keyDigest, this.modelId) !==
+                      undefined)
+                )
+                  throw new Error(UI_TEXT.accounts.unavailable)
+                // The grant owns the unchanged parent budget identity; the lease
+                // separately owns the paying credential and its consent.
+              }
+              const confirmed =
+                confirmedRequest === undefined
+                  ? undefined
+                  : {
+                      ...confirmedRequest,
+                      keyDigest: lease.keyDigest,
+                      isStillAllowed: () => confirmedRequest.isStillAllowed() && lease.isCurrent(),
+                    }
+              return await this.streamAttempt(turnId, signal, open, budget, step, confirmed, {
+                lease,
+                receipt: (response) => {
+                  if (response.usage == null || !isCountedUsage(response.usage)) return
+                  const tokenCost =
+                    resolved.price.settle(modelPricedUsage(response.usage), {
+                      cost: response.usage.provider_cost_usd,
+                    }) ?? null
+                  const search = this.sendingSearchSettlement
+                  // Reported at once: a failed terminal still settles its
+                  // known cost when applyStreamEvent throws for it below.
+                  report(
+                    tokenCost === null ||
+                      (hasSearch && isPositiveUsd(searchReserved) && search?.isTerminal !== true)
+                      ? null
+                      : sumUsd(tokenCost, search?.costUsd ?? Usd.from(0).toAmount()),
+                    {
+                      inputTokens: response.usage.input_tokens,
+                      outputTokens: response.usage.output_tokens,
+                    },
+                  )
+                },
+              })
+            })
+          } finally {
+            this.accountLease = undefined
+            this.resolvedModels.delete(resolved.ref)
+          }
+        },
+      )
     }
     const revision = this.modelRevision
     const resolved = await this.resolveModel(this.active?.audioMessage?.modelId ?? this.modelId)
@@ -7034,6 +8350,17 @@ export class ModelApiSession implements ScheduledAgentSession {
     // A request that cannot fit a person-set limit is never sent (M82, D208),
     // nor shown to the hooks; the body sent is estimated afresh below, since
     // what it carries can change while the hooks run.
+    const isPaidAttempt =
+      this.isSubagent ||
+      this.active?.isWebSearchAllowed === true ||
+      this.deps.admitResponseAttempt?.paidFeature !== undefined
+    const route = await this.attemptBillingRoute(
+      this.modelId,
+      isPaidAttempt
+        ? (this.deps.admitResponseAttempt?.paidFeature ??
+            (this.isSubagent ? 'subagents' : 'webSearch'))
+        : 'ordinary',
+    )
     await this.media?.prepare(
       this.replay.map((entry) => entry.item),
       this.modelId,
@@ -7043,7 +8370,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     await this.refreshSearchConsent(signal)
     await this.beforeModelCall(
       turnId,
-      this.budgeted(this.body(resolved), resolved),
+      this.budgeted(this.body(resolved), resolved, route),
       requestId,
       attempt,
       step,
@@ -7094,9 +8421,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       signal,
     )
     if (run !== undefined) await this.checkScheduledReplay(run, this.body(resolved))
-    const body = this.budgeted(this.body(resolved), resolved)
+    const body = this.budgeted(this.body(resolved), resolved, route)
     this.lastJudgeBody = body
-    const inFlight = this.sending(body, resolved)
+    const inFlight = this.sending(body, resolved, route)
     if (confirmedRequest !== undefined && this.recordedCall !== undefined)
       this.recordedCall = { ...this.recordedCall, kind: 'schedule' }
     const requestReplay = this.requestReplay()
@@ -7134,6 +8461,8 @@ export class ModelApiSession implements ScheduledAgentSession {
         false,
         turnId,
         mediaAccounting,
+        route,
+        isPaidAttempt,
       )
       const responseStream = this.scheduledModelClient(resolved).streamResponse(
         body,
@@ -7142,11 +8471,17 @@ export class ModelApiSession implements ScheduledAgentSession {
         budget,
         admitAttempt,
         confirmedRequest,
+        this.requestReplayOrigins(),
       )
       for await (const event of responseStream) {
         if (inFlight !== undefined) {
           inFlight.hasStarted = true
         }
+        if (this.workerAttempt !== undefined) this.workerAttempt.hasStarted = true
+        // A failed terminal response still carries its usage: settle the
+        // known cost before applyStreamEvent throws for it.
+        if (accountRequest !== undefined && 'response' in event)
+          accountRequest.receipt(event.response)
         final = (await this.applyStreamEvent(event, open, turnId, chargedGoalId)) ?? final
       }
       if (final === undefined) {
@@ -7157,6 +8492,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           undefined,
         )
       }
+      accountRequest?.receipt(final)
       const model = this.sendingContextModel
       const usage = final.usage
       const overflow =
@@ -7216,7 +8552,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       }
       throw error
     } finally {
-      this.endRequest()
+      await this.endRequest()
     }
     if (wasFitted) {
       this.touch()
@@ -7366,7 +8702,13 @@ export class ModelApiSession implements ScheduledAgentSession {
     // A reasoning item must be followed by a message or a call before the
     // next user message, or the next request is a 400 (protocols/responses).
     let isReasoningLast = false
-    const producer = replayProducer(this.sendingModelId ?? this.modelId)
+    const producer = {
+      ...replayProducer(this.sendingModelId ?? this.modelId),
+      ...(this.accountLease !== undefined && {
+        account: this.accountLease.account,
+        origin: this.accountLease.origin,
+      }),
+    }
     for (const [index, item] of response.output.entries()) {
       const wireId = item.id ?? String(index)
       if (isMessageItem(item)) {
@@ -7599,6 +8941,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       return { isApproved: false, feedback: hook.blockedReason, deniedByHook: true }
     }
     signal.throwIfAborted()
+    query = {
+      ...query,
+      hardware: this.hardwareGuard.current(),
+    }
     judgement = this.judgementWithHook(query, requiresUserApproval)
     if (!canReview) judgement = { ...judgement, isReviewable: false }
     if (
@@ -7617,19 +8963,45 @@ export class ModelApiSession implements ScheduledAgentSession {
         requiresUserApproval,
         hook.forceApproval,
       )
-      return { isApproved: isAllowed, feedback: undefined }
+      return {
+        isApproved: isAllowed,
+        feedback: undefined,
+        ...(this.imageDefersToLease(question.paid) && {
+          requiresImageAsking: requiresUserApproval || hook.forceApproval,
+        }),
+      }
     }
     if (this.active?.scheduleRun !== undefined) {
+      // D263: an unattended run has nobody to ask, so a sensitive read
+      // and an untrusted-memory write are requiresAsking there and are
+      // refused, as a protected path is.
       const decision = await this.active.scheduleRun.decide(
-        this.scheduledAction(itemId, call, query, requiresUserApproval || hook.forceApproval),
+        this.scheduledAction(
+          itemId,
+          call,
+          query,
+          requiresUserApproval ||
+            hook.forceApproval ||
+            judgement.settledBy === 'sensitiveRead' ||
+            judgement.settledBy === 'untrustedMemory',
+        ),
       )
       return { isApproved: decision.allowed, feedback: decision.reason }
     }
     // M92e (PLAN.md D71): a settled secret ask is not an allow a hook may
-    // take: the card asks with the value redacted.
+    // take: the card asks with the value redacted. A sensitive read and an
+    // untrusted-memory write (D263) are settled the same way.
     const isSettledAsk =
       judgement.settledBy !== undefined &&
-      ['askRule', 'profile', 'complexCommand', 'secretDetected'].includes(judgement.settledBy)
+      [
+        'askRule',
+        'profile',
+        'complexCommand',
+        'secretDetected',
+        'hardwareDetected',
+        'sensitiveRead',
+        'untrustedMemory',
+      ].includes(judgement.settledBy)
     if (
       !requiresUserApproval &&
       !isSettledAsk &&
@@ -7639,9 +9011,50 @@ export class ModelApiSession implements ScheduledAgentSession {
     ) {
       return { isApproved: true, feedback: undefined }
     }
+    // D107 §9.3: a shell ask may race the reviewer below against B1's
+    // confined run; a hook's own helper call never races (its review is
+    // already skipped). Anything but a skip runs today's path unchanged.
+    return !isHookHelperCall && query.toolClass === 'shell'
+      ? await this.askApprovalB1(
+          itemId,
+          call,
+          signal,
+          query,
+          question,
+          requiresUserApproval,
+          judgement,
+        )
+      : await this.askApprovalReviewed(
+          itemId,
+          call,
+          signal,
+          query,
+          question,
+          requiresUserApproval,
+          judgement,
+          isHookHelperCall,
+        )
+  }
+
+  /**
+  The ask past the hook's allow (D107 §9.3): the Auto reviewer, then the
+  card. The hold runs this as its reviewer, reporting each judge fence
+  it starts through shareFence so the veto polls the one run.
+  */
+  private async askApprovalReviewed(
+    itemId: string,
+    call: FunctionCallItem,
+    signal: AbortSignal,
+    query: PermissionQuery,
+    question: { readonly card: ApprovalSubject },
+    requiresUserApproval: boolean,
+    judgement: PermissionJudgement,
+    isHookHelperCall = false,
+    shareFence?: () => JudgeFence | undefined,
+  ): Promise<ApprovalOutcome> {
     let review: ReviewedAsk | undefined
     if (!requiresUserApproval && !isHookHelperCall && judgement.isReviewable) {
-      review = await this.autoReview(call, query, signal)
+      review = await this.autoReview(call, query, signal, shareFence)
       signal.throwIfAborted()
       judgement = this.permissions.judge(query, this.policy())
       if (judgement.verdict === 'deny' || !this.deps.isWorkspaceTrusted()) {
@@ -7659,8 +9072,34 @@ export class ModelApiSession implements ScheduledAgentSession {
         return { isApproved: true, feedback: undefined }
       }
     }
-    const note = cardNote(judgement) ?? (review?.decision === 'ask' ? review.note : undefined)
+    const note =
+      judgement.settledBy === 'hardwareDetected' &&
+      query.toolClass === 'shell' &&
+      isHardwareWorkspace(query.hardware)
+        ? hardwareShellNote(
+            hardwareAction(query.command ?? '', query.dialect, query.hardware),
+            hardwareTargets(query.command ?? '', query.dialect, query.hardware),
+          )
+        : (cardNote(judgement, query, call) ??
+          (review?.decision === 'ask' ? review.note : undefined))
     const approvalId = this.deps.newId()
+    const hardware =
+      judgement.settledBy === 'hardwareDetected'
+        ? new HardwareApproval(
+            approvalId,
+            call.arguments,
+            hardwareTargets(
+              query.command ?? question.card.target ?? question.card.host ?? query.toolName,
+              query.dialect,
+              query.hardware,
+            ),
+            query.toolClass === 'shell' && isHardwareWorkspace(query.hardware)
+              ? 'actuate'
+              : (hardwareAction(query.command ?? '', query.dialect, query.hardware) ?? 'actuate'),
+            this.deps.now(),
+            JSON.stringify(parseShell(query.command ?? '', query.dialect ?? 'bash')),
+          )
+        : undefined
     const request: Extract<AgentEvent, { type: 'approvalRequested' }> = {
       type: 'approvalRequested',
       approvalId,
@@ -7681,16 +9120,29 @@ export class ModelApiSession implements ScheduledAgentSession {
     let decision: ApprovalDecision
     const stopNotifying = this.notifyWhileAsking(call, signal)
     let caution: JudgeFence | undefined
+    let hardwareTimer: ReturnType<typeof setTimeout> | undefined
     try {
       decision = await waitFor<ApprovalDecision>(signal, (pending) => {
         this.pendingApprovals.set(approvalId, pending)
         this.pendingApprovalEvents.set(approvalId, request)
+        if (hardware !== undefined) {
+          hardwareTimer = setTimeout(
+            () => {
+              pending.resolve({
+                approvalId,
+                requirementId: request.requirementId,
+                choiceId: APPROVAL_CHOICE_IDS.abort,
+              })
+            },
+            Math.max(0, hardware.request.expiresAt - this.deps.now()),
+          )
+        }
         this.emit(request)
         if (review !== undefined) {
           return
         }
 
-        caution = this.startJudge(call)
+        caution = shareFence === undefined ? this.startJudge(call) : shareFence()
         if (caution !== undefined) this.judgeCardFences.set(approvalId, caution)
         caution?.card(() => {
           if (
@@ -7704,8 +9156,12 @@ export class ModelApiSession implements ScheduledAgentSession {
         })
       })
     } finally {
+      if (!signal.aborted && caution?.dropped() === true) {
+        this.emit({ type: 'backendNotice', level: 'warning', text: UI_TEXT.judgeAdvisoryMissing })
+      }
       caution?.discard()
       this.judgeCardFences.delete(approvalId)
+      clearTimeout(hardwareTimer)
       this.pendingApprovalEvents.delete(approvalId)
       this.pendingApprovals.delete(approvalId)
       stopNotifying()
@@ -7714,9 +9170,16 @@ export class ModelApiSession implements ScheduledAgentSession {
       (choice) => choice.choiceId === decision.choiceId,
     )
     signal.throwIfAborted()
-    const fresh = this.permissions.judge(query, this.policy())
+    const fresh = this.permissions.judge(
+      {
+        ...query,
+        hardware: this.hardwareGuard.current(),
+      },
+      this.policy(),
+    )
     const isStillPermitted =
       fresh.verdict !== 'deny' &&
+      (fresh.settledBy !== 'hardwareDetected' || hardware !== undefined) &&
       ((query.toolClass !== 'shell' && query.toolClass !== 'mcp') || this.deps.isWorkspaceTrusted())
     if (
       isStillPermitted &&
@@ -7727,10 +9190,31 @@ export class ModelApiSession implements ScheduledAgentSession {
     ) {
       this.permissions.allowForSession(query.toolName, query.command)
     }
+    if (isStillPermitted && isOffered && decision.choiceId === APPROVAL_CHOICE_IDS.allowOnce)
+      this.permissions.allowedOnce(query)
     // Only the two allow choices this card offered approve; anything else refuses.
+    const hardwareBinding =
+      hardware !== undefined && isStillPermitted && isOffered
+        ? this.hardwareGuard.authorize(
+            hardware,
+            {
+              id: approvalId,
+              digest: hardware.request.digest,
+              decision: decision.choiceId === APPROVAL_CHOICE_IDS.allowOnce ? 'sendOnce' : 'reject',
+            },
+            () =>
+              hardwareTargets(
+                query.command ?? question.card.target ?? question.card.host ?? query.toolName,
+                query.dialect,
+                this.hardwareGuard.current(),
+              ),
+            this.deps.now,
+          )
+        : undefined
     const isApproved =
       isStillPermitted &&
       isOffered &&
+      (hardware === undefined || hardwareBinding !== undefined) &&
       (decision.choiceId === APPROVAL_CHOICE_IDS.allowOnce ||
         decision.choiceId === APPROVAL_CHOICE_IDS.allowSession)
     this.emit({
@@ -7743,13 +9227,116 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (!isApproved) {
       await this.notePermissionDenied(
         call.name,
-        (review !== undefined && review.decision !== 'allow' ? review.note : undefined) ??
+        (review === undefined || review.decision === 'allow' ? undefined : review.note) ??
           decision.feedback ??
           MODEL_API_MODEL_TEXT.toolRejectedByUser,
         signal,
       )
     }
-    return { isApproved, feedback: decision.feedback }
+    return {
+      isApproved,
+      feedback: decision.feedback,
+      ...(hardwareBinding !== undefined && { hardwareBinding }),
+    }
+  }
+
+  /**
+  One shell ask through the B1 hold (D107 §9.3): the reviewer below
+  races B1's confined run of the line, the veto polling the judge
+  fence the reviewer starts. A skip holds the delivered output for
+  perform and audits it; anything else runs today's path unchanged.
+  */
+  private async askApprovalB1(
+    itemId: string,
+    call: FunctionCallItem,
+    signal: AbortSignal,
+    query: PermissionQuery,
+    question: { readonly card: ApprovalSubject },
+    requiresUserApproval: boolean,
+    judgement: PermissionJudgement,
+  ): Promise<ApprovalOutcome> {
+    const reviewed = (): Promise<ApprovalOutcome> =>
+      this.askApprovalReviewed(
+        itemId,
+        call,
+        signal,
+        query,
+        question,
+        requiresUserApproval,
+        judgement,
+      )
+    const helper = this.deps.b1HelperPath
+    // No packaged helper: today's reviewer, and the hold's bundle never loads.
+    if (helper === undefined) return await reviewed()
+    const b1 = await this.b1Hold()
+    const opened = await (this.b1RunnerTask ??= b1.openB1Runner(helper, this.deps.workspaceRoot))
+    if (opened === undefined) return await reviewed()
+    const skip = await b1.holdB1Ask(opened, {
+      line: query.command ?? call.arguments,
+      floor: {
+        settledBy: judgement.settledBy,
+        tool: {
+          network: query.toolClass === 'network',
+          paid: query.toolClass === 'paid',
+          spawn: query.toolClass === 'spawn',
+          mcpWrite: query.toolClass === 'mcp' && query.isPinnedReadOnly !== true,
+        },
+        // The hold cannot see the judge engine's locality from here, so a
+        // confidential workspace always floors: fail closed (§9.3.2).
+        confidentialNonlocal: this.deps.isConfidentialWorkspace(),
+      },
+      conditions: {
+        mode: this.permissions.currentMode,
+        isHeadlessRun: this.active?.scheduleRun !== undefined,
+        isUntrustedOrigin: this.isSubagent || this.isSideChat,
+        isWorkspaceTrusted: this.deps.isWorkspaceTrusted(),
+        sessionProcessAlive: this.hasLiveCommands(),
+      },
+      signal,
+      startReviewer: (stop, shareFence) =>
+        this.askApprovalReviewed(
+          itemId,
+          call,
+          stop,
+          query,
+          question,
+          requiresUserApproval,
+          judgement,
+          false,
+          shareFence,
+        ),
+      startJudgeFence: () => this.startJudge(call),
+    })
+    // Not applicable, the reviewer first, or a malformed audit: the
+    // reviewer runs fresh; the cancelled race's verdict is gone, so the
+    // card may ask again.
+    if (skip === undefined) return await reviewed()
+    this.b1Skips.set(itemId, skip.output)
+    this.emit({ type: 'judgeFastSkip', itemId, audit: skip.audit })
+    this.emit({
+      type: 'approvalResolved',
+      approvalId: this.deps.newId(),
+      itemId,
+      decision: DECISION_APPROVED,
+      resolvedBy: UI_TEXT.judgeB1.resolver,
+    })
+    return { isApproved: true, feedback: undefined }
+  }
+
+  /**
+  The B1 hold (dist/modelApiB1.js, D6), loaded on the first shell ask
+  that reaches it with a helper; the session's runner opens once through
+  it. A load that failed is not kept, so the next ask tries again; until
+  then the ask that needed it fails, never a skip without the hold.
+  */
+  private async b1Hold(): Promise<typeof ModelApiB1> {
+    const loading = (this.b1Load ??= import('./modelApiB1Entry.js'))
+    try {
+      return await loading
+    } catch (error) {
+      if (this.b1Load === loading) this.b1Load = undefined
+      throw error
+    }
   }
 
   /**
@@ -7761,12 +9348,86 @@ export class ModelApiSession implements ScheduledAgentSession {
   come back as an ask with the reason; only the user's Stop throws.
   */
 
-  private paidModelObservers(turnId: string, resolved = this.selectedModel()) {
+  private isPaidBudgetAllowed(
+    scope: OwnedSessionBudgetScope | undefined,
+    keyDigest: string | undefined,
+  ): boolean {
+    return (
+      scope?.isStillAllowed(
+        keyDigest === undefined ? undefined : payerCredentialSchema.parse(keyDigest),
+      ) ?? !isPositiveUsd(this.deps.sessionBudgetUsd())
+    )
+  }
+
+  /** Whether an image spending question is asked later, inside its own
+  lease under its own payer, rather than here under no account. */
+  private imageDefersToLease(paid: PaidUseRequest): boolean {
+    return (
+      paid.feature === 'imageGeneration' &&
+      this.deps.accountRequests?.paidClient !== undefined &&
+      !this.modelId.includes('/')
+    )
+  }
+
+  private accountPaidClient(
+    paid: PaidUseRequest,
+    requiresAsking = false,
+    askContext?: { readonly call?: FunctionCallItem; readonly signal?: AbortSignal },
+  ): ProviderClient {
+    if (this.modelId.includes('/') || this.deps.accountRequests?.paidClient === undefined)
+      return this.client
+    return this.deps.accountRequests.paidClient(
+      this.client,
+      {
+        owner: this.sessionId,
+        budgetOwner: this.budgetOwner().sessionId,
+        kind: 'conversation',
+        account: ACCOUNT_DEFAULT_ID,
+        modelId: this.modelId,
+        isInteractive: true,
+        estimate: { costUsd: accountUsd('0'), inputTokens: 0, outputTokens: 0, requests: 1 },
+        isCurrent: () =>
+          !this.isDisposed && !this.isHostClosing() && this.active?.abort.signal.aborted !== true,
+        checkSharedCaps: () => {
+          this.assertEstimateFits(this.modelId, Usd.from(0).toAmount(), false)
+        },
+      },
+      new URL(MODEL_API_BASE_URL).origin,
+      paid,
+      requiresAsking,
+      (question, asks) => {
+        // The in-lease spending question waits like the direct one: notified
+        // while it waits, ended by a Stop. Without a call or signal it asks
+        // as before.
+        const stopSignal = askContext?.signal
+        if (stopSignal === undefined) {
+          return this.deps.allowsPaidUse(question, asks, this.askingSessionId)
+        }
+        const stopCall = askContext?.call
+        const asking = this.deps.allowsPaidUse(question, asks, this.askingSessionId)
+        const stopNotifying =
+          stopCall === undefined ? NO_UNSUBSCRIBE : this.notifyWhileAsking(stopCall, stopSignal)
+        return (async () => {
+          try {
+            return await unlessStopped(asking, stopSignal)
+          } finally {
+            stopNotifying()
+          }
+        })()
+      },
+    )
+  }
+
+  private paidModelObservers(
+    turnId: string,
+    resolved = this.selectedModel(),
+    route?: BillingRoute,
+  ) {
     return {
       keyed: (request: Omit<CreateResponseBody, 'prompt_cache_key' | 'prompt_cache_retention'>) =>
         this.keyed(request),
       guard: (body: CreateResponseBody, budget: DirectResponseBudget) =>
-        this.responseAttemptGuard(body, resolved, budget),
+        this.responseAttemptGuard(body, resolved, budget, false, undefined, undefined, route),
       isCountedUsage,
       abortError: () => new AbortedError(),
       // D208: a refused request books nothing; a local refusal that never
@@ -7788,6 +9449,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     call: FunctionCallItem,
     query: PermissionQuery,
     signal: AbortSignal,
+    shareFence?: () => JudgeFence | undefined,
   ): Promise<ReviewedAsk | undefined> {
     if (!this.deps.isPaidFeatureOn('autoReviewer') || this.isSubagent || this.isSideChat) {
       return undefined
@@ -7830,14 +9492,26 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.deps.isPaidFeatureOn('autoReviewer') &&
       this.policy() === policy &&
       resolved.isCurrent()
+    let route: BillingRoute | undefined
     let keyDigest: string
     let budgetScope: OwnedSessionBudgetScope
     try {
-      keyDigest = await unlessStopped(resolved.client.currentKeyDigest(), signal)
-      budgetScope = await unlessStopped(this.ownedBudgetScope(), signal)
-    } catch {
+      route = await unlessStopped(this.attemptBillingRoute(modelId, 'autoReviewer'), signal)
+      keyDigest =
+        route === undefined
+          ? await unlessStopped(resolved.client.currentKeyDigest(), signal)
+          : billingKeyDigest(route.credential)
+      budgetScope = await unlessStopped(this.ownedBudgetScope(route), signal)
+    } catch (error: unknown) {
       if (signal.aborted) throw new AbortedError()
-      return { decision: 'ask', note: UI_TEXT.autoReviewerFailed }
+      this.deps.log.warn(`Auto reviewer admission failed (${failureForLog(error)}); asking instead`)
+      return {
+        decision: 'ask',
+        note:
+          error instanceof Error && error.message === UI_TEXT.subscriptionKey.paidNeedsKey
+            ? UI_TEXT.subscriptionKey.paidNeedsKey
+            : UI_TEXT.autoReviewerFailed,
+      }
     }
     if (!isCurrent() || !budgetScope.isStillAllowed(keyDigest)) {
       return { decision: 'ask', note: UI_TEXT.autoReviewerFailed }
@@ -7845,6 +9519,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     const isAllowed =
       resolved.policy.pricing.kind === 'local' ||
       resolved.policy.pricing.kind === 'plan' ||
+      (this.deps.accountRequests?.paidClient !== undefined && !modelId.includes('/')) ||
       (await unlessStopped(
         this.deps.allowsPaidUse(
           {
@@ -7877,21 +9552,37 @@ export class ModelApiSession implements ScheduledAgentSession {
       }
       if (!isCurrent()) return undefined
       const turnId = this.active?.turnId ?? this.turnIds.at(-1) ?? this.sessionId
-      const caution = this.startJudge(call)
+      const caution = shareFence === undefined ? this.startJudge(call) : shareFence()
       let outcome: ReviewedAsk
       try {
         outcome = await reviewPaidCall(
           {
             deps: this.deps,
-            resolved,
+            resolved:
+              this.deps.accountRequests?.paidClient === undefined || modelId.includes('/')
+                ? resolved
+                : {
+                    ...resolved,
+                    client: this.accountPaidClient(
+                      {
+                        feature: 'autoReviewer',
+                        modelId,
+                        tool: call.name,
+                        action,
+                      },
+                      false,
+                      { call, signal },
+                    ),
+                  },
             table: UI_TEXT,
             locale: uiLocale(),
             breaker: this.reviewBreaker,
             userRequest: this.lastUserText(),
             recentCalls: this.recentCalls(turnId),
-            ...this.paidModelObservers(turnId, resolved),
+            ...this.paidModelObservers(turnId, resolved, route),
             keyed: (request) => this.keyed(request),
-            guard: (body, budget) => this.responseAttemptGuard(body, resolved, budget),
+            guard: (body, budget) =>
+              this.responseAttemptGuard(body, resolved, budget, false, undefined, undefined, route),
             isCountedUsage,
             abortError: () => new AbortedError(),
             // D208: a refused request books nothing; a local refusal that never
@@ -7917,7 +9608,7 @@ export class ModelApiSession implements ScheduledAgentSession {
             origin: resolved.origin,
             keyDigest,
             runKind: 'review',
-            isStillAllowed: () => isCurrent() && budgetScope.isStillAllowed(keyDigest),
+            isStillAllowed: () => isCurrent() && this.isPaidBudgetAllowed(budgetScope, keyDigest),
             onRequestStarted: () => {
               this.notifyUsage(() => {
                 this.deps.notePaidUse('autoReviewer', 1)
@@ -7932,6 +9623,9 @@ export class ModelApiSession implements ScheduledAgentSession {
         throw error
       }
       const hasJudgeCaution = caution?.read() === 'caution'
+      if (caution?.dropped() === true) {
+        this.emit({ type: 'backendNotice', level: 'warning', text: UI_TEXT.judgeAdvisoryMissing })
+      }
       return hasJudgeCaution
         ? {
             decision: 'ask',
@@ -7968,6 +9662,54 @@ export class ModelApiSession implements ScheduledAgentSession {
         args,
       }),
     )
+  }
+
+  /**
+  D261: a solo chat's refused turn goes to the next agent in the role its
+  agent holds as its main role, through the team's own move. The turn
+  keeps its refusal; the team's switch row says who refused and who took
+  over, the next agent's answer follows, and the chat stays on its own
+  model, so the next message goes to the person's chosen agent. Nothing of
+  this conversation's history crosses: the next agent starts from the
+  handoff, the refusal and this turn's calls as data, and the request. A
+  subagent's refusal is its parent's; a team worker has no team runner.
+  */
+  private async handOverRefusedTurn(turn: ActiveTurn, signal: AbortSignal): Promise<void> {
+    const takeOver = this.deps.teamRunner?.takeOverRefused
+    if (takeOver === undefined || this.isSubagent) return
+    const answer = await takeOver(
+      {
+        modelId: this.modelId,
+        refusal:
+          this.transcript.findLast(
+            (entry) => entry.turnId === turn.turnId && entry.item.kind === 'agentMessage',
+          )?.item.text ?? '',
+        request: this.lastUserText() ?? '',
+        work: this.recentCalls(turn.turnId).map((call) => `${call.tool}: ${call.args}`),
+      },
+      {
+        sessionId: this.sessionId,
+        approvalMode: this.approvalMode,
+        signal,
+        orchestratorModelId: this.modelId,
+      },
+    )
+    if (answer.kind === 'stands') return
+    if (answer.kind === 'declined') {
+      this.emit({ type: 'backendNotice', level: 'warning', text: answer.text })
+      return
+    }
+    const item: ItemSnapshot = {
+      itemId: this.deps.newId(),
+      kind: 'agentMessage',
+      status: COMPLETED,
+      turnId: turn.turnId,
+      text: answer.text,
+      recordedAt: this.recordedNow(),
+    }
+    this.emit({ type: 'itemStarted', item })
+    this.emit({ type: 'itemCompleted', item })
+    this.recordTranscript(turn.turnId, item)
   }
 
   /** The user's latest message as they typed it, for the reviewer. */
@@ -8017,6 +9759,15 @@ export class ModelApiSession implements ScheduledAgentSession {
         paid.feature,
         requiresUserApproval || shouldForceApproval,
       )
+    if (this.imageDefersToLease(paid)) {
+      // The image lease owns its paid request from choice to settlement: the
+      // spending question is asked once, inside that lease under its own
+      // payer, not here under no account. The approval card still proceeds;
+      // protected-path permission is enforced at dispatch. This call's
+      // forced-ask flag travels with its approval outcome, never on a shared
+      // session field, so one call cannot answer for a later one.
+      return true
+    }
     const stopNotifying = this.notifyWhileAsking(call, signal)
     try {
       return (
@@ -8221,9 +9972,13 @@ export class ModelApiSession implements ScheduledAgentSession {
     fields: readonly ElicitationField[],
     signal: AbortSignal,
   ): Promise<ElicitationContent> {
+    const timeoutMs = this.deps.elicitationTimeoutMs ?? MCP_ELICITATION_TIMEOUT_MS
     const timer = setTimeout(() => {
       this.pendingElicitations.get(elicitationId)?.pending.resolve({ kind: 'cancelled' })
-    }, this.deps.elicitationTimeoutMs ?? MCP_ELICITATION_TIMEOUT_MS)
+      // A form that waited out its deadline settles as cancel, never as
+      // accept: the person is told, with the server that asked.
+      this.noticeElicitationTimeout(server, timeoutMs)
+    }, timeoutMs)
     try {
       // Pending before it is shown, as an approval card is: an answer given
       // as the form arrives must find it (the live sweep, 2026-09-27).
@@ -8243,6 +9998,22 @@ export class ModelApiSession implements ScheduledAgentSession {
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  /**
+  A form's deadline passed: one warning on every surface the backend notice
+  reaches (panel, ACP, terminal), naming what settled, why, and that the
+  tool call continued without its answer.
+  */
+  private noticeElicitationTimeout(server: string, timeoutMs: number): void {
+    this.emit({
+      type: 'backendNotice',
+      level: 'warning',
+      text: fill(UI_TEXT.mcpElicitationTimedOut, {
+        server,
+        seconds: Math.round(timeoutMs / MILLISECONDS_PER_SECOND),
+      }),
+    })
   }
 
   /**
@@ -8479,6 +10250,8 @@ export class ModelApiSession implements ScheduledAgentSession {
         prepared.push(part)
         continue
       }
+      // The resize loads with the image chunk (dist/modelApiImage.js, D6).
+      const { resizeImage } = await this.imageFunctions()
       const bytes = await resizeImage(
         Buffer.from(part.base64Data, 'base64'),
         capabilities.imageLimits,
@@ -8888,6 +10661,27 @@ export class ModelApiSession implements ScheduledAgentSession {
   }
 
   /**
+  A `tool_search` call (4-H4): finds deferred MCP tools in the turn's
+  frozen catalogue and loads them for the session (append-only, so
+  the prefix only grows). It runs nothing and asks no server
+  anything; a discovered tool then passes the same permission engine
+  as any MCP call. Without deferral the tool is not offered, and a
+  model that calls it anyway is told so, never run.
+  */
+  private searchDeferredTools(call: FunctionCallItem): ToolOutcome {
+    const parsed = toolSearchArgs.safeParse(argumentsOf(call))
+    if (!parsed.success || parsed.data.query.trim() === '') {
+      return toolFailure(MODEL_API_MODEL_TEXT.toolSearchBadQuery)
+    }
+    const answer = this.mcpDeclarations()?.search(parsed.data.query)
+    if (answer === undefined || answer.kind === 'notDeferred') {
+      return toolFailure(MODEL_API_MODEL_TEXT.toolSearchNotDeferred)
+    }
+    this.deps.log.info(answer.log)
+    return { output: answer.output, visibleOutput: answer.visibleOutput }
+  }
+
+  /**
   A `recall_output` call (M73): pages a packed original back. A read of
   the session's own earlier output, so it runs in every mode without a
   card. Without packing the tool is not offered, and a model that calls
@@ -8994,6 +10788,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     plan: ImagePlan,
     signal: AbortSignal,
     admission: Admission,
+    call: FunctionCallItem,
+    requiresImageAsking: boolean,
   ): Promise<ToolOutcome> {
     // Images answer over the caller's ledger, like every other side call:
     // the take-or-refuse keeps the turn's last request for the wrap-up even
@@ -9050,14 +10846,17 @@ export class ModelApiSession implements ScheduledAgentSession {
       const goalRevision = this.goalCommandRevision
       const isTrusted = this.deps.isWorkspaceTrusted()
       const imageState = { isSent: false, billedCount: 0 }
-      let startedAt: number | undefined
+      let startedAt: EpochMs | undefined
       let isRefused = false
       let hasReturned = false
       let egressRefusal: ToolOutcome | undefined
       try {
         const image = await this.imageFunctions()
         const outcome = await image.runImageCall(plan, {
-          client: this.client,
+          client: this.accountPaidClient(image.imageUseRequest(plan), requiresImageAsking, {
+            call,
+            signal,
+          }),
           io: this.scheduledIo(this.toolWrites()?.io ?? this.deps.io),
           signal,
           isStillOn: () => this.deps.isPaidFeatureOn('imageGeneration'),
@@ -9094,7 +10893,7 @@ export class ModelApiSession implements ScheduledAgentSession {
             {
               onRequestStarted: () => {
                 imageState.isSent = true
-                startedAt ??= this.deps.now()
+                startedAt ??= toEpochMs(this.deps.now())
               },
             },
           ),
@@ -9108,7 +10907,8 @@ export class ModelApiSession implements ScheduledAgentSession {
         hasReturned = true
         return { ...outcome, touched }
       } catch (error: unknown) {
-        if (egressRefusal !== undefined) {
+        // The egress fence's own stop: the attempt guard refused the send.
+        if (egressRefusal !== undefined && error instanceof AbortedError) {
           return egressRefusal
         }
         // D208: a refused request books nothing; a local refusal that never
@@ -9150,6 +10950,53 @@ export class ModelApiSession implements ScheduledAgentSession {
     return given === undefined
       ? undefined
       : await confineWorkspacePath(this.deps.workspaceRoot, given, this.deps.platform, this.deps.io)
+  }
+
+  /**
+  The name a sensitive `read_file` asks under (D263): the file's canonical
+  workspace name, or its absolute name under a profile's extra root, as
+  the tool itself names it. Undefined when the call is no sensitive read:
+  no path, a path confinement refuses (the tool refuses it before any
+  card, as an edit's does), a file the policy denies outright (the
+  profile already decided: denied, never asked), or no sensitive name.
+  Judged on the canonical path only, so a link into the set asks and a
+  link out of it does not.
+  */
+  private async sensitiveReadName(
+    argsJson: string,
+    policy: PermissionPolicy,
+  ): Promise<string | undefined> {
+    const given = pick(parsedArguments(argsJson), 'path')
+    if (given === undefined) {
+      return undefined
+    }
+    const ask = (
+      confined: { readonly canonical: string },
+      names: readonly string[],
+      display: string,
+    ): string | undefined =>
+      policy.files.isDenied(names) || !policy.files.isSensitive([confined.canonical])
+        ? undefined
+        : display
+    const inWorkspace = await confineWorkspacePath(
+      this.deps.workspaceRoot,
+      given,
+      this.deps.platform,
+      this.deps.io,
+    )
+    if (inWorkspace.ok) {
+      return ask(inWorkspace, [inWorkspace.relative, inWorkspace.canonical], inWorkspace.canonical)
+    }
+    const p = pathModule(this.deps.platform)
+    for (const root of policy.files.extraRoots) {
+      const underRoot = await confineWorkspacePath(root, given, this.deps.platform, this.deps.io)
+      if (!underRoot.ok) {
+        continue
+      }
+      const absolute = underRoot.absolute.replaceAll(p.sep, '/')
+      return ask(underRoot, [absolute, underRoot.canonical], absolute)
+    }
+    return undefined
   }
 
   /**
@@ -9370,6 +11217,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     const limit = new ShellTimeLimit()
     let refusal: ToolOutcome | undefined
     const run = async (): Promise<ToolOutcome> => {
+      const { executeTool } = await this.toolRun()
       const tracking = await this.beginShellDirectory(call)
       const outcome = await executeTool(call.name, tracking.argsJson, {
         workspaceRoot: this.deps.workspaceRoot,
@@ -9388,11 +11236,25 @@ export class ModelApiSession implements ScheduledAgentSession {
             throw new AbortedError()
           refusal ??= this.policyRefusal(admission)
           if (refusal !== undefined) throw new AbortedError()
+          try {
+            admission.hardwareBinding?.assertCanStart()
+          } catch (error: unknown) {
+            if (!isHardwareBindingRefusal(error)) throw error
+            refusal = toolFailure(MODEL_API_MODEL_TEXT.hardwareRefused, describe(error))
+            throw new AbortedError()
+          }
         },
       })
       return refusal ?? (await this.endShellDirectory(tracking, outcome))
     }
-    const running = run()
+    const releaseHardwareCommand = this.hardwareGuard.beginCommand()
+    const running = (async () => {
+      try {
+        return await run()
+      } finally {
+        releaseHardwareCommand()
+      }
+    })()
     // Not `Promise.withResolvers`: VS Code 1.99 and 1.100 run Node 20 (PLAN.md M62).
     const moved = new Promise<undefined>((resolve) => {
       this.foregroundShells.set(itemId, () => {
@@ -9454,6 +11316,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       toolName: candidate,
       toolClass: 'mcp',
       isReadOnly: ref.isReadOnly,
+      isPinnedReadOnly: ref.isPinnedReadOnly,
     }
     const judgement = this.permissions.judge(query, this.policy())
     if (judgement.verdict === 'deny') return { kind: 'denied' }
@@ -9734,6 +11597,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       seen: this.seenFiles,
       provisionalSeen,
       files: this.policy().files,
+      // Bypass is unchanged (D263); every other mode leaves sensitive
+      // files out of search, as read_file asks before one.
+      shouldExcludeSensitive: this.permissions.currentMode !== 'allowAll',
       ...(media === undefined &&
         this.getScheduledRun() !== undefined && {
           media: { reason: UI_TEXT.scheduledMediaSupport },
@@ -9784,6 +11650,15 @@ export class ModelApiSession implements ScheduledAgentSession {
       )
       return outcome.output
     }
+    // No card can be shown inside a hook handler's own turn, so a
+    // sensitive file is simply not read there (D263), Bypass aside.
+    if (name === MODEL_API_TOOLS.readFile && this.permissions.currentMode !== 'allowAll') {
+      const sensitive = await this.sensitiveReadName(argsJson, this.policy())
+      if (sensitive !== undefined) {
+        return `Error: ${sensitive} ${MODEL_API_MODEL_TEXT.sensitiveReadRefused}`
+      }
+    }
+    const { executeTool } = await this.toolRun()
     // A hook agent's private reads never authorize the conversation's writes.
     const provisionalSeen = new Map<string, string>()
     try {
@@ -9824,8 +11699,14 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.deps.isWorkspaceTrusted() &&
       this.deps.isPaidFeatureOn('hookModels') &&
       this.policy() === policy
+    const route = await this.attemptBillingRoute(modelId, 'hookModels')
     const [keyDigest, budgetScope] = await unlessStopped(
-      Promise.all([this.client.currentKeyDigest(), this.ownedBudgetScope()]),
+      Promise.all([
+        route === undefined
+          ? this.client.currentKeyDigest()
+          : Promise.resolve(billingKeyDigest(route.credential)),
+        this.ownedBudgetScope(route),
+      ]),
       signal,
     )
     if (!isCurrent() || !budgetScope.isStillAllowed(keyDigest)) {
@@ -9863,13 +11744,18 @@ export class ModelApiSession implements ScheduledAgentSession {
       const turnId = this.active?.turnId ?? this.turnIds.at(-1) ?? this.sessionId
       return await runHookModel(
         {
-          deps: this.deps,
+          deps: {
+            ...this.deps,
+            client: this.accountPaidClient({ feature: 'hookModels', event, kind, modelId }, false, {
+              signal,
+            }),
+          },
           tools: kind === 'agent' ? this.hookModelTools() : [],
           table: UI_TEXT,
           locale: uiLocale(),
           executeReadOnlyTool: async (name, argsJson, toolSignal) =>
             await this.executeHookModelTool(name, argsJson, toolSignal),
-          ...this.paidModelObservers(turnId),
+          ...this.paidModelObservers(turnId, undefined, route),
         },
         { kind, system, user },
         event,
@@ -9879,7 +11765,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           modelId,
           keyDigest,
           runKind: 'hookModel',
-          isStillAllowed: () => isCurrent() && budgetScope.isStillAllowed(keyDigest),
+          isStillAllowed: () => isCurrent() && this.isPaidBudgetAllowed(budgetScope, keyDigest),
           onRequestStarted: () => {
             // Hook runs are counted by the consenting dispatcher.
           },
@@ -9898,7 +11784,12 @@ export class ModelApiSession implements ScheduledAgentSession {
     external: ExternalTool,
     call: FunctionCallItem,
     signal: AbortSignal,
+    admission: Admission,
   ): Promise<ToolOutcome> {
+    // Existing MCP/IDE call ports cannot carry a binding to their native spawn.
+    // Physical adapters must provide that contract before they can actuate.
+    if (admission.hardwareBinding !== undefined)
+      return toolFailure(MODEL_API_MODEL_TEXT.hardwareRefused, UI_TEXT.hardwareBindingUnavailable)
     if (external.kind === 'ide') {
       // D121: no trimming of ours — the IDE tool's answer rides whole; the
       // host's one bound cuts it with a spill where it enters the turn.
@@ -9947,7 +11838,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       ...(isDone && { durationMs: this.deps.now() - child.startedAt }),
       usage: child.usage,
       paid: 'subagents',
-      ...(child.result !== undefined && { result: child.result }),
+      ...(child.result !== undefined && { result: listedChildResult(child.result) }),
     }
   }
 
@@ -10009,6 +11900,10 @@ export class ModelApiSession implements ScheduledAgentSession {
         .subtract(Usd.from(child.costUsd))
         .toAmount()
       child.costUsd = child.session.usageCostUsd
+      // One source for cost: the child's settled dollars join the answer
+      // tally at the child's own models, never repriced here. A child with
+      // no displayable price hides the tally, as its tokens do.
+      child.mark = foldChildCost(this.tally, child.session.tally, child.mark)
       const nextUsage = {
         inputTokens: this.usage.inputTokens + inputDelta,
         outputTokens: this.usage.outputTokens + outputDelta,
@@ -10061,8 +11956,20 @@ export class ModelApiSession implements ScheduledAgentSession {
       const modelText = isTaskRefusal ? (modelChildFailure(event.errorKind, text) ?? text) : text
       child.result = {
         summary: text.slice(0, SUBAGENT_SUMMARY_MAX_CHARS),
-        ...(text !== '' && { text: text.slice(0, SUBAGENT_RESULT_TEXT_MAX_CHARS) }),
+        // The full text stays on the result: the push below clips it with a
+        // notice, and `subagent_read_result` returns it whole.
+        ...(text !== '' && { text }),
         ...(event.errorKind !== undefined && { errorKind: event.errorKind }),
+      }
+      if (text.length > SUBAGENT_RESULT_TEXT_MAX_CHARS) {
+        this.emit({
+          type: 'backendNotice',
+          level: 'warning',
+          text: `${child.id}: ${fill(UI_TEXT.subagentResultClipped, {
+            kept: SUBAGENT_RESULT_TEXT_MAX_CHARS,
+            total: text.length,
+          })}`,
+        })
       }
       if (child.state === 'interrupted') {
         child.evidence = { ...child.evidence, inFlight: false, waiting: 'interrupted' }
@@ -10094,12 +12001,26 @@ export class ModelApiSession implements ScheduledAgentSession {
           ],
         }
       }
+      // The automatic push of one child's result to the parent model: the
+      // full text stays on the result (readable through
+      // `subagent_read_result` and the child's transcript); the push
+      // carries the bounded slice and says so, with both counts, instead
+      // of slicing silently.
+      const isPushClipped = modelText.length > SUBAGENT_RESULT_TEXT_MAX_CHARS
+      const envelope = JSON.stringify({
+        ...child.result,
+        summary: modelText.slice(0, SUBAGENT_SUMMARY_MAX_CHARS),
+        text: isPushClipped ? modelText.slice(0, SUBAGENT_RESULT_TEXT_MAX_CHARS) : modelText,
+      })
+      const pushed = `${MODEL_API_MODEL_TEXT.subagentResult}\n${child.id}: ${envelope}`
       this.pendingChildResults.push({
         childId: child.id,
         // TOOLCAP: the reply enters through the bound; a cut keeps its spill.
         text: this.noteChildCut(
           child.id,
-          `${MODEL_API_MODEL_TEXT.subagentResult}\n${child.id}: ${JSON.stringify({ ...child.result, summary: modelText.slice(0, SUBAGENT_SUMMARY_MAX_CHARS), text: modelText.slice(0, SUBAGENT_RESULT_TEXT_MAX_CHARS) })}`,
+          isPushClipped
+            ? `${pushed} ${fill(MODEL_API_MODEL_TEXT.subagentResultClipped, { kept: SUBAGENT_RESULT_TEXT_MAX_CHARS, total: modelText.length })}`
+            : pushed,
         ),
         revision: child.policyRevision,
       })
@@ -10163,7 +12084,11 @@ export class ModelApiSession implements ScheduledAgentSession {
       undefined,
     )
     if (verdict?.keepWorking !== true || !this.canContinueChild(child, grant)) return false
-    const keyDigest = await this.client.currentKeyDigest()
+    const route = await this.attemptBillingRoute(child.session.modelId, 'subagents')
+    const keyDigest =
+      route === undefined
+        ? await this.client.currentKeyDigest()
+        : billingKeyDigest(route.credential)
     if (
       this.childGrantRefusal(grant, keyDigest, child.session.modelId) !== undefined ||
       !this.canContinueChild(child, grant)
@@ -10448,10 +12373,14 @@ export class ModelApiSession implements ScheduledAgentSession {
     const isWebSearchAllowed =
       this.active?.isWebSearchAllowed ?? this.deps.isPaidUseRemembered('webSearch')
     const resolved = await this.resolveModel(modelId)
+    const route = await this.attemptBillingRoute(modelId, 'subagents')
     return {
       modelId,
       parentModelId,
-      keyDigest: await resolved.client.currentKeyDigest(),
+      keyDigest:
+        route === undefined
+          ? await resolved.client.currentKeyDigest()
+          : billingKeyDigest(route.credential),
       ...(scheduleRun !== undefined && {
         scheduleAuthority: {
           owner: this.owner,
@@ -10481,7 +12410,11 @@ export class ModelApiSession implements ScheduledAgentSession {
     let keyDigest: string | undefined
     try {
       const resolved = await this.resolveModel(grant.modelId)
-      keyDigest = await resolved.client.currentKeyDigest()
+      const route = await this.attemptBillingRoute(grant.modelId, 'subagents')
+      keyDigest =
+        route === undefined
+          ? await resolved.client.currentKeyDigest()
+          : billingKeyDigest(route.credential)
     } catch (error: unknown) {
       if (!(error instanceof MissingApiKeyError)) {
         throw error
@@ -10512,7 +12445,10 @@ export class ModelApiSession implements ScheduledAgentSession {
     agent: AgentDefinition | undefined,
     waits: readonly AdmissionWait[],
   ): Promise<ChildAdmission | { readonly refusal: ToolOutcome }> {
-    const grant = await this.newChildGrant(task.modelId)
+    const grant = {
+      ...(await this.newChildGrant(task.modelId)),
+      paidRequest: { feature: 'subagents' as const, task },
+    }
     let checked = await this.recheckAdmission(grant, agent)
     for (const wait of waits) {
       if ('refusal' in checked) {
@@ -10780,29 +12716,80 @@ export class ModelApiSession implements ScheduledAgentSession {
     if ('refusal' in consent) {
       return { outcome: consent.refusal, isRejected: true }
     }
-    // The waits may have changed the mode: judged again, as every call is
-    // after its card, and the child runs under the policy revision of now.
-    signal.throwIfAborted()
-    const current = this.permissions.judge(query, this.policy())
-    if (
-      current.verdict === 'deny' ||
-      (judgement.verdict === 'allow' && current.verdict === 'ask')
-    ) {
-      return await this.refused(call, current, signal)
-    }
-    const admission = this.admitted(query, current)
-    slot.admission = admission
-    return {
-      outcome: this.spawnChild(parsed.data, turnId, consent, admitted.agent, admission.revision),
-      isRejected: false,
-    }
+    let child: ChildRecord | undefined
+    return await this.throughPlaybook(
+      'subagent',
+      undefined,
+      async (): Promise<CallResult> => {
+        // The waits may have changed the mode: judged again, as every call is
+        // after its card, and the child runs under the policy revision of now.
+        signal.throwIfAborted()
+        const current = this.permissions.judge(query, this.policy())
+        if (
+          current.verdict === 'deny' ||
+          (judgement.verdict === 'allow' && current.verdict === 'ask')
+        ) {
+          return await this.refused(call, current, signal)
+        }
+        const admission = this.admitted(query, current)
+        slot.admission = admission
+        const [outcome, started] = this.spawnChild(
+          parsed.data,
+          turnId,
+          consent,
+          admitted.agent,
+          admission.revision,
+        )
+        child = started
+        return { outcome, isRejected: false }
+      },
+      () => child,
+      (reason, shown) => ({ outcome: subagentFailure(reason, shown), isRejected: true }),
+    )
+  }
+
+  /**
+  New work for a child goes through the window's playbook where the host
+  has one (M116, PLAN.md D96.16); without one `start` simply runs. `start`
+  runs once the round is admitted, and what it throws is thrown on as it
+  is. A refusal is the tool call's own failure, with the playbook's reason
+  for the model and for the row, and nothing starts. The round ends with
+  the result of the child `started` names; a child stopped for a follow-up
+  that has not begun yet has no result.
+  */
+  private throughPlaybook<T>(
+    kind: 'subagent' | 'delegate',
+    targetId: string | undefined,
+    start: () => Promise<T>,
+    started: () => ChildRecord | undefined,
+    refused: (reason: string, shown: string) => T,
+  ): Promise<T> {
+    return (
+      this.deps.playbook?.(
+        kind,
+        this.sessionId,
+        targetId,
+        start,
+        (wake) => {
+          const child = started()
+          const isOver =
+            child === undefined ||
+            (child.followupAfterStop === undefined && CHILD_RESULT_STATES.has(child.state))
+          // Woken on the child's changes for as long as its work is not over.
+          child?.waiters[isOver ? 'delete' : 'add'](wake)
+          return isOver
+        },
+        refused,
+      ) ?? start()
+    )
   }
 
   /**
   Starts a child decideAndRunSpawn admitted, on what its last recheck
   found, with nothing awaited since. A custom agent narrows the run to its
   prompt, tools, model, effort and permissions; what it asks beyond the
-  session is refused, never widened (M76).
+  session is refused, never widened (M76). Answers the call's outcome and
+  the child it started.
   */
   private spawnChild(
     args: SpawnArgs,
@@ -10810,7 +12797,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     admission: ChildAdmission,
     spawnAgent: AgentDefinition | undefined,
     policyRevision: string,
-  ): ToolOutcome {
+  ): readonly [ToolOutcome, ChildRecord] {
     const { grant } = admission
     const modelId = grant.modelId
     const mode = this.isSideChat
@@ -10843,7 +12830,7 @@ export class ModelApiSession implements ScheduledAgentSession {
             source: spawnAgent.source,
             prompt: spawnAgent.body,
             toolAllowlist: admission.tools,
-            effort: resolveAgentEffort(modelId, spawnAgent.effort),
+            effort: resolveAgentEffort(modelId, spawnAgent.effort, 'modelApi'),
             approvalMode: spawnAgent.approvalMode,
             permissionMode: spawnAgent.permissionMode,
           },
@@ -10869,6 +12856,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 },
       chargedGoalId: undefined,
       costUsd: Usd.from(0).toAmount(),
+      mark: child.tally.cost,
       waiters: new Set(),
       pendingMessages: [],
       followupAfterStop: undefined,
@@ -10887,14 +12875,17 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.recordTranscript(turnId, row)
     this.emit({ type: 'itemStarted', item: row })
     this.startQueuedChildren()
-    return {
-      output: JSON.stringify({
-        subagent_id: id,
-        state: record.state,
-        child_session_id: child.sessionId,
-      }),
-      visibleOutput: `${record.role}: ${childStateLabel(record.state)}`,
-    }
+    return [
+      {
+        output: JSON.stringify({
+          subagent_id: id,
+          state: record.state,
+          child_session_id: child.sessionId,
+        }),
+        visibleOutput: `${record.role}: ${childStateLabel(record.state)}`,
+      },
+      record,
+    ]
   }
 
   private childById(id: string): ChildRecord | undefined {
@@ -10912,7 +12903,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (CHILD_RESULT_STATES.has(child.state)) {
       return {
         output: JSON.stringify({ subagent_id: child.id, state: child.state, result: child.result }),
-        visibleOutput: child.result?.summary ?? childStateLabel(child.state),
+        visibleOutput: visibleChildResultText(child.result) ?? childStateLabel(child.state),
         touched: childResultsTouched([child]),
       }
     }
@@ -10948,7 +12939,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         timed_out: state === 'timeout',
         result: child.result,
       }),
-      visibleOutput: child.result?.summary ?? childStateLabel(child.state),
+      visibleOutput: visibleChildResultText(child.result) ?? childStateLabel(child.state),
       touched: childResultsTouched([child]),
     }
   }
@@ -11023,40 +13014,51 @@ export class ModelApiSession implements ScheduledAgentSession {
         return subagentFailure('invalid subagent_send_message arguments')
       }
       const child = this.childById(parsed.data.subagent_id)
-      if (child === undefined || child.state === 'closed') {
-        return subagentFailure('subagent is unavailable')
-      }
-      const isNewTask =
-        (parsed.data.interrupt === true && child.state === 'running') ||
-        child.state === 'interrupted' ||
-        child.state === 'result_ready'
-      if (isNewTask) {
-        if (grant === undefined) {
-          return childTaskFailure('consentDeclined')
+      const { interrupt, message } = parsed.data
+      /** Whether the message is a new task for the child, in the state it is in now. */
+      const isNewTask = () =>
+        (interrupt === true && child?.state === 'running') ||
+        child?.state === 'interrupted' ||
+        child?.state === 'result_ready'
+      // The child's state is read where this runs: a playbook's admission may
+      // have been waited for.
+      const send = async (): Promise<ToolOutcome> => {
+        if (child === undefined || child.state === 'closed') {
+          return subagentFailure('subagent is unavailable')
         }
-        this.installChildGrant(child, grant)
-      }
-      if (parsed.data.interrupt === true && child.state === 'running') {
-        child.followupAfterStop = parsed.data.message
-        child.state = 'interrupted'
-        child.resourceStop?.abort()
-        await child.session.cancel()
-      } else if (child.state === 'running') {
-        const activeTurnId = child.session.activeTurnId
-        if (activeTurnId === undefined) {
-          return subagentFailure('subagent turn is settling; retry the message')
+        if (isNewTask()) {
+          if (grant === undefined) {
+            return childTaskFailure('consentDeclined')
+          }
+          this.installChildGrant(child, grant)
         }
-        await child.session.steer(activeTurnId, [{ type: 'text', text: parsed.data.message }])
-      } else {
-        child.pendingMessages.push(parsed.data.message)
-        child.state = 'queued'
-        this.startQueuedChildren()
+        if (interrupt === true && child.state === 'running') {
+          child.followupAfterStop = message
+          child.state = 'interrupted'
+          child.resourceStop?.abort()
+          await child.session.cancel()
+        } else if (child.state === 'running') {
+          const activeTurnId = child.session.activeTurnId
+          if (activeTurnId === undefined) {
+            return subagentFailure('subagent turn is settling; retry the message')
+          }
+          await child.session.steer(activeTurnId, [{ type: 'text', text: message }])
+        } else {
+          child.pendingMessages.push(message)
+          child.state = 'queued'
+          this.startQueuedChildren()
+        }
+        this.updateChild(child)
+        return {
+          output: JSON.stringify({ subagent_id: child.id, state: child.state }),
+          visibleOutput: childStateLabel(child.state),
+        }
       }
-      this.updateChild(child)
-      return {
-        output: JSON.stringify({ subagent_id: child.id, state: child.state }),
-        visibleOutput: childStateLabel(child.state),
-      }
+      // A new task with its consent in hand is a round of its own (M116); a
+      // note to a child at work is no new work.
+      return grant !== undefined && isNewTask()
+        ? await this.throughPlaybook('delegate', child?.id, send, () => child, subagentFailure)
+        : await send()
     }
     const parsed = targetArgs.safeParse(args)
     if (!parsed.success) {
@@ -11074,7 +13076,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.updateChild(child)
       return {
         output: JSON.stringify({ subagent_id: child.id, result: child.result }),
-        visibleOutput: child.result?.summary ?? '',
+        visibleOutput: visibleChildResultText(child.result) ?? '',
         touched: childResultsTouched([child]),
       }
     }
@@ -11114,7 +13116,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       capability: classifyTool(name),
       isExternalWriter:
         external?.kind === 'mcp'
-          ? !external.ref.isReadOnly
+          ? !external.ref.isPinnedReadOnly
           : external?.kind === 'ide' && external.tool.annotations?.['readOnlyHint'] !== true,
       isUnknownMcp: external === undefined && name.startsWith('mcp__'),
       detail: UI_TEXT.teamInPlaceOrchestratorRefused,
@@ -11131,8 +13133,15 @@ export class ModelApiSession implements ScheduledAgentSession {
       const reason = fill(TEAM_BOOTSTRAP_MODEL_TEXT.undeclaredTool, { tool: call.name })
       return { output: reason, visibleOutput: reason, failureReason: reason }
     }
-    if ((name === 'delegate' || name === 'merge') && !this.deps.isWorkspaceTrusted()) {
-      return toolFailure(MODEL_API_MODEL_TEXT.shellRestrictedMode)
+    if (
+      (name === 'delegate' || name === 'merge') &&
+      !(this.deps.isTeamTrusted?.() ?? this.deps.isWorkspaceTrusted())
+    ) {
+      return toolFailure(
+        this.deps.hostKind === undefined || this.deps.hostKind === 'vscode'
+          ? MODEL_API_MODEL_TEXT.shellRestrictedMode
+          : MODEL_API_MODEL_TEXT.runtimeNoShell,
+      )
     }
     if (
       this.approvalMode === 'denyUnmatched' &&
@@ -11158,7 +13167,12 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (runner === undefined) {
       return this.unavailableTeamTool(name)
     }
-    const context = { sessionId: this.sessionId, approvalMode: this.approvalMode, signal }
+    const context = {
+      sessionId: this.sessionId,
+      approvalMode: this.approvalMode,
+      signal,
+      orchestratorModelId: this.modelId,
+    }
     if (name === 'collect') {
       // Validated above; the wait is clamped to the backend's bound here.
       const reparsed = this.team.collectArgs.safeParse(parsed.args)
@@ -11170,7 +13184,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       return await runner.collect(
         {
           ...rest,
-          wait_seconds: this.team.clampCollectWait(wait),
+          wait_seconds: this.team.clampCollectWait(wait, TEAM_COLLECT_WAIT_MAX_SECONDS_ENGINE),
         },
         context,
       )
@@ -11217,7 +13231,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       const reason = TEAM_BOOTSTRAP_MODEL_TEXT.invalidDelegateArguments
       return { output: `Error: ${reason}`, visibleOutput: reason, failureReason: reason }
     }
-    const now = this.deps.teamDecisionSource?.()
+    const now = this.deps.teamDecisionSource?.(this.modelId)
     if (now === undefined || decideTeamConversationMode(now).mode !== 'team') {
       return {
         output: this.team.singleModelAgainRefusal(),
@@ -11229,17 +13243,18 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (runner === undefined) {
       return this.unavailableTeamTool('delegate')
     }
-    const context = { sessionId: this.sessionId, approvalMode: this.approvalMode, signal }
+    const context = {
+      sessionId: this.sessionId,
+      approvalMode: this.approvalMode,
+      signal,
+      orchestratorModelId: this.modelId,
+    }
     if (dryRun === true) return await runner.preview(parsed.data, context)
     const commands = this.teamCommands
     if (commands === undefined) throw new Error('team commands were not prepared')
     return await commands.run(commandId, tasks, () => {
       signal.throwIfAborted()
-      return runner.delegate(parsed.data, {
-        sessionId: this.sessionId,
-        approvalMode: this.approvalMode,
-        signal,
-      })
+      return runner.delegate(parsed.data, context)
     })
   }
 
@@ -11256,6 +13271,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     childGrant?: ChildTaskGrant,
     approvedTarget?: { readonly absolute: string; readonly checkedAbsolute: string },
     approvedImagePlan?: ImagePlan,
+    requiresImageAsking = false,
   ): Promise<Performed> {
     // M96 lane T: while an `in-place` worker task runs, the orchestrator's
     // writing tools are refused at call admission, in every mode.
@@ -11272,7 +13288,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     const external = this.externalTool(call.name)
     if (external !== undefined) {
-      return { outcome: await this.performExternal(itemId, external, call, signal) }
+      return { outcome: await this.performExternal(itemId, external, call, signal, admission) }
     }
     if (isSubagentTool(call.name)) {
       return { outcome: await this.runSubagentTool(call, signal, childGrant) }
@@ -11290,8 +13306,14 @@ export class ModelApiSession implements ScheduledAgentSession {
       case MODEL_API_TOOLS.recallOutput: {
         return { outcome: await this.recallPacked(call) }
       }
+      case MODEL_API_TOOLS.toolSearch: {
+        return { outcome: this.searchDeferredTools(call) }
+      }
       case MODEL_API_TOOLS.legalScan: {
         return { outcome: await this.runLegalScan(call, signal) }
+      }
+      case MODEL_API_TOOLS.toolchains: {
+        return { outcome: await this.runToolchains(call, signal) }
       }
       case MODEL_API_TOOLS.generateImage:
       case MODEL_API_TOOLS.editImage: {
@@ -11299,12 +13321,21 @@ export class ModelApiSession implements ScheduledAgentSession {
           outcome:
             approvedImagePlan === undefined
               ? toolFailure(MODEL_TEXT.imageGenerationOff)
-              : await this.makeImage(approvedImagePlan, signal, admission),
+              : await this.makeImage(
+                  approvedImagePlan,
+                  signal,
+                  admission,
+                  call,
+                  requiresImageAsking,
+                ),
         }
       }
       case MODEL_API_TOOLS.createGoal:
       case MODEL_API_TOOLS.updateGoal:
       case MODEL_API_TOOLS.reportProgress: {
+        // The rules load first: the revision check and the goal's write
+        // then run with no wait between.
+        const { runGoalTool } = await this.toolRun()
         if (goalCommandRevision !== this.goalCommandRevision) {
           return {
             outcome: {
@@ -11314,12 +13345,34 @@ export class ModelApiSession implements ScheduledAgentSession {
             },
           }
         }
-        return { outcome: this.runGoal(call) }
+        return { outcome: this.runGoal(call, runGoalTool) }
       }
       case MODEL_API_TOOLS.getGoal: {
-        return { outcome: this.runGoal(call) }
+        const { runGoalTool } = await this.toolRun()
+        return { outcome: this.runGoal(call, runGoalTool) }
       }
       case shellToolFor(this.deps.platform).name: {
+        // D107 §9.4: the hold already ran this line confined and won the
+        // race; perform serves its delivered output as today's outcome.
+        const skipped = this.b1Skips.get(itemId)
+        if (skipped !== undefined) {
+          this.b1Skips.delete(itemId)
+          this.noteProcessRan()
+          return {
+            outcome: shellOutcome(
+              {
+                stdout: skipped.stdout,
+                stderr: skipped.stderr,
+                exitCode: skipped.exitCode,
+                isTimedOut: false,
+                isCancelled: false,
+              },
+              undefined,
+              TOOL_OUTPUT_MAX_CHARS,
+              true,
+            ),
+          }
+        }
         return await this.runShellCall(
           itemId,
           call,
@@ -11337,6 +13390,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         if (intelTool !== undefined && intelTool !== 'renameSymbol') {
           return { outcome: await this.readCode(intelTool, call, signal) }
         }
+        const { executeTool } = await this.toolRun()
         const assertCanWrite = this.editAdmission(call, isAllowed)
         const formatter = this.formatter(assertCanWrite)
         return {
@@ -11461,6 +13515,13 @@ export class ModelApiSession implements ScheduledAgentSession {
       toolClass: 'shell',
       command: request.ruleCommand,
       dialect: this.deps.platform === 'win32' ? 'powershell' : 'bash',
+      hardware: this.hardwareGuard.current(),
+      isUnattended:
+        isPositivelyHardwareWorkspace(this.hardwareGuard.current()) ||
+        this.isSubagent ||
+        this.deps.isUnattended?.() === true ||
+        this.active?.confirmedRequest !== undefined ||
+        this.active?.isGoalWake === true,
     }
     let judgement = this.permissions.judge(query, policy)
     // Standing policy judges the actual expanded line; check-session grants keep their separate base key.
@@ -11470,9 +13531,13 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.changesWhatRunsNow(request.ruleCommand) && judgement.settledBy === undefined
         ? verdictFor(this.permissions.currentMode, 'shell')
         : judgement.verdict
+    if (isHardwareStop(request.line, query.dialect, query.hardware)) return undefined
     const verdict = permitted === 'allow' && request.isForced ? 'ask' : permitted
     if (verdict === 'deny') {
-      return { skip: 'refused' }
+      return {
+        skip: 'refused',
+        ...(judgement.settledBy === 'hardwareDetected' && { detail: UI_TEXT.hardwareUnattended }),
+      }
     }
     if (verdict === 'allow') {
       return undefined
@@ -11488,7 +13553,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       itemId,
       call,
       signal,
-      query,
+      judgement.settledBy === 'hardwareDetected' ? { ...query, command: request.line } : query,
       { card: { kind: 'shell', command: request.line } },
       request.isForced || this.changesWhatRunsNow(request.ruleCommand),
       { ...judgement, verdict, isReviewable: false },
@@ -11530,8 +13595,8 @@ export class ModelApiSession implements ScheduledAgentSession {
       return { kind: 'skipped', skip: 'refused', detail: MODEL_API_MODEL_TEXT.agentToolNotOffered }
     }
     const beforePolicy = this.policy()
-    const commandAdmission = this.verificationAdmission(signal)
-    const isCurrent = () => isAllowed() && commandAdmission() && this.policy() === beforePolicy
+    const isCommandAdmitted = this.verificationAdmission(signal)
+    const isCurrent = () => isAllowed() && isCommandAdmitted() && this.policy() === beforePolicy
     if (!isCurrent()) return { kind: 'skipped', skip: 'refused' }
     const shell = shellToolFor(this.deps.platform)
     const turnId = this.active?.turnId
@@ -11809,11 +13874,20 @@ export class ModelApiSession implements ScheduledAgentSession {
         timeoutMs,
         signal,
         undefined,
-        assertCanRun,
+        () => {
+          assertCanRun?.()
+          const hardware = this.hardwareGuard.current()
+          if (
+            isPositivelyHardwareWorkspace(hardware) &&
+            !isHardwareStop(line, this.deps.platform === 'win32' ? 'powershell' : 'bash', hardware)
+          )
+            throw new Error(UI_TEXT.hardwareUnattended)
+        },
         false,
         'check',
       )
     } catch (error: unknown) {
+      if (!isShellEntryFailure(error)) throw error
       return {
         stdout: '',
         stderr: describe(error),
@@ -11945,7 +14019,13 @@ export class ModelApiSession implements ScheduledAgentSession {
     // The loop's functions come from the lazy verify chunk (D6).
     const verify = await this.verifyFunctions()
     if (!this.deps.isWorkspaceTrusted())
-      return { outcome: toolFailure(MODEL_API_MODEL_TEXT.checkSkipRestricted) }
+      return {
+        outcome: toolFailure(
+          this.deps.hostKind === undefined || this.deps.hostKind === 'vscode'
+            ? MODEL_API_MODEL_TEXT.checkSkipRestricted
+            : MODEL_API_MODEL_TEXT.runtimeNoShell,
+        ),
+      }
     const configured = this.checkCommands()
     if (configured.length === 0) {
       return { outcome: toolFailure(MODEL_API_MODEL_TEXT.runChecksNone) }
@@ -12090,7 +14170,15 @@ export class ModelApiSession implements ScheduledAgentSession {
     extraRoot?: string,
   ): ToolOutcome | undefined {
     const policy = this.policy()
-    const now = this.permissions.judge(admission.query, policy)
+    const hardware = this.hardwareGuard.current()
+    const now = this.permissions.judge(
+      {
+        ...admission.query,
+        hardware,
+        isUnattended: admission.query.isUnattended === true || hardware.isUnattended === true,
+      },
+      policy,
+    )
     const was = admission.judgement
     const isAdmitted =
       now.verdict === 'allow' ||
@@ -12108,12 +14196,17 @@ export class ModelApiSession implements ScheduledAgentSession {
   }
 
   /** What let a call in, captured at its admission for the fences that judge it again (M78). */
-  private admitted(query: PermissionQuery, judgement: PermissionJudgement): Admission {
+  private admitted(
+    query: PermissionQuery,
+    judgement: PermissionJudgement,
+    hardwareBinding?: HardwareBinding,
+  ): Admission {
     return {
       query,
       judgement,
       isTrusted: this.deps.isWorkspaceTrusted(),
       revision: this.filePolicyRevision(),
+      ...(hardwareBinding !== undefined && { hardwareBinding }),
     }
   }
 
@@ -12131,6 +14224,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       files.denyGlobs,
       files.isDenyAll,
       files.extraRoots,
+      // A sensitive-set change moves the revision too (D263), so work
+      // whose touched files cannot be named fails closed across it.
+      files.sensitiveGlobs,
       this.deps.isWorkspaceTrusted(),
     ]
     return createHash('sha256').update(JSON.stringify(facts)).digest('hex')
@@ -12194,16 +14290,43 @@ export class ModelApiSession implements ScheduledAgentSession {
     policy: PermissionPolicy = this.policy(),
   ): PermissionJudgement {
     const judged = this.permissions.judge(query, policy)
+    if (
+      query.command !== undefined &&
+      isHardwareStop(query.command, query.dialect, this.hardwareGuard.current())
+    )
+      return judged
     if (!shouldForceApproval) {
       return judged
     }
+    if (
+      judged.verdict === 'allow' &&
+      query.toolClass === 'shell' &&
+      isPositivelyHardwareWorkspace(query.hardware)
+    )
+      return {
+        verdict: 'ask',
+        settledBy: 'hardwareDetected',
+        isReviewable: false,
+        hasSessionChoice: false,
+      }
     return judged.verdict === 'allow'
       ? { verdict: 'ask', isReviewable: false, hasSessionChoice: true }
       : { ...judged, isReviewable: false }
   }
 
-  /** A forbid rule's or the mode's outcome for a refused call (M78). */
+  /** A forbid rule's, the mode's, or the hardware guard's outcome for a refused call (M78). */
   private denialOutcome(call: FunctionCallItem, judgement: PermissionJudgement): ToolOutcome {
+    if (judgement.settledBy === 'hardwareDetected')
+      return toolFailure(
+        MODEL_API_MODEL_TEXT.hardwareRefused,
+        this.isSubagent ||
+          this.deps.isUnattended?.() === true ||
+          this.deps.hardwareContext?.().isUnattended === true ||
+          this.active?.confirmedRequest !== undefined ||
+          this.active?.isGoalWake === true
+          ? UI_TEXT.hardwareUnattended
+          : UI_TEXT.hardwareRefused,
+      )
     return judgement.settledBy === 'forbidRule'
       ? refusedByRule(call, judgement)
       : this.refusedByMode(call).outcome
@@ -12259,6 +14382,25 @@ export class ModelApiSession implements ScheduledAgentSession {
   }
 
   /**
+  Whether a placed memory call is a write that asks in Auto (D263): this
+  turn read the web or an MCP result, the person's switch is on, and the
+  call is not the host's own compaction flush (its text is the session's
+  todos, goal and file lists, not the model's words).
+  */
+  private isUntrustedMemoryWrite(
+    call: FunctionCallItem,
+    placed: PlacedMemoryCall,
+    policy: PermissionPolicy,
+  ): boolean {
+    return (
+      placed.call.tool !== 'read' &&
+      this.turnReadUntrusted &&
+      call.call_id !== this.flushCallId &&
+      policy.memoryAfterUntrustedAsk
+    )
+  }
+
+  /**
   An add may update its index; check both possible targets without an
   existence shortcut. The refusal, or the fence the call's reads and
   writes must still pass: every name checked here, under this judgement.
@@ -12305,6 +14447,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     const query: PermissionQuery = {
       toolName: call.name,
       toolClass: placed.call.tool === 'read' ? 'read' : 'edit',
+      ...(this.isUntrustedMemoryWrite(call, placed, policy) && { isUntrustedMemory: true }),
     }
     const judgement = this.permissions.judge(query, policy)
     return judgement.verdict === 'deny'
@@ -12330,6 +14473,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (memory === undefined) {
       return { outcome: toolFailure(`unknown tool ${call.name}`), isRejected: false }
     }
+    const { placeMemoryCall } = await this.toolRun()
     if (!this.deps.isWorkspaceTrusted()) {
       return { outcome: toolFailure(MODEL_API_MODEL_TEXT.memoryRestrictedMode), isRejected: true }
     }
@@ -12350,7 +14494,14 @@ export class ModelApiSession implements ScheduledAgentSession {
         itemId,
         call,
         signal,
-        { toolName: call.name, toolClass, isProtected: false },
+        {
+          toolName: call.name,
+          toolClass,
+          isProtected: false,
+          ...(this.isUntrustedMemoryWrite(call, placed.value, this.policy()) && {
+            isUntrustedMemory: true,
+          }),
+        },
         subject,
         shouldForceApproval,
       )
@@ -12400,6 +14551,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     isAllowed: () => boolean,
     fence: MemoryFence,
   ): Promise<ToolOutcome> {
+    const { runMemoryCall } = await this.toolRun()
     const touched: TouchedFiles = { names: fence.noteNames, complete: true }
     const assertOwner = () => {
       if (!isAllowed() || !this.deps.isWorkspaceTrusted()) throw new AbortedError()
@@ -12431,9 +14583,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       if (refusal === undefined) throw error
       return refusal
     }
-    return refusal !== undefined && outcome.failureReason !== undefined
-      ? refusal
-      : { ...outcome, touched }
+    return refusal === undefined || outcome.failureReason === undefined
+      ? { ...outcome, touched }
+      : refusal
   }
 
   /** Memory writes can change a check's named input, including a new note's index. */
@@ -12443,6 +14595,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     assertCurrent: () => void,
     writes: TurnWrites['memory'] | undefined,
   ): Promise<ToolOutcome> {
+    const { runMemoryCall } = await this.toolRun()
     assertCurrent()
     const paths = [placed.place.absolute]
     if (placed.call.tool === 'add') {
@@ -12543,7 +14696,17 @@ export class ModelApiSession implements ScheduledAgentSession {
       return withdrawn
     }
     slot.admission = this.admitted(query, this.permissions.judge(query, this.policy()))
-    const result = await fetchPage(url, signal, () => this.isWebFetchStillAllowed(query))
+    // A page past the first window is fetched by offset.
+    const pageOffset =
+      typeof parsed.data.offset === 'number' && Number.isFinite(parsed.data.offset)
+        ? Math.max(Math.floor(parsed.data.offset), 0)
+        : undefined
+    const result = await fetchPage(
+      url,
+      signal,
+      () => this.isWebFetchStillAllowed(query),
+      pageOffset,
+    )
     // Asked again once the page is in: it reaches the model only while web
     // fetch is still allowed.
     return (
@@ -12599,6 +14762,14 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (browser === undefined) {
       return { outcome: toolFailure(`unknown tool ${call.name}`), isRejected: false }
     }
+    const {
+      browserCheckOutcome,
+      browserCheckRefused,
+      browserCheckScope,
+      browserScopeKey,
+      extraHostSet,
+      placeBrowserCall,
+    } = await this.toolRun()
     if (!this.deps.isWorkspaceTrusted()) {
       return browserCheckRestrictedCall()
     }
@@ -12689,6 +14860,18 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     return outcome.isRestricted
       ? toolFailure(outcome.reason, UI_TEXT.legalScanUntrusted)
+      : toolFailure(outcome.reason)
+  }
+
+  /**
+  A `toolchains` call (M110t TA, PLAN.md D90.27): a read in every mode,
+  stopped by Stop. The helper enforces the contract; this maps its
+  outcome to the row.
+  */
+  private async runToolchains(call: FunctionCallItem, signal: AbortSignal): Promise<ToolOutcome> {
+    const outcome = await runToolchainsCall(argumentsOf(call), this.deps.toolchains, signal)
+    return outcome.ok
+      ? { output: outcome.json, visibleOutput: outcome.json }
       : toolFailure(outcome.reason)
   }
 
@@ -12900,10 +15083,21 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (inPlace !== undefined) {
       return { outcome: inPlace, isRejected: true }
     }
-    const current = this.verificationAdmission(signal)
+    const isVerified = this.verificationAdmission(signal)
     const isAllowed: CallAdmission = (detached) =>
-      current(detached) && this.inPlaceRefusalFor(call.name) === undefined
+      isVerified(detached) && this.inPlaceRefusalFor(call.name) === undefined
     const external = this.externalTool(call.name)
+    if (
+      external?.kind === 'mcp' &&
+      this.mcpDeclarations()?.isUndiscovered(call.name, this.isToolSearchAllowed()) === true
+    ) {
+      // 4-H4: a deferred tool is callable only after tool_search loads
+      // it; naming it is not loading it.
+      return {
+        outcome: toolFailure(`${call.name} ${MODEL_API_MODEL_TEXT.toolSearchLoadFirst}`),
+        isRejected: true,
+      }
+    }
     if (external !== undefined && this.isSideChat) {
       return {
         outcome: toolFailure(`${call.name} ${MODEL_API_MODEL_TEXT.toolRefusedByMode}`),
@@ -12916,7 +15110,16 @@ export class ModelApiSession implements ScheduledAgentSession {
       toolClass = external.kind === 'ide' ? 'read' : 'mcp'
     }
     if (toolClass === undefined) {
-      return { outcome: toolFailure(`unknown tool ${call.name}`), isRejected: false }
+      // 4-H4: a tool this turn's frozen catalogue declared whose server
+      // has since stopped or relisted is unavailable, not unknown.
+      return {
+        outcome: toolFailure(
+          this.mcpDeclarations()?.wasDeclared(call.name) === true
+            ? `${call.name} ${MCP_POOL_MODEL_TEXT.mcpToolUnavailable}`
+            : `unknown tool ${call.name}`,
+        ),
+        isRejected: false,
+      }
     }
     if (this.active?.scheduleRun !== undefined) {
       const run = this.active.scheduleRun
@@ -12958,7 +15161,10 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     // The allowlist binds every dispatcher, including memory's specialized
     // path: definitions alone cannot stop a model calling a tool by name.
-    if (this.agent?.toolAllowlist !== undefined && !this.agent.toolAllowlist.includes(call.name)) {
+    if (
+      (this.deps.toolAllowlist !== undefined && !this.deps.toolAllowlist.includes(call.name)) ||
+      (this.agent?.toolAllowlist !== undefined && !this.agent.toolAllowlist.includes(call.name))
+    ) {
       return {
         outcome: toolFailure(MODEL_API_MODEL_TEXT.agentToolNotOffered, UI_TEXT.agentToolNotOffered),
         isRejected: false,
@@ -13010,10 +15216,18 @@ export class ModelApiSession implements ScheduledAgentSession {
     if ((toolClass === 'shell' || toolClass === 'mcp') && !this.deps.isWorkspaceTrusted()) {
       // Restricted Mode (PLAN.md D13): the tool is not offered, and a model
       // that calls it anyway is refused, never prompted.
-      const reason =
-        toolClass === 'mcp'
-          ? MODEL_API_MODEL_TEXT.mcpRestrictedMode
-          : MODEL_API_MODEL_TEXT.shellRestrictedMode
+      let reason: string
+      if (this.deps.hostKind === undefined || this.deps.hostKind === 'vscode') {
+        reason =
+          toolClass === 'mcp'
+            ? MODEL_API_MODEL_TEXT.mcpRestrictedMode
+            : MODEL_API_MODEL_TEXT.shellRestrictedMode
+      } else {
+        reason =
+          toolClass === 'mcp'
+            ? MODEL_API_MODEL_TEXT.runtimeMcpRefused
+            : MODEL_API_MODEL_TEXT.runtimeNoShell
+      }
       return { outcome: toolFailure(reason), isRejected: true }
     }
     const policy = this.policy()
@@ -13036,17 +15250,36 @@ export class ModelApiSession implements ScheduledAgentSession {
     const target = toolClass === 'edit' ? await this.editTarget(call) : undefined
     if (target?.ok === false) {
       // A path the tool would refuse anyway is refused before any card.
-      return { outcome: toolFailure(target.reason), isRejected: false }
+      const refusedPath = pick(argumentsOf(call), 'path')
+      return {
+        outcome: pathRefusal(target, refusedPath),
+        isRejected: target.code === 'outside_workspace',
+      }
     }
     if (target?.ok === true && policy.files.isDenied([target.relative, target.canonical])) {
       return { outcome: deniedPath(target.relative), isRejected: true }
     }
+    // A sensitive file asks before read_file sends it to the model (D263),
+    // judged on its canonical name under the policy as it stands.
+    const sensitiveName =
+      call.name === MODEL_API_TOOLS.readFile
+        ? await this.sensitiveReadName(call.arguments, policy)
+        : undefined
     // A follow-up that starts a new task is a paid child task like a spawn.
     const childTask = this.childTaskFor(call, undefined)
     const query: PermissionQuery = {
       toolName: call.name,
       toolClass: childTask === undefined ? toolClass : 'spawn',
-      command: toolClass === 'shell' ? pick(argumentsOf(call), 'command') : undefined,
+      isUnattended:
+        this.isSubagent ||
+        this.deps.isUnattended?.() === true ||
+        this.active?.confirmedRequest !== undefined ||
+        this.active?.isGoalWake === true,
+      // A shell's session rule is its command line; a sensitive read's is
+      // the file (D263), so one grant never answers another file.
+      command: toolClass === 'shell' ? pick(argumentsOf(call), 'command') : sensitiveName,
+      ...(sensitiveName !== undefined && { isSensitiveRead: true }),
+      hardware: this.hardwareGuard.current(),
       // The shell tool runs the platform's shell, whatever the call is named.
       dialect: this.deps.platform === 'win32' ? 'powershell' : 'bash',
       isProtected:
@@ -13054,6 +15287,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           ? isProtectedPath(target.canonical)
           : approvedImagePlan !== undefined && isProtectedPath(approvedImagePlan.target.canonical),
       isReadOnly: external?.kind === 'mcp' && external.ref.isReadOnly,
+      isPinnedReadOnly: external?.kind === 'mcp' && external.ref.isPinnedReadOnly,
     }
     const judgement = this.judgementWithHook(query, shouldForceApproval, policy)
     if (judgement.verdict === 'deny') {
@@ -13071,6 +15305,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     const { verdict } = judgement
     let childGrant: ChildTaskGrant | undefined
+    let requiresImageAsking = false
+    let hardwareBinding: HardwareBinding | undefined
     if (childTask !== undefined) {
       // The same order as a spawn's (RV70x): the gates, then each wait
       // followed by a recheck. Only a spawn asks the contributor yes every
@@ -13100,7 +15336,14 @@ export class ModelApiSession implements ScheduledAgentSession {
         signal,
         query,
         paid === undefined
-          ? { card: subjectFor(call, this.deps.platform, toolClass === 'mcp') }
+          ? {
+              // A sensitive read is a tool, never a `fileWrite`: Edit
+              // automatically answers those itself (D263, D24's rule).
+              card:
+                query.isSensitiveRead === true
+                  ? { kind: 'tool', toolName: call.name }
+                  : subjectFor(call, this.deps.platform, toolClass === 'mcp'),
+            }
           : { paid },
         // A protected write never happens without a question (D24), even
         // when its feature is allowed always.
@@ -13113,6 +15356,10 @@ export class ModelApiSession implements ScheduledAgentSession {
           isRejected: true,
         }
       }
+      // An image spending question deferred to its lease carries this call's
+      // forced-ask flag to dispatch with the approval, never shared.
+      requiresImageAsking = approval.requiresImageAsking ?? false
+      hardwareBinding = approval.hardwareBinding
     }
     // A child task's grant was rechecked after its last wait (consentToChildTask).
     signal.throwIfAborted()
@@ -13146,7 +15393,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       return { outcome: denied, isRejected: true }
     }
     // What the call's side effects and the dispatcher's fence judge again.
-    const admission = this.admitted(query, currentJudgement)
+    const admission = this.admitted(query, currentJudgement, hardwareBinding)
     slot.admission = admission
     // Every live session hears the names before perform can write or format.
     // Completion advances their state again, including on a failed write.
@@ -13172,6 +15419,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         childGrant,
         target?.ok === true ? target : undefined,
         approvedImagePlan,
+        requiresImageAsking,
       )
     } finally {
       completeEdit?.()
@@ -13358,6 +15606,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       if (error instanceof AbortedError) {
         return cancelled
       }
+      // eslint-disable-next-line unicorn/prefer-combined-guards -- separate guards keep this catch NARROW for check:catches; the combined guard classifies GENERIC (PLAN §8, RLF-UNICORN79).
       if (signal.aborted) {
         return cancelled
       }
@@ -13483,6 +15732,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       ...started,
       status,
       visibleOutput: outcome.visibleOutput,
+      ...(outcome.refusalCode !== undefined && { refusalCode: outcome.refusalCode }),
       ...(outcome.exitCode !== undefined && { exitCode: outcome.exitCode }),
       ...(started.recordedAt !== undefined && {
         durationMs: Math.max(0, this.deps.now() - Date.parse(started.recordedAt)),
@@ -13640,6 +15890,37 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.emit({ type: 'backendNotice', level: 'info', text: UI_TEXT.hookOutputReplaced })
   }
 
+  private registeredStop(call: FunctionCallItem): HardwareStop | undefined {
+    const command = pick(argumentsOf(call), 'command')
+    return command !== undefined && classifyTool(call.name) === 'shell'
+      ? hardwareStop(
+          command,
+          this.deps.platform === 'win32' ? 'powershell' : 'bash',
+          this.hardwareGuard.current(),
+        )
+      : undefined
+  }
+
+  private async executeHardwareStop(stop: HardwareStop): Promise<ToolOutcome> {
+    const [attempt] = await Promise.allSettled([
+      (async () => {
+        if (this.deps.io.runHardwareStop === undefined) throw new Error(UI_TEXT.hardwareRefused)
+        return await this.deps.io.runHardwareStop(stop)
+      })(),
+    ])
+    if (attempt.status === 'fulfilled') {
+      const outcome = shellOutcome(attempt.value, MAKER_STOP_DEADLINE_MS)
+      if (attempt.value.exitCode === 0 && outcome.failureReason === undefined) return outcome
+      this.emit({ type: 'backendNotice', level: 'error', text: UI_TEXT.hardwareStopUnconfirmed })
+      return { ...outcome, failureReason: UI_TEXT.hardwareStopUnconfirmed }
+    }
+    this.emit({ type: 'backendNotice', level: 'error', text: UI_TEXT.hardwareStopUnconfirmed })
+    return {
+      ...toolFailure(describe(attempt.reason)),
+      failureReason: UI_TEXT.hardwareStopUnconfirmed,
+    }
+  }
+
   /** A serial call, including corrections and then_run, takes the same staged path. */
   private async runCall(
     turnId: string,
@@ -13705,6 +15986,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     // no PreToolUse dispatch — a hook handler must neither observe nor shape
     // a call the turn refuses. The refusal itself still answers the model.
     const isPlaybackRefusal = this.isPlaybackTurn()
+    const canonicalStop = this.registeredStop(call)
     const pre: HookDispatch =
       selectionReason === undefined && !isPlaybackRefusal
         ? await this.runHooks(
@@ -13718,6 +16000,9 @@ export class ModelApiSession implements ScheduledAgentSession {
             toolMatcherNames(call.name),
             signal,
             false,
+            true,
+            undefined,
+            canonicalStop !== undefined,
           )
         : {
             blockedReason: isPlaybackRefusal ? undefined : selectionReason,
@@ -13777,7 +16062,19 @@ export class ModelApiSession implements ScheduledAgentSession {
   private canParallelCall(prepared: PreparedToolCall): boolean {
     const { effectiveCall, pre } = prepared
     const external = this.externalTool(effectiveCall.name)
+    // A sensitive read may need its card, so it never runs in a read
+    // group (D263): judged here on the given spelling, and again at
+    // dispatch on the canonical path, which a link can only add asks to.
+    const given =
+      effectiveCall.name === MODEL_API_TOOLS.readFile
+        ? pick(argumentsOf(effectiveCall), 'path')?.replaceAll('\\', '/')
+        : undefined
+    const isSensitiveGiven =
+      given !== undefined &&
+      this.permissions.currentMode !== 'allowAll' &&
+      this.policy().files.isSensitive([given])
     return (
+      !isSensitiveGiven &&
       isParallelRead(effectiveCall.name) &&
       (external === undefined || external.kind === 'ide') &&
       pre.blockedReason === undefined &&
@@ -13839,6 +16136,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     isParallelExecution = false,
   ): Promise<ExecutedToolCall> {
     const { effectiveCall, pre, started } = prepared
+    const canonicalStop = this.registeredStop(effectiveCall)
     const itemId = started.itemId
     const slot: AdmissionSlot = {}
     let reads: RecordingScope | undefined
@@ -13871,7 +16169,9 @@ export class ModelApiSession implements ScheduledAgentSession {
           })
         }
       }
-      if (pre.blockedReason === undefined) {
+      if (canonicalStop !== undefined) {
+        result = { outcome: await this.executeHardwareStop(canonicalStop), isRejected: false }
+      } else if (pre.blockedReason === undefined) {
         const recorded = await this.contentReads.run(recordOperation, {
           kind: 'tool',
           session: this,
@@ -13894,13 +16194,31 @@ export class ModelApiSession implements ScheduledAgentSession {
       }
     } catch (error: unknown) {
       prepared.provisionalSeen.clear()
-      if (error instanceof AbortedError || signal.aborted) {
+      if (error instanceof AbortedError) {
+        throw new AbortedError()
+      }
+      // eslint-disable-next-line unicorn/prefer-combined-guards -- separate guards keep this catch NARROW for check:catches; the combined guard classifies GENERIC (PLAN §8, RLF-UNICORN79).
+      if (signal.aborted) {
         throw new AbortedError()
       }
       // A tool that threw (a disk error, a directory for a file, an MCP
       // server's error or deadline) is a failed call the model is told
       // about, not the end of the turn.
+      this.deps.log.warn(`Model API tool call failed: ${failureForLog(error)}`)
       result = { outcome: thrownToolOutcome(error), isRejected: false }
+    }
+    if (result.outcome.refusalCode !== undefined) result = { ...result, isRejected: true }
+    // D263: a web, browser or MCP result this turn taints its memory
+    // writes in Auto. Set on any outcome that was not refused before it
+    // ran: a result the policy fence later replaces over-taints once,
+    // toward asking, which is the safe direction.
+    if (
+      !result.isRejected &&
+      (effectiveCall.name === MODEL_API_TOOLS.webFetch ||
+        effectiveCall.name === MODEL_API_TOOLS.browserCheck ||
+        this.externalTool(effectiveCall.name)?.kind === 'mcp')
+    ) {
+      this.turnReadUntrusted = true
     }
     if (signal.aborted || result.isRejected || result.outcome.failureReason !== undefined)
       prepared.provisionalSeen.clear()
@@ -14122,6 +16440,20 @@ export class ModelApiSession implements ScheduledAgentSession {
         ? post.replacement.value
         : (outcome.outputParts ?? outcome.output),
       post.replacement === undefined ? repeatWitness : undefined,
+    )
+    // D107 (lane M): what the model will read, as the guard above sees
+    // it: a hook replacement wins over the outcome's own text.
+    let fastOutput = outcome.output
+    if (post.replacement?.target === 'toolResult') {
+      const value = post.replacement.value
+      fastOutput = typeof value === 'string' ? value : JSON.stringify(value)
+    }
+    this.fastJudge().observeResult(
+      effectiveCall,
+      fastOutput,
+      outcome.exitCode,
+      outcome.failureReason !== undefined,
+      executed.value.isParallelExecution,
     )
     const blocked = [
       ...(post.stopReason === undefined && post.blockedReason !== undefined
@@ -14457,6 +16789,9 @@ export class ModelApiSession implements ScheduledAgentSession {
           },
         }
         this.replay.push(entry)
+        // A steered message is a user turn too (RLF-PINNED): its stated
+        // constraints pin like a queued turn's.
+        this.noteUserConstraints(typedText(parts))
         if (turn.scheduleRun !== undefined)
           this.recordContent(entry, turn.scheduleRun, {
             kind: 'harness',
@@ -14954,10 +17289,10 @@ export class ModelApiSession implements ScheduledAgentSession {
           // Recovery must not spend the reserved wrap-up slot: without room
           // for both, the overflow stands with what it kept — through the
           // one exit, so held input is re-queued either way.
-          if (!canRecoverOverflow(error.kind, error.promptTokens, error.promptMaximum)) {
-            throw this.wrapUpRequestFailed(turn, signal, error) ?? error
-          }
-          if (this.isWrapUpSlotReserved()) {
+          if (
+            !canRecoverOverflow(error.kind, error.promptTokens, error.promptMaximum) ||
+            this.isWrapUpSlotReserved()
+          ) {
             throw this.wrapUpRequestFailed(turn, signal, error) ?? error
           }
           // Step (a) for every proven kind, count-based included: a
@@ -15066,6 +17401,13 @@ export class ModelApiSession implements ScheduledAgentSession {
               plural(UI_TEXT.modelApiWrapUpTruncated, turn.modelCalls),
             ),
           )
+        }
+        // D261: the turn ends with the refusal's true sentence; the event
+        // says so, so a team task can move to its role's next candidate,
+        // and a solo chat hands the turn to its agent's main role.
+        if (streamed.incompleteReason === 'refusal') {
+          turn.wasRefused = true
+          await this.handOverRefusedTurn(turn, signal)
         }
         return
       }
@@ -15322,6 +17664,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     // A session that packs builds its packing store through the lazy tools
     // chunk; every packing read below runs after this line.
     await this.ensurePacking()
+    // The turn's fast-judge decisions run through the lazy fast chunk.
+    await this.ensureFast()
     this.outcomeStopReason = undefined
     this.responseIncomplete = false
     this.mediaNoticeSent = false
@@ -15393,6 +17737,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       modelCallLimit: this.callerModelCallsLeft() ?? Infinity,
       modelFailure: undefined,
       goalWakePending: false,
+      isGoalWake: queued.isGoalWake,
       isWebSearchAllowed: false,
       isReview: queued.isReview === true,
       isPlayback: queued.isPlayback === true,
@@ -15404,8 +17749,15 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     // What a stopped turn left for its round is not checked in this one (M68).
     this.verifyState().ledger.beginTurn()
+    // A new turn has read nothing untrusted yet (D263).
+    this.turnReadUntrusted = false
     this.active = turn
     if (!queued.isGoalWake) this.autoCompact.newUserTask()
+    // The person's own stated constraints pin from the words they typed
+    // (RLF-PINNED); wakes, reviews and playbacks state none of theirs.
+    if (!queued.isGoalWake && queued.isPlayback !== true && queued.isReview !== true) {
+      this.noteUserConstraints(typedText(queued.parts))
+    }
     // A message of the user's puts them back in the loop: the Auto reviewer
     // may answer again (M78). A goal's wake is not one.
     if (!queued.isGoalWake) {
@@ -15439,6 +17791,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     let terminal = COMPLETED
     let reason: string | undefined
     let errorKind: string | undefined
+    let retryable: boolean | undefined
+    let retryAfterMs: number | undefined
     try {
       // An unattended fire is background schedule work under the M107
       // governor, as a confirmed scheduled prompt is (runSchedule).
@@ -15493,6 +17847,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       }
       this.drainChildResults()
       let parts = queued.parts
+      // Never prepare without a consumer: with no media service to carry
+      // the prepared video part (and gate it through the selected
+      // model's record), transcription would spend on a turn that then
+      // refuses the part. The part itself refuses below, unspent.
       if (
         !queued.isGoalWake &&
         queued.isHookContinuation !== true &&
@@ -15500,6 +17858,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         queued.isPlayback !== true &&
         queued.confirmedRequest === undefined &&
         !this.isSubagent &&
+        this.media !== undefined &&
         this.deps.prepareAudioMessage !== undefined
       ) {
         const revision = this.modelRevision
@@ -15610,7 +17969,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       turn.isWebSearchAllowed =
         !this.isReviewing() &&
         !this.isPlaybackTurn() &&
-        (await this.webSearchConsent(turn.abort.signal))
+        (this.deps.accountRequests === undefined || this.modelId.includes('/')
+          ? await this.webSearchConsent(turn.abort.signal)
+          : this.deps.isPaidFeatureOn('webSearch'))
       if (
         this.deps.autoCompaction?.() === true &&
         !(this.deps.autoCompactionEvaluated?.() ?? IS_AUTO_COMPACTION_EVALUATED) &&
@@ -15634,14 +17995,15 @@ export class ModelApiSession implements ScheduledAgentSession {
       const pendingRun = turn.scheduleRun === undefined ? this.owner.run(turn.turnId) : undefined
       const released = pendingRun === undefined ? undefined : this.owner.withdraw(pendingRun)
       if (released !== undefined) this.owner.modeApplied(released, true)
-      if (turn.abort.signal.aborted || error instanceof HookCancelledError) {
+      if (error instanceof HookCancelledError) {
         terminal = CANCELLED
-        if (error instanceof HookCancelledError) {
-          reason = error.reason
-          // Fixed words only: the reason carries the hook's stderr, which the
-          // redactor would not catch (AGENTS.md rule 8).
-          this.deps.log.warn(`Model API turn ${turn.turnId} cancelled by a hook`)
-        }
+        reason = error.reason
+        // Fixed words only: the reason carries the hook's stderr, which the
+        // redactor would not catch (AGENTS.md rule 8).
+        this.deps.log.warn(`Model API turn ${turn.turnId} cancelled by a hook`)
+      } else if (turn.abort.signal.aborted) {
+        // The person's Stop: the turn ends cancelled, its failure is the stop.
+        terminal = CANCELLED
       } else {
         terminal = FAILED
         if (
@@ -15664,6 +18026,12 @@ export class ModelApiSession implements ScheduledAgentSession {
           this.emit({ type: 'backendNotice', level: 'warning', text: reason })
         } else if (error instanceof ChildTaskRefusedError) {
           errorKind = `subagent_${error.kind}`
+        } else if (
+          (error instanceof Error && error.name === 'StoreUnavailableError') ||
+          (isModelApiError(error) && error.code === CREDENTIAL_STORE_ERROR_KIND)
+        ) {
+          reason = UI_TEXT.acpCredentialStoreNoAnswer
+          errorKind = CREDENTIAL_STORE_ERROR_KIND
         } else if (error instanceof ContextOverflowError) {
           // TOOLCAP recovery (c): the true last word. With the provider's
           // own numbers, by how much and what the person can do; otherwise
@@ -15672,13 +18040,13 @@ export class ModelApiSession implements ScheduledAgentSession {
           // intact: cuts kept spills, so /compact, a larger window or a new
           // conversation all proceed from usable history.
           reason =
-            error.promptTokens !== undefined && error.promptMaximum !== undefined
-              ? fill(UI_TEXT.contextWindowTooLong, {
+            error.promptTokens === undefined || error.promptMaximum === undefined
+              ? error.message
+              : fill(UI_TEXT.contextWindowTooLong, {
                   tokens: formatNumber(error.promptTokens),
                   maximum: formatNumber(error.promptMaximum),
                   over: formatNumber(Math.max(0, error.promptTokens - error.promptMaximum)),
                 })
-              : error.message
           errorKind = 'context_overflow'
           this.deps.onContextOverflow?.({
             sessionId: this.sessionId,
@@ -15691,19 +18059,32 @@ export class ModelApiSession implements ScheduledAgentSession {
           if (isModelApiError(error) && error.code === CHATGPT_PLAN_LIMIT_ERROR_KIND)
             errorKind = CHATGPT_PLAN_LIMIT_ERROR_KIND
           else if (isSpendLedgerError(error)) errorKind = `ledger_${error.kind}`
-          else errorKind = isAuthFailure(error) ? AUTH_REQUIRED_ERROR_KIND : MODEL_API_ERROR_KIND
+          else {
+            // M88 (D67 item 16): a spent budget or a rate-limit 429 names
+            // its limit for the failed row's offer; anything else keeps
+            // the existing kind.
+            const limit = modelApiLimitFailureOf(error)
+            if (limit === undefined) {
+              errorKind = isAuthFailure(error) ? AUTH_REQUIRED_ERROR_KIND : MODEL_API_ERROR_KIND
+            } else {
+              errorKind = limit.errorKind
+              retryAfterMs = limit.retryAfterMs
+            }
+          }
         }
+        // Whether resubmitting may work (RLF-ACPTURNS): only durable
+        // state says no. A limit completed rather than failed, so the
+        // predicate carries no judgment for it.
+        retryable = modelApiFailureRetryable(error)
         // Fixed words and a reason code only: the user-facing reason can
         // carry an attachment's file name (RVM105 4), which never reaches a
         // log. The detailed sentence still reaches the user with the turn.
         if (error instanceof ModelCallLimitError) {
           this.deps.log.warn(`Model API turn ${turn.turnId} reached its model-call limit`)
+        } else if (error instanceof HookStoppedError) {
+          this.deps.log.warn(`Model API turn ${turn.turnId} stopped by a hook`)
         } else {
-          this.deps.log.warn(
-            error instanceof HookStoppedError
-              ? `Model API turn ${turn.turnId} stopped by a hook`
-              : `Model API turn ${turn.turnId} failed: ${errorKind}`,
-          )
+          this.deps.log.warn(`Model API turn ${turn.turnId} failed: ${errorKind}`)
         }
         // A failed playback runs no StopFailure dispatch either (D203): a
         // hook handler must not run for a turn that answers from working
@@ -15793,12 +18174,16 @@ export class ModelApiSession implements ScheduledAgentSession {
     this.releaseScheduledResource(turn.turnId)
     turn.resourceLease?.complete(true)
     turn.resourceLease = undefined
+    this.fastJudge().end(turn.turnId)
     this.emit({
       type: 'turnCompleted',
       turnId: turn.turnId,
       terminal,
       ...(reason !== undefined && { reason }),
       ...(errorKind !== undefined && { errorKind }),
+      ...(retryable !== undefined && { retryable }),
+      ...(retryAfterMs !== undefined && { retryAfterMs }),
+      ...(turn.wasRefused === true && { refused: true }),
       durationMs: this.deps.now() - startedAt,
     })
     this.emit({ type: 'sessionStatus', status: IDLE })
@@ -15967,6 +18352,9 @@ export class ModelApiSession implements ScheduledAgentSession {
               )
               await extraAdmission?.prepare?.()
             },
+            // C-M95-SUB: the compaction attempt carries the frozen route.
+            billingRoute: admitAttempt.billingRoute,
+            confirmBillingRoute: admitAttempt.confirmBillingRoute,
             onRequestStarted: () => {
               attemptState.didSend = true
               admitAttempt.onRequestStarted?.()
@@ -16008,6 +18396,8 @@ export class ModelApiSession implements ScheduledAgentSession {
           },
           budget,
           guarded,
+          undefined,
+          this.requestReplayOrigins(),
         )
         try {
           for (
@@ -16017,6 +18407,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           ) {
             const event = next.value
             if (inFlight !== undefined) inFlight.hasStarted = true
+            if (this.workerAttempt !== undefined) this.workerAttempt.hasStarted = true
             if (event.type === 'response.completed') response = event.response
             attemptState.usage = this.collectedUsage(event) ?? attemptState.usage
             text += this.collectedText(event, chargedGoalId)
@@ -16049,7 +18440,7 @@ export class ModelApiSession implements ScheduledAgentSession {
             }
             await unlessStopped(settling, signal)
           } finally {
-            this.endRequest()
+            await unlessStopped(this.endRequest(), signal)
           }
         }
         if (response === undefined) {
@@ -16105,7 +18496,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           signal.aborted ||
           (!wasBudgetLimited && this.goal?.status === GOAL_STATUS.budgetLimited) ||
           !canRetryWithinBudget(budget, budget.retriesUsed) ||
-          budget.retriesUsed >= (allowed ?? UNBOUNDED_RETRIES)
+          budget.retriesUsed >= allowed
         ) {
           this.notifyRetryCap(error, signal, retryClient.personCap(), allowed)
           throw error
@@ -16117,30 +18508,95 @@ export class ModelApiSession implements ScheduledAgentSession {
           type: 'turnRetry',
           turnId,
           attempt: retry + 1,
-          maxAttempts: allowed === undefined ? undefined : allowed + 1,
+          maxAttempts: allowed + 1,
           retryDelayMs: delayMs,
           reason: `${error.code}: ${error.message}`,
         })
         await unlessStopped(retryClient.waitBeforeRetry(delayMs, signal), signal)
         // Lane PR225W1: the person's limit is live — a change mid-wait
         // refuses the dispatch the check above had accepted.
-        if (budget.retriesUsed > (retryClient.maxRetries(attemptModel) ?? UNBOUNDED_RETRIES)) {
+        if (budget.retriesUsed > retryClient.maxRetries(attemptModel)) {
           throw error
         }
       }
     }
   }
 
+  /** Cache-aware policy for ObservationPack (RLF-PACKCACHE, arXiv:2611.22238). */
+  private packCachePolicy(resolved: ResolvedModel): ModelApiTools.PackCachePolicy {
+    const fields =
+      this.deps.modelFacts?.(this.modelId)?.quirks.cachedUsageFields ??
+      (modelApiPaidTier(this.modelId) === undefined ? [] : ['input_tokens_details.cached_tokens'])
+    const pricing = resolved.policy.pricing
+    const hasDiscount =
+      pricing.kind === 'priced' &&
+      pricing.card.cachedInput !== undefined &&
+      pricing.card.cachedInput < pricing.card.input
+    const isPrefixCached = fields.length > 0 || hasDiscount
+    if (!isPrefixCached) return { prefixCached: false }
+    const model = this.autoCompactModel()
+    let ttlMs = CACHE_TTL_MS_5M
+    if (model.cacheDuration === '12h') {
+      ttlMs = CACHE_TTL_MS_12H
+    } else if (model.cacheDuration === '1h') {
+      ttlMs = CACHE_TTL_MS_1H
+    } else if (
+      resolved.policy.identity.provider === 'meta' &&
+      this.deps.promptCacheRetention() === '24h'
+    ) {
+      ttlMs = CACHE_TTL_MS_24H
+    }
+    const previous = this.lastCacheActivity
+    const isCacheCold = previous?.modelId !== this.modelId || Date.now() - previous.atMs > ttlMs
+    let writeRate: number | undefined
+    let readRate: number | undefined
+    if (pricing.kind === 'priced') {
+      const { card } = pricing
+      const lastTokens = this.compactionPrefix?.contextTokens ?? 0
+      const tier =
+        card.longContextTier !== undefined && lastTokens >= card.longContextTier.fromTokens
+          ? card.longContextTier
+          : undefined
+      const inputRate = tier?.input ?? card.input
+      readRate = tier?.cachedInput ?? card.cachedInput ?? inputRate
+      if (model.cacheDuration === '12h') {
+        writeRate =
+          tier?.cacheWrite12h ?? card.cacheWrite12h ?? inputRate * OPENAI_CACHE_WRITE_12H_MULTIPLE
+      } else if (model.cacheDuration === '1h') {
+        writeRate =
+          tier?.cacheWrite1h ??
+          card.cacheWrite1h ??
+          tier?.cacheWrite ??
+          card.cacheWrite ??
+          inputRate
+      } else {
+        writeRate = tier?.cacheWrite ?? card.cacheWrite ?? inputRate
+      }
+    } else if (model.pricing.kind === 'local' && model.localTime !== undefined) {
+      writeRate = model.localTime.prefill
+      readRate = model.localTime.read
+    }
+    return {
+      prefixCached: true,
+      cacheCold: isCacheCold,
+      writeRate,
+      readRate,
+      expectedRemainingRequests: this.autoCompact.expectedRemainingRequests(),
+    }
+  }
+
   /** Whole trailing turns only; one older turn must actually be replaced. */
   private compactionTail(windowTokens: number): readonly ReplayItem[] {
-    const maxTokens = Math.min(
-      COMPACTION_TAIL_MAX_TOKENS,
-      Math.floor(windowTokens * COMPACTION_TAIL_WINDOW_FRACTION),
-    )
+    const provider = replayProducer(this.modelId).provider
+    const maxTokens = resolveCompactionDefaults(
+      provider,
+      windowTokens,
+      this.deps.compactionOverrides?.(),
+    ).preserveTailTokens
     const turns = [
       ...new Set(
         this.replay
-          .filter((entry) => entry.turnId !== COMPACTION_TURN_ID)
+          .filter((entry) => entry.turnId !== COMPACTION_TURN_ID && entry.turnId !== PINNED_TURN_ID)
           .map((entry) => entry.turnId),
       ),
     ]
@@ -16214,17 +18670,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       return supplied ?? { pricing: { kind: 'unpriced' } }
     const tier = modelApiPaidTier(this.modelId)
     if (tier === undefined) return { pricing: { kind: 'unpriced' } }
-    const card = MODEL_API_PRICES_PER_MILLION[tier]
     return {
       pricing: {
         kind: 'priced',
-        card: {
-          // M101's economic heuristic uses approximate rates; admissions remain exact USD.
-          input: Number(Usd.from(card.input).divide(TOKENS_PER_MILLION).toString()),
-          cachedInput: Number(Usd.from(card.cachedInput).divide(TOKENS_PER_MILLION).toString()),
-          output: Number(Usd.from(card.output).divide(TOKENS_PER_MILLION).toString()),
-          source: 'catalogue',
-        },
+        card: metaPriceCard(tier),
       },
     }
   }
@@ -16295,6 +18744,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       }),
     }
     this.replay.push({ turnId: turn.turnId, item: call })
+    // The flush is host data, not a memory the model chose (D263): the
+    // untrusted-memory ask never applies to it.
+    this.flushCallId = call.call_id
     const result = await unlessStopped(
       this.runCall(turn.turnId, call, turn.abort.signal, this.goalCommandRevision),
       turn.abort.signal,
@@ -16342,6 +18794,9 @@ export class ModelApiSession implements ScheduledAgentSession {
     )
       return false
     const kept = new Set(this.compactionTail(window).map((entry) => entry.turnId))
+    // The pinned block stays after the new summary (RLF-PINNED): its tokens
+    // are retained context, never part of what a compaction removes.
+    kept.add(PINNED_TURN_ID)
     const measured = measureAutoCompactRequest(sent.body, sent.turnIds, kept)
     if (measured === undefined) return false
     const summaryBudget = Math.max(
@@ -16361,15 +18816,26 @@ export class ModelApiSession implements ScheduledAgentSession {
           )
     const summaryTokens = this.autoCompact.summaryTokens ?? previousTokens
     const model = this.autoCompactModel()
+    const defaults = resolveCompactionDefaults(
+      replayProducer(this.modelId).provider,
+      window,
+      this.deps.compactionOverrides?.(),
+    )
+    const warmCached =
+      this.lastCacheActivity?.modelId === this.modelId
+        ? Math.min(sent.cachedTokens ?? 0, measured.contextTokens)
+        : 0
     const decision = this.autoCompact.decide(
       {
         ...model,
         ...measured,
         contextTokens: Math.max(measured.contextTokens, sent.contextTokens ?? 0),
         windowTokens: window,
+        nearWindowTokens: defaults.nearWindowTokens,
+        minOccupancyTokens: defaults.minOccupancyTokens,
         summaryTokens,
         summaryInputTokens: measured.contextTokens,
-        cachedTokens: 0,
+        cachedTokens: warmCached,
         summaryOutputTokens: Math.min(summaryBudget, summaryTokens),
         summaryRequests: 2,
       },
@@ -16535,6 +19001,8 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (!this.hasCompactableHistory(isSummaryFork)) {
       return { status: NOOP, reason: NO_COMPACTABLE_HISTORY }
     }
+    // What the compaction keeps past its tail is the fast judge's verdict.
+    await this.ensureFast()
     await unlessStopped(this.context.load(), signal)
     const wasBudgetLimited = this.goal?.status === GOAL_STATUS.budgetLimited
     let tail: readonly ReplayItem[] = []
@@ -16555,12 +19023,23 @@ export class ModelApiSession implements ScheduledAgentSession {
         MODEL_API_CONTEXT_WINDOW
       const canReplayReasoning =
         model === undefined
-          ? modelId.startsWith(MODEL_API_MODEL_PREFIX)
+          ? isModelApiModelId(modelId)
           : model.quirks.reasoningReplay === 'same-model'
       tail = this.compactionTail(windowTokens).filter(
         (entry) => canReplayReasoning || !isReasoningItem(entry.item),
       )
       tail = [...new Set([...tail, ...(this.media?.tail(this.replay) ?? [])])]
+      // D107 §6.1 (lane M): the judge keeps relevance-ranked entries past
+      // the tail; empty with the switch off or on a miss.
+      tail = [
+        ...new Set([
+          ...tail,
+          ...this.fastJudge().keepForCompaction(tail, this.replay, this.fastLastRequest),
+        ]),
+      ]
+      // The pinned block is rebuilt from session state at acceptance
+      // (RLF-PINNED); it never rides the tail, so it cannot land twice.
+      tail = tail.filter((entry) => entry.turnId !== PINNED_TURN_ID)
       const tailTurns = new Set(tail.map((entry) => entry.turnId)).size
       snapshot = `${MODEL_API_MODEL_TEXT.compactionFiles}\n${JSON.stringify({ ...this.compactionFiles(), keptEntries: tail.filter((entry) => entry.turnId !== COMPACTION_TURN_ID).length })}\n\n${MODEL_API_MODEL_TEXT.compactionTodos}\n${JSON.stringify(this.todos.filter((todo) => todo.status !== 'completed'))}`
       const isUpdate = this.replay[0]?.turnId === COMPACTION_TURN_ID
@@ -16574,7 +19053,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       const shouldKeepTools =
         resolved.policy.tools.calling.state === 'yes' &&
         (model === undefined
-          ? modelId.startsWith(MODEL_API_MODEL_PREFIX)
+          ? isModelApiModelId(modelId)
           : model.quirks.keepToolsWithHistory && model.capabilities.toolCalling)
       const canReuse =
         canUseTools &&
@@ -16582,20 +19061,15 @@ export class ModelApiSession implements ScheduledAgentSession {
         shouldKeepTools &&
         (prefix === undefined ||
           prefix.body.tools.every((tool) => tool.type !== MODEL_API_WEB_SEARCH_TOOL))
-      // A summary cap below the provider minimum is a rejected request:
-      // floor at what this request's record accepts before budgeting it.
-      const summaryBudget = Math.max(
-        minOutputTokensForPolicy(resolved.policy),
-        Math.min(
-          COMPACTION_SUMMARY_MAX_TOKENS,
-          Math.floor(windowTokens * COMPACTION_SUMMARY_WINDOW_FRACTION),
-        ),
-      )
       const { text: _answerFormat, ...current } = this.body(resolved, false)
       // Compaction owns its format, including the unformatted text fallback.
       // The last POST supplies cache metadata only. Stop, fitting and hook
       // rewrites can replace replay entries; its saved input is never replayed.
       const cached = canReuse && prefix?.body.model === modelId ? prefix.body : undefined
+      // The pinned block is never sent through the summariser (RLF-PINNED):
+      // it leaves the summary request whole and is re-sent verbatim after
+      // the accepted summary instead.
+      const unpinnedInput = withoutPinnedConstraints(current.input, this.pinnedConstraints)
       const body = this.keyed({
         ...current,
         ...(cached !== undefined && {
@@ -16603,7 +19077,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         }),
         input: this.budget.fit(
           [
-            ...(this.media?.summaryInput(current.input) ?? current.input).filter(
+            ...(this.media?.summaryInput(unpinnedInput) ?? unpinnedInput).filter(
               (item) => canReplayReasoning || !isReasoningItem(item),
             ),
             append,
@@ -16616,11 +19090,25 @@ export class ModelApiSession implements ScheduledAgentSession {
         include: ['reasoning.encrypted_content'],
       })
       const formatted = this.keyed(sideCallBody(body, attempt, this.deps.forceSideCallTool))
-      const fitted = this.budgeted(
-        { ...formatted, max_output_tokens: Math.min(formatted.max_output_tokens, summaryBudget) },
-        resolved,
-      )
-      return { ...fitted, max_output_tokens: Math.min(fitted.max_output_tokens, summaryBudget) }
+      // R2 (Pi v1.4.0, Pi #9512/#9075): the summary request's output
+      // budget is the selected model's own output limit, clamped so the
+      // request's own input plus output fit the model's context window.
+      // A person-set output cap still binds; the turn's default cap never
+      // shrinks a summary below what the model's record allows.
+      const summaryInputTokens = estimateInput(
+        this.media?.budgetParts(formatted) ?? requestParts(formatted),
+        undefined,
+      ).inputTokens
+      const summaryBudget = compactionSummaryBudget({
+        policy: resolved.policy,
+        windowTokens,
+        summaryInputTokens,
+      })
+      const personCap = this.personOutputCap(resolved)
+      const outputTokens =
+        personCap === undefined ? summaryBudget : Math.min(personCap, summaryBudget)
+      const fitted = this.budgeted({ ...formatted, max_output_tokens: outputTokens }, resolved)
+      return { ...fitted, max_output_tokens: Math.min(fitted.max_output_tokens, outputTokens) }
     }
     const postContexts: string[] = []
     // The accepted attempt's exact request is the summary's provenance.
@@ -16695,6 +19183,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       project: (inputs) => inputs,
     })
     this.compactedThroughTurnId = this.turnIds.at(-1)
+    // The pinned block re-sends verbatim right after the summary entry, on
+    // this and every later request until unpinned (RLF-PINNED). It is
+    // rebuilt from session state here, never from the summary.
+    const pinnedItem = pinnedConstraintsItem(this.pinnedConstraints)
     this.replay.splice(
       0,
       this.replay.length,
@@ -16712,12 +19204,22 @@ export class ModelApiSession implements ScheduledAgentSession {
           ],
         },
       },
+      ...(pinnedItem === undefined
+        ? []
+        : [
+            {
+              turnId: PINNED_TURN_ID,
+              provenance: this.vaultTaint.derived(),
+              item: pinnedItem,
+            },
+          ]),
       ...tail,
     )
     // No await sits between the replacement and this continuation: a new
     // history always carries it, never half-applied.
     apply?.onApplied?.()
     this.compactionPrefix = undefined
+    this.lastCacheActivity = undefined
     const summaryEntry = this.replay[0]
     if (summaryEntry !== undefined) {
       const bytes = JSON.stringify(summaryEntry.item)
@@ -16734,13 +19236,12 @@ export class ModelApiSession implements ScheduledAgentSession {
     )
     this.packing?.reset()
     await this.appendHookContexts(COMPACTION_TURN_ID, postContexts)
-    const item: ItemSnapshot = {
-      itemId: this.deps.newId(),
-      kind: 'compaction',
-      status: COMPLETED,
-      ...(extraAdmission !== undefined && !isSummaryFork && { paid: 'autoCompaction' as const }),
-      fallbackText: UI_TEXT.compactionDone,
-    }
+    const item: ItemSnapshot = this.compactionItemSnapshot(
+      this.deps.newId(),
+      extraAdmission !== undefined && !isSummaryFork,
+    )
+    this.compactionItemId = item.itemId
+    this.compactionItemPaid = item.paid !== undefined
     this.emit({ type: 'itemCompleted', item })
     this.recordTranscript(COMPACTION_TURN_ID, item)
     this.touch()
@@ -16758,7 +19259,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     try {
       const resolved = await unlessStopped(this.resolveModel(), signal)
       const { stream: _stream, ...countable } = this.body(resolved)
-      const startedAt = this.deps.now()
+      const startedAt = toEpochMs(this.deps.now())
       let counted: number | undefined
       try {
         counted = await unlessStopped(resolved.client.countInputTokens(countable, signal), signal)
@@ -17012,7 +19513,9 @@ export class ModelApiSession implements ScheduledAgentSession {
     // Only a new summary fork overrides the same-session NOOP, never C2's paid guard.
     if (isSummaryFork && this.replay.some((entry) => entry.turnId === COMPACTION_TURN_ID))
       return true
-    const entries = this.replay.filter((entry) => entry.turnId !== COMPACTION_TURN_ID).length
+    const entries = this.replay.filter(
+      (entry) => entry.turnId !== COMPACTION_TURN_ID && entry.turnId !== PINNED_TURN_ID,
+    ).length
     return (
       entries > 0 &&
       (this.transcript.at(-1)?.item.kind !== 'compaction' ||
@@ -17217,6 +19720,209 @@ export class ModelApiSession implements ScheduledAgentSession {
     return Promise.resolve({ turnId: expectedTurnId, disposition: 'steered', userMessageId })
   }
 
+  /** The same-model Judge side request without account admission. */
+  private async judgeDirectSend(
+    body: CreateResponseBody,
+    signal: AbortSignal,
+    guard: ResponseAttemptGuard,
+  ): Promise<ModelApiSideResponse> {
+    const route = guard.billingRoute ?? (await this.attemptBillingRoute(body.model, 'judge'))
+    const payer =
+      route?.payerCredential ?? payerCredentialSchema.parse(await this.client.currentKeyDigest())
+    const admission: ResponseAttemptGuard = Object.assign(
+      (actual: string | undefined) => {
+        if (actual !== payer) throw new Error('Judge account changed')
+        guard(actual)
+      },
+      {
+        ...guard,
+        billingRoute: route,
+        paidFeature: 'judge' as const,
+        reservePaidRequest: guard.reservePaidRequest ?? (() => Promise.resolve(undefined)),
+        confirmBillingRoute:
+          route === undefined
+            ? undefined
+            : async () => {
+                const current = await this.attemptBillingRoute(body.model, 'judge')
+                if (
+                  current?.kind !== route.kind ||
+                  current.payerCredential !== route.payerCredential
+                )
+                  throw new Error(UI_TEXT.subscriptionKey.billingChanged)
+              },
+      },
+    )
+    let final: ResponseObject | undefined
+    // The judge names no retries: one send, then its verdict stands.
+    const stream = this.client.streamResponse(body, signal, undefined, noRetryBudget(), admission)
+    for await (const event of stream) {
+      if (event.type === 'response.completed') final = event.response
+    }
+    if (final?.status !== 'completed') throw new Error('Judge stream has no completed response')
+    return this.judgeSideResponse(final)
+  }
+
+  /**
+  The same-model Judge side request on the conversation's account: one
+  lease owns it from choice to settlement. The lease is chosen and
+  reserved in the reservation queue, carries the payer, the payer's 429
+  observations, the settlement from whichever terminal event has usage,
+  and the send-time prefix key of exactly what is sent. The Judge pays on
+  this turn's admitted payer — the live conversation lease first, else the
+  admitted choice ignoring a switch queued for the next request — pinned
+  so it stops rather than paying on an account nobody chose for it. The
+  send is transient: no sticky entry and no persisted selection per send.
+  The Judge's own once-per-use admission and consent stay outside the
+  conversation lease by design; this lease owns payer identity,
+  settlement and release for exactly that admitted use.
+  */
+  private async judgeLeasedSend(
+    requests: AccountRequestPort,
+    body: CreateResponseBody,
+    signal: AbortSignal,
+    guard: ResponseAttemptGuard,
+    turnId: string,
+  ): Promise<ModelApiSideResponse> {
+    // The side request is keyed at send time from exactly what it sends, on
+    // the paying lease: the main body's key never crosses to another payer.
+    const keyedBody = { ...body, prompt_cache_key: promptCacheKey(body) }
+    const price = modelPolicyFor(keyedBody.model).pricing
+    if (price.kind !== 'priced') throw new Error(UI_TEXT.execModelUnpriced)
+    const inputTokens = estimateInput(requestParts(keyedBody), undefined).inputTokens
+    const outputTokens = keyedBody.max_output_tokens
+    const reservation = Usd.from(price.card.input)
+      .times(inputTokens)
+      .add(Usd.from(price.card.output).times(outputTokens))
+      .toAmount()
+    const payer =
+      this.accountLease?.account ??
+      requests.currentWithoutNext(this.accountKind(), this.sessionId) ??
+      ACCOUNT_DEFAULT_ID
+    return await requests.withLease(
+      {
+        // One lease per paid request: each background batch send owns its
+        // payer from choice to settlement, never colliding with the turn.
+        owner: `${this.sessionId}:judge:${turnId}:${this.deps.newId()}`,
+        budgetOwner: this.budgetOwner().sessionId,
+        kind: 'conversation',
+        account: payer,
+        retryAccount: payer,
+        transient: true,
+        modelId: keyedBody.model,
+        isInteractive: true,
+        estimate: {
+          costUsd: accountUsd(reservation),
+          inputTokens,
+          outputTokens,
+          requests: 1,
+        },
+        isCurrent: () => !signal.aborted && !this.isDisposed && !this.isHostClosing(),
+        checkSharedCaps: () => {
+          this.assertEstimateFits(keyedBody.model, reservation, false)
+        },
+      },
+      new URL(MODEL_API_BASE_URL).origin,
+      async (lease, report) => {
+        let final: ResponseObject | undefined
+        await requests.within(lease, async () => {
+          const fence: ResponseAttemptGuard = Object.assign(
+            (actual: string | undefined) => {
+              if (actual !== lease.keyDigest || !lease.isCurrent())
+                throw new Error(UI_TEXT.accounts.invalidAccount)
+              // The admission check sees the key this send actually used,
+              // never a constant: a payer its own check did not admit refuses.
+              guard(actual)
+            },
+            {
+              ...guard,
+              beforeRequestStarted: () => {
+                lease.beforeSend()
+              },
+              observe: (observation: ResponseObservation) => {
+                if (observation.rateLimited === true) {
+                  lease.rateLimit(
+                    rateLimitResetAt(observation.headers?.['retry-after'] ?? null, this.deps.now()),
+                  )
+                }
+                guard.observe?.(observation)
+              },
+            },
+          )
+          const stream = lease.client.streamResponse(
+            keyedBody,
+            signal,
+            undefined,
+            noRetryBudget(),
+            fence,
+          )
+          try {
+            for await (const event of stream) {
+              if (!isTerminalResponseEvent(event)) continue
+              final = event.response
+              const counted = event.response.usage
+              if (counted == null || !isCountedUsage(counted)) continue
+              const priced = modelPricedUsage(counted)
+              report(
+                counted.provider_cost_usd === undefined
+                  ? estimateCostUsd(
+                      {
+                        inputTokens: priced.inputTokens,
+                        outputTokens: priced.outputTokens,
+                        cachedTokens: priced.cachedTokens ?? 0,
+                      },
+                      keyedBody.model,
+                    )
+                  : Usd.from(counted.provider_cost_usd).toAmount(),
+                {
+                  inputTokens: counted.input_tokens,
+                  outputTokens: counted.output_tokens,
+                },
+              )
+            }
+          } finally {
+            await stream.return(undefined)
+          }
+        })
+        if (final?.status !== 'completed') throw new Error('Judge stream has no completed response')
+        return this.judgeSideResponse(final)
+      },
+    )
+  }
+
+  /** The Judge side answer from its completed terminal response. */
+  private judgeSideResponse(final: ResponseObject): ModelApiSideResponse {
+    const text = final.output
+      .flatMap((item) =>
+        item.type === 'message' && 'content' in item
+          ? item.content.flatMap((part) =>
+              part.type === 'output_text' && 'text' in part ? part.text : [],
+            )
+          : [],
+      )
+      .join('')
+    const usage = final.usage
+    if (usage !== undefined && usage !== null && !isCountedUsage(usage))
+      throw new Error('Invalid Judge usage')
+    const cached = usage?.input_tokens_details?.cached_tokens
+    const reasoning = usage?.output_tokens_details?.reasoning_tokens
+    return {
+      text,
+      inputTokens: usage?.input_tokens,
+      outputTokens: usage?.output_tokens,
+      ...(usage !== undefined &&
+        usage !== null &&
+        cached !== undefined &&
+        reasoning !== undefined && {
+          usage: {
+            inputTokens: usage.input_tokens,
+            outputTokens: usage.output_tokens,
+            cachedTokens: cached,
+            reasoningTokens: reasoning,
+          },
+        }),
+    }
+  }
+
   /** Recording adapters use the nominal session, never an arbitrary callback. */
   public async runRecordedTool(
     ...args: Parameters<ModelApiSession['decideAndRun']>
@@ -17318,8 +20024,9 @@ export class ModelApiSession implements ScheduledAgentSession {
   transcript (a review, a hook model, a best-of-N attempt; D121): checked
   against the same limit and charged to the same total, under the same key.
   */
-  public async ownedBudgetScope(): Promise<OwnedSessionBudgetScope> {
+  public async ownedBudgetScope(route?: BillingRoute): Promise<OwnedSessionBudgetScope> {
     const modelRevision = this.modelRevision
+    const paidRoute = route ?? (await this.attemptBillingRoute(this.modelId, 'bestOfN'))
     const resolved = this.modelId.includes('/') ? await this.resolveModel() : this.selectedModel()
     const providerKeyDigest = this.modelId.includes('/')
       ? await resolved.client.currentKeyDigest()
@@ -17333,7 +20040,11 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (accountId === undefined) {
       throw new MissingApiKeyError()
     }
-    const expectedKeyDigest = resolved.ref.includes('/') ? providerKeyDigest : accountId
+    let expectedKeyDigest: PayerCredential | undefined =
+      paidRoute === undefined ? payerCredentialSchema.parse(accountId) : paidRoute.payerCredential
+    if (paidRoute === undefined && resolved.ref.includes('/'))
+      expectedKeyDigest =
+        providerKeyDigest === undefined ? undefined : payerCredentialSchema.parse(providerKeyDigest)
     const scope: OwnedSessionBudgetScope = Object.freeze({
       sessionId: source?.sessionId ?? owner.sessionId,
       accountId,
@@ -17684,9 +20395,38 @@ export class ModelApiSession implements ScheduledAgentSession {
     )
   }
 
+  public setOutputCap(cap: number): Promise<void> {
+    if (!Number.isSafeInteger(cap) || cap < 1)
+      return Promise.reject(new RangeError('invalid output.maxTokens'))
+    // A cap the model cannot serve is refused, never silently clamped: the
+    // policy ceiling would clamp it, so a clamped value refuses instead.
+    if (outputLimitFor(this.modelPolicy(), cap) !== cap)
+      return Promise.reject(
+        new RangeError(settingUnsupported(this.modelId, 'outputCap', String(cap))),
+      )
+    this.explicitOutputCaps.set(this.modelId, cap)
+    return Promise.resolve()
+  }
+
+  /** What a resumed conversation holds, so attach keeps it instead of the default. */
+  public get currentEffort(): string {
+    return this.effort
+  }
+
   public setReasoningEffort(reasoningEffort: string): Promise<void> {
     if (reasoningEffort === '') {
       return Promise.reject(new Error('reasoning effort must not be empty'))
+    }
+    // An effort the model does not serve is refused, never silently remapped
+    // to none at request time. Switching thinking off ('none') and models
+    // with unknown tiers still pass.
+    const levels = this.modelPolicy().reasoning.effortLevels
+    if (
+      reasoningEffort !== THINKING_OFF_EFFORT &&
+      levels.state === 'yes' &&
+      !levels.value.includes(reasoningEffort)
+    ) {
+      return Promise.reject(new Error(settingUnsupported(this.modelId, 'effort', reasoningEffort)))
     }
     this.effort = reasoningEffort
     this.touch()
@@ -17701,6 +20441,8 @@ export class ModelApiSession implements ScheduledAgentSession {
   }
 
   public setApprovalMode(mode: string): Promise<void> {
+    if (mode === 'allowAll' && isPositivelyHardwareWorkspace(this.hardwareGuard.current()))
+      return Promise.reject(new Error(UI_TEXT.hardwareBypassNotice))
     if (this.owner.run() !== undefined) return Promise.reject(new Error(UI_TEXT.scheduleBusy))
     if (mode !== 'denyUnmatched' && this.isSideChat) {
       return Promise.reject(new Error(UI_TEXT.sideChatPlanOnly))
@@ -17742,9 +20484,27 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (this.active !== undefined || this.compacting !== undefined) {
       throw new Error(TURN_RUNNING)
     }
+    // What /compact reports: the turns and replay entries it folded away.
+    const size = (): { turns: number; entries: number } => ({
+      turns: new Set(
+        this.replay
+          .filter((entry) => entry.turnId !== COMPACTION_TURN_ID && entry.turnId !== PINNED_TURN_ID)
+          .map((entry) => entry.turnId),
+      ).size,
+      entries: this.replay.length,
+    })
+    const before = size()
     const compacting = this.compactNow(summaryForkSource)
     this.track(compacting, true)
-    return await compacting
+    const outcome = await compacting
+    if (outcome.status !== ACCEPTED) return outcome
+    const after = size()
+    return {
+      ...outcome,
+      turns: before.turns - after.turns,
+      beforeEntries: before.entries,
+      afterEntries: after.entries,
+    }
   }
 
   /** Resolves after turns, compactions, Interrupt work and children's work end. */
@@ -18030,25 +20790,24 @@ export class ModelApiSession implements ScheduledAgentSession {
   refusals: a set, edit or resume that leaves the goal active wakes a
   turn when nothing runs, as `goal/*` does; nothing else starts one.
   */
-  public controlGoal(command: GoalCommand): Promise<GoalCommandOutcome> {
+  public async controlGoal(command: GoalCommand): Promise<GoalCommandOutcome> {
+    // The rules load first (dist/modelApiToolRun.js): the checks, the
+    // goal's write and the wake then run with no wait between.
+    const { applyGoalCommand, goalObjectiveProblem } = await this.toolRun()
     const problem = goalObjectiveProblem(
       command,
       contextModelFor(this.deps, this.modelId)?.contextTokens,
     )
     if (problem !== undefined) {
-      return Promise.reject(
-        new Error(
-          `goal/${command.verb}: ${problem === 'empty' ? UI_TEXT.goalObjectiveMissing : UI_TEXT.goalObjectiveTooLarge}`,
-        ),
+      throw new Error(
+        `goal/${command.verb}: ${problem === 'empty' ? UI_TEXT.goalObjectiveMissing : UI_TEXT.goalObjectiveTooLarge}`,
       )
     }
     const applied = applyGoalCommand(this.goal, command, this.goalContext())
     if (typeof applied === 'string') {
-      return Promise.reject(
-        new GoalRefusedError(
-          applied,
-          `goal/${command.verb} rejected: ${GOAL_REFUSAL_REASONS[applied]}`,
-        ),
+      throw new GoalRefusedError(
+        applied,
+        `goal/${command.verb} rejected: ${GOAL_REFUSAL_REASONS[applied]}`,
       )
     }
     this.replaceGoal(applied.goal)
@@ -18057,7 +20816,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.goalSteps = 0
     }
     this.touch()
-    return Promise.resolve({ turnId: this.wakeFor(command) })
+    return { turnId: this.wakeFor(command) }
   }
 
   public readOutput(request: OutputPageRequest): Promise<OutputPage> {
@@ -18099,6 +20858,42 @@ export class ModelApiSession implements ScheduledAgentSession {
   turn that implements it. Refused while a turn or a compaction holds the
   session, where `todo_write` may be replacing the list.
   */
+  /**
+  Capture one user turn's stated side constraints (RLF-PINNED):
+  deterministic and additive, so the turn's own words stay the record
+  until a compaction re-sends them after its summary.
+  */
+  public noteUserConstraints(text: string): void {
+    if (!this.isConstraintPinningOn() || this.isSubagent) return
+    const found = extractPinnedConstraints(text)
+    if (found.length === 0) return
+    const merged = mergePinnedConstraints(this.pinnedConstraints, found)
+    if (merged.length === this.pinnedConstraints.length) return
+    this.pinnedConstraints = merged
+    this.refreshPinnedReplayEntry()
+    this.updateCompactionCard()
+    this.touch()
+  }
+
+  /** What is pinned, verbatim and in stated order (RLF-PINNED). */
+  public pinnedConstraintList(): readonly string[] {
+    return [...this.pinnedConstraints]
+  }
+
+  /**
+  Remove one pin (RLF-PINNED): the block the model next reads and the
+  compaction card change together. False when the text is not pinned.
+  */
+  public unpinConstraint(text: string): boolean {
+    const kept = this.pinnedConstraints.filter((pin) => pin !== text)
+    if (kept.length === this.pinnedConstraints.length) return false
+    this.pinnedConstraints = kept
+    this.refreshPinnedReplayEntry()
+    this.updateCompactionCard()
+    this.touch()
+    return true
+  }
+
   public setTodos(items: readonly TodoItem[]): void {
     if (this.active !== undefined || this.compacting !== undefined) {
       throw new Error(UI_TEXT.planWaitForTurn)
@@ -18176,6 +20971,21 @@ export class ModelApiSession implements ScheduledAgentSession {
         // Best effort: the operating system cleans its own temp dir.
       })
     }
+    // D107 §9.3: the session's B1 runner and its scratch go with it. A
+    // runner opens only through the hold's loaded bundle, so it is there.
+    const b1 = this.b1RunnerTask
+    if (b1 !== undefined) {
+      this.b1RunnerTask = undefined
+      void (async () => {
+        const hold = await this.b1Hold()
+        await hold.closeInspectSession(await b1)
+      })().catch(() => {
+        this.deps.log.warn(
+          'B1 runner teardown failed; the operating system cleans its own temp dir',
+        )
+      })
+    }
+    this.hardwareGuard.dispose()
     // The ledger registers on its first load; a session that never verified
     // has nothing to remove.
     if (this.verifyLoaded !== undefined) this.workspaceEdits.delete(this.verifyLoaded.ledger)
@@ -18231,6 +21041,12 @@ export class ModelApiSession implements ScheduledAgentSession {
     if (this.isSubagent || this.conversationAccountId === undefined) return
     const capUsd = this.currentBudgetCap()
     return {
+      exact: {
+        capUsd,
+        spentUsd: this.budgetSpentUsd,
+        uncertainUsd: Usd.from(0).toAmount(),
+        hasUnknownCost: this.hasUnknownBudgetCost,
+      },
       budget: {
         id: this.sessionId,
         kind: 'conversation',
@@ -18304,6 +21120,11 @@ export class ModelApiSession implements ScheduledAgentSession {
       modelId: this.modelId,
       approvalMode: this.permissions.currentMode,
       effort: this.effort,
+      // The session's explicit caps, with their model identity, so a resume
+      // or fork keeps them instead of falling back to the default.
+      ...(this.explicitOutputCaps.size > 0 && {
+        outputCaps: Object.fromEntries(this.explicitOutputCaps),
+      }),
       // A custom agent's narrowed run, so a resume or fork keeps it (M76
       // review). Optional fields stay absent, never undefined.
       ...(this.agent !== undefined && {
@@ -18340,7 +21161,7 @@ export class ModelApiSession implements ScheduledAgentSession {
       transcript: [...this.transcript],
       outputs: Object.fromEntries(this.outputs),
       usage: { ...this.usage },
-      ...(isPositiveUsd(budgetSpentUsd) && { budgetSpentUsd }),
+      ...((isPositiveUsd(budgetSpentUsd) || this.hasSubscriptionUsage) && { budgetSpentUsd }),
       // New snapshots never count held money (D208): the total is settled
       // spend only, so a resume adopts it whole.
       spendSettledOnly: true,
@@ -18348,6 +21169,9 @@ export class ModelApiSession implements ScheduledAgentSession {
       ...(packedTokensAvoided !== undefined && { packedTokensAvoided }),
       ...(this.hookTokensAdded > 0 && { hookTokensAdded: this.hookTokensAdded }),
       ...(packedCallIds !== undefined && { packedCallIds }),
+      ...(this.pinnedConstraints.length > 0 && {
+        pinnedConstraints: [...this.pinnedConstraints],
+      }),
       ...(this.spawnCommands.size > 0 && { spawnCommands: Object.fromEntries(this.spawnCommands) }),
       // M96 lane T: the declared delegation family, so a resumed
       // conversation keeps its declared set, with its `command_id` claims.
@@ -18374,7 +21198,7 @@ export class ModelApiSession implements ScheduledAgentSession {
           startedAt: child.startedAt,
           evidence: child.evidence,
           state: child.state,
-          ...(child.result !== undefined && { result: child.result }),
+          ...(child.result !== undefined && { result: listedChildResult(child.result) }),
           ...(child.terminal !== undefined && { terminal: child.terminal }),
           ...(child.policyRevision !== undefined && { policyRevision: child.policyRevision }),
           pendingMessages: [...child.pendingMessages],
@@ -18391,6 +21215,8 @@ export class ModelApiSession implements ScheduledAgentSession {
   that actually carries external content (RVM109T 4).
   */
   public adopt(stored: StoredSession): void {
+    this.hasSubscriptionUsage =
+      stored.accountId === this.deps.subscriptionAccountId && stored.budgetSpentUsd !== undefined
     if (this.media === undefined && stored.replay.some((entry) => (entry.media?.length ?? 0) > 0))
       throw new Error(fill(UI_TEXT.media.attachmentUnknownType, { type: 'media replay' }))
     this.media?.restore(stored.replay)
@@ -18438,6 +21264,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       this.outputs.set(ref, content)
     }
     this.effort = stored.effort
+    const storedCaps = Object.entries(stored.outputCaps ?? {})
+    for (const [model, cap] of storedCaps) {
+      this.explicitOutputCaps.set(model, cap)
+    }
     this.name = stored.name
     this.todos = [...stored.todos]
     this.autoCompact.noteTodos(this.todos)
@@ -18468,6 +21298,10 @@ export class ModelApiSession implements ScheduledAgentSession {
     // The packing store does not exist yet (it loads on the first turn);
     // ensurePacking replays these onto the fresh store.
     this.restoredPackedCallIds = stored.packedCallIds
+    // The pins resume with the session (RLF-PINNED), like the packing
+    // ledger above; the card that shows them is the last compaction's.
+    this.pinnedConstraints = [...(stored.pinnedConstraints ?? [])]
+    this.adoptLastCompactionCard()
     this.status = IDLE
     this.pendingChildResults.push(
       // TOOLCAP: a restored reply enters through the bound like a new one.
@@ -18529,6 +21363,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         usage: { ...saved.session.usage },
         chargedGoalId: undefined,
         costUsd: session.usageCostUsd,
+        mark: session.tally.cost,
         waiters: new Set(),
         pendingMessages: [...saved.pendingMessages],
         followupAfterStop: undefined,
@@ -18565,6 +21400,7 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     const kept = new Set(completed.slice(0, cut + 1))
     kept.add(COMPACTION_TURN_ID)
+    kept.add(PINNED_TURN_ID)
     const replay = this.replay.filter((entry) => kept.has(entry.turnId))
     const copied = this.media?.snapshot(replay) ?? replay
     // TOOLCAP: a fork is a conversation: whole outputs a restore brought
@@ -18589,10 +21425,38 @@ export class ModelApiSession implements ScheduledAgentSession {
       ),
     )
     target.restoredPackedCallIds = packedIds.filter((id) => keptOutputIds.has(id))
+    // A fork (and with it a rewind) keeps the pins its kept turns stated
+    // (RLF-PINNED), as it keeps the sticky ids above. After a compaction
+    // the summarised turns' words live only in the pinned block, which
+    // every fork copies (a cut never precedes the compaction, D46): its
+    // pins all stay, since re-reading its text would drop a pin that only
+    // a "Constraints:" section made one. In doubt a pin stays; the person
+    // can unpin it.
+    const keptPins = new Set(
+      boundedCopied.flatMap((entry) => {
+        if (entry.turnId === PINNED_TURN_ID) return this.pinnedConstraints
+        return entry.item.type === 'message' && entry.item.role === 'user'
+          ? extractPinnedConstraints(
+              entry.item.content
+                .flatMap((part) => (part.type === 'input_text' ? part.text : []))
+                .join('\n'),
+            )
+          : []
+      }),
+    )
+    target.pinnedConstraints = this.pinnedConstraints.filter((pin) => keptPins.has(pin))
+    target.refreshPinnedReplayEntry()
     // The fork's store does not exist yet (it loads on the first turn);
     // ensurePacking replays these onto the fresh store.
     const retained = this.transcript.filter((entry) => kept.has(entry.turnId))
     target.transcript.push(...withoutRunning(retained))
+    // The fork's compaction card shows the fork's pins, not the source's.
+    target.adoptLastCompactionCard()
+    if (target.compactionItemId !== undefined) {
+      target.rerecordTranscript(
+        target.compactionItemSnapshot(target.compactionItemId, target.compactionItemPaid),
+      )
+    }
     target.turnIds.push(...completed.slice(0, cut + 1))
     target.compactedThroughTurnId = completed[compactedIndex]
     const copiedNotes = new Set(target.replay.flatMap((entry) => entry.backgroundTaskId ?? []))
@@ -18626,6 +21490,10 @@ export class ModelApiSession implements ScheduledAgentSession {
     // A fork carries the imported history, so it asks as its source does (M84).
     target.imported = this.imported
     target.effort = this.effort
+    // The fork keeps the session's explicit caps, with their model identity.
+    for (const [model, cap] of this.explicitOutputCaps) {
+      target.explicitOutputCaps.set(model, cap)
+    }
     // The goal as it stands goes with the fork (M45): a goal has no history
     // to cut, so a fork from an earlier turn gets today's goal too.
     target.goal = target.isSideChat ? undefined : this.goal
@@ -18675,6 +21543,7 @@ export class ModelApiSession implements ScheduledAgentSession {
         usage: { ...child.usage },
         chargedGoalId: undefined,
         costUsd: session.usageCostUsd,
+        mark: session.tally.cost,
         waiters: new Set(),
         pendingMessages: [],
         followupAfterStop: undefined,
@@ -18693,14 +21562,22 @@ export class ModelApiSession implements ScheduledAgentSession {
   }
 
   /** Reads the actual main request; the side stream never enters this session's replay or tally. */
-  public judgeConnection(turnId: string, keyDigest: string): ModelApiJudgeConnection {
+  public judgeConnection(turnId: string): ModelApiJudgeConnection {
     const readMainBody = (): CreateResponseBody => {
       if (this.active?.turnId !== turnId || this.lastJudgeBody?.model !== this.modelId)
         throw new Error('Judge source changed')
       return this.lastJudgeBody
     }
     return {
-      keyDigest,
+      resolvePayer: async () => {
+        const route = await this.attemptBillingRoute(this.modelId, 'judge')
+        return {
+          route,
+          payerCredential:
+            route?.payerCredential ??
+            payerCredentialSchema.parse(await this.client.currentKeyDigest()),
+        }
+      },
       sideCallFormats: this.deps.sideCallFormats,
       forceSideCallTool: this.deps.forceSideCallTool,
       source: {
@@ -18713,44 +21590,10 @@ export class ModelApiSession implements ScheduledAgentSession {
       transport: {
         send: async (body, signal, guard) => {
           if (guard === undefined) throw new Error('Judge dispatch requires admission')
-          let final: ResponseObject | undefined
-          // The judge names no retries: one send, then its verdict stands.
-          const stream = this.client.streamResponse(body, signal, undefined, noRetryBudget(), guard)
-          for await (const event of stream) {
-            if (event.type === 'response.completed') final = event.response
-          }
-          if (final?.status !== 'completed')
-            throw new Error('Judge stream has no completed response')
-          const text = final.output
-            .flatMap((item) =>
-              item.type === 'message' && 'content' in item
-                ? item.content.flatMap((part) =>
-                    part.type === 'output_text' && 'text' in part ? part.text : [],
-                  )
-                : [],
-            )
-            .join('')
-          const usage = final.usage
-          if (usage !== undefined && usage !== null && !isCountedUsage(usage))
-            throw new Error('Invalid Judge usage')
-          const cached = usage?.input_tokens_details?.cached_tokens
-          const reasoning = usage?.output_tokens_details?.reasoning_tokens
-          return {
-            text,
-            inputTokens: usage?.input_tokens,
-            outputTokens: usage?.output_tokens,
-            ...(usage !== undefined &&
-              usage !== null &&
-              cached !== undefined &&
-              reasoning !== undefined && {
-                usage: {
-                  inputTokens: usage.input_tokens,
-                  outputTokens: usage.output_tokens,
-                  cachedTokens: cached,
-                  reasoningTokens: reasoning,
-                },
-              }),
-          }
+          const requests = this.deps.accountRequests
+          return requests === undefined || this.modelId.includes('/')
+            ? await this.judgeDirectSend(body, signal, guard)
+            : await this.judgeLeasedSend(requests, body, signal, guard, turnId)
         },
       },
     }
@@ -18798,6 +21641,19 @@ export class ModelApiSession implements ScheduledAgentSession {
     }
     return undefined
   }
+
+  /** The effective tool names, for a team worker's charter to meet (M96). */
+  public toolNames(): readonly string[] {
+    return this.offeredToolNames()
+  }
+
+  /** Drops session rules by tool name (SEC-MCP-PIN: a drifted tool's old text). */
+  public forgetSessionRules(toolNames: readonly string[]): void {
+    for (const toolName of toolNames) {
+      this.sessionPermissions.forgetForSession(toolName)
+      this.permissions.forgetForSession(toolName)
+    }
+  }
 }
 
 /**
@@ -18827,7 +21683,8 @@ export class ModelApiHost implements AgentHost {
 
   private readonly workspaceEdits: WorkspaceEdits
   /** Pinned at first use; a host cannot serve a different stored-key account. */
-  private accountIdValue: string | undefined
+  private accountIdValue: ConversationOwner | undefined
+  private readonly sessionOwners = new Map<string, ConversationOwner>()
   /** What the store holds for this workspace, kept current as sessions change. */
   private readonly stored = new Map<string, StoredSessionHeader>()
   private readonly listListeners = new Set<(event: SessionListEvent) => void>()
@@ -18863,7 +21720,11 @@ export class ModelApiHost implements AgentHost {
     canDeleteSessions: true,
   }
 
-  public constructor(private readonly deps: ModelApiHostDeps) {
+  public constructor(private deps: ModelApiHostDeps) {
+    if (deps.hardwareContext?.().hardwareOwner === undefined) {
+      const owner = createHardwareContexts(deps.hardwareContext)(deps.workspaceRoot)
+      this.deps = { ...deps, hardwareContext: () => owner.current() }
+    }
     this.workspaceEdits = deps.workspaceEdits ?? new WorkspaceEdits()
     // Elicitations outside any tool call have no session to ask: they are
     // declined, and the pool declares the capability while this stands
@@ -18871,13 +21732,23 @@ export class ModelApiHost implements AgentHost {
     deps.mcpServers?.setElicitationHandler?.(() => Promise.resolve({ action: 'decline' as const }))
   }
 
-  private async requireAccountId(): Promise<string> {
-    const current = await this.deps.getAccountId()
+  private async requireAccountId(): Promise<ConversationOwner> {
+    const observed = await this.deps.getAccountId()
+    const current = observed === undefined ? undefined : conversationOwnerSchema.parse(observed)
     if (
       current === undefined ||
       (this.accountIdValue !== undefined && current !== this.accountIdValue)
     ) {
-      throw new Error(UI_TEXT.notSignedInReason)
+      if (
+        current !== undefined &&
+        this.deps.subscriptionAccountId !== undefined &&
+        (this.accountIdValue === this.deps.subscriptionAccountId ||
+          current === this.deps.subscriptionAccountId)
+      ) {
+        this.accountIdValue = undefined
+      } else {
+        throw new Error(UI_TEXT.notSignedInReason)
+      }
     }
     this.accountIdValue = current
     return current
@@ -18890,18 +21761,22 @@ export class ModelApiHost implements AgentHost {
     }
   }
 
-  private ownedSnapshot(snapshot: StoredSession): StoredSession {
-    const accountId = this.accountIdValue
+  private ownedSnapshot(snapshot: StoredSession, owner?: ConversationOwner): StoredSession {
+    const accountId = owner ?? this.sessionOwners.get(snapshot.sessionId) ?? this.accountIdValue
     if (accountId === undefined) {
       throw new Error(UI_TEXT.notSignedInReason)
     }
+    // Ownership is established at the first owned save: a session opens
+    // with no identity of its own, so the live session lists under the
+    // identity resolved at that moment.
+    this.sessionOwners.set(snapshot.sessionId, accountId)
     return {
       ...snapshot,
       accountId,
       ...(snapshot.children !== undefined && {
         children: snapshot.children.map((child) => ({
           ...child,
-          session: this.ownedSnapshot(child.session),
+          session: this.ownedSnapshot(child.session, accountId),
         })),
       }),
     }
@@ -19178,12 +22053,17 @@ export class ModelApiHost implements AgentHost {
     // No same-values skip: the per-session queue coalesces rapid persists
     // into one trailing write, so the running total after a call reaches
     // the store even when the snapshot matches the queued one (D208).
-    const { budgetSpentUsd: _unsaved, ...saved } = last
+    // The snapshot's pins replace the saved ones whole (RLF-PINNED): an
+    // unpin at this boundary must not resurrect from the last save.
+    const { budgetSpentUsd: _unsaved, pinnedConstraints: _savedPins, ...saved } = last
     return this.queueSave(
       {
         ...saved,
         usage: snapshot.usage,
         ...(packedCallIds !== undefined && { packedCallIds }),
+        ...(snapshot.pinnedConstraints !== undefined && {
+          pinnedConstraints: snapshot.pinnedConstraints,
+        }),
         ...(snapshot.budgetSpentUsd !== undefined && { budgetSpentUsd: snapshot.budgetSpentUsd }),
       },
       store,
@@ -19239,7 +22119,13 @@ export class ModelApiHost implements AgentHost {
       sessionId,
       modelId,
       approvalMode,
-      this.deps,
+      {
+        ...this.deps,
+        conversationOwner:
+          this.deps.budgetScope?.accountId === undefined
+            ? this.accountIdValue
+            : conversationOwnerSchema.parse(this.deps.budgetScope.accountId),
+      },
       () => {
         if (this.pendingSummaryForks.has(sessionId)) return
         void this.persist(session)
@@ -19262,6 +22148,7 @@ export class ModelApiHost implements AgentHost {
       false,
       extensionHooks,
     )
+    if (this.accountIdValue !== undefined) this.sessionOwners.set(sessionId, this.accountIdValue)
     this.sessions.set(sessionId, session)
     return session
   }
@@ -19306,7 +22193,8 @@ export class ModelApiHost implements AgentHost {
         return stored
       }
     }
-    throw new Error(`session ${sessionId} is not held by this window`)
+    // The ACP agent answers resource-not-found for an id no host holds.
+    throw new SessionNotFoundError(sessionId)
   }
 
   private async storedHistorySource(sessionId: string): Promise<StoredSession> {
@@ -19320,7 +22208,8 @@ export class ModelApiHost implements AgentHost {
       const stored = await this.storedSession(parentId)
       const child = stored.children?.find((entry) => entry.session.sessionId === sessionId)
       if (child === undefined) {
-        throw new Error(`session ${sessionId} is not held by this window`)
+        // Branded as above: no host holds this child id either.
+        throw new SessionNotFoundError(sessionId)
       }
       source = child.session
     }
@@ -19416,7 +22305,7 @@ export class ModelApiHost implements AgentHost {
   public judgeConnection(sessionId: string, turnId: string): ModelApiJudgeConnection | undefined {
     const session = this.sessions.get(sessionId)
     if (session === undefined || this.accountIdValue === undefined) return
-    return session.judgeConnection(turnId, this.accountIdValue)
+    return session.judgeConnection(turnId)
   }
 
   public async importSession(
@@ -19506,6 +22395,11 @@ export class ModelApiHost implements AgentHost {
     return this.deps.client.readPlanUsage?.() ?? []
   }
 
+  /** A session's offered tool names, for a team worker's charter (M96); undefined when unknown. */
+  public sessionToolNames(sessionId: string): readonly string[] | undefined {
+    return this.sessions.get(sessionId)?.toolNames()
+  }
+
   public async listModels(
     sessionId?: string,
     signal?: AbortSignal,
@@ -19525,7 +22419,7 @@ export class ModelApiHost implements AgentHost {
       (this.deps.models?.defaultModel !== undefined && providers.length > 0)
     const active = sessionId === undefined ? undefined : this.sessions.get(sessionId)?.modelId
     const direct = ids.filter(
-      (id) => id.startsWith(MODEL_API_MODEL_PREFIX) || this.deps.client.isPlanModel?.(id) === true,
+      (id) => isModelApiModelId(id) || this.deps.client.isPlanModel?.(id) === true,
     )
     // A plan model carries its catalogue facts (effort levels, default,
     // Fast tier) so every picker offers what the model serves.
@@ -19612,6 +22506,12 @@ export class ModelApiHost implements AgentHost {
   }
 
   public async startSession(options: StartSessionOptions): Promise<AgentSession> {
+    this.deps.hardwareContext?.().hardwareOwner?.startSession()
+    if (
+      options.approvalMode === 'allowAll' &&
+      isPositivelyHardwareWorkspace(this.deps.hardwareContext?.())
+    )
+      throw new Error(UI_TEXT.hardwareBypassNotice)
     if (!(APPROVAL_MODES as readonly string[]).includes(options.approvalMode)) {
       throw new Error(`unknown approval mode ${options.approvalMode}`)
     }
@@ -19648,11 +22548,34 @@ export class ModelApiHost implements AgentHost {
     return this.deps.mcpServers?.snapshot()
   }
 
+  /**
+  The person accepted one server's held-back tool text (SEC-MCP-PIN): the
+  old text's session rules are dropped first, then the pool re-pins and
+  re-offers. False when nothing was held back.
+  */
+  public async acceptMcpTools(server: string): Promise<boolean> {
+    const servers = this.deps.mcpServers
+    if (servers?.acceptTools === undefined) {
+      return false
+    }
+    const drop = (names: readonly string[]) => {
+      for (const session of this.sessions.values()) {
+        session.forgetSessionRules(names)
+      }
+    }
+    drop(heldBackFunctionNames(servers.snapshot()))
+    const accepted = await servers.acceptTools(server)
+    drop(accepted)
+    return accepted.length > 0
+  }
+
   public async listSessions(options: ListSessionsOptions): Promise<SessionPage> {
-    await this.requireAccountId()
-    const records = Array.from(this.sessions.values(), (session) => session.record())
+    const owner = await this.requireAccountId()
+    const records = Array.from(this.sessions.values(), (session) =>
+      this.sessionOwners.get(session.sessionId) === owner ? session.record() : undefined,
+    ).filter((record) => record !== undefined)
     for (const [sessionId, stored] of this.stored) {
-      if (!this.sessions.has(sessionId)) {
+      if (stored.accountId === owner && !this.sessions.has(sessionId)) {
         records.push(recordOf(stored))
       }
     }
@@ -19707,6 +22630,14 @@ export class ModelApiHost implements AgentHost {
     if (live !== undefined) {
       live.disposeAll()
     }
+    // List-watchers hear the row is gone (ACP `session/delete` semantics:
+    // a deleted session stays out of `session/list`).
+    notify<SessionListEvent>(
+      this.listListeners,
+      { type: 'closed', sessionId, reason: 'deleted' },
+      this.deps.log,
+      'modelApi.list',
+    )
   }
 
   /** A conversation or one of its private child transcripts (M48). */
@@ -19895,6 +22826,16 @@ export class ModelApiHost implements AgentHost {
 
   public onUsageChanged(_listener: (usage: SubscriptionUsage) => void): () => void {
     return NO_UNSUBSCRIBE
+  }
+
+  /**
+  A headless team run vouches for its workers (M96b): the runtime sets the
+  team-switch trust after construction, before the first session, so the
+  always-loaded backend manager never carries it (activation budget). The
+  editor never calls this: its workers keep workspace trust.
+  */
+  public setTeamTrusted(isTrusted: () => boolean): void {
+    this.deps = { ...this.deps, isTeamTrusted: isTrusted }
   }
 
   /** Only the owning live session can receive its pre-dispatch format. */

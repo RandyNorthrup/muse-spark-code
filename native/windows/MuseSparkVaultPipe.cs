@@ -105,6 +105,14 @@ internal static class MuseSparkVaultPipe
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetProcessTimes(IntPtr process, out Filetime creation, out Filetime exit, out Filetime kernel, out Filetime user);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int informationClass, ref ProcessBasicInformation information, int length, out int returned);
+    private struct ProcessBasicInformation
+    {
+        internal IntPtr Reserved1, PebBaseAddress, Reserved2a, Reserved2b, UniqueProcessId, InheritedFromUniqueProcessId;
+    }
+    private const int ProcessBasicInformationClass = 0;
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint length);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -274,6 +282,20 @@ internal static class MuseSparkVaultPipe
         if (!QueryFullProcessImageName(process, 0, name, ref length)) return null;
         return name.ToString(0, (int)length);
     }
+    // D243: the parent pid from the kernel's own process record, for the
+    // broker's feeder ancestry walk; 0 when the OS names no parent.
+    private static long ParentProcessId(IntPtr process)
+    {
+        var information = new ProcessBasicInformation();
+        int returned;
+        int status = NtQueryInformationProcess(process, ProcessBasicInformationClass,
+            ref information, Marshal.SizeOf(information), out returned);
+        if (status != 0) return -1;
+        long parent = information.InheritedFromUniqueProcessId.ToInt64();
+        return parent < 0 || parent > int.MaxValue ? -1 : parent;
+    }
+    // The facts both identity answers share. Only a process answer carries the
+    // parent (OnProcess): a server answer is the client record's exact shape.
     private static Dictionary<string, object> ProcessRecord(uint processId)
     {
         IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
@@ -621,7 +643,13 @@ internal static class MuseSparkVaultPipe
             try
             {
                 var record = ProcessRecord(processId);
-                if (record != null) { process = record; result = "ok"; }
+                long parentProcessId = ParentProcessId(handle);
+                if (record != null && parentProcessId >= 0)
+                {
+                    record["parentProcessId"] = (int)parentProcessId;
+                    process = record;
+                    result = "ok";
+                }
             }
             finally { CloseHandle(handle); }
         }

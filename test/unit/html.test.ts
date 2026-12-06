@@ -41,6 +41,31 @@ describe('buildWebviewHtml', () => {
   }
   const html = buildWebviewHtml(options)
 
+  it('renders localized Stop in the static shell before executable scripts, allowing only blob workers', () => {
+    const built = buildWebviewHtml({
+      ...options,
+      hasMakerStop: true,
+      l10n: { locale: 'de', table: { ...EN, makerStopAll: '<Stop & machines>' } },
+    })
+    expect(built).toContain('<button type="button" disabled>&lt;Stop &amp; machines&gt;</button>')
+    expect(built.indexOf('id="maker-stop-shell"')).toBeLessThan(
+      built.indexOf(`src="${options.scriptUri}"`),
+    )
+    expect(built).toContain('worker-src blob:')
+    const tasks = buildWebviewHtml({ ...options, surface: 'tasks' })
+    expect(tasks).not.toContain('maker-stop-shell')
+    expect(tasks).not.toContain('worker-src')
+  })
+
+  // Only the chat bundle wires the static Stop (`listenForMaker`). Devices, the
+  // maker preview, reports, usage, Models & Agents and the judge wizard all build
+  // their documents here and never answer it, so none of them may paint it.
+  it('paints the Stop only for the document that says it wires it', () => {
+    expect(buildWebviewHtml(options)).not.toContain('maker-stop-shell')
+    expect(buildWebviewHtml({ ...options, surface: 'devices' })).not.toContain('maker-stop-shell')
+    expect(buildWebviewHtml({ ...options, documentId: 'DOC123' })).not.toContain('maker-stop-shell')
+  })
+
   it('locks scripts to the nonce and forbids everything else by default', () => {
     expect(html).toContain("default-src 'none'")
     expect(html).toContain("script-src 'nonce-NONCE123'")
@@ -70,6 +95,18 @@ describe('buildWebviewHtml', () => {
     expect(html).toContain('<body data-native-context-menu="true">')
     expect(tasks).toContain("script-src 'nonce-NONCE123'")
     expect(tasks).not.toContain('unsafe-inline')
+  })
+
+  it('marks the Devices document with its own surface', () => {
+    const devices = buildWebviewHtml({ ...options, surface: 'devices' })
+    expect(devices).toContain('<body data-native-context-menu="true" data-surface="devices">')
+  })
+
+  it('keeps the Devices surface and host-issued document identity together', () => {
+    const devices = buildWebviewHtml({ ...options, surface: 'devices', documentId: 'DOC123' })
+    expect(devices).toContain(
+      `<body data-native-context-menu="true" data-surface="devices" ${WEBVIEW_DOCUMENT_ATTRIBUTE}="DOC123">`,
+    )
   })
 
   it('names a chat document on its body only when the host issues an id (M107)', () => {

@@ -32,8 +32,6 @@ import {
 // gate now reads the built bundles and fails on a member this list lacks.
 export {
   RequestTransport,
-  ModelApiError,
-  isModelApiError,
   rateLimitHeaders,
   parseJsonResponse,
   readBoundedText,
@@ -49,9 +47,6 @@ export {
   // built product (HOTFIX0181).
   UNBOUNDED_RETRIES,
   noRetryBudget,
-  // Lane PR225FIX2: read by dist/configuredProviders.js, dist/extension.js
-  // and dist/acp.js (the production retry-wait sleep), same rule.
-  abortableSleep,
   redactSecrets,
   assertConfirmedAllowed,
   isStaleConfirmedError,
@@ -59,6 +54,16 @@ export {
   canRetryWithinBudget,
   whenAborted,
 } from '../../core/backends/modelapi/transport'
+// The request-error shapes and the production retry-wait sleep, re-exported
+// from their leaf homes (same HOTFIX0181 rule as above): read by
+// dist/configuredProviders.js, dist/runtimeEngine.js, dist/extension.js and
+// dist/acp.js, which must not require this bundle for them.
+export {
+  ModelApiError,
+  isModelApiError,
+  isMissingApiKeyError,
+} from '../../core/backends/modelapi/modelApiError'
+export { abortableSleep } from '../../core/timeouts'
 import { noRetryBudget } from '../../core/backends/modelapi/transport'
 export { parseSse, boundedChunks, streamLimitError } from '../../core/backends/modelapi/sse'
 export { parseNdjson } from '../../core/backends/modelapi/ndjson'
@@ -74,8 +79,8 @@ export {
   parseRefusalError,
   refusalOf,
   refusalSentence,
-  scrubRefusalLeak,
 } from '../../core/backends/modelapi/providerRefusal'
+export { scrubRefusalLeak } from '../../core/redact'
 export { streamEventSchema, usageSchema } from '../../core/backends/modelapi/schemas'
 export { pinnedHttpsRequest, pinnedPostRequest } from '../web/pinnedRequest'
 import type { ExtensionHookDefinition } from '../../core/backends/modelapi/extensionHooks'
@@ -235,7 +240,10 @@ export async function createModelApiHost(deps: ModelApiBundleDeps): Promise<Mode
     }
   }
   const meta = new ModelApiClient(deps.client)
-  const client = (await deps.createProviderClient?.(meta)) ?? meta
+  // The host's own usage kind (worker for team workers) travels with the
+  // request accounting, threaded here rather than through the always-loaded
+  // backend manager so headless-only bytes stay out of the activation bundle.
+  const client = (await deps.createProviderClient?.(meta, hostDeps.usageKind)) ?? meta
   // C-M95-4 R3: the configured registry owns every M95 model's live
   // window (scanned locals carry their server's report in `modelLimits`).
   // The host sizes compaction from `contextModel`, so feed it from the
@@ -272,9 +280,9 @@ export async function createModelApiHost(deps: ModelApiBundleDeps): Promise<Mode
   // own deferred bundle (dist/productionMedia.js, D85.13): the Model API
   // bundle never carries it, nor transcription or conversion.
   const productionMedia =
-    mediaDirectory !== undefined && filesClient !== undefined && mediaAccountId !== undefined
-      ? await import('./productionMediaEntry.js')
-      : undefined
+    mediaDirectory === undefined || filesClient === undefined || mediaAccountId === undefined
+      ? undefined
+      : await import('./productionMediaEntry.js')
   productionMedia?.setUiText(deps.uiText, deps.uiLocale)
   // Attached video and audio (lane V seam 1): the host's registry resolves a
   // `media` part to its record and its reverifying source; a tool-read file
@@ -294,6 +302,11 @@ export async function createModelApiHost(deps: ModelApiBundleDeps): Promise<Mode
   // members off the ModelApiClient | ProviderClient union.
   const clientModels = 'models' in client ? client.models : undefined
   const isPlanModel = 'isPlanModel' in client ? client.isPlanModel : undefined
+  // The assist bundle's installed language (dist/modelApiAcp.js, PLAN.md D6):
+  // the bundle keeps its own language state, so the entry installs the
+  // caller's table when the backend starts.
+  const assist = await import('../../core/backends/modelapi/modelApiAcpEntry.js')
+  assist.installLanguage(deps.uiText, deps.uiLocale)
   const host: ModelApiHost = new ModelApiHost({
     ...hostDeps,
     // The one audio path (lane V seam 3B): a turn with attached sound loads
@@ -349,6 +362,9 @@ export async function createModelApiHost(deps: ModelApiBundleDeps): Promise<Mode
     // own policy), so they fall through to the shared Meta default.
     // The `in` narrowings (not truthiness reads) carry the optional
     // members off the ModelApiClient | ProviderClient union.
+    ...(deps.createAccountRequests !== undefined && {
+      accountRequests: await deps.createAccountRequests(client),
+    }),
     autoCompactModel: hostDeps.autoCompactModel ?? resolveAutoCompactModel,
     admitAutoCompaction: hostDeps.admitAutoCompaction ?? autoCompactionAdmission(deps),
     modelFacts: hostDeps.modelFacts ?? metaModelFacts,

@@ -10,7 +10,13 @@ import {
   CHATGPT_PLAN_RETRYABLE_CODES,
   CODEC_EMPTY_TOOL_OUTPUT,
   CODEC_IMAGE_WITHOUT_VISION,
+  HTTP_STATUS,
+  MEDIA_MODEL_TEXT,
+  OPENAI_CACHE_TTL_MIN_MAJOR,
+  OPENAI_CACHE_TTL_MIN_MINOR,
+  type PromptCacheTtl,
 } from '../../../../shared/constants'
+import { isModelApiError } from '../modelApiError'
 export { parseNativeModelsList as parseResponsesModelsList } from '../../../providers/modelMetadata'
 import {
   type CreateResponseBody,
@@ -36,7 +42,7 @@ import {
 } from '../schemas'
 import { parseSse } from '../sse'
 import { fixedHarnessText } from '../toolResultBound'
-import { fill, UI_TEXT } from '../../../../shared/l10n/text'
+import { fill, formatBytes, formatUnit, UI_TEXT } from '../../../../shared/l10n/text'
 import { ChatCodecError, cleanWireText, hasHeldVideo, isBlankWireText } from './shared'
 
 export type ResponsesCodecQuirks =
@@ -74,6 +80,129 @@ export interface ResponsesEncodeOptions {
   readonly shouldUseStrictTools?: boolean | undefined
   readonly model?: string | undefined
   readonly replayOrigins?: Readonly<Record<string, string>> | undefined
+  /**
+  The entry's end-user id, sent as `safety_identifier` where set (xAI
+  only: the caller gates by preset, `safetyIdentifierFor`). Absent
+  sends nothing.
+  */
+  readonly safetyIdentifier?: string | undefined
+  /**
+  The person's minimum cache lifetime, sent as
+  `prompt_cache_options.ttl` where the model takes it (RLPROVSYNC).
+  `default` and absent alike send nothing; anything else is a TTL the
+  codec sends only on a model whose id parses as GPT-5.6 or later.
+  */
+  readonly cacheTtl?: PromptCacheTtl | undefined
+  /**
+  The person's `museSpark.modelApiPromptCacheBreakpoints` (M95c part 3):
+  explicit breakpoints on the stable prefix and the rolling end, sent
+  only on the API profile and only to a model whose id parses as GPT-5.6
+  or later (`markCacheBreakpoints`). Absent or false sends none.
+  */
+  readonly cacheBreakpoints?: boolean | undefined
+}
+
+/**
+OpenAI's explicit prompt-cache breakpoint (M95c part 3), exactly as the
+Responses create reference types it on message `input_text`,
+`input_image` and `input_file` parts and on `function_call_output`
+parts: `{"mode": "explicit"}`, marking the end of a reusable prefix
+(developers.openai.com/api/docs/guides/prompt-caching and
+developers.openai.com/api/reference/resources/responses/methods/create,
+read 2026-10-23).
+*/
+const CACHE_BREAKPOINT = { mode: 'explicit' } as const
+
+/**
+Whether a message part may carry a breakpoint: the reference types it on
+`input_text`, `input_image` and `input_file` only (never `output_text`),
+and blank text holds no prefix worth marking.
+*/
+function isMarkableMessagePart(part: InputContentPart): boolean {
+  switch (part.type) {
+    case 'input_text': {
+      return part.text !== ''
+    }
+    case 'input_image':
+    case 'input_file': {
+      return true
+    }
+    case 'output_text':
+    case 'input_video': {
+      return false
+    }
+  }
+}
+
+/** A tool result's parts carry one where they are text or an image; a string output has none. */
+function isMarkableOutputPart(part: FunctionOutputPart): boolean {
+  return part.type === 'input_image' || part.text !== ''
+}
+
+/** The index of the item's last part that may carry a breakpoint, or -1. */
+function markablePartIndex(item: InputItem): number {
+  if (item.type === 'message')
+    return item.content.findLastIndex((part) => isMarkableMessagePart(part))
+  return item.type === 'function_call_output' && typeof item.output !== 'string'
+    ? item.output.findLastIndex((part) => isMarkableOutputPart(part))
+    : -1
+}
+
+/** The item with a breakpoint on the part at `index` (a fresh copy; the input is not touched). */
+function withBreakpoint(item: InputItem, index: number): InputItem {
+  /** A part carrying the breakpoint: the reference's own field beside the part's. */
+  type MarkedPart<Part> = Part & { readonly prompt_cache_breakpoint: typeof CACHE_BREAKPOINT }
+  if (item.type === 'message') {
+    const content = [...item.content]
+    const part = content[index]
+    if (part !== undefined) {
+      const marked: MarkedPart<InputContentPart> = {
+        ...part,
+        prompt_cache_breakpoint: CACHE_BREAKPOINT,
+      }
+      content[index] = marked
+    }
+    return { ...item, content }
+  }
+  if (item.type === 'function_call_output' && typeof item.output !== 'string') {
+    const output = [...item.output]
+    const part = output[index]
+    if (part !== undefined) {
+      const marked: MarkedPart<FunctionOutputPart> = {
+        ...part,
+        prompt_cache_breakpoint: CACHE_BREAKPOINT,
+      }
+      output[index] = marked
+    }
+    return { ...item, output }
+  }
+  return item
+}
+
+/**
+Explicit breakpoints by the rule the Anthropic codec places its own (M95c
+part 3): one on the stable prefix, the first item that can carry one,
+and one rolling on the last such item. A trailing developer message is
+the request-only suffix (goal progress, rebuilt every request) and stays
+unmarked, as the Anthropic codec leaves it outside its cached prefix.
+Top-level `instructions` cannot hold one (the guide), so the stable
+prefix is the instructions, the tools and the first markable item. The
+request keeps implicit mode (no `prompt_cache_options.mode` is sent):
+its implicit breakpoint stays, beside the three explicit ones that mode
+leaves free, of which this places at most two.
+*/
+export function markCacheBreakpoints(input: readonly InputItem[]): InputItem[] {
+  const isSuffix = (item: InputItem, index: number) =>
+    index === input.length - 1 && item.type === 'message' && item.role === 'developer'
+  const markable = input.map((item, index) =>
+    isSuffix(item, index) ? -1 : markablePartIndex(item),
+  )
+  const first = markable.findIndex((part) => part !== -1)
+  const last = markable.findLastIndex((part) => part !== -1)
+  return input.map((item, index) => {
+    const part = markable[index] ?? -1
+    return part !== -1 && (index === first || index === last) ? withBreakpoint(item, part) : item
+  })
 }
 
 /**
@@ -94,14 +223,36 @@ export class ResponsesDecodeError extends Error {
 
 const CHATGPT_PLAN_LIMIT_CODE = 'subscription_sharing_usage_limit_exceeded'
 
-/** The plan endpoint reports this in an HTTP 200 SSE stream (M95b capture). */
-export class ChatgptPlanLimitError extends Error {
-  public readonly code = CHATGPT_PLAN_LIMIT_CODE
-
-  public constructor(message: string) {
+/**
+A documented plan refusal inside the stream (OPENAI-G27: the provider's
+error table, not only the usage-limit code the M95b capture recorded).
+*/
+export class ChatgptPlanRefusalError extends Error {
+  public constructor(
+    public readonly code: string,
+    message: string,
+  ) {
     super(message)
+    this.name = 'ChatgptPlanRefusalError'
+  }
+}
+
+/** The plan endpoint reports this in an HTTP 200 SSE stream (M95b capture). */
+export class ChatgptPlanLimitError extends ChatgptPlanRefusalError {
+  public constructor(message: string) {
+    super(CHATGPT_PLAN_LIMIT_CODE, message)
     this.name = 'ChatgptPlanLimitError'
   }
+}
+
+/** The documented refusal families; anything else passes through as an event. */
+const PLAN_REFUSAL_PREFIXES = ['subscription_sharing_', 'chatpass_v2_']
+
+function planRefusalFor(code: string, message: string): ChatgptPlanRefusalError | undefined {
+  if (PLAN_REFUSAL_PREFIXES.every((prefix) => !code.startsWith(prefix))) return undefined
+  return code === CHATGPT_PLAN_LIMIT_CODE
+    ? new ChatgptPlanLimitError(message)
+    : new ChatgptPlanRefusalError(code, message)
 }
 
 /** xAI's reported cost reaches settlement before canonical consumers read usage. */
@@ -151,9 +302,10 @@ function shouldKeepReplayCallId(
   origins: Readonly<Record<string, string>> | undefined,
 ): boolean {
   const id = item.id
-  return id?.startsWith(RESPONSES_CALL_ID_PREFIX)
-    ? (origins?.[item.call_id] ?? model) === model
-    : false
+  return (
+    id?.startsWith(RESPONSES_CALL_ID_PREFIX) === true &&
+    (origins?.[item.call_id] ?? model) === model
+  )
 }
 
 function replayTextPart(text: string): { readonly text: string } | undefined {
@@ -336,6 +488,18 @@ const nativeUsageSchema = z
         z.looseObject({
           cached_tokens: z.optional(tokenCountSchema),
           cache_write_tokens: z.optional(tokenCountSchema),
+          // RLPROVSYNC: OpenAI GPT-5.6 and later break writes down per
+          // TTL (prompt-caching guide, read 2026-10-22). The counts are
+          // disjoint and sum to `cache_write_tokens`; the codec maps the
+          // 12-hour part onto the canonical flat counter below.
+          cache_write_tokens_details: z.optional(
+            z.nullable(
+              z.looseObject({
+                ttl_30m_tokens: z.optional(tokenCountSchema),
+                ttl_12h_tokens: z.optional(tokenCountSchema),
+              }),
+            ),
+          ),
         }),
       ),
     ),
@@ -387,6 +551,41 @@ function withStreamedOutput(
   const output = sorted.map((entry) => entry.item)
   return { ...response, output }
 }
+/**
+Maps a reported per-TTL write breakdown onto the canonical flat 12-hour
+counter (RLPROVSYNC): OpenAI GPT-5.6 and later report
+`cache_write_tokens_details` with disjoint per-TTL counts. The known
+parts cannot exceed the written total; a later TTL the guide adds may
+make up the rest, so the check stays an upper bound, never an equality.
+The carrier is dropped after the validated mapping, as the Anthropic
+codec drops its extended-thinking split. Absent details leave the
+canonical counter absent — unknown, never guessed.
+*/
+function withCacheWriteTtl(response: NativeResponse, frameLength: number): NativeResponse {
+  const usage = response.usage
+  const details = usage?.input_tokens_details
+  const ttl = details?.cache_write_tokens_details
+  if (
+    usage === undefined ||
+    usage === null ||
+    details === undefined ||
+    details === null ||
+    ttl === undefined ||
+    ttl === null
+  ) {
+    return response
+  }
+  const written = details.cache_write_tokens ?? 0
+  const ttl12h = ttl.ttl_12h_tokens ?? 0
+  if ((ttl.ttl_30m_tokens ?? 0) + ttl12h > written) {
+    throw new ResponsesDecodeError('invalid_cache_write_split', frameLength)
+  }
+  const { cache_write_tokens_details: _carrier, ...rest } = details
+  return {
+    ...response,
+    usage: { ...usage, input_tokens_details: { ...rest, cache_write_tokens_12h: ttl12h } },
+  }
+}
 const settledCostSchema = z.object({
   cost_in_usd_ticks: tokenCountSchema,
 })
@@ -399,6 +598,24 @@ function settledCostOf(usage: unknown): UsdAmount | undefined {
         .divide(1 / USD_PER_COST_TICK)
         .toAmount()
     : undefined
+}
+
+/**
+Whether the wire model id parses as a GPT generation that takes
+`prompt_cache_options` (RLPROVSYNC): GPT-5.6 or later, per
+developers.openai.com/api/docs/guides/prompt-caching (read 2026-10-22).
+Anything else — earlier GPT, another family, a deployment name, an id
+that does not parse — answers false, so the choice is never sent where
+the API would refuse it (`400 invalid_request_error`).
+*/
+function isCacheTtlModel(model: string): boolean {
+  const parsed = /^gpt-(\d+)(?:\.(\d+))?/.exec(model)
+  if (parsed === null) return false
+  const major = Number(parsed[1] ?? '')
+  if (!Number.isSafeInteger(major) || major < OPENAI_CACHE_TTL_MIN_MAJOR) return false
+  if (major > OPENAI_CACHE_TTL_MIN_MAJOR) return true
+  const minor = parsed[2] === undefined ? 0 : Number(parsed[2])
+  return Number.isSafeInteger(minor) && minor >= OPENAI_CACHE_TTL_MIN_MINOR
 }
 
 export function createResponsesCodec(
@@ -454,9 +671,14 @@ export function createResponsesCodec(
         capabilities?.toolChoiceModes?.includes(body.tool_choice) === true
           ? body.tool_choice
           : 'auto'
+      // M95c part 3: explicit breakpoints only where the person turned
+      // them on, on the API profile, and on a model the guide lists
+      // (GPT-5.6 and later); anywhere else the input goes unmarked.
+      const shouldMark = options?.cacheBreakpoints === true && !isChatgpt && isCacheTtlModel(model)
+      const marked = shouldMark ? markCacheBreakpoints(mapped) : mapped
       return {
         model: body.model,
-        input: isChatgpt ? body.input : mapped,
+        input: isChatgpt ? body.input : marked,
         instructions: isChatgpt ? body.instructions : cleanWireText(body.instructions),
         ...(hasTools && {
           tools: isChatgpt
@@ -486,6 +708,15 @@ export function createResponsesCodec(
         ...(!isChatgpt &&
           quirks.sendPromptCacheRetention && {
             prompt_cache_retention: body.prompt_cache_retention,
+          }),
+        ...(options?.safetyIdentifier !== undefined && {
+          safety_identifier: options.safetyIdentifier,
+        }),
+        ...(!isChatgpt &&
+          options?.cacheTtl !== undefined &&
+          options.cacheTtl !== 'default' &&
+          isCacheTtlModel(model) && {
+            prompt_cache_options: { ttl: options.cacheTtl },
           }),
       }
     },
@@ -538,17 +769,12 @@ export function createResponsesCodec(
           if (!parsed.success) {
             throw new ResponsesDecodeError('invalid response', frame.data.length)
           }
-          if (
-            quirks.profile === 'chatgpt' &&
-            known.data.type === 'response.failed' &&
-            parsed.data.response.error?.code === CHATGPT_PLAN_LIMIT_CODE
-          ) {
-            throw new ChatgptPlanLimitError(parsed.data.response.error.message)
-          }
+          const failure = parsed.data.response.error
           // "Usage availability could not be checked" can arrive after the
           // stream began; the documented recovery is the bounded retry, so
           // it reaches the turn as a retryable error, not a failed reply.
-          const failure = parsed.data.response.error
+          // This read comes first: the codes are documented refusals too,
+          // and the retry is their documented recovery.
           if (
             quirks.profile === 'chatgpt' &&
             known.data.type === 'response.failed' &&
@@ -557,6 +783,11 @@ export function createResponsesCodec(
           ) {
             yield { type: 'error', code: failure.code, message: failure.message }
             continue
+          }
+          if (quirks.profile === 'chatgpt' && known.data.type === 'response.failed') {
+            const refusal =
+              failure?.code == null ? undefined : planRefusalFor(failure.code, failure.message)
+            if (refusal !== undefined) throw refusal
           }
           if (!hasReportedCost && TERMINAL_WITH_USAGE.has(known.data.type)) {
             const costUsd = settledCostOf(parsed.data.response.usage)
@@ -569,9 +800,15 @@ export function createResponsesCodec(
           yield quirks.profile === 'chatgpt' && TERMINAL_WITH_USAGE.has(known.data.type)
             ? {
                 ...known.data,
-                response: withStreamedOutput(parsed.data.response, streamed, frame.data.length),
+                response: withCacheWriteTtl(
+                  withStreamedOutput(parsed.data.response, streamed, frame.data.length),
+                  frame.data.length,
+                ),
               }
-            : { ...known.data, response: parsed.data.response }
+            : {
+                ...known.data,
+                response: withCacheWriteTtl(parsed.data.response, frame.data.length),
+              }
         } else if ('item' in known.data) {
           const parsed = itemFrameSchema.safeParse(json)
           if (!parsed.success) {
@@ -605,12 +842,12 @@ export function createResponsesCodec(
           }
           yield { ...known.data, item: parsed.data.item }
         } else {
-          if (
-            quirks.profile === 'chatgpt' &&
-            known.data.type === 'error' &&
-            known.data.code === CHATGPT_PLAN_LIMIT_CODE
-          ) {
-            throw new ChatgptPlanLimitError(known.data.message)
+          if (quirks.profile === 'chatgpt' && known.data.type === 'error') {
+            const refusal =
+              known.data.code == null
+                ? undefined
+                : planRefusalFor(known.data.code, known.data.message)
+            if (refusal !== undefined) throw refusal
           }
           yield known.data
         }
@@ -645,4 +882,63 @@ export interface ResponsesMediaCodec {
   ): InputContentPart
   /** A captured, file-specific missing-upload failure; a generic HTTP 404 is insufficient. */
   isMissingFile(error: unknown, fileIds: readonly string[]): boolean
+}
+
+/**
+The Responses media codec (OPENAI-G15, GAPANTH-G16): an uploaded file
+rides the request as its provider-minted id, never as bytes again.
+Reference shapes are the providers' documented ones (UNVERIFIED until the
+capture plan's requests confirm each wire); anything else is refused here,
+never sent blind. Pure.
+*/
+export const responsesMediaCodec: ResponsesMediaCodec = {
+  metadataText: (media) => {
+    const duration =
+      'durationSeconds' in media.info && media.info.durationSeconds !== null
+        ? formatUnit(media.info.durationSeconds, 'second')
+        : UI_TEXT.media.durationUnknown
+    return fill(UI_TEXT.media.replayMetadata, {
+      name: media.name,
+      duration,
+      size: formatBytes(media.info.sizeBytes),
+    })
+  },
+  omittedText: (media, _model, reason) => {
+    if (reason === 'source')
+      return fill(MEDIA_MODEL_TEXT.mediaSourceUnavailable, { name: media.name })
+    if (reason === 'files')
+      return fill(MEDIA_MODEL_TEXT.mediaLeftOut, {
+        reason: MEDIA_MODEL_TEXT.mediaSupportRefused,
+      })
+    if (media.info.kind === 'image') return MEDIA_MODEL_TEXT.imageLeftOut
+    if (media.info.kind === 'document')
+      return fill(MEDIA_MODEL_TEXT.pdfLeftOut, { name: media.name })
+    return fill(MEDIA_MODEL_TEXT.mediaLeftOut, {
+      reason: MEDIA_MODEL_TEXT.mediaSupportRefused,
+    })
+  },
+  encodeInline: (media, inline, _model) => {
+    if (media.info.kind === 'image') {
+      if (inline.type !== 'input_image' || !('image_url' in inline))
+        throw new Error('Responses codec: an image encodes inline only as an image URL')
+      return { part: inline, encodedChars: inline.image_url.length }
+    }
+    if (media.info.kind === 'document') {
+      if (inline.type !== 'input_file' || !('file_data' in inline))
+        throw new Error('Responses codec: a document encodes inline only as file data')
+      return { part: inline, encodedChars: inline.file_data.length }
+    }
+    if (inline.type !== 'input_text')
+      throw new Error('Responses codec: this media encodes inline only as text')
+    return { part: inline, encodedChars: inline.text.length }
+  },
+  encodeUploaded: (media) => {
+    return media.info.kind === 'image'
+      ? { type: 'input_image', file_id: media.file.fileId, detail: 'auto' }
+      : { type: 'input_file', file_id: media.file.fileId, filename: media.name }
+  },
+  isMissingFile: (error, fileIds) =>
+    isModelApiError(error) &&
+    error.status === HTTP_STATUS.notFound &&
+    fileIds.some((fileId) => error.message.includes(fileId)),
 }

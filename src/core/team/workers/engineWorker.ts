@@ -3,7 +3,7 @@ import {
   HTTP_TOO_MANY_REQUESTS,
   WORKER_BRIEF_FILES_MAX_BYTES,
   WORKER_BRIEF_MAX_CHARS,
-  WORKER_MAX_DEPTH,
+  TEAM_DEFAULT_MAX_DEPTH,
   WORKER_MODEL_TEXT,
 } from '../../../shared/constants'
 import { retryAfterMs } from '../../backends/modelapi/client'
@@ -25,6 +25,7 @@ import {
 } from './workerFence'
 import { scrubWorkerEnv } from './workerEnv'
 import {
+  extractReviewFindings,
   extractTeamReport,
   parseReportJson,
   reportForStop,
@@ -36,6 +37,7 @@ import {
   type CheckJob,
   type CheckResult,
   type CheckRoutingDeps,
+  type ResourceRunnerRouter,
 } from '../../runners/routing'
 import { type Runner } from '../../../shared/team'
 // M77's attempt host for every engine worker (M96 lane W, PLAN.md D75):
@@ -251,10 +253,18 @@ export function resolveWorkerReport(input: {
   if (input.reportedText !== undefined) {
     const direct = parseReportJson(input.reportedText)
     if (direct !== undefined) {
-      return { ok: true, report: direct }
+      const findings = direct.findings ?? extractReviewFindings(input.lastMessage ?? '')
+      return {
+        ok: true,
+        report: { ...direct, ...(findings !== undefined && { findings: [...findings] }) },
+      }
     }
   }
-  return extractTeamReport(input.lastMessage ?? '')
+  const result = extractTeamReport(input.lastMessage ?? '')
+  const findings = extractReviewFindings(input.lastMessage ?? '')
+  return findings !== undefined && result.ok && result.report.findings === undefined
+    ? { ...result, report: { ...result.report, findings: [...findings] } }
+    : result
 }
 
 /** A limit error's handoff: lane A's marks, per agent (acceptances 8–9). */
@@ -324,7 +334,6 @@ charter, the body, the rules and the task and nothing else; the host
 confines every path to the task's folder; approvals and questions are
 declined (no surface can ask); and a limit error marks the agent before
 the failure reaches the caller.
-@unwired M96 engine worker runner
 */
 export async function runEngineWorker(deps: EngineWorkerDeps): Promise<EngineWorkerResult> {
   if (!deps.isTrusted) {
@@ -383,17 +392,26 @@ export async function runEngineWorker(deps: EngineWorkerDeps): Promise<EngineWor
     // wrap-up text stays as what the worker reached, never a success.
     return { outcome, report: reportForStop(lastMessage ?? '', 'max_turn_requests') }
   }
+  // D261: a refused turn is a refusal, never a report: its own words are
+  // the summary, and the host may move the task to the role's next candidate.
+  if (outcome.refused === true)
+    return { outcome, report: reportForStop(lastMessage ?? '', 'refusal') }
   return {
     outcome,
     report: resolveWorkerReport({ reportedText, lastMessage }),
   }
 }
 
-/** Guards M48's child loop shape: depth past `delegates` never starts.
+/** Guards M48's child loop shape: depth past `delegates`, or past the depth bound, never starts.
+The bound is the person's setting when set, else `TEAM_DEFAULT_MAX_DEPTH`.
 @unwired M96 worker child-loop depth guard
 */
-export function checkWorkerDepth(depth: number, role: WorkerRolePolicy): void {
-  if (depth > WORKER_MAX_DEPTH || (depth > 1 && (role.delegates ?? []).length === 0)) {
+export function checkWorkerDepth(
+  depth: number,
+  role: WorkerRolePolicy,
+  maxDepth: number = TEAM_DEFAULT_MAX_DEPTH,
+): void {
+  if (depth > maxDepth || (depth > 1 && (role.delegates ?? []).length === 0)) {
     throw new WorkerDepthError()
   }
 }
@@ -405,6 +423,9 @@ export interface WorkerCheckRouting {
   readonly routing: CheckRoutingDeps
   /** Every ordinary shell guard, including hooks, ref/path fences and permissions. */
   readonly guard: (job: CheckJob) => Promise<string>
+  /** The governor-aware router (M107): heavy checks move under machine
+  pressure through it; without it, checks take the ordinary route. */
+  readonly resourceRouter?: ResourceRunnerRouter | undefined
 }
 
 /** testShell, detected test scripts, run_checks and then_run use this after classification. */
@@ -412,11 +433,16 @@ export async function routeWorkerCheck(
   job: CheckJob,
   deps: WorkerCheckRouting,
 ): Promise<CheckResult> {
-  return await routeChecks(
-    job,
-    deps.runners(),
-    deps.routing,
-    async (value) => await deps.guard(value),
-  )
+  const ordinary = async (): Promise<CheckResult> =>
+    await routeChecks(job, deps.runners(), deps.routing, async (value) => await deps.guard(value))
+  return deps.resourceRouter === undefined
+    ? await ordinary()
+    : await deps.resourceRouter.route(
+        job,
+        deps.runners(),
+        deps.routing,
+        async () => await deps.routing.local(job),
+        ordinary,
+      )
 }
 // --- End M96c lane O region. Engine lifetime and ordinary tools are M96 lane W. ---

@@ -117,6 +117,8 @@ it('notices physically staged shared-chunk dependencies and excludes extension-o
   const text = await readFile(path.join(root, 'NOTICES.txt'), 'utf8')
   expect(text).toContain('micromark (MIT)')
   expect(text).not.toContain('extension-only (MIT)')
+  // The header names the staged bundles that carry listed code, and only them.
+  expect(text).toContain("The agent's bundles (dist/webview/shared.js) include code")
   expect(text).toContain('Fixture licence text')
   expect(text).toContain('(optional subset font pack)')
 })
@@ -143,3 +145,12 @@ it('includes deferred validation licences using their real POSIX and Windows pac
   )
   expect(noticePackageDir('src/shared/resources.ts')).toBeUndefined()
 })
+
+it.each(['maker-validation:', 'resource-validation:'])(
+  'PORTM103 resolves %s contributed packages with Windows separators',
+  (namespace) => {
+    expect(
+      noticePackageDir(namespace + String.raw`C:\repo\node_modules\zod\v4\mini\index.js`),
+    ).toBe('C:/repo/node_modules/zod')
+  },
+)

@@ -18,6 +18,8 @@ import { outputJsonSchema, parseExecRecord } from './outputSchema'
 import type { AcpBackendKind } from '../../shared/constants'
 import type { ExecMode, ExecPaidFeature } from './execArgs'
 import { resourceExecEventSchema, type ResourceEvent } from '../../shared/resources'
+import { HTTP_STATUS } from '../../shared/constants'
+import { isIncompleteTransportError } from '../../core/agent/turnResilience'
 
 export type ExecStatus =
   | 'completed'
@@ -35,7 +37,7 @@ export type ExecStatus =
   | 'accounting_unverified'
 export type ExecSignal = 'SIGINT' | 'SIGTERM'
 export type Refusal = 'budget' | 'requests' | 'closed' | 'unpriced' | 'request_shape'
-export type AttemptEndpoint = 'responses' | 'images.generations' | 'images.edits'
+export type AttemptEndpoint = 'responses' | 'images.generations' | 'images.edits' | 'transcribe'
 export interface TokenTotals {
   inputTokens: number
   outputTokens: number
@@ -57,6 +59,11 @@ export interface PaidTotals {
   imagesReturned: number
   imagesRefunded: number
   imagesUncertain: number
+  transcriptionAttempts: number
+  transcriptionsReturned: number
+  transcriptionsRefunded: number
+  transcriptionsUncertain: number
+  transcribedSeconds: number
   settledUsd: UsdAmount
   uncertainUsd: UsdAmount
 }
@@ -206,7 +213,7 @@ export type ExecEventBody =
     }
   | {
       type: 'paid_use'
-      feature: 'imageGeneration'
+      feature: 'imageGeneration' | 'voice'
       n: number | null
       phase: 'admitted' | 'returned' | 'refunded' | 'uncertain' | 'refused'
       units: number
@@ -244,7 +251,7 @@ const STATUSES = [
 ] as const
 const SIGNALS = ['SIGINT', 'SIGTERM'] as const
 const REFUSALS = ['budget', 'requests', 'closed', 'unpriced', 'request_shape'] as const
-const ENDPOINTS = ['responses', 'images.generations', 'images.edits'] as const
+const ENDPOINTS = ['responses', 'images.generations', 'images.edits', 'transcribe'] as const
 const PROHIBITED_UPDATE = new RegExp(EXEC_PROHIBITED_UPDATE_PATTERN)
 const RAW_TOOL_FIELDS = new Set<string>(EXEC_RAW_TOOL_FIELDS)
 const counter = z.number().check(z.gte(0), z.int(), z.lte(Number.MAX_SAFE_INTEGER))
@@ -261,7 +268,7 @@ const relativePath = z.string().check(
       !value.startsWith('/') &&
       !value.includes('\\') &&
       !value.includes(':') &&
-      value.split('/').every((part) => part !== '' && part !== '.' && part !== '..'),
+      value.split('/').every((part) => !['', '.', '..'].includes(part)),
   ),
 )
 const paths = z.array(relativePath).check(z.refine((value) => new Set(value).size === value.length))
@@ -277,13 +284,23 @@ const paidSchema = z
     imagesReturned: counter,
     imagesRefunded: counter,
     imagesUncertain: counter,
+    transcriptionAttempts: counter,
+    transcriptionsReturned: counter,
+    transcriptionsRefunded: counter,
+    transcriptionsUncertain: counter,
+    transcribedSeconds: counter,
     settledUsd: amount,
     uncertainUsd: amount,
   })
   .check(
     z.refine(
       (value) =>
-        value.imagesReturned + value.imagesRefunded + value.imagesUncertain <= value.imageAttempts,
+        value.imagesReturned + value.imagesRefunded + value.imagesUncertain <=
+          value.imageAttempts &&
+        value.transcriptionsReturned +
+          value.transcriptionsRefunded +
+          value.transcriptionsUncertain <=
+          value.transcriptionAttempts,
     ),
   )
 const costSchema = z
@@ -385,6 +402,7 @@ function microUsd(value: UsdAmount): bigint | undefined {
     // else is not this boundary's answer to give.
     if (error instanceof Error) {
       if (error.message === 'USD amount is not representable') return undefined
+      // eslint-disable-next-line unicorn/prefer-combined-guards -- separate guards keep this catch NARROW for check:catches; the combined guard classifies GENERIC (PLAN §8, RLF-UNICORN79).
       if (error.message === 'USD amount must be a finite decimal') return undefined
     }
     throw error
@@ -456,6 +474,32 @@ function isBackendAccountingValid(value: ExecResult): boolean {
     cap === microUsd(value.limits.budgetUsd) &&
     (total <= cap || (ledger.breach && value.status === 'budget_exceeded'))
   )
+}
+
+/**
+The run's outcome from its last response (M110r Y1): a lost model
+connection (`transport_lost`) is incomplete with its session to resume,
+never failed; an explicit `response.failed`, a refused answer (too
+large, malformed), an abort, or an HTTP error is failed. Anything else
+falls through to the run's other rules. Pure.
+*/
+export type OutcomeStatus = 'failed' | 'incomplete-transport' | 'other'
+
+export function outcomeStatus(
+  terminal: string | null,
+  transportError: string | null | undefined,
+  httpStatus: number | null | undefined,
+): OutcomeStatus {
+  if (
+    terminal === 'failed' ||
+    (transportError !== null &&
+      transportError !== undefined &&
+      !isIncompleteTransportError(transportError)) ||
+    (httpStatus !== null && httpStatus !== undefined && httpStatus >= HTTP_STATUS.badRequest)
+  ) {
+    return 'failed'
+  }
+  return isIncompleteTransportError(transportError) ? 'incomplete-transport' : 'other'
 }
 
 export function exitCodeFor(
@@ -639,7 +683,7 @@ const eventSchemas = [
   }),
   z.strictObject({
     type: z.literal('paid_use'),
-    feature: z.literal('imageGeneration'),
+    feature: z.enum(['imageGeneration', 'voice']),
     n: z.nullable(counter.check(z.gte(1))),
     phase: z.enum(['admitted', 'returned', 'refunded', 'uncertain', 'refused']),
     units: counter,

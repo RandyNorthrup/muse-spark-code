@@ -10,6 +10,7 @@ import {
   ACP_SESSIONS_SUBFOLDER,
   ACP_WORKSPACE_HASH_CHARS,
   MODEL_API_SESSIONS_DIR,
+  NODE_DATA_SUBFOLDER,
 } from '../shared/constants'
 
 export interface DataFolderInput {
@@ -36,17 +37,34 @@ export function agentDataFolder(input: DataFolderInput): string {
   return path.posix.join(dataHome, ACP_DATA_FOLDER.other)
 }
 
+/** D90.1's separate node root; the image supplies its fixed volume path explicitly. */
+export function nodeDataFolder(input: DataFolderInput): string {
+  return pathModuleFor(input).join(agentDataFolder(input), NODE_DATA_SUBFOLDER)
+}
+
 /** A workspace's name in the data folder: the start of its path's SHA-256. */
 export function workspaceKey(workspaceRoot: string): string {
   return createHash('sha256').update(workspaceRoot).digest('hex').slice(0, ACP_WORKSPACE_HASH_CHARS)
 }
 
+function workspaceFolderIn(
+  pathModule: path.PlatformPath,
+  dataFolder: string,
+  workspaceRoot: string,
+): string {
+  return pathModule.join(dataFolder, ACP_SESSIONS_SUBFOLDER, workspaceKey(workspaceRoot))
+}
+
+/** One workspace's own folder of the agent data folder `dataFolder`. */
+export function workspaceDataFolder(dataFolder: string, workspaceRoot: string): string {
+  return workspaceFolderIn(path, dataFolder, workspaceRoot)
+}
+
 /** The Model API sessions of one workspace. */
 export function workspaceSessionsFolder(input: DataFolderInput, workspaceRoot: string): string {
-  return pathModuleFor(input).join(
-    agentDataFolder(input),
-    ACP_SESSIONS_SUBFOLDER,
-    workspaceKey(workspaceRoot),
+  const pathModule = pathModuleFor(input)
+  return pathModule.join(
+    workspaceFolderIn(pathModule, agentDataFolder(input), workspaceRoot),
     MODEL_API_SESSIONS_DIR,
   )
 }

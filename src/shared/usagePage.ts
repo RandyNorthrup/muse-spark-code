@@ -45,6 +45,13 @@ const certaintyTotalSchema = /* @__PURE__ */ z.strictObject({
   records: usageCountSchema,
   usd: z.optional(usageUsdSchema),
   apiEquivalentUsd: z.optional(usageUsdSchema),
+  /**
+  C-M95-SUB: set only on plan-certainty rows, naming the provider whose
+  plan billed them, so a Meta plan row reads "Muse Code plan" while any
+  other plan row keeps the shared "Plan". Absent on older rows, which
+  keep the shared label.
+  */
+  provider: z.optional(usageLabelSchema),
 })
 export const usageTotalsSchema = /* @__PURE__ */ z.strictObject({
   records: usageCountSchema,
@@ -58,6 +65,8 @@ export const usageTotalsSchema = /* @__PURE__ */ z.strictObject({
   retries: usageCountSchema,
   rateLimited: usageCountSchema,
   packedAvoided: z.optional(usageCountSchema),
+  definitionTokens: z.optional(usageCountSchema),
+  rulesTokens: z.optional(usageCountSchema),
   cacheHitPercent: z.optional(usageAmountSchema),
   tokensPerSecond: z.optional(usageAmountSchema),
 })
@@ -103,6 +112,7 @@ const modelDetailSchema = /* @__PURE__ */ z.strictObject({
       cachedPerMillion: z.optional(usageAmountSchema),
       cacheWritePerMillion: z.optional(usageAmountSchema),
       cacheWrite1hPerMillion: z.optional(usageAmountSchema),
+      cacheWrite12hPerMillion: z.optional(usageAmountSchema),
       outputPerMillion: z.optional(usageAmountSchema),
       source: z.enum(['list', 'catalogue', 'user', 'meta-published']),
       date: usageDaySchema,
@@ -168,6 +178,14 @@ export const usagePageStateSchema = /* @__PURE__ */ z.strictObject({
       attempts: usageCountSchema,
     }),
   ),
+  // The trace-log read behind `attempts`: absent when fresh. `stale`: a log
+  // kept changing while read, so the counts may be behind. `unavailable`:
+  // the trace folder could not be read at all; the journal above stands.
+  traceNotice: z.optional(z.enum(['stale', 'unavailable'])),
+  // The cost-journal read behind the totals above: absent when it read.
+  // `unavailable`: the journal could not be read, so the totals are empty
+  // and only the trace attempts (with their own notice) stand.
+  journalNotice: z.optional(z.enum(['unavailable'])),
   savings: z.strictObject({
     cachedTokens: z.optional(usageCountSchema),
     cacheUsd: z.optional(usageUsdSchema),

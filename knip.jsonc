@@ -21,10 +21,14 @@
     "src/runtime/reporting/reportsEntry.ts",
     "src/runtime/reporting/reportInputsEntry.ts",
     "src/runtime/reporting/playbookSchedulesInputsEntry.ts",
-    "src/host/reporting/reportPanelEntry.ts",
+    "src/host/vscode/reporting/reportPanelEntry.ts",
     "src/webview/reporting/main.tsx",
     "src/extension.ts",
     "src/core/resources/resourceGovernorEntry.ts",
+    // RLF-BUDGETS: the Windows tree reader, required by path on the first Windows job bind.
+    "src/core/resources/trees/windowsEntry.ts",
+    // U1: standalone portable controller factory, built by scripts/build.mjs.
+    "src/core/team/teamPanelEntry.ts",
     "src/core/resources/admissionEntry.ts",
     "src/runtime/exec/runExec.ts",
     "src/runtime/runtimeAccountingEntry.ts",
@@ -32,18 +36,51 @@
     "src/host/backend/providerPolicyEntry.ts",
     "src/core/backends/modelapi/modelApiHooksEntry.ts",
     "src/core/backends/modelapi/modelApiMcpEntry.ts",
+    // D6 (SPLIT_PARTS): parts split out of bundles over their budgets, each built by
+    // scripts/build.mjs and required beside its parents.
+    "src/core/backends/modelapi/modelApiInstructionsEntry.ts",
+    "src/core/backends/modelapi/mcp/mcpHeadersEntry.ts",
+    "src/core/team/teamAutofillEntry.ts",
+    "src/core/team/workers/workerFenceEntry.ts",
+    "src/shared/wireLegalFixEntry.ts",
+    // D6: the estimator's fleet binding, loaded by name on an estimate.
+    "src/host/estimator/estimateFleetEntry.ts",
     "src/host/backend/productionMediaEntry.ts",
     "src/host/backend/productionAudioEntry.ts",
     "src/runtime/runtimeMediaEntry.ts",
     // The deferred per-call helpers, built as dist/modelApiTools.js (MODELAPIDIET).
     "src/core/backends/modelapi/modelApiToolsEntry.ts",
+    // The byte-range file execution, built as dist/modelApiFileRange.js, loaded on the first range addressed call.
+    "src/core/backends/modelapi/modelApiFileRangeEntry.ts",
+    "src/host/backend/toolRangeEntry.ts",
     // The verify loop's session side, built as dist/modelApiVerify.js (M68).
     "src/core/backends/modelapi/modelApiVerifyEntry.ts",
     // The image run-path, built as dist/modelApiImage.js (D6), loaded on the first image call.
     "src/core/backends/modelapi/modelApiImageEntry.ts",
+    // The B1 hold, built as dist/modelApiB1.js (M125, D6), loaded on the first held shell ask.
+    "src/core/backends/modelapi/modelApiB1Entry.ts",
+    // What a tool call or goal command runs, built as dist/modelApiToolRun.js (D6).
+    "src/core/backends/modelapi/modelApiToolRunEntry.ts",
+    // The fast judge's session side, built as dist/modelApiFast.js (M125, D6).
+    "src/core/backends/modelapi/modelApiFastEntry.ts",
+    // The pack index verifier, built as dist/packsVerify.js (M110t TP2),
+    // loaded on the first pack fetch.
+    "src/runtime/node/packs/verifyEntry.ts",
+    // The node crash hook, built as dist/nodeCrashHook.js (M111 lane OB),
+    // loaded at node CLI startup.
+    "src/runtime/o11y/crashHookEntry.ts",
+    // The Diagnostics payload schema, built as dist/nodeDiagnostics.js
+    // (CC-INT10, D6), required by the node bundles through the catalog.
+    "src/shared/nodeDiagnosticsEntry.ts",
+    // Its loader (M110t TP2): built, pending the ACP pack fetch that
+    // calls it (A0/transport); declared, not hidden, not deleted.
+    "src/runtime/node/packs/verifyBundle.ts",
+    // The first-boot setup server, built as dist/nodeSetup.js (M110os
+    // RLF-MUSESETUP, D6), loaded when the first boot runs it.
+    "src/runtime/node/firstBoot/setupEntry.ts",
     "src/runtime/usage/usageServiceEntry.ts",
     "src/runtime/usage/usageCompanionEntry.ts",
-    "src/host/usage/usagePanelEntry.ts",
+    "src/host/vscode/usage/usagePanelEntry.ts",
     "src/webview/usage/usage.tsx",
     "src/runtime/companion/voiceEntry.ts",
     "src/webview/voice/companion.ts",
@@ -51,11 +88,18 @@
     // CONVBUDGET: the session-transfer flows, required by path on the first
     // export, import or share-file preview.
     "src/host/conversation/conversationTransferEntry.ts",
+    "src/host/vscode/editor/verifyEditor.ts",
+    // M103 V's lazy VS Code maker host; W supplies the engine and activation.
+    "src/host/maker/makerEntry.ts",
+    "src/host/maker/makerPreviewEntry.ts",
     "src/shared/validationEntry.ts",
     // Help data: separate lazy runtime and generator build entries.
     "src/shared/reference/referenceEntry.ts",
     "src/shared/reference/referenceSource.ts",
+    "src/host/validationEntry.ts",
     "src/shared/wireEntry.ts",
+    // Build-only Help catalogue read by scripts/gen-reference.mjs through esbuild.
+    "src/shared/featureCatalog.ts",
     // M106 actual production lazy entries, called through their emitted bundles.
     "src/shared/structuredSchemaEntry.ts",
     "src/core/backends/modelapi/codeIntelEntry.ts",
@@ -73,6 +117,15 @@
     "src/runtime/vault/vaultRuntimeEntry.ts",
     // Installed lazy vault siblings, loaded by their same-build runtime paths.
     "src/runtime/vault/brokerBindings.ts",
+    // RLF-M109: the runtime key-store migration chunk, required by path
+    // from the vault runtime on the first unlock edge.
+    "src/runtime/vault/vaultRuntimeMigrationEntry.ts",
+    // RLF-M109 (D243): the feeder, spawned in place of a command; the headless
+    // exec stack and the person vault policy's file half, each required by
+    // path from the vault runtime and the broker bindings on first use.
+    "src/runtime/vault/vaultExecEntry.ts",
+    "src/runtime/vault/vaultExecHostEntry.ts",
+    "src/runtime/vault/vaultPolicyEntry.ts",
     "src/runtime/vault/posixEntry.ts",
     "src/runtime/vault/windowsEntry.ts",
     "src/runtime/vault/storeEntry.ts",
@@ -81,15 +134,21 @@
     "src/core/legal/entry.ts",
     // The legal header-fix planner, built as dist/legalFix.js (D6), loaded by path.
     "src/core/legal/legalFixEntry.ts",
-    "src/host/prompts/promptEntry.ts",
+    "src/host/vscode/prompts/promptEntry.ts",
+
+    "src/host/validationSchemaEntry.ts",
     // The Model API backend's own bundle (M57), required by path at runtime.
     "src/host/backend/modelApiEntry.ts",
     // The Muse Code backend's own bundle (PR206), required by path on its first start.
     "src/host/backend/museCodeEntry.ts",
     "src/host/backend/providersEntry.ts",
     "src/host/backend/subscriptionsEntry.ts",
+    // Subscription dispatch and terminal commands (RLGROKAUTH), built as
+    // dist/subscriptionCommands.js, required by path on the first
+    // subscription action.
+    "src/host/backend/subscriptionCommandsEntry.ts",
     "src/host/backend/configuredProvidersEntry.ts",
-    "src/host/models/modelsPanelEntry.ts",
+    "src/host/vscode/models/modelsPanelEntry.ts",
     // The sign-in gate's own bundle (CIFIX161B), required by path on the
     // first credential, money or consent read.
     "src/host/auth/authEntry.ts",
@@ -97,6 +156,7 @@
     // first paid consent, gate or usage read.
     "src/host/paid/paidEntry.ts",
     "src/host/models/modelsSubscriptionsEntry.ts",
+    "src/host/models/lmProviderEntry.ts",
 
     // The Node-only team schema proxy selected by the production resolver (M96, D6).
     "src/host/teamViewBundle.ts",
@@ -122,6 +182,8 @@
     "src/host/planMarkdownEntry.ts",
     // The checkpoint store's own bundle (M72), required by path at construction.
     "src/host/checkpoints/checkpointStoreEntry.ts",
+    "src/core/maker/guardEntry.ts",
+    "src/core/maker/shellEntry.ts",
     // The browser check's own bundle (M81), required by path on the first check.
     "src/host/browser/browserCheckEntry.ts",
     // Its runtime acquisition (M81 A1), required by path when a runtime is prepared.
@@ -162,9 +224,18 @@
     // The capacity estimator's engine (M117, PLAN.md D97), required by path
     // on the first estimate.
     "src/host/estimator/estimatorEntry.ts",
+    // The estimator run's composer parsing and first-wave start, required by
+    // path on the first parse or wave start.
+    "src/host/estimator/estimateActionsEntry.ts",
     // The estimator's plan snapshot (M117 C-M117-1, PLAN.md D6), required by
     // path the first time an estimate needs a plan snapshot.
     "src/host/estimator/planSnapshotEntry.ts",
+    // The estimator's price port (M117 C-M117-4, PLAN.md D6), required by
+    // path the first time an estimate looks up prices.
+    "src/host/estimator/priceCatalogEntry.ts",
+    // The estimator history's journal (M117 C-M117-2, PLAN.md D6), required
+    // by path the first time an estimate reads its history.
+    "src/host/estimator/historyEntry.ts",
     // Both-backend extension hooks, required by path on first use (M91 E).
     "src/host/extensionHooksEntry.ts",
     // What's New (M99), required on the first page or notice, and its page script.
@@ -172,35 +243,91 @@
     "src/webview/whatsNew/main.ts",
     // M98's Judge, required only at the first eligible approval.
     "src/host/judge/judgeEntry.ts",
+    // M125's Set Up Local Judge wizard driver (D107 lane W), required by
+    // path on the first wizard open, and its webview page (esbuild
+    // entries scripts/build.mjs reads, which knip does not trace).
+    "src/host/judgeSetup/judgeSetupDriver.ts",
+    "src/webview/judgeSetup/main.tsx",
     // F1a's internal API is built by build:confine, never by the product build.
     "src/core/judge/fast/inspectExec.ts",
     "src/host/backend/searchWorker.ts",
     // Web fetch's page converter (M69), a worker bundle started by path.
     "src/host/web/pageWorker.ts",
+    // The window's playbook (M116), required by path on first use and started
+    // again by path as its worker thread.
+    "src/host/playbook/playbookEntry.ts",
     "src/core/imageResizeWorker.ts",
+    "src/shared/featureCatalog.ts",
+    "src/host/devices/deviceEntry.ts",
+    "src/host/devices/deviceBundle.ts",
+    "src/host/devices/makerEntry.ts",
     "src/webview/main.tsx",
+    // M103 U: separate host-rendered STL preview page, built by path.
+    "src/webview/maker/previewMain.ts",
+    // M104 lane D's portable graph (dist/webview/portable/): esbuild
+    // entries scripts/build.mjs reads, which knip does not trace.
+    "src/webview/portable.tsx",
+    "src/webview/whatsNew/portable.ts",
+    "src/webview/presentation/presentationEntry.ts",
+    "src/webview/fallbacks/index.ts",
+    "src/webview/bridges/select.ts",
+    "src/webview/bridges/moduleLoader.ts",
+    // RLF-HOSTSLAND: the native hosts' conformance runners (`node hosts/<host>/run.mjs`,
+    // which import the shared harness), the Xcode table generator
+    // (`node hosts/xcode/Scripts/generate.mjs` bundles nativeTables.ts, the
+    // reader of XCODE_HOST and XCODE_MODEL_TEXT), the hostApi vitest project
+    // (`vitest --config test/hostApi/vitest.config.mjs`) and the conformance
+    // drivers' command line and runner, which the suite starts as processes
+    // by path. knip does not trace a program started by name or path.
+    "hosts/*/run.mjs",
+    "hosts/xcode/Scripts/nativeTables.ts",
+    "test/hostApi/vitest.config.mjs",
+    "test/hostApi/listings.test.mjs",
+    "test/unit/hostDrivers/cli.ts",
+    "test/unit/hostDrivers/runDriver.mjs",
     "src/webview/resources/ResourceSurface.tsx",
     "src/webview/usage/ResourcesSection.tsx",
     // The Models & Agents panel's own entry (M95 lane M), required by path.
     "src/webview/models/models.tsx",
     "src/runtime/main.ts",
+    // M110-N's standalone bundle, required only by an explicit node command.
+    "src/runtime/node/main.ts",
+    // RLF-NODESERVE: `serve` and its sign-in, lazy bundles node.js requires beside itself.
+    "src/runtime/node/serveEntry.ts",
+    // M110 A3's node-auth bundles (scripts/build-node-auth.mjs): the service
+    // entry and the pairing page, each an esbuild entry knip does not trace.
+    "src/runtime/node/auth/entry.ts",
+    "src/webview/node/auth/entry.tsx",
     "src/runtime/sharing/sharingEntry.ts",
     // M105 media attachments, the window's media registry and screen
     // recording, each required by path on first use (dist/media.js,
     // dist/mediaHost.js, dist/screenRecord.js).
     "src/host/media/mediaEntry.ts",
-    "src/host/media/mediaHostEntry.ts",
+    "src/host/vscode/media/mediaHostEntry.ts",
     "src/host/media/screenRecordEntry.ts",
     // M112 A: same-build ACP question factory, loaded by path on first use.
     "src/acp/questionDeferralEntry.ts",
     "src/runtime/questions/questionRegistryEntry.ts",
     // FIXM116I: /playbook's journal bundle, loaded by path on first use.
     "src/runtime/playbook/playbookEntry.ts",
+    // M115w: /watchdog's issue bundle (dist/acpWatchdog.js), loaded by path on first use.
+    "src/runtime/watchdog/watchdogEntry.ts",
     "src/core/questions/deferralEntry.ts",
+    // M103 R: required by path only for explicit runtime maker commands/--hardware.
+    "src/runtime/maker/entry.ts",
+    "src/runtime/maker/runtimeMakerPanelEntry.ts",
     "src/runtime/fonts/fontsEntry.ts",
+    "src/runtime/judge/judgeEntry.ts",
+    "src/runtime/judge/judgeSourcesEntry.ts",
+    "src/runtime/judge/judgeLintEntry.ts",
+    "src/runtime/judge/judgeHookEntry.ts",
+    "src/runtime/judge/judgeLocalEntry.ts",
+    "src/runtime/judge/judgeUsesEntry.ts",
+    "src/runtime/judge/judgeServeEntry.ts",
+    "src/runtime/judge/judgeBundle.ts",
     "src/runtime/schedules/backgroundEntry.ts",
     // The vault's window (M109 W), required by path on the first vault command.
-    "src/host/vault/vaultPanelEntry.ts",
+    "src/host/vscode/vault/vaultPanelEntry.ts",
     // The vault's explicit-action code, required by path on the first vault
     // action (RVAPP-CM1091D5 BYTES).
     "src/host/vault/vaultActionsEntry.ts",
@@ -215,6 +342,8 @@
     // build's esbuild entry, which knip does not read, and the runner is run
     // by path for the panel scenes and axe (`node test/harness/vault/run.mjs`).
     "test/harness/vault/main.tsx",
+    // U1: the genuine React/controller page bundled by harness:team.
+    "test/harness/teamRoles.tsx",
     "test/harness/vault/run.mjs",
     // The mounted-vault harness page and its runner (C-M109-1 P1): same
     // by-path shape as U's (`node test/harness/vault/run-mounted.mjs`).
@@ -222,7 +351,14 @@
     "test/harness/vault/run-mounted.mjs",
     // M115 schedule scenes: test/harness/index.html imports this page module.
     "test/harness/schedules.mjs",
+    // The M117 time-zone probe: estimatorFleetFactsReview.test.ts bundles
+    // this file by path and runs the bundle in child processes, so the
+    // entry keeps knip's graph on the probe's real imports.
+    "test/unit/helpers/estimatorZoneProbe.ts",
     "test/unit/**/*.test.{ts,tsx,mjs}",
+    // TD's golden replay, invoked by path; the entry is bundled by it.
+    "test/harness/tui/replay.mjs",
+    "test/harness/tui/replay-entry.ts",
     // Standalone browser checks invoked by path; usageHost is bundled by them.
     "test/harness/usage-check.mjs",
     "test/harness/usage-resource-scenes.mjs",
@@ -232,14 +368,30 @@
     "test/harness/usageHost.mjs",
     // Native loader regression child, run by both package scripts after build.
     "test/packaging/moduleExports.test.mjs",
+    // M104g conformance runners, started by path (`node hosts/<host>/run.mjs`
+    // from test/hostApi/run.mjs), and the node drivers their native suites
+    // spawn (`node test/unit/hostDrivers/runDriver.mjs`, which bundles cli.ts).
+    "hosts/*/run.mjs",
+    "test/unit/hostDrivers/runDriver.mjs",
+    "test/unit/hostDrivers/cli.ts",
     // The badge Worker; wrangler deploys worker.js by path (lane STANDINS:
     // its only in-repo importer was the deleted KV-stand-in test).
     "infra/marketplace-hook/worker.js",
     "test/e2e/**/*.test.ts",
     "test/unit/helpers/vault/sessionClientChild.ts",
     "test/unit/helpers/vault/sessionBrokerChild.ts",
+    // Built by vaultExecDelegated.test.ts as the fixture install root's broker and launched by path.
+    "test/unit/helpers/vault/execBrokerChild.ts",
     // Built once by writerCrashPosix.test.ts; a real generated-only SIGKILL child.
     "test/unit/helpers/vault/writerCrashChild.ts",
+    // Built by retiredUndoFlow.ts and launched by path; knip does not trace
+    // esbuild entryPoints. The killed-undo broker case hangs here for SIGKILL.
+    "test/unit/helpers/vault/undoCrashChild.ts",
+    // M111 lane QA: the Electron driver's real fixture app (launched by
+    // Playwright, never imported) and the in-guest session runner (run
+    // inside the QEMU guest from the harness share disk).
+    "test/desktop/harness/electron-fixture/main.mjs",
+    "test/desktop/harness/guest/run-session.mjs",
     // Pipe-relay fixture child, bundled by windowsPipeRelay.test.ts and launched
     // by path; knip does not trace esbuild entryPoints.
     "test/unit/helpers/vault/windowsPipeRelayChild.ts",
@@ -249,6 +401,13 @@
     // The reports e2e bundles this entry with esbuild by path
     // (test/e2e/reports.e2e.test.ts), which knip does not trace.
     "test/e2e/reportsEntry.ts",
+    // The two-process device drill bundles this child with esbuild by path
+    // (test/e2e/deviceTwoProcess.e2e.test.ts), which knip does not trace.
+    "test/e2e/deviceTwoProcessDriver.ts",
+    // The two-process device-account drill bundles this child with esbuild
+    // by path (test/e2e/deviceAccountTwoProcess.e2e.test.ts), which knip
+    // does not trace (RLF-M108 lane D).
+    "test/e2e/deviceAccountTwoProcessDriver.ts",
     // The README-shots script starts this reporting verifier by path
     // (scripts/readme-shots.mjs), which knip does not trace.
     "test/harness/reporting/verify.mjs",
@@ -259,19 +418,54 @@
     "test/unit/reportKindRenderFixtures.ts",
     // Tab's configured hook flow starts this real fake-hook process by path.
     "test/fixtures/tabHooks/completion.mjs",
+    // SEC-MCP-PIN: the pool pin suite starts this real MCP server by path.
+    "test/fixtures/mcpPins/server.mjs",
+    // D250: the external orchestrator suite starts this real ACP agent
+    // process by path.
+    "test/fixtures/external-orchestrator/agent.mjs",
     // M116 playbook scenes: the axe runner (an npm script knip already sees)
     // bundles this scene file with esbuild, which knip does not trace.
     "test/harness/playbook.mjs",
+    // M98 local-judge TCP owner/relay fixtures, started by path in the tests.
+    "test/unit/helpers/localJudgeRelay.mjs",
+    // M110-C: copied into the private image and executed as its real UID probes.
+    "test/fixtures/node-image/node.mjs",
+    "test/fixtures/node-image/tool-host.mjs",
+    "test/fixtures/node-image/acp.mjs",
     "test/integration/**/*.test.ts",
     // The TypeScript fixture VS Code's language service reads in the code
     // intelligence integration test (M67); main.ts imports the rest.
     "test/fixtures/workspace/code-intel/main.ts",
     "test/hosts/*.mjs",
+    // The created-registry race worker entry: the race test bundles it with
+    // esbuild, which knip does not trace.
+    "test/unit/createdRegistryRaceEntry.ts",
+    // The created-registry reclaim creator entry: the reclaim test bundles
+    // it with esbuild, which knip does not trace.
+    "test/unit/createdRegistryReclaimEntry.ts",
+    // The refresh-lock worker entry: the cross-surface drill bundles it
+    // with esbuild, which knip does not trace.
+    "test/unit/refreshLockWorkerEntry.ts",
+    // The lander and window child entries: their suites bundle them with
+    // esbuild, which knip does not trace.
+    "test/unit/teamLandingChild.entry.ts",
+    // The board-claim child entry: the cross-process claim suite bundles
+    // it with esbuild, which knip does not trace.
+    "test/unit/scheduleBoardClaimChild.entry.ts",
+    "test/unit/teamWindowChild.entry.ts",
     // The GitHub Action's scripts (M80): each composite step runs one by path.
     "action/lib/*.mjs",
     "action/apply/lib/*.mjs",
     // The live Action receipt's judge (action-live.yml), started by path.
     "test/action/*.mjs",
+    // The fault-injection scenarios (M110r Y4), bundled by path in
+    // scripts/lib/faultRig.mjs; the namespace responder is spawned by path.
+    "test/faults/scenarios/*.ts",
+    "test/faults/lib/nsResponder.mjs",
+    // M111 IN (D91.20): the desktop language checks, run by hand or from the
+    // desktop CI (real Qt, real Electron), which knip does not trace.
+    "test/desktop/l10n/qml-check.mjs",
+    "test/desktop/l10n/ime-flags.mjs",
     "scripts/**/*.mjs",
     ".vscode-test.mjs",
 
@@ -362,6 +556,36 @@
     "src/host/team/teamLedger.ts",
     "src/host/team/windowHints.ts",
     "src/host/team/windowIdentity.ts",
+    // The first-use worker-operations chunk (dist/teamWorkerOps.js), bundled
+    // by path in scripts/build.mjs; the barrel is the chunk's API surface.
+    "src/core/team/workers/workerOpsEntry.ts",
+    // The team host chunk (dist/teamHost.js), bundled by path in
+    // scripts/build.mjs; the barrel is the chunk's API surface for the
+    // engine chunk's dynamic reads, which knip cannot trace.
+    "src/host/team/teamHostEntry.ts",
+    // The stdio-to-HTTP bridge an external orchestrator's agent spawns
+    // (dist/teamHttpBridge.js), bundled by path in scripts/build.mjs; the
+    // agent's process runs it, so nothing imports it.
+    "src/host/team/teamHttpBridgeEntry.ts",
+    // The team chunk (dist/team.js): M120CAP's build plugin resolves the
+    // scheduler chunk's `teamTools` import to it, so the barrel is that
+    // chunk's API surface too, which knip cannot trace.
+    "src/core/team/teamEntry.ts",
+    // The scheduler chunk (dist/teamScheduler.js) and the window chunk
+    // (dist/teamWindow.js): the build plugin resolves the window chunk's
+    // board, slots and pool imports, and the Traffic chunk's write-set
+    // imports, to these barrels' re-exports, which knip cannot trace.
+    "src/core/team/teamSchedulerEntry.ts",
+    "src/core/team/scheduler/teamWindowEntry.ts",
+    // RLF-TEAMFIT: the Traffic chunk (dist/teamTraffic.js) and the `team`
+    // MCP server chunk (dist/teamMcp.js), bundled by path in
+    // scripts/build.mjs and loaded on their first use, which knip cannot
+    // trace.
+    "src/host/team/teamTrafficEntry.ts",
+    "src/host/team/teamMcpEntry.ts",
+    // RLF-TEAMWORKERS: the Muse Code and external-agent worker ports
+    // (dist/teamProcess.js), loaded by the team host on the first such task.
+    "src/host/team/teamProcessEntry.ts",
     //
     // M115 (Scheduled prompts v2, D95): the v2 engine, grant, event-source
     // and editor pieces ahead of their schedule-use wiring. Wiring: the
@@ -434,8 +658,9 @@
     "src/core/reporting/sources/stores.ts",
     "src/host/reporting/sources.ts",
     //
-    // M100 (Paired devices as lane pools, D80, planned): device admission
-    // ahead of the lane pools. Wiring: the device pool.
+    // M100 lane K (owner binding over M108 accounts, planned): the lane-K
+    // account receiver binds in the M95 review question and the M108 account
+    // surface. Wiring: the lane-K grant flow.
     "src/host/devices/deviceReceiver.ts",
     //
     // M91 (Hooks from every popular agent, D70): Cline v1 discovery ahead
@@ -489,9 +714,11 @@
     // M113 (Deterministic reports, D93): the local-cache and GitHub report
     // sources ahead of their /report wiring — not wired yet.
     //
-    // M116 (Orchestrator playbook): the panel playbook, playbook modules,
-    // playbook reports and the shared playbook rule ahead of the VS Code
-    // panel integration — not wired yet.
+    // M116 (Orchestrator playbook): the subagent-dispatch helper ahead of
+    // the native spawn owner's port binding, the module registry entry
+    // ahead of the trusted lane/team adapters, and the report rows ahead
+    // of M113's rows — not wired yet. The panel port and the rule are
+    // wired (MSM116).
     //
     // M71/M123 (Git and pull requests, in every editor): the GitHub
     // sign-in/token-lease surface and the pull-request checkout and panel
@@ -555,10 +782,22 @@
     "src/webview/components/AudioAttachmentActions.tsx",
     "src/webview/developer/DeveloperOptionsPage.tsx",
     "src/webview/media/toolEntry.tsx",
-    "src/webview/media/ToolVideo.tsx"
+    "src/webview/media/ToolVideo.tsx",
+    // M111 WB (D91.12): the Electron workbench's esbuild entries, built by
+    // scripts/build-desktop.mjs, which knip does not trace.
+    "desktop/app/main.ts",
+    "desktop/app/preload.ts",
+    "src/webview/desktop/main.tsx",
+    // M111 ST1 (D91.16): the settings app's renderer entry, same builder.
+    "src/webview/settings/main.tsx",
+    // M111 WB: the real-Electron smoke run, started by hand under Xvfb.
+    "test/desktop/electron-smoke.mjs",
+    // M111 BP: the real-Electron bottom-panel proof, started by hand under Xvfb.
+    "test/desktop/electron-panel.mjs"
   ],
 
   "project": [
+    "desktop/**/*.ts",
     "src/**/*.{ts,tsx}",
     "test/**/*.{ts,tsx}",
     "test/**/*.mjs",
@@ -574,29 +813,59 @@
   // through @types/vscode. @vscode/test-electron is imported by
   // scripts/capture-themes.mjs (M37), so knip sees it. axe-core is loaded by
   // the harness page with a <script src> (test/harness/index.html, M37), which
-  // knip does not read, so its use is invisible to it.
-  "ignoreDependencies": ["axe-core"],
+  // knip does not read, so its use is invisible to it. electron is the M111
+  // QA fixture's own devDependency (test/desktop/harness/electron-fixture/
+  // package.json), installed in that folder by the desktop workflow; the
+  // root package never depends on it, so knip cannot list it.
+  "ignoreDependencies": ["axe-core", "electron"],
 
   // gitleaks (winget/brew) is a system binary, not an npm package: the
   // pre-commit hook and security:secrets call it. semgrep (pip) is started by
   // scripts/sast.mjs, which knip reads as code, not as a binary call.
   // System programs the tests start by name: mkfifo (POSIX coreutils) makes
   // the M80 stuck-output pipe and the pipe M86 refuses to open
-  // (test/unit/writeRecorder.test.ts); both cases skip Windows.
+  // (test/unit/writeRecorder.test.ts); both cases skip Windows. The M110-OS2
+  // update tests start dash (the image's /bin/sh, preferred where present),
+  // flock (util-linux; named skip where absent) and openssl (throwaway
+  // channel keys) by name.
   // M9 uses the installed CMake/strip toolchain for prebuilt native artifacts;
   // cc/c++ compile only the fake-engine and hostile-plugin test fixtures.
   // readelf checks the actual packaged loader search paths in real-engine tests.
   // The vault suites drive the installed ssh-keygen probe binary for real.
+  // The live team drill drives the installed Muse Code CLI for real
+  // (MUSE_LIVE_E2E=1 only, never CI).
   // These are system programs, not npm dependencies.
   "ignoreBinaries": [
+    // The TUI suite probes the real terminfo database for its tier table.
+    "tput",
+    // M111 lane QA: the QEMU desktop runner creates install targets.
+    "qemu-img",
+    // Windows' own process list: the Visual Studio runner refuses while the
+    // harness would end a named process (hosts/visualstudio/run.mjs).
+    "tasklist",
     "gitleaks",
+    "muse",
     "mkfifo",
     "cmake",
     "strip",
     "readelf",
     "cc",
     "^c\\+\\+$",
-    "ssh-keygen"
+    "ssh-keygen",
+    // The desktop main process reads the process table through pgrep/powershell.
+    "pgrep",
+    // The desktop PTY staging script resolves node-gyp from the toolchain.
+    "node-gyp",
+    "dash",
+    "flock",
+    "openssl",
+    "gpgv",
+    "gcc",
+    "gpg",
+    // The boot-driver suite watches the guest's command line for a linger check.
+    "pgrep",
+    // M111 IN (D91.20): qml-check.mjs locates the Qt 6 tools through it.
+    "qtpaths6"
   ],
 
   "ignoreExportsUsedInFile": true,

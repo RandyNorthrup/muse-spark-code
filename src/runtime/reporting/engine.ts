@@ -29,6 +29,7 @@ import type { LocalReportSourceDeps } from '../../core/reporting/sources'
 import { emptyPlanFacts, readPlan } from '../../core/reporting/plan/reader'
 import { createReportCollector } from '../../core/reporting/collect'
 import { ReportScopeNotFound } from '../../core/reporting/collect/plan'
+import type { PlaybookReportOrderer } from '../../core/reporting/collect/playbookOrder'
 import { createReportRenderers } from '../../core/reporting/render'
 import {
   canonicalReportJson,
@@ -75,12 +76,29 @@ export interface ReportingContext {
   /** Normalized source ports shared by embedded hosts and engine certification. */
   readonly sources?: Partial<ReportSourcePorts>
   readonly playbook?: LocalReportSourceDeps['playbook']
+  /**
+  D220: the playbook ordering for the playbook, milestone and fleet kinds,
+  over the journal the report reads, bound by the facades. Asked for only
+  when one of those kinds orders, so no other report loads the inputs
+  bundle it lives in. Absent, those kinds keep their own order; the note
+  goes to this context's log.
+  */
+  readonly playbookOrder?: (() => PlaybookReportOrderer) | undefined
   readonly schedules?: LocalReportSourceDeps['schedules']
+  readonly issues?: LocalReportSourceDeps['issues']
   readonly estimate?: LocalReportSourceDeps['estimate']
   readonly networkSources?: Pick<ReportSourcePorts, 'github' | 'stores'>
   readonly network?:
     | Omit<ReportingNetworkContext, 'workspaceRoot' | 'storageRoot' | 'l10n'>
     | (() => Promise<Omit<ReportingNetworkContext, 'workspaceRoot' | 'storageRoot' | 'l10n'>>)
+  /**
+  Told the observed CI check runs after a generation that attempted the
+  github read (M116, PLAN.md D218): how many ran, or that the read failed.
+  A generation that never attempted the read calls nothing, so a holder
+  fed here stays unknown until CI is really observed, never guessed.
+  */
+  readonly noteGithubCi?:
+    ((outcome: { readonly runs: number } | { readonly failed: true }) => void) | undefined
 }
 
 const unavailable = <K extends ReportSourceKind>(kind: K) =>
@@ -108,7 +126,7 @@ export function createReportingServices(context: ReportingContext): ReportsServi
     authorize: (scope) => {
       return scope.workspaceKey === workspaceKey
         ? Promise.resolve()
-        : Promise.reject(new Error(context.l10n.table.reportUi.generationFailed))
+        : Promise.reject(new Error('this report history belongs to another workspace'))
     },
   })
   const render = createReportRenderers({ textForLocale: () => context.l10n.table }, redaction)
@@ -123,7 +141,7 @@ export function createReportingServices(context: ReportingContext): ReportsServi
     data: null,
   })
   const requiredKey = () => {
-    if (workspaceKey === undefined) throw new Error(context.l10n.table.reportUi.generationFailed)
+    if (workspaceKey === undefined) throw new Error('this report needs a workspace')
     return workspaceKey
   }
   return {
@@ -149,6 +167,7 @@ export function createReportingServices(context: ReportingContext): ReportsServi
               ...(context.security !== undefined && { security: context.security }),
               ...(context.playbook !== undefined && { playbook: context.playbook }),
               ...(context.schedules !== undefined && { schedules: context.schedules }),
+              ...(context.issues !== undefined && { issues: context.issues }),
               ...(context.estimate !== undefined && { estimate: context.estimate }),
             }).sources
       // One signal for the whole generation, the caller's: every source
@@ -182,7 +201,7 @@ export function createReportingServices(context: ReportingContext): ReportsServi
         accounts: local?.accounts ?? unavailable('accounts'),
         estimate: local?.estimate ?? unavailable('estimate'),
         playbook: local?.playbook ?? unavailable('playbook'),
-        issues: unavailable('issues'),
+        issues: local?.issues ?? unavailable('issues'),
         schedules: local?.schedules ?? unavailable('schedules'),
         keybindings:
           context.keybindings === undefined
@@ -296,6 +315,13 @@ export function createReportingServices(context: ReportingContext): ReportsServi
               readReportSource('github', network.github, readContext),
               readReportSource('stores', network.stores, readContext),
             ])
+      // D218: only a generation that really attempted the github read feeds
+      // the CI holder: the bound network, or an owner-supplied github port.
+      // Anything else leaves unknown alone.
+      if (network !== undefined || context.networkSources?.github !== undefined)
+        context.noteGithubCi?.(
+          github.data === null ? { failed: true } : { runs: github.data.runs.length },
+        )
       const plan =
         planText === undefined || initialPlan.data === null
           ? initialPlan
@@ -365,9 +391,19 @@ export function createReportingServices(context: ReportingContext): ReportsServi
               signal,
               reportText,
             )
+      const { playbookOrder } = context
       const collector = createReportCollector({
         nextStepLimit: REPORT_NEXT_STEP_LIMIT,
         selections,
+        ...(playbookOrder !== undefined && {
+          playbookOrder: {
+            orderReport: (items) => playbookOrder().orderReport(items),
+            getRecord: () => playbookOrder().getRecord(),
+          },
+          playbookNote: (note) => {
+            context.log?.info(`playbook report order: ${note.rule}/${note.code}`)
+          },
+        }),
         finalize: (draft) =>
           finalizeReport(
             { ...draft, header: { ...draft.header, contentHash: REPORT_EMPTY_HASH } },
@@ -430,7 +466,7 @@ export function createReportingServices(context: ReportingContext): ReportsServi
       const parsed = reportDiffSchema.parse(diff)
       const checked = verifyReport(to, redaction)
       if (parsed.to.contentHash !== checked.header.contentHash)
-        throw new Error(context.l10n.table.reportUi.generationFailed)
+        throw new Error('the compared report changed during the comparison')
       const notice = reportDiffNotice(parsed, context.l10n.table.reportUi.noChange)
       if (notice !== undefined && (format === 'text' || format === 'md')) return notice
       // The comparison keeps the verified report's own header, needs-you rows
@@ -450,10 +486,10 @@ export function createReportingGeneration(context: ReportingContext): ReportGene
   return {
     async generate(options) {
       const generate = services.generate
-      if (generate === undefined) throw new Error(context.l10n.table.reportUi.generationFailed)
+      if (generate === undefined) throw new Error('report generation is unavailable')
       const result = await generate(options)
       if (result.status !== 'generated')
-        throw new Error(context.l10n.table.reportUi.generationFailed)
+        throw new Error(`the report scope was not found: ${result.id}`)
       return result.document
     },
   }
@@ -480,17 +516,17 @@ export function createReportingEngine(
         return context.keepHistory
       },
       now: () => new Date().toISOString(),
-      readSaved: () => Promise.reject(new Error(context.l10n.table.reportUi.generationFailed)),
+      readSaved: () => Promise.reject(new Error('saved reports cannot be read here')),
       writeOut: () => Promise.reject(new Error(context.l10n.table.reportUi.saveFailed)),
       stdout: () => {
-        throw new Error(context.l10n.table.reportUi.generationFailed)
+        throw new Error('reports never print here')
       },
       stderr: () => {
-        throw new Error(context.l10n.table.reportUi.generationFailed)
+        throw new Error('reports never print diagnostics here')
       },
       workspaceKey: context.workspaceKey,
       authorize: (key) => Promise.resolve(key === context.workspaceKey),
-      open: () => Promise.reject(new Error(context.l10n.table.reportUi.generationFailed)),
+      open: () => Promise.reject(new Error('saved reports cannot be opened here')),
     }),
     render: createReportRenderers({ textForLocale: () => context.l10n.table }, redaction),
     verify: (value) => verifyReport(value, redaction),
@@ -504,7 +540,7 @@ export function createReportingCheckJournal(
 ) {
   setUiText(context.l10n.table, context.l10n.locale)
   const root = context.workspaceRoot
-  if (root === undefined) throw new Error(context.l10n.table.reportUi.generationFailed)
+  if (root === undefined) throw new Error('report checks need a workspace')
   const workspaceKey = reportWorkspaceKey(root, process.platform)
   const journal = new CheckRunJournal({
     storage: new ReportStorage(context.storageRoot),
@@ -518,7 +554,7 @@ export function createReportingCheckJournal(
         signal,
       )
       if (result.code !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(result.stdout.trim()))
-        throw new Error(context.l10n.table.reportUi.generationFailed)
+        throw new Error('HEAD has no commit to record')
       return result.stdout.trim()
     },
     append: (record: CheckRunRecord) => journal.append(workspaceKey, record),

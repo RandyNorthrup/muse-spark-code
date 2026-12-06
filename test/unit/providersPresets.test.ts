@@ -2,7 +2,9 @@
 // fields, and OpenRouter's routing and attribution are exactly D74's.
 
 import { describe, expect, it } from 'vitest'
+import { UI_TEXT } from '../../src/shared/l10n/text'
 import {
+  azureDeploymentRefusal,
   azureOrigin,
   buildOpenRouterAuthUrl,
   customQuirksFor,
@@ -13,13 +15,17 @@ import {
   openRouterRoutingRequest,
   openRouterTokenRequestBody,
   isUserSuppliedOrigin,
+  PLAN_KEY_PRESETS,
+  planKeyPresetById,
   presetById,
   presetsByCategory,
   PRESETS,
   quirksOf,
   replayFieldFor,
   isKeyShape,
+  safetyIdentifierFor,
   wireModelFor,
+  responsesTurnPath,
   FORMAT_QUIRKS,
   type ProviderPreset,
 } from '../../src/core/providers/presets'
@@ -45,9 +51,15 @@ describe('the preset table', () => {
       state: 'yes',
       value: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     })
+    // The retired names carry no facts: DeepSeek serves them as Flash
+    // under the Flash price (api-docs.deepseek.com, read 2026-10-22),
+    // so presenting them as their own models would mislead.
+    const ids = facts.map((fact) => fact.modelId)
+    expect(ids).not.toContain('deepseek-v4-flash')
+    expect(ids).not.toContain('deepseek-v4-flash-vision-exp')
   })
 
-  it('declares Anthropic Thinking-off facts and grok-4.5 xhigh (round 2)', () => {
+  it('declares Anthropic Thinking-off facts and grok-4.5 through grok-4.7 levels (round 2)', () => {
     // GAPANTH-G02: the thinking table answers 400 to `disabled` on four
     // models (Sonnet 5.5 takes `between_tools` instead); Opus 5 and
     // Haiku 5.5 take `disabled`. XAI-G01: grok-4.5 takes `xhigh`.
@@ -75,14 +87,24 @@ describe('the preset table', () => {
       state: 'yes',
       value: true,
     })
+    // The reasoning page documents the same levels with a `high`
+    // default for grok-4.5 through grok-4.7
+    // (`docs.x.ai/developers/model-capabilities/text/reasoning`, read
+    // 2026-10-22): without the default a switched model would select
+    // the last level (`xhigh`) instead of the documented default.
     const xai = preset('xai').reasoningFacts ?? []
-    expect(
-      xai.find((entry) => entry.modelId === 'grok-4.5')?.fields.reasoning?.effortLevels,
-    ).toEqual({ state: 'yes', value: ['low', 'medium', 'high', 'xhigh'] })
+    for (const modelId of ['grok-4.5', 'grok-4.6', 'grok-4.7']) {
+      const entry = xai.find((candidate) => candidate.modelId === modelId)
+      expect(entry?.fields.reasoning?.effortLevels).toEqual({
+        state: 'yes',
+        value: ['low', 'medium', 'high', 'xhigh'],
+      })
+      expect(entry?.fields.reasoning?.defaultEffort).toBe('high')
+    }
   })
 
-  it('holds eighteen presets with unique, valid ids', () => {
-    expect(PRESETS.length).toBe(18)
+  it('holds twenty presets with unique, valid ids', () => {
+    expect(PRESETS.length).toBe(20)
     const ids = PRESETS.map((candidate) => candidate.id)
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) {
@@ -111,9 +133,29 @@ describe('the preset table', () => {
     ]) {
       expect(listed).toContain(id)
     }
-    for (const id of ['azure', 'ollama', 'vllm', 'custom']) {
+    for (const id of ['azure', 'ollama', 'vllm', 'custom', 'moonshot', 'ollama-cloud']) {
       expect(listed).not.toContain(id)
     }
+  })
+
+  it('defines Moonshot and Ollama Cloud uncaptured until the lead records their wires', () => {
+    const moonshot = preset('moonshot')
+    expect(moonshot.origin).toEqual({ kind: 'fixed', origin: 'https://api.moonshot.ai' })
+    expect(moonshot.format).toBe('chat')
+    expect(moonshot.authHeader).toBe('bearer')
+    expect(moonshot.keyPage).toBe('https://platform.kimi.ai/console/api-keys')
+    expect(moonshot.keyTest).toEqual({ kind: 'models-list' })
+    expect(moonshot.modelsList.path).toBe('/v1/models')
+    expect(moonshot.wireCapture).toBe(false)
+    const cloud = preset('ollama-cloud')
+    expect(cloud.origin).toEqual({ kind: 'fixed', origin: 'https://ollama.com' })
+    expect(cloud.format).toBe('chat')
+    expect(cloud.authHeader).toBe('bearer')
+    expect(cloud.keyPage).toBe('https://ollama.com/settings/keys')
+    expect(cloud.keyTest).toEqual({ kind: 'models-list' })
+    expect(cloud.wireCapture).toBe(false)
+    expect(isUserSuppliedOrigin(moonshot)).toBe(false)
+    expect(isUserSuppliedOrigin(cloud)).toBe(false)
   })
 
   it('gives every preset a label, a description and a category', () => {
@@ -128,6 +170,25 @@ describe('the preset table', () => {
       'vllm',
       'llamacpp',
     ])
+  })
+
+  it('keeps every fixed origin host-only so the pin and the paths compose', () => {
+    // A versioned path in a fixed origin rejects every request at the pin
+    // and doubles the composed URL (`/v1` + `/v1/models`); versions live in
+    // the models-list and turn paths only.
+    for (const candidate of [...PRESETS, ...PLAN_KEY_PRESETS]) {
+      if (candidate.origin.kind !== 'fixed') continue
+      expect(new URL(candidate.origin.origin).pathname, candidate.id).toBe('/')
+      expect(candidate.modelsList.path.startsWith('/'), candidate.id).toBe(true)
+    }
+    const alibaba = planKeyPresetById('alibaba-plan')
+    if (alibaba?.origin.kind !== 'fixed') throw new Error('missing Alibaba origin')
+    expect(`${alibaba.origin.origin}${alibaba.modelsList.path}`).toBe(
+      'https://coding-intl.dashscope.aliyuncs.com/v1/models',
+    )
+    expect(
+      `${alibaba.origin.origin}${alibaba.modelsList.path.replace(/models$/, 'chat/completions')}`,
+    ).toBe('https://coding-intl.dashscope.aliyuncs.com/v1/chat/completions')
   })
 
   it('gives every keyed preset its key hint', () => {
@@ -214,9 +275,14 @@ describe('the preset table', () => {
     // M101 item 24: OpenAI takes strict tool schemas.
     // Lane RETRYLIMITS (review RVRETRYLIMITS): OpenAI's SDK-documented 2 retries.
     // EXECPROVR7: OpenAI documents an exact input-token count for the request.
+    // D228: OpenAI's documented 503 overload code joins the retryable envelope
+    // errors (error-codes: "temporarily overloaded ... wait ... before retrying").
     expect(quirksOf(preset('openai'))).toEqual({
       ...FORMAT_QUIRKS.responses,
-      retry: { ...FORMAT_QUIRKS.responses.retry, errorKinds: ['server_error'] },
+      retry: {
+        ...FORMAT_QUIRKS.responses.retry,
+        errorKinds: ['server_error', 'server_is_overloaded'],
+      },
       supportsStrictTools: true,
       retryLimits: { maxRetries: 2 },
       exactCount: 'responses-input-tokens',
@@ -293,6 +359,15 @@ describe('the preset table', () => {
     expect(() => wireModelFor({ preset: 'azure', deployment: '' }, 'gpt-5.4-nano')).toThrow()
   })
 
+  it("sends the xAI entry's own end-user id as safety_identifier, nothing elsewhere", () => {
+    // OC5: xAI attributes a policy violation to the person's own id
+    // rather than to the API key. Only xAI entries send it, and an
+    // xAI entry without one sends nothing.
+    expect(safetyIdentifierFor({ preset: 'xai', safetyIdentifier: 'coder-7' })).toBe('coder-7')
+    expect(safetyIdentifierFor({ preset: 'xai' })).toBeUndefined()
+    expect(safetyIdentifierFor({ preset: 'openai', safetyIdentifier: 'coder-7' })).toBeUndefined()
+  })
+
   it('never replays thinking to an unversioned local server (fail closed)', () => {
     // C-M95-4 R2: neither local list carries a version, so a build older
     // or newer than the capture may not understand the captured replay
@@ -315,6 +390,23 @@ describe('the preset table', () => {
     for (const id of ['openai', 'ollama', 'vllm', 'custom']) {
       expect(preset(id).capturedBuild).toBeUndefined()
     }
+  })
+
+  it('posts an Azure deployment turn under its resource path, with the deployment as model', () => {
+    // The address already ends in `/openai/v1`, so the turn and the list
+    // read relative to it; the deployment is the request's model.
+    expect(responsesTurnPath(preset('azure'))).toBe('/responses')
+    expect(responsesTurnPath(preset('openai'))).toBe('/v1/responses')
+    expect(responsesTurnPath(preset('xai'))).toBe('/v1/responses')
+    expect(preset('azure').modelsList.path).toBe('/models')
+  })
+
+  it('refuses an unknown Azure deployment in plain words, and nothing else', () => {
+    expect(azureDeploymentRefusal(404)).toBe(UI_TEXT.azureDeploymentInvalid)
+    expect(UI_TEXT.azureDeploymentInvalid.trim()).not.toBe('')
+    expect(azureDeploymentRefusal(401)).toBeUndefined()
+    expect(azureDeploymentRefusal(429)).toBeUndefined()
+    expect(azureDeploymentRefusal(500)).toBeUndefined()
   })
 })
 

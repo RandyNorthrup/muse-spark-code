@@ -1,6 +1,7 @@
 // Pure account arguments; credentials and command runners load on first use.
 import { parseArgs } from 'node:util'
 import {
+  accountDeviceSchema,
   accountIdSchema,
   accountSchema,
   accountThresholdsSchema,
@@ -23,6 +24,21 @@ export type AccountsCommand =
       readonly account: string
       readonly thresholds: AccountThresholds
     }
+  | {
+      readonly action: 'place'
+      readonly provider: string
+      readonly account: string
+      readonly device: string
+    }
+
+/** Usage errors, malformed ids and malformed JSON read as no command. */
+function isMalformedAccountsInput(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    error instanceof SyntaxError ||
+    (error instanceof Error && error.name === '$ZodError')
+  )
+}
 
 export function parseAccountsCommand(argv: readonly string[]): AccountsCommand | undefined {
   try {
@@ -36,6 +52,7 @@ export function parseAccountsCommand(argv: readonly string[]): AccountsCommand |
         label: { type: 'string' },
         'limit-group': { type: 'string' },
         thresholds: { type: 'string' },
+        device: { type: 'string' },
       },
     })
     const provider = accountIdSchema.parse(values.provider)
@@ -43,7 +60,7 @@ export function parseAccountsCommand(argv: readonly string[]): AccountsCommand |
     let allowed = ['provider']
     switch (action) {
       case 'add': {
-        allowed = ['provider', 'account', 'label', 'limit-group']
+        allowed = ['provider', 'account', 'label', 'limit-group', 'device']
         break
       }
       case 'thresholds': {
@@ -54,6 +71,10 @@ export function parseAccountsCommand(argv: readonly string[]): AccountsCommand |
         allowed = ['provider', 'account']
         break
       }
+      case 'place': {
+        allowed = ['provider', 'device']
+        break
+      }
       default: {
         break
       }
@@ -61,6 +82,15 @@ export function parseAccountsCommand(argv: readonly string[]): AccountsCommand |
     if (Object.keys(values).some((key) => !allowed.includes(key))) return
     if (action === 'order')
       return { action, provider, accounts: ids.map((id) => accountIdSchema.parse(id)) }
+    if (action === 'place') {
+      if (ids.length !== 1 || ids[0] === undefined) return
+      return {
+        action,
+        provider,
+        account: accountIdSchema.parse(ids[0]),
+        device: accountDeviceSchema.parse(values.device),
+      }
+    }
     if (ids.length > 0) return
     if (action === 'list') return { action, provider }
     const account = accountIdSchema.parse(values.account)
@@ -79,15 +109,14 @@ export function parseAccountsCommand(argv: readonly string[]): AccountsCommand |
           order: 0,
           thresholds: {},
           ...(values['limit-group'] !== undefined && { limitGroup: values['limit-group'] }),
+          ...(values.device !== undefined && { device: values.device }),
         }),
       }
     return
   } catch (error) {
     // CLI arguments are boundary input: usage errors, malformed ids and
     // malformed JSON read as no command. Anything else keeps its kind.
-    if (error instanceof TypeError) return undefined
-    if (error instanceof SyntaxError) return undefined
-    if (error instanceof Error && error.name === '$ZodError') return undefined
+    if (isMalformedAccountsInput(error)) return undefined
     throw error
   }
 }

@@ -58,10 +58,34 @@ matches a load in the source.
 */
 export const COMPUTED_SOURCE_LOADS = Object.freeze([
   Object.freeze({
+    importer: 'src/webview/maker/PayloadReview.tsx',
+    call: 'new Worker(url)',
+    reason:
+      'The payload-search worker is a Blob built from the bundled findPayloadMatch source and JSON job data in the same file: it loads no file from either package.',
+  }),
+  Object.freeze({
     importer: 'src/host/lazyBundle.ts',
     call: 'createRequire(file)(file)',
     reason:
       'The adapter every deferred bundle loads through: its callers pass the path, and each names the file in a literal or a bundle-name constant the scan reads.',
+  }),
+  Object.freeze({
+    importer: 'src/runtime/node/bundle.ts',
+    call: 'createRequire(file)(file)',
+    reason:
+      'The node bundle loader: its caller passes the path, built from the NODE_BUNDLE_FILE bundle-name constant the scan reads.',
+  }),
+  Object.freeze({
+    importer: 'src/runtime/node/binding.ts',
+    call: 'createRequire(file)(file)',
+    reason:
+      'The serve bundle loader: the path is path.join(__dirname, NODE_SERVE_BUNDLE_FILE) in the same function, a bundle-name constant the scan reads.',
+  }),
+  Object.freeze({
+    importer: 'src/runtime/node/serve.ts',
+    call: 'createRequire(file)(file)',
+    reason:
+      'The auth bundle loader: the path is path.join(__dirname, NODE_AUTH_BUNDLE_FILE) in the same file, a bundle-name constant the scan reads.',
   }),
   Object.freeze({
     importer: 'src/core/providers/configured.ts',
@@ -86,6 +110,18 @@ export const COMPUTED_SOURCE_LOADS = Object.freeze([
     call: 'new Worker(path)',
     reason:
       'The page worker: the caller passes the path, built from the PAGE_WORKER_FILE constant the scan reads.',
+  }),
+  Object.freeze({
+    importer: 'src/host/playbook/playbookEntry.ts',
+    call: 'new Worker(file)',
+    reason:
+      'The playbook worker: the caller passes the path, built from the PLAYBOOK_WINDOW_BUNDLE_FILE constant the scan reads.',
+  }),
+  Object.freeze({
+    importer: 'src/webview/bridges/moduleLoader.ts',
+    call: 'import(awaitload(path))',
+    reason:
+      'The authenticated browser module loader: every path comes from the built portable manifest, is fetched with credentials omitted, and must match the manifest byte length and SHA-256 before import (moduleLoader.ts materialize). The portable graph is measured by its own budget gates, not by file name here.',
   }),
 ])
 
@@ -554,10 +590,11 @@ export function scanRequests(root, generatedFile) {
   // took as a request (`require(path.join(dir, 'x.js'))`, `'./x' + '.js'`) or
   // a bundle-name constant. Anything else is worked out at run time.
   const holdsName = (node) => {
-    if (naming.has(node)) return true
-    return ts.isIdentifier(node) && definitions.has(node.text)
-      ? true
-      : ts.forEachChild(node, (child) => (holdsName(child) ? true : undefined)) === true
+    return (
+      naming.has(node) ||
+      (ts.isIdentifier(node) && definitions.has(node.text)) ||
+      ts.forEachChild(node, (child) => (holdsName(child) ? true : undefined)) === true
+    )
   }
   for (const { argument, ...load } of pending) {
     if (!holdsName(argument)) computed.push(load)
@@ -627,9 +664,12 @@ export function computedLoadFailures(computed, listed = COMPUTED_SOURCE_LOADS) {
 
 /**
 What one request loads: { mapped } for a redirect-map target, { file }
-for a dist basename, { bundled: true } for an import the bundler inlines
-(an entry-relative name whose source exists and the map does not cover).
-dist/ prefixes and bare basenames always name dist files.
+for a dist-relative path, { bundled: true } for an import the bundler
+inlines (an entry-relative name whose source exists and the map does not
+cover). dist/ prefixes and bare basenames always name dist files. A
+relative name with no source and no redirect keeps its full subpath, never
+its basename: ./node/files/main.js is node/files/main.js, which matches
+only that file where a build emits it, and never webview/main.js.
 @param {string} root repository root
 @param {Map<string, string>} deferredOutfiles absolute source entry to dist output
 @param {LazyRequest} request
@@ -645,10 +685,104 @@ export function resolveRequest(root, deferredOutfiles, request) {
         return { mapped: output.replace(/^dist\//, '') }
       }
     }
-    if (!value.endsWith('.js')) return { bundled: true }
-    return existsSync(`${stem}.ts`) || existsSync(`${stem}.tsx`)
-      ? { bundled: true }
-      : { file: value.split('/').pop() ?? value }
+    if (!value.endsWith('.js') || existsSync(`${stem}.ts`) || existsSync(`${stem}.tsx`))
+      return { bundled: true }
+    // Full relative paths, never the basename: a subpath matches only the
+    // file it spells, and a name that climbs (..) matches nothing, so the
+    // check fails closed instead of attributing the wrong bundle.
+    return { file: value.startsWith('./') ? value.slice(2) : value }
   }
   return { file: value.split('/').pop() ?? value }
+}
+
+export function forwardSlashes(file) {
+  return file.replaceAll('\\', '/')
+}
+
+// Files the production build writes below dist/ without esbuild
+// (scripts/build.mjs): named, never discovered by walking dist/, so a
+// leftover another run left there — dev test bundles, the traffic
+// harness, a removed bundle — never becomes a registry row (RLF-HYGIENE).
+export const NON_ESBUILD_OUTPUTS = Object.freeze(['dist/providerCatalog.js'])
+
+// A bundler-internal chunk (content-hashed, below a chunks/ folder) is never
+// loaded by file name and is not a row: the registry names stable bundles.
+// It still carries import edges and input attribution.
+export const isStableBundle = (file) => !file.includes('/chunks/')
+
+// The portable browser graph (dist/webview/portable/, M104 lane D) is
+// never loaded by file name from a Node process either: the authenticated
+// manifest loader serves it to browsers from the built portable manifest,
+// and the portable budget gates measure it. It stays out of the
+// registry's rows and out of candidate matching, so a bare `main.js` or
+// `whatsNew.js` request resolves to the VS Code webview asset the loader
+// names instead of its portable twin.
+export const isFilenameRegistryBundle = (file) =>
+  isStableBundle(file) && !file.includes('webview/portable/')
+
+/**
+Every dist bundle the metafiles in `directory` emit: outputs below dist/
+ending in .js whose file is on disk. A metafile left by another build (a
+renamed or removed bundle) lists outputs the build did not emit; only an
+output on disk counts, so stale records never become rows (RLF-HYGIENE).
+Also gathers each output's import edges and the chunks containing each
+input, for side attribution.
+@param {string} directory absolute metafile directory
+@param {string} root repository root, which outputs are relative to
+@param {Set<string>} emitted gains every emitted output
+@param {Map<string, Set<string>>} inputChunks gains each input's chunks
+@param {Map<string, Set<string>>} importEdges gains each output's imports
+*/
+export function readMetafiles(directory, root, emitted, inputChunks, importEdges) {
+  const names = readdirSync(directory)
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const meta = JSON.parse(readFileSync(path.join(directory, name), 'utf8'))
+    const outputs = Object.entries(meta.outputs)
+    const chunks = []
+    for (const [output] of outputs) {
+      const file = forwardSlashes(output)
+      if (file.startsWith('dist/') && file.endsWith('.js') && existsSync(path.join(root, file)))
+        chunks.push(file)
+    }
+    for (const file of chunks) emitted.add(file)
+    for (const [output, details] of outputs) {
+      const file = forwardSlashes(output)
+      if (!chunks.includes(file)) continue
+      const imports = details.imports ?? []
+      for (const imported of imports) {
+        const joined = imported.path.startsWith('.')
+          ? path.posix.join(path.posix.dirname(file), imported.path)
+          : imported.path
+        const target = forwardSlashes(joined)
+        if (!target.startsWith('dist/') || !target.endsWith('.js')) continue
+        const edges = importEdges.get(file) ?? new Set()
+        edges.add(target)
+        importEdges.set(file, edges)
+      }
+    }
+    const inputs = Object.keys(meta.inputs ?? {})
+    for (const input of inputs) {
+      const file = forwardSlashes(input)
+      const containing = inputChunks.get(file) ?? new Set()
+      for (const chunk of chunks) containing.add(chunk)
+      inputChunks.set(file, containing)
+    }
+  }
+}
+
+/**
+Every bundle the registry names rows for: the stable emitted outputs plus
+the files the build writes without esbuild. Nothing is discovered by
+walking dist/, so leftovers there never become rows.
+@param {Set<string>} emitted outputs the metafiles emit
+@returns {Set<string>} stable outputs plus NON_ESBUILD_OUTPUTS
+*/
+export function knownBundleOutputs(emitted) {
+  const known = new Set()
+  for (const file of emitted) {
+    if (isFilenameRegistryBundle(file)) known.add(file)
+  }
+  for (const file of NON_ESBUILD_OUTPUTS) known.add(file)
+  return known
 }

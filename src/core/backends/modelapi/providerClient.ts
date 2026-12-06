@@ -1,3 +1,4 @@
+import { resolveAttemptBillingRoute } from './billingRoute'
 // M95-T: canonical client seam. Codecs/registry load only in the BYO bundle.
 import type { ModelCapabilities } from '../../providers/capabilities'
 import * as z from 'zod/mini'
@@ -6,13 +7,10 @@ import type { ProviderFormat } from '../../providers/providersFile'
 import type { CreateResponseBody, StreamEvent } from './schemas'
 import {
   RequestTransport,
-  UNBOUNDED_RETRIES,
   assertConfirmedAllowed,
   canRetryWithinBudget,
   ignoreClosingError,
   redactModelApiError,
-  rethrowStreamError,
-  ModelApiError,
   parseJsonResponse,
   type TransportDeps,
   type ConfirmedModelRequest,
@@ -20,11 +18,13 @@ import {
   type RetryBudget,
   type RetryNotice,
 } from './transport'
+import { isModelApiError, ModelApiError } from './modelApiError'
 import type { AuthSource } from './authSource'
 import { isRefusalRetryable, isRetryableStreamFailure } from './providerRefusal'
+import { isUserRefusal } from '../../refusal'
 import { PROVIDER_CONNECTION_LOST_CODE, UI_TEXT } from '../../../shared/constants'
 import { fill } from '../../../shared/l10n/text'
-import { streamEventSchema, usageSchema } from '../../../host/backend/modelApiEntry'
+import { streamEventSchema, usageSchema } from './schemas'
 import {
   estimatedStreamTokens,
   modelPricedUsage,
@@ -67,6 +67,11 @@ export interface ProviderClient {
     budget?: RetryBudget,
     admitAttempt?: ResponseAttemptGuard,
     confirmed?: ConfirmedModelRequest,
+    /**
+    M101-REPLAY-ORIGIN: the producing model's ref per replayed `call_id`.
+    Only the Responses codec reads it; every other route ignores it.
+    */
+    replayOrigins?: Readonly<Record<string, string>>,
   ): AsyncGenerator<StreamEvent>
   countInputTokens(body: Omit<CreateResponseBody, 'stream'>, signal?: AbortSignal): Promise<number>
   /** Preserve today's host contract; registry owns the richer catalogue/model rows. */
@@ -78,11 +83,11 @@ export interface ProviderClient {
   The retries one call may use (lane RETRYLIMITS, PR #225): the person's
   `museSpark.modelApiMaxRetries` setting caps the provider's documented
   maximum (never raises it), decides alone where the provider documents
-  none, else undefined (unbounded: the provider's own Retry-After waits
-  and stop answers govern the loop). The selected model rides along so
-  an aggregate client answers for the provider that handled the request.
+  none, else the industry-standard default (D228). The selected model
+  rides along so an aggregate client answers for the provider that
+  handled the request.
   */
-  maxRetries(modelId?: string): number | undefined
+  maxRetries(modelId?: string): number
   /**
   The person's live `museSpark.modelApiMaxRetries` setting, before any
   provider maximum caps it, so the turn loop can tell a person-set cap
@@ -106,9 +111,17 @@ export interface NativeRequest {
 }
 
 /** Implementations belong to R/H/A/G/O; every external shape is parsed there. */
+export interface WireEncodeOptions {
+  /**
+  M101-REPLAY-ORIGIN: the producing model's ref per replayed `call_id`.
+  Only the Responses encoder reads it; every other format ignores it.
+  */
+  readonly replayOrigins?: Readonly<Record<string, string>> | undefined
+}
+
 export interface WireCodec {
   readonly format: ProviderFormat
-  encode(body: CreateResponseBody, model: ProviderModel): NativeRequest
+  encode(body: CreateResponseBody, model: ProviderModel, options?: WireEncodeOptions): NativeRequest
   decode(response: Response, model: ProviderModel): AsyncGenerator<StreamEvent>
   parseError(status: number, body: unknown, headers: Headers): ModelApiError
   readonly models: {
@@ -137,6 +150,21 @@ export interface CodecClientDeps {
     'baseUrl' | 'auth' | 'apiKey' | 'parseError' | 'verifyEndpoint'
   >
   readonly streamIdleMs?: number
+}
+
+/** A failed stream attempt, as the resend decision reads it. */
+interface FailedStream {
+  /** The response's status: the failure's own when it carries none. */
+  readonly status: number
+  readonly redact: (text: string) => string
+  /** Whether content arrived before the failure; the turn then ends with it. */
+  readonly hasContent: boolean
+  readonly signal: AbortSignal
+  /** The HTTP and whole-stream retries share one budget (the review of PR #28). */
+  readonly retries: RetryBudget
+  readonly onRetry: ((notice: RetryNotice) => void) | undefined
+  /** A per-call-billed (media) request, which only the transport retries. */
+  readonly isMediaBilled: boolean
 }
 
 /** The only BYO HTTP adapter: no codec or provider implementation loads on activation. */
@@ -183,8 +211,61 @@ export class CodecClient implements ProviderClient {
     this.retryDelayMs = this.transport.backoffMs.bind(this.transport)
     this.waitBeforeRetry = this.transport.pause.bind(this.transport)
   }
+  /**
+  Whether a failed stream attempt is sent again: true once the next attempt
+  may go (after its wait), false when the failure stands and the caller
+  throws it.
+  */
+  private async isStreamResent(error: unknown, failed: FailedStream): Promise<boolean> {
+    const { retries, signal } = failed
+    const failure = redactModelApiError(error, failed.redact, failed.status)
+    // A retryable error the provider ended its stream with before any
+    // content (Anthropic's `overloaded_error`, "which would normally
+    // correspond to an HTTP 529"; OpenRouter's mid-stream 429 or 503) is
+    // sent again under the same policy as that status (lane PROVERRORS,
+    // research anthropic.md AB3, openrouter.md "Mid-stream 429"); so is a
+    // connection lost before any content, as a transient send failure is.
+    // Once content has arrived the turn ends with it. A per-call-billed
+    // (media) request is never sent again here, as the transport retries it
+    // only on a 429.
+    const isResendable =
+      isRetryableStreamFailure(failure, this.deps.transport.retryTable) ||
+      (failure.status === 0 && failure.code === PROVIDER_CONNECTION_LOST_CODE)
+    // Lane PR225FIX2: a connection lost before any content is an ambiguous
+    // send — the request may have arrived and executed — so it is sent
+    // again only within an explicit bound (the person's setting or the
+    // provider's documented maximum), never on the industry-standard
+    // fallback (D228). A retryable error the provider ended its stream with
+    // stays on the status policy above.
+    const isAmbiguous = failure.status === 0 && failure.code === PROVIDER_CONNECTION_LOST_CODE
+    const allowed = this.transport.maxRetries()
+    const hasExplicitBound = this.transport.explicitMaxRetries() !== undefined
+    if (
+      !isResendable ||
+      failed.hasContent ||
+      signal.aborted ||
+      failed.isMediaBilled ||
+      !canRetryWithinBudget(retries, retries.retriesUsed) ||
+      (isAmbiguous && !hasExplicitBound) ||
+      retries.retriesUsed >= allowed
+    )
+      return false
+    const attempt = retries.retriesUsed
+    retries.retriesUsed = attempt + 1
+    const delayMs = this.retryDelayMs(attempt)
+    failed.onRetry?.({
+      attempt: attempt + 1,
+      maxAttempts: allowed + 1,
+      delayMs,
+      reason: `${failure.code ?? ''}: ${failure.message}`,
+    })
+    await this.waitBeforeRetry(delayMs, signal)
+    // Lane PR225W1: the person's limit is live — a change mid-wait refuses
+    // the resend the pre-wait check accepted.
+    return attempt < this.transport.maxRetries()
+  }
   /** This client's effective retry limit (see `ProviderClient.maxRetries`). */
-  public maxRetries(): number | undefined {
+  public maxRetries(): number {
     return this.transport.maxRetries()
   }
 
@@ -204,7 +285,14 @@ export class CodecClient implements ProviderClient {
     // (Stop owns the wait; PR #214 review).
     const result = await this.transport.request(
       this.deps.codec.models.path,
-      { method: 'GET', accept: 'application/json' },
+      {
+        billingRoute: await resolveAttemptBillingRoute({
+          feature: 'catalogue',
+          isMetaDirect: false,
+        }),
+        method: 'GET',
+        accept: 'application/json',
+      },
       signal,
     )
     const models = await parseJsonResponse(result, (json) => this.deps.codec.models.parse(json))
@@ -227,6 +315,10 @@ export class CodecClient implements ProviderClient {
     const result = await this.transport.request(
       request.path,
       {
+        billingRoute: await resolveAttemptBillingRoute({
+          feature: 'tokenCount',
+          isMetaDirect: false,
+        }),
         method: 'POST',
         body: request.body,
         ...(request.headers !== undefined && { headers: request.headers }),
@@ -250,7 +342,7 @@ export class CodecClient implements ProviderClient {
   public async *streamResponse(
     ...args: Parameters<ProviderClient['streamResponse']>
   ): AsyncGenerator<StreamEvent> {
-    const [body, signal, onRetry, budget, admitAttempt, confirmed] = args
+    const [body, signal, onRetry, budget, admitAttempt, confirmed, replayOrigins] = args
     // The shared helper is the only confirmed-dispatch decision: an unset
     // provider or origin passes, like the transport fence, so a still-allowed
     // schedule or hook confirmation without one dispatches.
@@ -262,7 +354,11 @@ export class CodecClient implements ProviderClient {
           (confirmed.origin === undefined || confirmed.origin === this.provider.origin),
     )
     const model = this.deps.modelFor(body.model)
-    const request = this.deps.codec.encode(body, model)
+    const request = this.deps.codec.encode(
+      body,
+      model,
+      replayOrigins === undefined ? undefined : { replayOrigins },
+    )
     // HTTP retries inside each request and the stream retries below draw on
     // one budget, as the turn's whole-stream retries do (the review of PR #28).
     const retries = budget ?? { retriesUsed: 0 }
@@ -273,7 +369,6 @@ export class CodecClient implements ProviderClient {
       body,
       'scheduledPrompts',
       admitAttempt?.paidEstimatedInputTokens,
-      signal,
     )
     const paid = claim === undefined ? undefined : { claim, run, isSent: false }
     try {
@@ -281,6 +376,13 @@ export class CodecClient implements ProviderClient {
         const { response, redact, redactContent, eventParsed } = await this.transport.streamRequest(
           request.path,
           {
+            // C-M95-SUB: the attempt rides its frozen route, so billing and
+            // credential checks see the same decision the turn was admitted
+            // under.
+            billingRoute: await resolveAttemptBillingRoute({
+              feature: admitAttempt?.paidFeature ?? 'ordinary',
+              isMetaDirect: false,
+            }),
             body: request.body,
             ...(request.headers !== undefined && { headers: request.headers }),
             accept:
@@ -315,7 +417,9 @@ export class CodecClient implements ProviderClient {
               const isExecutable =
                 key === 'arguments' ||
                 (key === 'delta' && parsed.type === 'response.function_call_arguments.delta')
-              return isExecutable ? redactContent(value) : redact(value)
+              return isExecutable
+                ? redactContent(this.deps.auth.scrubContent?.(value) ?? value)
+                : redact(value)
             })
             const validated = parseCanonicalEvent(safe)
             eventParsed(validated)
@@ -343,50 +447,26 @@ export class CodecClient implements ProviderClient {
           }
           return
         } catch (error: unknown) {
-          const failure = redactModelApiError(error, redact, response.status)
-          // A retryable error the provider ended its stream with before any
-          // content (Anthropic's `overloaded_error`, "which would normally
-          // correspond to an HTTP 529"; OpenRouter's mid-stream 429 or 503)
-          // is sent again under the same policy as that status (lane
-          // PROVERRORS, research anthropic.md AB3, openrouter.md "Mid-stream
-          // 429"); so is a connection lost before any content, as a transient
-          // send failure is. Once content has arrived the turn ends with it.
-          // A per-call-billed (media) request is never sent again here, as the
-          // transport retries it only on a 429.
-          const isResendable =
-            isRetryableStreamFailure(failure, this.deps.transport.retryTable) ||
-            (failure.status === 0 && failure.code === PROVIDER_CONNECTION_LOST_CODE)
-          // Lane PR225FIX2: a connection lost before any content is an
-          // ambiguous send — the request may have arrived and executed — so
-          // it is sent again only within an explicit bound (the person's
-          // setting or the provider's documented maximum), never on the
-          // unbounded default. A retryable error the provider ended its
-          // stream with stays on the status policy above.
-          const isAmbiguous = failure.status === 0 && failure.code === PROVIDER_CONNECTION_LOST_CODE
-          const allowed = this.transport.maxRetries()
+          // The attempt is sent again, or its failure stands: a local
+          // refusal (a cap, the person's Stop) keeps its own sentence, and
+          // anything else leaves redacted at the response's status.
+          const failed: FailedStream = {
+            status: response.status,
+            redact,
+            hasContent,
+            signal,
+            retries,
+            onRetry,
+            isMediaBilled: admitAttempt?.mediaAccounting !== undefined,
+          }
+          if (await this.isStreamResent(error, failed)) continue
           if (
-            !isResendable ||
-            hasContent ||
-            signal.aborted ||
-            admitAttempt?.mediaAccounting !== undefined ||
-            !canRetryWithinBudget(retries, retries.retriesUsed) ||
-            (isAmbiguous && allowed === undefined) ||
-            retries.retriesUsed >= (allowed ?? UNBOUNDED_RETRIES)
+            isUserRefusal(error) &&
+            !isModelApiError(error) &&
+            redact(error.message) === error.message
           )
-            await rethrowStreamError(error, redact, response.status)
-          const attempt = retries.retriesUsed
-          retries.retriesUsed = attempt + 1
-          const delayMs = this.retryDelayMs(attempt)
-          onRetry?.({
-            attempt: attempt + 1,
-            maxAttempts: allowed === undefined ? undefined : allowed + 1,
-            delayMs,
-            reason: `${failure.code ?? ''}: ${failure.message}`,
-          })
-          await this.waitBeforeRetry(delayMs, signal)
-          // Lane PR225W1: the person's limit is live — a change mid-wait
-          // refuses the resend the pre-wait check accepted.
-          if (attempt >= (this.transport.maxRetries() ?? UNBOUNDED_RETRIES)) throw failure
+            throw error
+          throw redactModelApiError(error, redact, response.status)
         } finally {
           if (response.body !== null && !response.body.locked) {
             void response.body.cancel().catch(ignoreClosingError)

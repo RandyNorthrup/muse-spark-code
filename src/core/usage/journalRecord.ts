@@ -4,6 +4,7 @@ import { Usd, type UsdAmount } from '../../shared/usd'
 import {
   CONTRIBUTOR_MODEL_SUFFIX,
   MODEL_API_PRICED_MODELS,
+  type MODEL_API_PRICES_PER_MILLION,
   MODEL_API_PRICES_VERIFIED_ON,
   PAID_PRICES_USD,
   PAID_PRICES_VERIFIED_ON,
@@ -11,6 +12,7 @@ import {
   SECONDS_PER_HOUR,
   USAGE_JOURNAL_VERSION,
 } from '../../shared/constants'
+import { modelApiPaidTier } from '../../shared/paidBoundary'
 import { USD_LIABILITY_DECIMALS } from '../../shared/usdConstants'
 import {
   usageRecordSchema,
@@ -19,6 +21,7 @@ import {
   type UsageRecord,
   type UsageTokens,
 } from '../../shared/usageJournal'
+import type { EpochMs } from '../../shared/epochMs'
 import type { Usage } from '../backends/modelapi/schemas'
 import {
   isValidUsage,
@@ -36,6 +39,9 @@ export type UsageRecordContext = Omit<
   UsageRecord,
   'v' | 'type' | 'tokens' | 'cost' | 'day' | 'timezoneOffsetMins'
 > & {
+  /** Stored times are whole milliseconds since the epoch; durations below are rounded on write. */
+  readonly at: EpochMs
+  readonly startedAt: EpochMs
   readonly pricing?: ModelPricing
   /** The same model's list card only; never an alias or a user override. */
   readonly apiEquivalentCard?: PriceCard
@@ -57,13 +63,16 @@ export function normaliseUsage(
   const details = usage.input_tokens_details
   const written = details?.cache_write_tokens
   const written1h = details?.cache_write_tokens_1h
+  const written12h = details?.cache_write_tokens_12h
   const tokens = usageTokensSchema.parse({
     ...(usage.input_tokens !== undefined && { input: usage.input_tokens }),
     ...(usage.output_tokens !== undefined && { output: usage.output_tokens }),
     ...(details?.cached_tokens !== undefined && { cached: details.cached_tokens }),
     ...(written !== undefined && { cacheWrite: written }),
     ...(written1h !== undefined && { cacheWrite1h: written1h }),
-    ...(written !== undefined && written1h !== undefined && { cacheWrite5m: written - written1h }),
+    ...(written12h !== undefined && { cacheWrite12h: written12h }),
+    ...(written !== undefined &&
+      written1h !== undefined && { cacheWrite5m: written - written1h - (written12h ?? 0) }),
     ...(usage.output_tokens_details?.reasoning_tokens !== undefined && {
       reasoning: usage.output_tokens_details.reasoning_tokens,
     }),
@@ -75,6 +84,7 @@ export function normaliseUsage(
     (tokens.input !== undefined &&
       (tokens.cached ?? 0) + (tokens.cacheWrite ?? 0) > tokens.input) ||
     (tokens.cacheWrite1h ?? 0) > (tokens.cacheWrite ?? 0) ||
+    (tokens.cacheWrite12h ?? 0) > (tokens.cacheWrite ?? 0) ||
     (tokens.output !== undefined && (tokens.reasoning ?? 0) > tokens.output)
   ) {
     throw new Error('invalidUsage')
@@ -100,12 +110,19 @@ function pricedUsage(tokens: UsageTokens, canPricePartial = false): PricedUsage 
     cachedTokens: tokens.cached,
     cacheWriteTokens: tokens.cacheWrite,
     cacheWriteTokens1h: tokens.cacheWrite1h,
+    cacheWriteTokens12h: tokens.cacheWrite12h,
   }
 }
 
-function cardCost(card: PriceCard, tokens: UsageTokens): UsdAmount | undefined {
+function cardCost(card: PriceCard, tokens: UsageTokens, images = 0): UsdAmount | undefined {
   const billable = pricedUsage(tokens, true)
-  return billable === undefined ? undefined : settleUsageAmount(card, billable)
+  const cost = billable === undefined ? undefined : settleUsageAmount(card, billable)
+  if (cost === undefined) return undefined
+  return images === 0
+    ? cost
+    : Usd.from(cost)
+        .add(Usd.from(card.image ?? 0).times(images))
+        .toAmount()
 }
 
 function hasMetaPrice(context: UsageRecordContext): boolean {
@@ -122,17 +139,15 @@ contributor suffix the backend's own model id carries. Only an equivalent
 display price may use the suffix tier; actual (computed/reported) costs
 stay on the verified whitelist, never a guessed tariff.
 */
-function planPriceTier(context: UsageRecordContext): 'standard' | 'contributor' | undefined {
+function planPriceTier(
+  context: UsageRecordContext,
+): keyof typeof MODEL_API_PRICES_PER_MILLION | undefined {
   if (context.provider !== 'meta' && context.backend !== 'museCode') {
     return undefined
   }
-  const standard: readonly string[] = MODEL_API_PRICED_MODELS.standard
-  if (standard.includes(context.model)) {
-    return 'standard'
-  }
-  const contributor: readonly string[] = MODEL_API_PRICED_MODELS.contributor
-  if (contributor.includes(context.model)) {
-    return 'contributor'
+  const listed = modelApiPaidTier(context.model)
+  if (listed !== undefined) {
+    return listed
   }
   return context.model.endsWith(CONTRIBUTOR_MODEL_SUFFIX) ? 'contributor' : undefined
 }
@@ -212,7 +227,9 @@ function settleCost(context: UsageRecordContext, tokens: UsageTokens): UsageCost
   }
   const card = pricing?.kind === 'priced' ? pricing.card : undefined
   const tool = paidCost(context)
-  const computed = tool ?? (card === undefined ? metaCost(context, tokens) : cardCost(card, tokens))
+  const computed =
+    tool ??
+    (card === undefined ? metaCost(context, tokens) : cardCost(card, tokens, context.units?.images))
   if (computed === undefined) {
     return {
       certainty:
@@ -242,6 +259,28 @@ function settleCost(context: UsageRecordContext, tokens: UsageTokens): UsageCost
   }
 }
 
+/** A measured span is stored whole: the schema reads milliseconds, not fractions of one. */
+function wholeMs(value: number | undefined): number | undefined {
+  return value === undefined ? undefined : Math.round(value)
+}
+
+// A built record, or the validation failure as data: never a throw.
+export type UsageRecordBuild = { record: UsageRecord } | { cause: unknown }
+
+// Builds a record without throwing: the journal reports a rejection with
+// its failing fields and keeps recording, so a bad note never fails the
+// model call it came from. The handler returns the cause it caught.
+export function tryCreateUsageRecord(
+  usage: Partial<Usage> | undefined,
+  context: UsageRecordContext,
+): UsageRecordBuild {
+  try {
+    return { record: createUsageRecord(usage, context) }
+  } catch (error: unknown) {
+    return { cause: error }
+  }
+}
+
 /** Copies only the journal's allow-listed fields; context cannot smuggle content. */
 export function createUsageRecord(
   usage: Partial<Usage> | undefined,
@@ -266,13 +305,15 @@ export function createUsageRecord(
     units: context.units,
     cost: settleCost(context, tokens),
     outcome: context.outcome,
-    durationMs: context.durationMs,
-    firstTokenMs: context.firstTokenMs,
+    durationMs: wholeMs(context.durationMs),
+    firstTokenMs: wholeMs(context.firstTokenMs),
     retries: context.retries,
     rateLimited: context.rateLimited,
-    retryDelayMs: context.retryDelayMs,
+    retryDelayMs: wholeMs(context.retryDelayMs),
     session: context.session,
     packedAvoided: context.packedAvoided,
+    definitionTokens: context.definitionTokens,
+    rulesTokens: context.rulesTokens,
     headers: context.headers,
   })
 }

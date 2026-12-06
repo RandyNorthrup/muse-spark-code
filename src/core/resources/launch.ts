@@ -23,6 +23,8 @@ export type ResourceProcessOptions = Omit<
   SpawnOptionsWithoutStdio,
   'detached' | 'stdio' | 'shell' | 'env'
 > & {
+  /** Synchronous last check after admission/preparation, immediately before spawn and Windows GO. */
+  readonly beforeSpawn?: (() => void) | undefined
   /**
   The child's whole environment: only `workspaceChildEnvironment` /
   `noWorkspaceChildEnvironment` can produce one, so a raw environment
@@ -37,11 +39,19 @@ export type ResourceProcessOptions = Omit<
   readonly jobMemoryBytes?: number | undefined
   /** Hand-off only: when the adapter counts as launched (see ResourceHandoffUntil). */
   readonly handoffUntil?: ResourceHandoffUntil | undefined
+  /**
+  Hand-off only: a deadline the caller passes (D121). Without one the
+  safety default (RESOURCE_HANDOFF_TIMEOUT_MS) still ends the wait,
+  counting the adapter as launched; the adapter's exit, its start, or
+  the caller's cancel ends it sooner.
+  */
+  readonly handoffTimeoutMs?: number | undefined
 }
 /**
-'exit': the adapter's exit 0, or still running at the named deadline (then
-detached, never killed). 'spawn': a foreground handler that may stay with
-what it opened (xdg-open), launched once it has started, in its own session.
+'exit': the adapter's exit 0, or still running at the caller's deadline
+(then detached, never killed). 'spawn': a foreground handler that may stay
+with what it opened (xdg-open), launched once it has started, in its own
+session.
 */
 export type ResourceHandoffUntil = 'exit' | 'spawn'
 export interface ResourceInteractiveProcess {
@@ -56,6 +66,9 @@ export interface ResourceHandoffProcess extends ResourceInteractiveProcess {
   /** Resolves once the adapter counts as launched; rejects when it failed or was cancelled. */
   handedOff: Promise<void>
 }
+/** Why fork protection stopped a tree: too many alive at once, or a spawn flood. */
+export type ResourceForkStop = 'activeProcess' | 'spawnRate'
+
 /** How a governed tree ended, as far as its platform can prove (SPAWN017C). */
 export interface ResourceTreeOutcome {
   /** True only when the whole tree's exit was observed (Windows: an emptied record). */
@@ -64,6 +77,12 @@ export interface ResourceTreeOutcome {
   readonly capRefusals: number
   /** The job limits the kernel enforced against this tree (process cap, memory). */
   readonly limits: readonly ResourceJobLimit[]
+  /**
+  Set when fork protection stopped this tree (RLF-GOVFORK): the Windows
+  helper ended it for its spawn rate, or the POSIX sampler killed it for
+  its process count or spawn rate. Absent on calm trees.
+  */
+  readonly forkStop?: ResourceForkStop | undefined
 }
 export type ResourceJobLimit = 'activeProcess' | 'jobMemory' | 'processMemory'
 
@@ -115,6 +134,16 @@ export class ResourceMemoryLimitError extends Error {
   }
 }
 
+/** Fork protection stopped this tree: a runaway, never a quota (RLF-GOVFORK). */
+export class ResourceForkStopError extends Error {
+  readonly code = 'forkStop'
+
+  constructor(readonly stop: ResourceForkStop) {
+    super('A governed tree was stopped for fork protection')
+    this.name = 'ResourceForkStopError'
+  }
+}
+
 /** Structural, not instanceof: the launcher and its callers live in different bundles.
 @unwired M107 resource cap refusal guard
 */
@@ -136,8 +165,92 @@ export function isResourceMemoryLimit(error: unknown): error is ResourceMemoryLi
     error.code === 'memoryLimit'
   )
 }
+
+/** Structural, not instanceof: the launcher and its callers live in different bundles. */
+export function isResourceForkStop(error: unknown): error is ResourceForkStopError {
+  return (
+    error instanceof Error &&
+    error.name === 'ResourceForkStopError' &&
+    'code' in error &&
+    error.code === 'forkStop'
+  )
+}
+
+/** Admission or containment was unavailable; codes cross the lazy bundle boundary. */
+export class ResourceUnavailableError extends Error {
+  constructor(readonly code: 'admissionUnavailable' | 'launchUnavailable') {
+    super(
+      code === 'admissionUnavailable'
+        ? 'Resource admission unavailable'
+        : 'Native governed process launch unavailable',
+    )
+    this.name = 'ResourceUnavailableError'
+  }
+}
+
+/** A refusal identified by its contract, never by arbitrary process failure text. */
+export function isGovernedRefusal(error: unknown): boolean {
+  return (
+    isResourcePaused(error) ||
+    isResourceCapRefused(error) ||
+    isResourceMemoryLimit(error) ||
+    isResourceForkStop(error) ||
+    (error instanceof Error &&
+      error.name === 'ResourceUnavailableError' &&
+      'code' in error &&
+      (error.code === 'admissionUnavailable' || error.code === 'launchUnavailable'))
+  )
+}
+/**
+The governed command boundary's two failure words (commands.ts): no such
+command outside the folder the child runs in, and a command that ended
+without success. Callers read them through the guards below, never by text.
+*/
+export const GOVERNED_COMMAND_UNAVAILABLE = 'Governed command unavailable'
+export const GOVERNED_COMMAND_FAILED = 'Governed command failed'
+
+/** The boundary refused the command: missing, or inside the folder the child runs in. */
+export function isGovernedCommandUnavailable(error: unknown): error is Error {
+  return error instanceof Error && error.message === GOVERNED_COMMAND_UNAVAILABLE
+}
+
+/**
+A bounded governed command (`execResourceFile`) that ended without success,
+with what it printed. `code` is its own exit code when it exited, -1 when
+the runner stopped it (the caller's cancel or deadline, a start failure),
+null when a signal ended it, or Node's output-bound code.
+*/
+interface GovernedCommandFailure extends Error {
+  readonly code: unknown
+  readonly stdout: string
+  readonly stderr: string
+}
+
+export function isGovernedCommandFailure(error: unknown): error is GovernedCommandFailure {
+  return (
+    error instanceof Error &&
+    error.message === GOVERNED_COMMAND_FAILED &&
+    'code' in error &&
+    'stdout' in error &&
+    typeof error.stdout === 'string' &&
+    'stderr' in error &&
+    typeof error.stderr === 'string'
+  )
+}
+
+/** A governed command that ran to its own non-zero exit (execFile's numeric `code`). */
+export function isGovernedCommandExit(
+  error: unknown,
+): error is GovernedCommandFailure & { readonly code: number } {
+  return isGovernedCommandFailure(error) && typeof error.code === 'number' && error.code >= 0
+}
+
 export interface ResourcePipedProcess extends ResourceInteractiveProcess {
-  /** Settles after exit; undefined where the platform attests nothing (POSIX, bootstrap). */
+  /**
+  Settles after exit: the attested record on Windows, a fork-protection
+  stop on POSIX when the sampler stopped this tree, otherwise undefined
+  (a calm POSIX tree, bootstrap).
+  */
   outcome: () => Promise<ResourceTreeOutcome | undefined>
   child: ChildProcess & {
     stdin: NonNullable<ChildProcess['stdin']>
@@ -175,6 +288,14 @@ export interface ResourceWindowsJob {
   readonly executablePath: string
   /** Throws ResourceHelperChangedError when the sealed launcher bytes changed. */
   readonly verify: () => Promise<void>
+  /**
+  Narrower caps for the jobs it starts. As ResourceLaunchHost's forkCaps: production
+  leaves this unset and enforces the shared constants; narrowed only to prove the
+  mechanism fires on a machine that cannot start processes fast enough to reach them
+  (tests, drills).
+  */
+  readonly forkCaps?:
+    { readonly activeProcessLimit?: number; readonly spawnLimit?: number } | undefined
 }
 /** One attested tree's final usage; usage null when the record never arrived. */
 export interface ResourceSettlement {
@@ -203,6 +324,12 @@ export interface ResourceLease {
   register(process: ResourceProcessLaunch): void
   /** true requires failed spawn, logical completion, or proved whole-tree retirement. */
   complete(isTreeGone: boolean): void
+  /**
+  Why fork protection stopped this lease's tree, once the sampler did
+  (RLF-GOVFORK). Read after the root's exit; a stop that lands later is
+  not seen here. Absent on leases whose host never samples trees.
+  */
+  stoppedForFork?: (() => ResourceForkStop | undefined) | undefined
   /** An attested launch's final usage, before complete; history reads it. */
   settle?: ((settlement: ResourceSettlement) => void) | undefined
   /**

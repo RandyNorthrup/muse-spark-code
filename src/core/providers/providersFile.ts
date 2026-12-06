@@ -25,7 +25,7 @@ import {
   openRouterRoutingSchema,
   pruneModelLimits,
 } from '../../shared/providerRouting'
-import { isProviderId, isStorableModelId, parseModelRef } from './modelRef'
+import { isProviderId, isStorableModelId, parseModelRef } from '../../shared/modelRef'
 import type { PriceCard } from './priceCard'
 import { capabilityOverridesSchema, userCapabilityOverrides } from './capabilityRecord'
 
@@ -43,6 +43,7 @@ export const userPriceCardSchema = z.object({
   cachedInput: z.optional(z.number()),
   cacheWrite: z.optional(z.number()),
   cacheWrite1h: z.optional(z.number()),
+  cacheWrite12h: z.optional(z.number()),
   output: z.number(),
   request: z.optional(z.number()),
   image: z.optional(z.number()),
@@ -89,6 +90,11 @@ export const providerEntrySchema = z
     prices: z.optional(z.record(z.string(), userPriceCardSchema)),
     // OpenRouter's routing choices (only on an `openrouter` entry).
     routing: z.optional(openRouterRoutingSchema),
+    // Hugging Face's router upstream (only on a `huggingface` entry): sent
+    // as the documented model-id suffix (`model:upstream`, `:cheapest`,
+    // `:fastest`, `:preferred`; huggingface.co/docs/inference-providers,
+    // read 2026-10-12), shown and priced from the live list row.
+    upstream: z.optional(z.string().check(z.regex(/^[a-z0-9][a-z0-9-]{0,63}$/))),
     // The context each Ollama model runs with (only on an `ollama` entry).
     numCtx: z.optional(z.record(z.string(), z.number())),
     // EXECPROV round 6: exact input counts are on by default where the
@@ -100,6 +106,18 @@ export const providerEntrySchema = z
     // (and terminal adds, which have no deployment option) must still
     // load; `wireModelFor` requires it at send.
     deployment: z.optional(z.string()),
+    // The person's own end-user id sent as `safety_identifier` (only on
+    // an `xai` entry, OC5): xAI attributes a policy violation to it
+    // rather than to the API key (docs.x.ai release notes, September
+    // 2026). Optional like the deployment; blank, control and format
+    // characters never validate, as for stored model ids.
+    safetyIdentifier: z.optional(
+      z.string().check(
+        z.refine((value) => value.trim() !== '' && !/[\p{Cc}\p{Cf}]/u.test(value), {
+          error: () => UI_TEXT.actionFailed,
+        }),
+      ),
+    ),
     // Set once the user answers the private-network question for this entry.
     privateNetwork: z.optional(z.boolean()),
     // Models added despite the provider not listing them (D120): each maps
@@ -128,7 +146,11 @@ export const providerEntrySchema = z
             (entry.id === 'copilot' &&
               entry.preset === 'copilot' &&
               entry.address === 'https://github.com/copilot' &&
-              entry.format === 'chat'))),
+              entry.format === 'chat') ||
+            (entry.id === 'grok' &&
+              entry.preset === 'grok' &&
+              entry.address === 'https://api.x.ai' &&
+              entry.format === 'responses'))),
       { error: () => UI_TEXT.actionFailed },
     ),
     z.refine(
@@ -174,6 +196,9 @@ export const providerEntrySchema = z
     },
     z.refine((entry) => entry.compat === undefined || entry.preset === 'custom', {
       error: () => UI_TEXT.providerText.schema.compat,
+    }),
+    z.refine((entry) => entry.upstream === undefined || entry.preset === 'huggingface', {
+      error: () => UI_TEXT.providerText.schema.upstream,
     }),
   )
 export type ProviderEntry = z.infer<typeof providerEntrySchema>
@@ -368,8 +393,7 @@ export async function writeProvidersFileAtomic(
       } catch (error) {
         // Windows readers briefly deny replacement; retry the same complete
         // file a bounded number of times, then keep the failure's kind.
-        if (attempt >= ATOMIC_RENAME_ATTEMPTS) throw error
-        if (!isRenameRetryCode(error)) throw error
+        if (attempt >= ATOMIC_RENAME_ATTEMPTS || !isRenameRetryCode(error)) throw error
         await pause(ATOMIC_RENAME_DELAY_MS * 2 ** (attempt - 1))
       }
     }

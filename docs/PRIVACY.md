@@ -1,5 +1,18 @@
 # Privacy
 
+Paired Devices remains unshipped and off by default. The installed Devices
+command opens a tab whose code loads only on first use; opening it starts no
+listener and sends nothing anywhere. Public invitations expose
+the certificate/fingerprint and chosen endpoint, never a private key. Local
+pairing state and journals do not sync; secrets stay with the execution host.
+Explicit future delegation would send only its bounded task context to the
+paired peer, without credentials, provider configuration, approval history or
+paid consent. Revocation blocks future communication but cannot erase context
+already received by an offline peer. Same-user processes and administrators
+remain trusted-account risks. Generic software simulators do not establish
+physical hardware support, and remote/headless receivers are refused. See the
+[integration record](certification/m100.md) for the outstanding shipment gates.
+
 Muse Spark Code (Unofficial) is a VS Code extension that sends what you type
 to Meta's Muse Spark model. This page says what leaves your machine, where it
 goes, and what stays local. It is written for the extension's users; the
@@ -70,6 +83,11 @@ When you choose a ChatGPT model, OpenAI receives the conversation history,
 instructions, attachments supported by the codec, tool definitions and tool
 results at `https://api.openai.com/v1/responses`, as it would for an OpenAI
 API-key request. `store: false` is requested; OpenAI's terms govern retention.
+With your own key on GPT-5.6 and later, your machine-scoped
+`museSpark.modelApiPromptCacheTtl` setting can ask OpenAI for a 12-hour
+minimum cache lifetime instead of the 30-minute default; the longer
+lifetime's cache writes bill at 2.5 times the input rate, and the plan
+route never sends the choice.
 Sign-in, ID-token validation, refresh and revocation contact
 `https://auth.openai.com`. Catalogue discovery contacts OpenAI's models
 endpoint without sending a conversation. The opaque installation identifier is
@@ -215,6 +233,47 @@ so it does not claim deletion or forget ownership without its resource owner.
   the panel announces this, and local history still keeps the original bytes.
   Media read by a tool in a stopped or failed turn is removed from later
   replay; the next request gets a path-only explanation instead of its bytes.
+- **Muse Judge phase-2 library.** Offline calibration processes the labelled
+  predictions supplied by its caller without network access or a new store.
+  The separately packaged sampling/contrastive and loopback boundary functions
+  select no recipient. Explicit judge CLI/MCP dispatch loads the library;
+  missing source and offline/surface adapters refuse, and MCP initialization
+  and tool listing require no inference. A later admitted source must redact content before remote
+  sends and disclose its recipient.
+- **Experimental SystemOne judge (M98 phase 2, opt-in, untested).** Only when
+  you set `museSpark.judge.separate` (or `--separate`) to
+  `openrouter-jev:typesafe/jev-1.13` (or another captured route) and choose
+  the explicit `separate` or `both` engine in your user settings (a
+  repository's workspace settings cannot turn it on), the judged action's
+  state and the judge's question, with secrets redacted first, go to **OpenRouter**
+  (`https://openrouter.ai/api/v1/systemone`), billed to your own OpenRouter
+  key from Models & Providers. The window asks first, in the route's own
+  popup, with the price and the shared daily budget; the CLI sends only under
+  `--budget-usd` and the shared daily budget. The request travels over the
+  Models & Providers transport (in VS Code, through your proxy settings), and
+  any echo of your key in the reply is removed before it is shown, printed
+  or returned over MCP. It is never
+  sent in a confidential workspace, never chosen by `auto`, and its answer
+  only adds caution to your own model's judgment: it never answers you,
+  writes code or decides alone. Nothing is sent without that setting.
+- **Local-judge scan (M125).** `judge scan` and the wizard's Scan step read
+  this machine's hardware facts (OS and architecture, RAM, CPU features,
+  GPU vendor and VRAM, free disk, an existing Ollama's version, state and
+  models) and print a recommendation with reasons. The scan writes nothing,
+  starts nothing and makes no network call; its facts never leave the
+  machine.
+- **Local-judge setup (M125).** The wizard installs a private Ollama runtime
+  and model only after its consent screen names what, where, size and time,
+  and only into the extension's storage unless you take the Advanced
+  machine-wide choice; removal deletes only what setup added. No model or
+  runtime has been downloaded through this path yet: downloads wait for the
+  owner's go, and the install and smoke steps are unproven in real use.
+- **Fast-judge checks (M125).** The deterministic checks run locally on the
+  turn's own data with no model and no network call. The model-backed
+  checks stay off: they show nothing without a fitted calibration profile
+  for the engine, and no profile is fitted yet, so the fast judge makes no
+  hosted call on any backend. The B2 check core has no run path yet, so no
+  contained run reads or sends anything.
 - **Auto reviewer (Model API, available by default).** With
   `museSpark.modelApiAutoReviewer` enabled and its paid-use popup accepted,
   a separate request to Meta judges an eligible tool call. It includes your
@@ -823,6 +882,16 @@ address bar after exchange.
   Importing or opening a share file reads the one file you pick; nothing
   is uploaded, and there is no hosted sharing.
 
+### Home node
+
+The node's state root holds its identity, key slots, setup code and service
+lock, and its workspace volume holds your files; both live on the person's
+own PC, and nothing in them leaves it — there is no listener yet to send
+them anywhere. `wipe --confirm-wipe` removes both from disk. Installing
+contacts GitHub only: the tarball and checksums download, and `gh`
+verifies the release attestation for the exact file. No account, e-mail or
+telemetry is created or sent by the install.
+
 ## The agent for other editors
 
 `muse-spark-code-acp` (the npm package, `docs/acp.md`) runs Muse Spark in
@@ -1113,6 +1182,14 @@ transport under web fetch's own 5 MiB body bound and refuses confidential policy
 Imported text is untrusted, reviewed before acceptance, and never executed
 by import or loading.
 
+Prompt sequences (M88) are plain-text files beside the prompts: personal
+sequences in the agent data folder, workspace ones in
+`.muse/prompts/sequences/`. Sequences never sync. Do not save secrets in a
+step. Bookmarks live in VS Code's `globalState` under one key, filed per
+workspace under a digest of the workspace URI, so no path is stored.
+Settings Sync carries them only with the same explicit global opt-in
+(`museSpark.syncPromptsAndBookmarks`); off, everything stays on the machine.
+
 In the ACP runtime, sharing refreshes its already-known credential-variable
 values and the stored key of an active Model API backend. A key that becomes
 known after preview invalidates release if it appears anywhere in the portable
@@ -1139,6 +1216,17 @@ The network-off setting and cancellation
 are checked before dispatch; validated decoded cache entries use ETags. No report
 makes a model call. Posting and email are not offered by the integrated report UI;
 those adapters require explicit target permission and their missing owning hosts.
+
+## Issue watchdog (M115w)
+
+The watchdog reads a watched repository's issues, comments, labels, releases
+and commit search results from GitHub with your own sign-in, and posts the
+acknowledgement there as you. The watchdog makes no model call itself;
+`evidence` prints the issue and its evidence for the agent session you run,
+so the text goes where that session's model sends it. On this machine it
+keeps one file per repository beside the schedules: the policy you set, and
+for each issue its stage, the triage findings, the fixing pull request and a
+hash of the title and body. Nothing is sent to us.
 
 ## Multimodal integration boundary (M105)
 

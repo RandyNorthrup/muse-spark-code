@@ -186,10 +186,22 @@ job was re-run with it and reached npm, and npm trusted publishing was set up
 for the package (see [npm trusted publishing](#npm-trusted-publishing)). From
 0.12.0 the npm job uses no token.
 
-GitHub also carries `SHA256SUMS` (the standard `sha256sum` format) and two
-CycloneDX inventories: `muse-spark-code.cdx.json` and
-`muse-spark-code-acp.cdx.json`. `SHA256SUMS` lists every asset: both
-packages, both inventories and the `docs/schemas/*.json` schemas. Pinned
+GitHub also carries `SHA256SUMS` (the standard `sha256sum` format) and three
+CycloneDX inventories: `muse-spark-code.cdx.json`, `muse-spark-code-acp.cdx.json`,
+and the Cryptography Bill of Materials `cryptography.cdx.json`
+(`scripts/release-cbom.mjs`, M129 E). `SHA256SUMS` lists every asset: both
+packages, all three inventories and the `docs/schemas/*.json` schemas.
+
+**Repeatable builds:** CI sets `SOURCE_DATE_EPOCH` from the HEAD commit
+timestamp (`git log -1 --format=%ct`). Native C builds pass
+`-ffile-prefix-map=$PWD=.` and honor `CC`, `CPPFLAGS`, `CFLAGS`, and `LDFLAGS`
+(preserving debug info whenever `CFLAGS` contains `-g`). `scripts/lib/compactVsix.mjs`
+sorts VSIX members lexicographically and normalizes file modes and DOS
+timestamps; `scripts/lib/reproducibleTar.mjs` normalizes the ACP `.tgz`
+tarball (sorted entries, `SOURCE_DATE_EPOCH` mtimes, zeroed `uid`/`gid`/`uname`/`gname`,
+normalized `0755`/`0644` modes, fixed gzip header `MTIME=0` / `OS=3`). CI runs
+a clean second build in the packaging job and diffs `sha256sum` outputs to
+verify byte-for-byte repeatability. Pinned
 `actions/attest-build-provenance` attests every file `SHA256SUMS` lists. The release
 job alone receives `attestations: write`; it and the npm job receive
 `id-token: write`. npm publishes by trusted publishing: the job installs npm
@@ -207,7 +219,7 @@ not lists of every file or every dependency's complete source: tree shaking
 can ship only part of a package. Build-only tools and omitted dependency
 references are removed. See [npm's SBOM documentation](https://docs.npmjs.com/cli/commands/npm-sbom/).
 
-Every VSIX size gate is measured in compressed bytes; the unchanged per-package budget is in
+Every VSIX size gate is measured in compressed bytes; the per-package budget (4800 KiB) is in
 `PLAN.md` D6 (one package per platform: D209) and `scripts/check-vsix-size.mjs`. ACP package checks cover every
 `l10n/ui.*.json` table. The ACP process compiles the shell job sources on
 Windows, but forwards MCP servers to Muse Code; it does not run the extension's
@@ -361,10 +373,11 @@ cannot move it backwards: a tag already at the release commit or a newer
 descendant is left alone. Divergent history stops for owner review; the move
 is fast-forward only, never forced.
 
-Tag rules (current 2026-10-08): the `release tags` ruleset (`23893754`)
+Tag rules (verified 2026-12-05): the `release tags` ruleset (`23893754`)
 excludes `refs/tags/v0`. A separate ruleset (`24701357`, "action major tag
-v0") blocks only deletion and non-fast-forward updates of `v0` (only the
-Admin role may bypass), so the release job's fast-forward update of `v0`
+v0") blocks only deletion and non-fast-forward updates of `v0` (all three
+repository rulesets have `bypass_actors: []`; no role bypasses them while
+active), so the release job's fast-forward update of `v0`
 with `GITHUB_TOKEN` is allowed. History: `v0` sat stuck at 0.12.1 from
 0.14.4 through 0.16.0 because the old ruleset refused the workflow's update
 (the owner's 0.12.1 observation, Release run `37225339230`, found HTTP 422);

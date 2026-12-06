@@ -7,7 +7,7 @@ import { webviewKey } from '../../shared/keybindings'
 // settings file says about delegation and workflows is noted, with the file
 // a click away; the extension never edits it.
 
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useAgentClock } from '../useAgentClock'
 import {
   agentActivity,
@@ -36,7 +36,7 @@ import {
   type WorkflowEntry,
 } from '../state/uiState'
 import { describeTool } from '../toolPresentation'
-import { agentStatusLabel, formatDurationMs } from '../agentFormat'
+import { formatDurationMs } from '../agentFormat'
 import { workflowName, workflowTriggerText } from '../workflowDetails'
 import { Modal } from './Modal'
 import type { TeamTreeActions } from './TeamTree'
@@ -47,13 +47,14 @@ const TeamTree = lazy(async () => {
   return { default: module.TeamTree }
 })
 import { AgentReceiptBody, AgentReceiptDisclosure, AgentReceiptHistory } from './AgentReceiptBody'
-import { WorkflowRunView } from './WorkflowRun'
+import { WorkflowRunView, type WorkflowControlHandler } from './WorkflowRun'
 import { PaidBadge } from './PaidBadge'
 import type { PlaybookRecord } from '../../shared/playbook'
 import type { PlaybookSurfacePort } from '../../runtime/playbook/command'
 import {
   DeferredPlaybookBadge,
   DeferredPlaybookDetails,
+  DeferredPlaybookLink,
   DeferredPlaybookMap,
 } from '../playbook/DeferredPlaybook'
 
@@ -66,6 +67,12 @@ export interface AgentMapProps {
   readonly playbookPort?: PlaybookSurfacePort
   /** Trusted lane-to-module association; never match a lane's display name. */
   readonly playbookRecords?: Readonly<Record<string, readonly PlaybookRecord[]>>
+  /**
+  VS Code: posts on the playbook's own channel. The window's playbook then
+  supplies the port and the rows' records; a host that passes neither this
+  nor a port has no playbook in its map.
+  */
+  readonly onPlaybook?: ((message: unknown) => void) | undefined
   readonly backend: BackendKind | undefined
   readonly title: string
   readonly modelId: string | undefined
@@ -90,6 +97,8 @@ export interface AgentMapProps {
   readonly onClose: () => void
   /** This conversation's workflow runs (M47). */
   readonly workflows: readonly WorkflowEntry[]
+  /** Owner controls on a workflow run (RLF-M47); absent where the host takes none. */
+  readonly onWorkflowControl?: WorkflowControlHandler | undefined
   /** Muse Code's `run.workflow_trigger_mode`; undefined on the Model API backend. */
   readonly workflowTriggerMode: string | undefined
   /**
@@ -242,9 +251,9 @@ function agentMeta(agent: SubagentEntry, now: number): string {
       : fill(UI_TEXT.workflowAttempt, { attempt: formatNumber(agent.agentEvidence.attempt) }),
     agent.durationMs === undefined ? undefined : formatDurationMs(agent.durationMs),
     agentTokens(agent),
-    agentStatusLabel(
-      agent.status === RUNNING ? agent.status : (agent.controlStatus ?? agent.status),
-    ),
+    // One true status: the derived activity and outcome. The raw status
+    // field can lag the controls (a closed Muse Code child still reads
+    // inProgress), so it never renders beside the derived text.
     agentStateText(
       { status: agent.status, controlStatus: agent.controlStatus, evidence: agent.agentEvidence },
       now,
@@ -521,7 +530,6 @@ function BackgroundTasks({
               <span className="agent-node-meta" aria-live="polite">
                 {[
                   presentation.summary === '' ? undefined : presentation.summary,
-                  agentStatusLabel(task.status),
                   agentStateText(taskSignals(task), now),
                 ]
                   .filter((part) => part !== undefined)
@@ -595,8 +603,9 @@ function BackgroundTasks({
 }
 
 export default function AgentMapContent({
-  playbookPort,
-  playbookRecords,
+  playbookPort: givenPort,
+  playbookRecords: givenRecords,
+  onPlaybook,
   backend,
   title,
   modelId,
@@ -616,11 +625,26 @@ export default function AgentMapContent({
   onOpenMuseSettings,
   onClose,
   workflows,
+  onWorkflowControl,
   workflowTriggerMode,
   team,
   teamActions,
   onOpenFile,
 }: AgentMapProps) {
+  const [linkedPort, setLinkedPort] = useState<PlaybookSurfacePort>()
+  const [linkedRecords, setLinkedRecords] =
+    useState<Readonly<Record<string, readonly PlaybookRecord[]>>>()
+  const playbookPort = givenPort ?? linkedPort
+  const playbookRecords = givenRecords ?? linkedRecords
+  // The rows the host recorded as child agents, by the ids it recorded them under.
+  const playbookRows = useMemo(() => {
+    const rows: { itemId: string; agentId: string; sessionId: string }[] = []
+    for (const agent of agents) {
+      if (agent.subagentId === undefined || agent.childSessionId === undefined) continue
+      rows.push({ itemId: agent.id, agentId: agent.subagentId, sessionId: agent.childSessionId })
+    }
+    return rows
+  }, [agents])
   const selected = agents.find((agent) => agent.id === selectedAgentId)
   const transcript =
     selected?.childSessionId === undefined ? undefined : childTranscripts[selected.childSessionId]
@@ -691,7 +715,11 @@ export default function AgentMapContent({
             <ul className="agent-workflows" aria-label={UI_TEXT.workflowsLabel}>
               {workflows.map((workflow) => (
                 <li key={workflow.id} className="agent-node workflow" data-status={workflow.status}>
-                  <WorkflowRunView entry={workflow} onControl={onControl} />
+                  <WorkflowRunView
+                    entry={workflow}
+                    onControl={onControl}
+                    onWorkflowControl={onWorkflowControl}
+                  />
                 </li>
               ))}
             </ul>
@@ -734,6 +762,14 @@ export default function AgentMapContent({
     )
   return (
     <Modal title={UI_TEXT.agentMapTitle} titleId="agent-map-title" isWide onClose={onClose}>
+      {onPlaybook === undefined || givenPort !== undefined ? null : (
+        <DeferredPlaybookLink
+          post={onPlaybook}
+          agents={playbookRows}
+          onPort={setLinkedPort}
+          onRecords={setLinkedRecords}
+        />
+      )}
       {playbookPort === undefined ? (
         map
       ) : (

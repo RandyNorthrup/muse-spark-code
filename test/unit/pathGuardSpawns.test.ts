@@ -25,9 +25,12 @@ const LAUNCH_NAME = 'spawnResourceProcess'
 Wrappers that end in a process start, taking the program as their first
 argument: `runProgram` (`execFile` with a timeout), `runTreeSync`
 (`spawnSync` under the POSIX supervisor), `runResourceCommand` (the
-governed runner), `execResourceFile` and `handoffResourceFile` (the
-governed command boundary in commands.ts: guarded lookup + child env for
-the run workspace). A bare call with a literal or a variable command alike
+governed runner), `execResourceFile`, `handoffResourceFile` and
+`spawnResourceFile` (the governed command boundary in commands.ts: guarded
+lookup + child env for the run workspace; the last hands its caller the
+piped process), and `runWorkspaceProcess` (the home node's workspace
+runners' one call into execResourceFile). A bare call with a literal or a
+variable command alike
 is a spawn the direct-start walk cannot see (round 5: the playbook's bare
 `git` variable and the team probes' bare names stayed green; round 6: the
 report's `gh` through an unscanned `execResourceFile`).
@@ -38,6 +41,8 @@ const WRAPPER_NAMES = new Set([
   'runResourceCommand',
   'execResourceFile',
   'handoffResourceFile',
+  'spawnResourceFile',
+  'runWorkspaceProcess',
 ])
 
 interface KnownSpawn {
@@ -90,11 +95,23 @@ const KNOWN: Record<string, KnownSpawn> = {
     anchor: 'resolveExecutable',
     reason: 'gh/git resolved through the guarded lookup; scrubbed env, bounded output',
   },
+  'src/core/estimator/calibration/sources.ts': {
+    kind: 'guarded',
+    anchor: 'noWorkspaceChildEnvironment',
+    reason:
+      'git resolved through the guarded lookup outside the history root; execFile takes only the branded credential-free child env, bounded output, hidden window',
+  },
   'src/host/media/recordingLatest.ts': {
     kind: 'reviewed',
     anchor: 'windowsPowerShell',
     reason:
       "absolute System32 powershell only (windowsPowerShell: guarded, credential-free, 5.1's own module path), no shell, hidden window",
+  },
+  'src/host/playbook/containedJob.ts': {
+    kind: 'reviewed',
+    anchor: 'windowsJobHost',
+    reason:
+      'the C# helper serves and jobs end by name through the packaged, digest-named job helper by absolute path only (windowsJobHost: SystemRoot, the guard variable and an empty PATH given, no credential; its own folder as the working folder), fixed arguments, no shell, hidden window, ignored stdio',
   },
   'src/runtime/converterTrust.ts': {
     kind: 'reviewed',
@@ -107,9 +124,87 @@ const KNOWN: Record<string, KnownSpawn> = {
     anchor: 'verifyWindowsVaultFileSync',
     reason: 'digest-pinned helper verified before the one-shot sync start; SystemRoot-only env',
   },
+  'src/core/resources/sampler/darwinMemory.ts': {
+    kind: 'reviewed',
+    anchor: 'RESOURCE_PROBE_EMPTY_ENV_KEYS',
+    reason:
+      'the packaged signed macOS helper at its absolute path in fixed --memory-headroom mode, an env of emptied probe keys only, no shell (M107)',
+  },
+  'src/runtime/panel/pullRequests/unconfiguredGit.ts': {
+    kind: 'reviewed',
+    anchor: 'beforeSpawn()',
+    reason:
+      "direct git only when resource admission is absent (the shared runner's unconfigured rule): the caller gate runs synchronously before each launch, argument array, no shell, bounded output and deadline, hidden window",
+  },
+  'src/host/backend/deviceWorkerDarwin.ts': {
+    kind: 'reviewed',
+    anchor: 'workerEnvironment',
+    reason:
+      'fixed absolute commands only (/bin/launchctl, /bin/ps, /usr/bin/clang) plus the sha-pinned compiled helper beside the private store, all through the one program boundary with a workerEnvironment-scrubbed env, argument arrays, no shell',
+  },
+  'src/host/devices/windowsStorageProtection.ts': {
+    kind: 'reviewed',
+    anchor: 'HELPER_TOKEN',
+    reason:
+      'the shipped C# helper compiled once per source into the private directory and ping-proved before use; SystemRoot-only env, argument array, no shell',
+  },
+  'src/core/maker/detect/onPi.ts': {
+    kind: 'reviewed',
+    anchor: 'MAKER_PI_COMMAND_PATHS',
+    reason:
+      "the Raspberry Pi probes by fixed absolute path (each stat'd and checked executable first) at cwd '/', an empty env, argument array, no shell, timeout and bounded output (M103)",
+  },
+  'src/core/maker/detect/projectIo.ts': {
+    kind: 'reviewed',
+    anchor: '/usr/bin/findmnt',
+    reason:
+      "absolute /usr/bin/perl listing a descriptor already opened inside the project, absolute /usr/bin/findmnt, or the system root's Windows PowerShell 5.1 for a drive label; an empty env (no cmdlet module is used), argument array, no shell, timeout and bounded output (M103)",
+  },
+  'src/core/maker/detect/projectIoWindows.ts': {
+    kind: 'reviewed',
+    anchor: 'windowsPowerShell',
+    reason:
+      "absolute System32 powershell only (windowsPowerShell: guarded, credential-free, 5.1's own module path; the reader itself names no cmdlet, CC-WINFIX2), argument array, no shell, hidden window, timeout and bounded output (M103)",
+  },
+  'src/core/maker/hardwareContext.ts': {
+    kind: 'reviewed',
+    anchor: "'System32', 'reg.exe'",
+    reason:
+      'absolute SystemRoot System32 reg.exe only for the SERIALCOMM inventory read, an env of nothing but SystemRoot, argument array, no shell, hidden window, timeout (M103)',
+  },
+  'src/core/maker/serial/nativeLease.ts': {
+    kind: 'reviewed',
+    anchor: 'helper.process.env',
+    reason:
+      'the lease helper the runtime prepared (the compiled Windows helper, or the absolute python3 resolveSerialInterpreter found outside the workspace, under -I with the shipped script) with the env nativeSerial makes by workspaceChildEnvironment (no workspace on PATH, credentials and keyring routes removed), argument array, no shell, own process group on POSIX (M103)',
+  },
+  'src/core/maker/serial/process.ts': {
+    kind: 'reviewed',
+    anchor: 'deps.env',
+    reason:
+      'the serial helper the runtime prepared (POSIX: the absolute python3 resolveSerialInterpreter found outside the workspace), started with the env nativeSerial makes by workspaceChildEnvironment (no workspace on PATH, credentials and keyring routes removed), argument array, no shell, own process group on POSIX, byte and time bounds (M103)',
+  },
+  'src/runtime/maker/userPresence.ts': {
+    kind: 'reviewed',
+    anchor: '/usr/bin/pkcheck',
+    reason:
+      'absolute /usr/bin/pkcheck only, an empty env (a system-bus client: no LD_PRELOAD), argument array, no shell, timeout and one-byte output bound (M103)',
+  },
 }
 
 const KNOWN_WRAPPER: Record<string, KnownSpawn> = {
+  'src/runtime/maker/commands.ts': {
+    kind: 'guarded',
+    anchor: 'noWorkspaceChildEnvironment',
+    reason:
+      'the maker page opener: Windows PowerShell 5.1 through windowsPowerShell (its guarded env) or absolute /usr/bin/open or /usr/bin/xdg-open, with the no-workspace guarded child env (M103)',
+  },
+  'src/runtime/maker/nativeSerial.ts': {
+    kind: 'guarded',
+    anchor: 'noWorkspaceChildEnvironment',
+    reason:
+      'serial port listing and ownership probes (fixed absolute programs, the system root PowerShell through windowsPowerShell) with the no-workspace guarded child env, and the POSIX helper interpreter found by resolveSerialInterpreter outside the workspace (M103)',
+  },
   'src/host/estimator/planSnapshotSource.ts': {
     kind: 'guarded',
     anchor: 'resolveExecutable',
@@ -165,12 +260,18 @@ const KNOWN_WRAPPER: Record<string, KnownSpawn> = {
     kind: 'guarded',
     anchor: 'resolveExecutable',
     reason:
-      'setpriv/systemd-run/systemctl resolved outside the launch cwd + guarded child env (probes on absolute entries only)',
+      'setpriv/systemd-run/systemctl resolved outside the launch cwd + guarded child env (probes on absolute entries only); on Windows the packaged job helper by absolute path (windowsJobHost run-team, its own folder as the working folder, empty PATH), the payload resolved outside the workspace with the guarded environment block',
   },
   'src/host/team/processOwnership.ts': {
     kind: 'reviewed',
     anchor: '/usr/bin/python3',
     reason: 'fixed /usr/bin/python3 only, empty env',
+  },
+  'src/core/team/workers/workerOps.ts': {
+    kind: 'reviewed',
+    anchor: 'scrubWorkerEnv',
+    reason:
+      'the worker file helper by absolute path only (the packaged native helper, or the packaged job helper through windowsJobHost in its own folder with an empty PATH, guarded against the working copy it acts in), the scrubbed worker env, through the governed contained launcher (M96)',
   },
   'src/host/team/windowHints.ts': {
     kind: 'reviewed',
@@ -182,12 +283,18 @@ const KNOWN_WRAPPER: Record<string, KnownSpawn> = {
     anchor: '/usr/bin/python3',
     reason: 'fixed /usr/bin/python3 on darwin (Linux reads /proc, no spawn)',
   },
+  'src/host/playbook/playbookWindow.ts': {
+    kind: 'reviewed',
+    anchor: 'windowsJobHost',
+    reason:
+      'a job left by a stopped worker ends by name through the packaged, digest-named job helper by absolute path only (windowsJobHost: SystemRoot, the guard variable and an empty PATH given, no credential; its own folder as the working folder) with the branded child env, no shell',
+  },
   'src/runtime/tokenFile.ts': {
     kind: 'reviewed',
     anchor: 'windowsPowerShell',
     reason: 'absolute SystemRoot PowerShell + fixed /bin/ls only',
   },
-  'src/host/git/githubSession.ts': {
+  'src/runtime/github/githubSources.ts': {
     kind: 'guarded',
     anchor: 'execResourceFile',
     reason:
@@ -204,6 +311,78 @@ const KNOWN_WRAPPER: Record<string, KnownSpawn> = {
     anchor: 'execResourceFile',
     reason: 'digest-pinned native peer identity probe with an empty env through the governed exec',
   },
+  'src/runtime/panel/pullRequests/checkout.ts': {
+    kind: 'guarded',
+    anchor: 'checkoutChildEnvironment',
+    reason:
+      'checkout runs through the governed exec boundary (guarded lookup + guarded child env for the checkout directory); the caller gate is rechecked after admission and at Windows GO',
+  },
+  'src/core/resources/commands.ts': {
+    kind: 'guarded',
+    anchor: 'resolveCommand',
+    reason:
+      "the boundary's own bounded runner shares its piped launch: every command resolves through resolveCommand with the child env for the run workspace",
+  },
+  'src/core/backends/modelapi/b1Hold.ts': {
+    kind: 'guarded',
+    anchor: "spawnResourceFile('bootstrap'",
+    reason:
+      'the packaged B1 inspect helper (absolute path) through the governed boundary: refused inside the inspected workspace, guarded child env for it (M125 F1b; the hold rides dist/modelApiB1.js)',
+  },
+  'src/core/judge/setup/runtime.ts': {
+    kind: 'guarded',
+    anchor: "spawnResourceFile('contained'",
+    reason:
+      'the pinned private Ollama server by absolute path through the governed boundary: admitted and contained, refused unless it exists outside its run folder, guarded child env, one stop for its tree (M125 lane H)',
+  },
+  'src/runtime/node/gitRunner.ts': {
+    kind: 'guarded',
+    anchor: 'workspaceRoot: snapshot.workTree',
+    reason:
+      "the trusted absolute service git through the governed boundary: refused inside the repository's work tree, guarded child env for it, admitted and contained, a read a probe (M110a0 N)",
+  },
+  'src/runtime/node/tls/certificate.ts': {
+    kind: 'guarded',
+    anchor: 'execResourceFile(',
+    reason:
+      'the trusted absolute OpenSSL through the governed boundary, contained: refused unless it exists outside its staging folder, an empty guarded env (M110a0 A1)',
+  },
+  'src/runtime/node/toolHost.ts': {
+    kind: 'guarded',
+    anchor: "spawnResourceFile('contained'",
+    reason:
+      'a tool request through the governed boundary, contained in its own group: resolved outside the workspace volume (a planted program is refused, never run), the tools allow-list env guarded (M110a0 N)',
+  },
+  'src/runtime/node/workspaces/spawn.ts': {
+    kind: 'guarded',
+    anchor: 'execResourceFile(profile, file, args',
+    reason:
+      "the workspace runners' one governed boundary (git, the devcontainer CLI): resolved outside the workspace each runs in, guarded child env, admitted and contained (M110b W2)",
+  },
+  'src/runtime/node/workspaces/git.ts': {
+    kind: 'guarded',
+    anchor: 'runWorkspaceProcess(',
+    reason:
+      "workspace git through the runners' governed boundary with the brokered env: a read verb a probe, the rest contained (M110b W2)",
+  },
+  'src/runtime/node/workspaces/devcontainer.ts': {
+    kind: 'guarded',
+    anchor: 'runWorkspaceProcess(',
+    reason:
+      "the pinned devcontainer CLI through the runners' governed boundary: version and read-configuration probes, up and exec contained (M110b W2)",
+  },
+  'src/runtime/node/workspaces/snapshots.ts': {
+    kind: 'guarded',
+    anchor: 'execResourceFile(profile, tool',
+    reason:
+      'tar, btrfs and zfs through the governed boundary: resolved outside the workspace, a listing a probe, a write contained, a refused tool still coded for the bundle fallback (M110b W2)',
+  },
+  'src/runtime/tui/design/capabilities.ts': {
+    kind: 'guarded',
+    anchor: "execResourceFile('probe'",
+    reason:
+      'tput and the macOS defaults probes as governed probes: resolved outside the folder they run in, guarded child env, no answer on any refusal (TD)',
+  },
 }
 
 const KNOWN_SCRIPT: Record<string, KnownSpawn> = {
@@ -212,6 +391,12 @@ const KNOWN_SCRIPT: Record<string, KnownSpawn> = {
     anchor: 'spec.command',
     reason:
       "the POSIX supervisor spawns only its caller's spec.command: every runTreeSync caller resolves that command outside the workspace (wrapper list above)",
+  },
+  'src/host/backend/deviceWorkerDarwin.ts': {
+    kind: 'reviewed',
+    anchor: 'config[@"executable"]',
+    reason:
+      'the embedded helper spawns only its config executable (plus a fixed /usr/bin/true self-test probe with an empty env): every launch resolves that executable through the guarded tool lookup before writing the config',
   },
 }
 
@@ -265,6 +450,18 @@ const KNOWN_LAUNCH: Record<string, KnownSpawn> = {
     kind: 'reviewed',
     anchor: 'systemd-creds',
     reason: 'fixed systemd-creds tool only through the contained launch; key on stdin, empty env',
+  },
+  'src/runtime/panel/pullRequests/checkout.ts': {
+    kind: 'guarded',
+    anchor: 'checkoutChildEnvironment',
+    reason:
+      'checkout batch starts through governed probe/contained profiles with the guarded child env for the checkout directory; the caller gate is rechecked after admission and at Windows GO',
+  },
+  'src/runtime/supervise/supervisor.ts': {
+    kind: 'guarded',
+    anchor: 'workspaceChildEnvironment',
+    reason:
+      "a supervised run on Windows: this runtime's own absolute process.execPath through the one governed launch (contained, attested job), with the branded child env the supervisor makes by workspaceChildEnvironment for the run's folder; argument array, no shell",
   },
 }
 

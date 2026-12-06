@@ -10,6 +10,7 @@ import {
 import { restoredToolText, type CreateResponseBody } from '../../src/core/backends/modelapi/schemas'
 import { CHATGPT_TOOL_NAMESPACE_DESCRIPTION } from '../../src/shared/constants'
 import { testPlanStreamBody } from './helpers/chatGptGrant'
+import { recordedFunctionToolSchema } from './helpers/recordedFunctionTool'
 
 const encoder = new TextEncoder()
 const codec = createResponsesCodec({
@@ -40,15 +41,7 @@ const captureSchema = z.object({
           type: z.literal('namespace'),
           name: z.string(),
           description: z.string(),
-          tools: z.array(
-            z.looseObject({
-              type: z.literal('function'),
-              name: z.string(),
-              description: z.string(),
-              parameters: z.record(z.string(), z.unknown()),
-              strict: z.boolean(),
-            }),
-          ),
+          tools: z.array(recordedFunctionToolSchema),
         }),
       ),
       store: z.literal(false),
@@ -296,6 +289,40 @@ describe('chatgpt Responses stream profile', () => {
     const error = { ...limitError, code: 'other_error', message: 'Other error' }
     expect(await Array.fromAsync(decode(stream(frame({ type: 'error', error }))))).toEqual([
       { type: 'error', code: 'other_error', message: 'Other error' },
+    ])
+  })
+
+  it('throws a typed refusal for a documented non-limit code in either frame', async () => {
+    const code = 'subscription_sharing_route_not_supported'
+    const error = { ...limitError, code, message: 'No route.' }
+    await expect(
+      Array.fromAsync(decode(stream(frame({ type: 'error', error })))),
+    ).rejects.toMatchObject({ name: 'ChatgptPlanRefusalError', code, message: 'No route.' })
+    const failedFrame = {
+      type: 'response.failed',
+      response: { id: 'resp_scrubbed', status: 'failed', output: [], error, usage: null },
+    }
+    await expect(Array.fromAsync(decode(stream(frame(failedFrame))))).rejects.toMatchObject({
+      name: 'ChatgptPlanRefusalError',
+      code,
+      message: 'No route.',
+    })
+  })
+
+  it('yields a retryable documented code as an error event instead of throwing', async () => {
+    const code = 'subscription_sharing_usage_unavailable'
+    const failedFrame = {
+      type: 'response.failed',
+      response: {
+        id: 'resp_scrubbed',
+        status: 'failed',
+        output: [],
+        error: { ...limitError, code, message: 'Usage availability could not be checked.' },
+        usage: null,
+      },
+    }
+    expect(await Array.fromAsync(decode(stream(frame(failedFrame))))).toEqual([
+      { type: 'error', code, message: 'Usage availability could not be checked.' },
     ])
   })
 

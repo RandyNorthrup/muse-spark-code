@@ -26,6 +26,7 @@ import {
   DICTATION_UI_STATUSES,
   EFFORT_LEVELS,
   EXPORT_FORMATS,
+  FEEDBACK_NOTE_MAX_CHARS,
   GOAL_COMMANDS,
   MAX_ATTACHMENT_BASE64_CHARS,
   MODEL_PRICINGS,
@@ -35,6 +36,7 @@ import {
   PREFERRED_LOCATIONS,
   REPORT_DESCRIPTION_MAX_CHARS,
   REPORT_ERROR_CODE_MAX_CHARS,
+  REPORT_PANEL_STATES,
   REPORT_RECENT_EVENT_COUNT,
   REPORT_EVENT_KINDS,
   REPORT_FRAME_PATH_MAX_CHARS,
@@ -46,6 +48,7 @@ import {
   WEBVIEW_ERROR_MESSAGE_MAX_CHARS,
   WEBVIEW_ERROR_SOURCES,
   WEBVIEW_ERROR_STACK_MAX_CHARS,
+  WORKFLOW_CONTROLS,
 } from './constants'
 import {
   commitFormSchema,
@@ -57,6 +60,10 @@ import {
   pullRequestFormSchema,
 } from './git'
 import { judgeStatusSchema } from './judge'
+import { judgePanelSnapshotSchema } from './judgePanelSchema'
+// Devices is a separate lazy panel route. Type exports do not load its schemas
+// into ordinary chat or the Node wire bundle (M100 acceptance J).
+export type { DeviceHostMessage, DeviceWebviewRequest, DevicesPanelPort } from './devicesPanel'
 import { scheduleHostMessageSchema, scheduleWebviewMessageSchema } from './scheduleProtocol'
 import {
   scheduleDraftSchema,
@@ -90,7 +97,13 @@ import {
 } from './legalFix'
 import { boardRowSchema } from './sessionBoard'
 import type { EstimatorToHostMessage, HostToEstimatorMessage } from './estimatorProtocol'
-import { sessionRowSchema } from './sessions'
+import { sessionRowSchema, bookmarkRefSchema } from './sessions'
+import { savedSequenceSchema, sequenceRunViewSchema } from './sequences'
+import {
+  backgroundTaskRowSchema,
+  sessionHookRowSchema,
+  sessionPluginRowSchema,
+} from './sessionLists'
 import {
   accountFactsSchema,
   providerUsageRowSchema,
@@ -104,9 +117,13 @@ import { teamTreeSchema, teamUsageSchema } from './teamView'
 const stringSchema = z.string()
 const numberSchema = z.number()
 // M107: the random id a chat document mints at start; and Show's request number.
-const documentNonceSchema = z.string().check(z.minLength(1), z.maxLength(RESOURCE_NONCE_MAX_CHARS))
+const documentNonceSchema = stringSchema.check(
+  z.minLength(1),
+  z.maxLength(RESOURCE_NONCE_MAX_CHARS),
+)
 const resourceSeqSchema = z.int().check(z.gte(1))
 const booleanSchema = z.boolean()
+const optionalBooleanSchema = z.optional(booleanSchema)
 import { parseWith, type ParseResult } from './parseResult'
 
 // Settings the webview needs to render. Host-only settings (binary path,
@@ -188,7 +205,7 @@ export function parsePersistedState(raw: unknown): PersistedState {
 
 export type SettingsSnapshot = z.infer<typeof settingsSnapshotSchema>
 
-export const AUTH_STATUSES = [
+const AUTH_STATUSES = [
   'checking',
   'noCli',
   'installing',
@@ -202,8 +219,25 @@ export type AuthStatus = (typeof AUTH_STATUSES)[number]
 export const SIGN_IN_METHODS = ['browser', 'apiKey', 'byo'] as const
 export type SignInMethod = (typeof SIGN_IN_METHODS)[number]
 
-export const BACKEND_KINDS = ['museCode', 'modelApi'] as const
+/**
+Conversation host kinds on the wire: the two sign-in backends plus
+`external`, an ACP agent leading as orchestrator (D250). `external` is
+never a sign-in or settings backend; it names only the host a stored
+orchestrator pick started.
+*/
+export const BACKEND_KINDS = ['museCode', 'modelApi', 'external'] as const
 export type BackendKind = (typeof BACKEND_KINDS)[number]
+
+/**
+A bookmarked conversation (M88, PLAN.md D67): where its sessions are, the
+stored title, and when it was bookmarked. Per workspace; synced only with
+`museSpark.syncPromptsAndBookmarks` on.
+*/
+export const bookmarkRecordSchema = z.object({
+  ...bookmarkRefSchema.shape,
+  backend: z.enum(BACKEND_KINDS),
+})
+export type BookmarkRecord = z.infer<typeof bookmarkRecordSchema>
 
 // Things the webview asks the host to do outside the conversation itself.
 /**
@@ -274,6 +308,20 @@ export const HOST_ACTIONS = [
   'manageModels',
   /** The palette's "What's New" (M99, PLAN.md D79): this version's release notes in an editor tab. */
   'showWhatsNew',
+  /**
+  The portable presentation pages' openers (M104 lane D): in VS Code the
+  walkthrough, the Models & Agents roles and the saved plans; through the
+  panel wire, their presentation surfaces. The conversation controller
+  answers showPlans itself, as it answers the showPlans message.
+  */
+  'showWalkthrough',
+  'showRoles',
+  'showPlans',
+  /**
+  A why-note's button (M116): what the conversation owes its playbook, asked
+  in VS Code's own pickers. The conversation controller answers it itself.
+  */
+  'openPlaybook',
 ] as const
 export type HostAction = (typeof HOST_ACTIONS)[number]
 
@@ -290,6 +338,11 @@ export const NOTICE_ACTIONS = [
   'installBundledSkills',
   'updateBundledSkills',
   'declineBundledSkills',
+  // M125 lane C (D107): the stuck chip's way on. Both run in the panel:
+  // Stop cancels the running turn, Steer focuses the composer.
+  'stopTurn',
+  'steerTurn',
+  'openPlaybook',
 ] as const
 export type NoticeAction = (typeof NOTICE_ACTIONS)[number]
 
@@ -322,6 +375,25 @@ const modelOptionSchema = z.object({
   fastTier: z.optional(
     z.object({ id: stringSchema, name: stringSchema, description: stringSchema }),
   ),
+  /**
+  The served catalogue's effort tiers (C-M106-3): the ordered selectable
+  tiers, their display strings, and the row's default. Plain strings, so
+  a later tier rides through instead of rejecting the model list the way
+  an unknown `effortLevels` entry would.
+  */
+  variants: z.optional(z.union([z.literal('unknown'), z.array(stringSchema)])),
+  reasoningEffortVariants: z.optional(
+    z.array(z.object({ tier: stringSchema, description: z.optional(stringSchema) })),
+  ),
+  defaultReasoningEffort: z.optional(stringSchema),
+  /**
+  Lifecycle and reroute marks the picker names after the detail
+  (PROV-HONEST): the shutdown day where one is announced (else the
+  lifecycle word), the beta mark, and the reroute served. The host
+  composes them where the record lives, so the webview carries no
+  date formatter for them; nothing here blocks selecting the model.
+  */
+  marks: z.optional(z.array(stringSchema)),
 })
 export type ModelOption = z.infer<typeof modelOptionSchema>
 
@@ -365,6 +437,7 @@ export type EditorContextSummary = z.infer<typeof editorContextSummarySchema>
 
 const composerStateSchema = z.object({
   type: z.literal('composerState'),
+  isHardwareWorkspace: optionalBooleanSchema,
   effort: z.enum(EFFORT_LEVELS),
   isThinkingEnabled: booleanSchema,
   isFastEnabled: booleanSchema,
@@ -396,7 +469,7 @@ export type ReportEventRef = z.infer<typeof reportEventRefSchema>
 
 const reportFrameSchema = z.strictObject({
   /** A package-relative path the recorder already verified. */
-  path: z.string().check(z.minLength(1), z.maxLength(REPORT_FRAME_PATH_MAX_CHARS)),
+  path: stringSchema.check(z.minLength(1), z.maxLength(REPORT_FRAME_PATH_MAX_CHARS)),
   line: z.int().check(z.gte(1)),
   column: z.int().check(z.gte(0)),
 })
@@ -409,7 +482,7 @@ or REPORT_UNKNOWN_ERROR_CODE; `frames` are bounded verified frames.
 export const reportWebviewErrorSchema = z.strictObject({
   kind: z.enum(REPORT_WEBVIEW_ERROR_KINDS),
   source: z.enum(WEBVIEW_ERROR_SOURCES),
-  code: z.string().check(z.minLength(1), z.maxLength(REPORT_ERROR_CODE_MAX_CHARS)),
+  code: stringSchema.check(z.minLength(1), z.maxLength(REPORT_ERROR_CODE_MAX_CHARS)),
   frames: z.array(reportFrameSchema).check(z.maxLength(REPORT_STACK_MAX_FRAMES)),
 })
 export type ReportWebviewError = z.infer<typeof reportWebviewErrorSchema>
@@ -423,11 +496,11 @@ export type ReportWebviewError = z.infer<typeof reportWebviewErrorSchema>
 // field (a message, a stack, a text) fails instead of riding along.
 
 /** Where a sealed draft goes: the issue page, the clipboard, a file, or the VS Code reporter. */
-export const REPORT_EXPORT_CHANNELS = ['copy', 'issue', 'save', 'vscodeReporter'] as const
+const REPORT_EXPORT_CHANNELS = ['copy', 'issue', 'save', 'vscodeReporter'] as const
 export type ReportExportChannel = (typeof REPORT_EXPORT_CHANNELS)[number]
 
 /** Why an export did not happen: stale (rebuild and try again), refused, or cancelled quietly. */
-export const REPORT_EXPORT_REASONS = [
+const REPORT_EXPORT_REASONS = [
   'stale',
   'cancelled',
   'copyFailed',
@@ -438,34 +511,37 @@ export const REPORT_EXPORT_REASONS = [
 export type ReportExportReason = (typeof REPORT_EXPORT_REASONS)[number]
 
 /** A sealed draft is SHA-256 over title and text: 64 hex characters. */
-export const REPORT_HASH_HEX_CHARS = 64
+const REPORT_HASH_HEX_CHARS = 64
 
 /** One removable row of the preview: the facts section or one journal event by index. */
-export const reportDraftItemSchema = z.object({
+const reportDraftItemSchema = z.object({
   kind: z.enum(['facts', 'event']),
   /** The journal entry's place, for `event` items only. */
   eventIndex: z.optional(z.int().check(z.gte(0))),
   /** Built by the host from fixed vocabularies; the webview renders it as is. */
-  label: z.string().check(z.minLength(1)),
+  label: stringSchema.check(z.minLength(1)),
 })
 export type ReportDraftItem = z.infer<typeof reportDraftItemSchema>
 
-const webviewToHostMessageSchema = z.discriminatedUnion('type', [
+/** The playbook's own channel (M116), one envelope each way: its lazy bundles parse what is inside. */
+const playbookEnvelopeSchema = z.object({ type: z.literal('playbook'), message: z.unknown() })
+
+export const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   // M118: the lazy implementation validates the action-specific payload.
   z.strictObject({
     type: z.literal('sharingAction'),
-    id: z.string(),
-    action: z.string(),
+    id: stringSchema,
+    action: stringSchema,
     payload: z.unknown(),
   }),
   z.strictObject({
     type: z.literal('runReport'),
-    requestId: z.string(),
-    argumentsText: z.string(),
+    requestId: stringSchema,
+    argumentsText: stringSchema,
   }),
   z.object({ type: z.literal('readReference') }),
-  z.object({ type: z.literal('openReferenceSetting'), key: z.string() }),
-  z.object({ type: z.literal('runReferenceCommand'), command: z.string() }),
+  z.object({ type: z.literal('openReferenceSetting'), key: stringSchema }),
+  z.object({ type: z.literal('runReferenceCommand'), command: stringSchema }),
   // Sent once when the React app has mounted and is listening for messages.
   z.object({ type: z.literal('ready'), attachmentEpoch: z.optional(numberSchema) }),
   // The composer gained or lost keyboard focus; drives the
@@ -473,7 +549,7 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('inputFocusChanged'), focused: booleanSchema }),
   // The panel's document gained focus (M25): it becomes the surface the
   // keybindings (New Conversation, Alt+T) act on.
-  z.object({ type: z.literal('surfaceFocused') }),
+  z.object({ type: z.literal('surfaceFocused'), focused: optionalBooleanSchema }),
   // Something threw in the webview (M39): the host logs it. Cut to these
   // lengths by the sender; nothing the user typed is sent.
   z.object({
@@ -498,14 +574,14 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
     M92e (PLAN.md D71): the user saw the secret prompt for this text and
     chose Send anyway. The host skips the secret hold for this send only.
     */
-    secretAccepted: z.optional(z.boolean()),
+    secretAccepted: optionalBooleanSchema,
     /**
     The user asked the model for a commit message or a pull request's
     text (M71): the host adds what the model needs, and the reply fills the form.
     */
     gitDraft: z.optional(z.enum(GIT_DRAFT_KINDS)),
     /** The PR form's edited base, so its draft describes the same comparison. */
-    gitDraftBase: z.optional(z.string()),
+    gitDraftBase: z.optional(stringSchema),
   }),
   // Edit on a queued message (M87, PLAN.md D66): take it back before the
   // model has it. The ids are those `turnAccepted` gave its card; the host
@@ -514,12 +590,42 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   // `withdrawRefused`.
   z.object({
     type: z.literal('withdrawQueued'),
-    localId: z.string().check(z.minLength(1)),
-    turnId: z.string().check(z.minLength(1)),
-    userMessageId: z.optional(z.string().check(z.minLength(1))),
+    localId: stringSchema.check(z.minLength(1)),
+    turnId: stringSchema.check(z.minLength(1)),
+    userMessageId: z.optional(stringSchema.check(z.minLength(1))),
+  }),
+  // Retry on a failed turn the backend judged retryable (RLF-ACPTURNS):
+  // the webview rendered the optimistic card under `localId` from the
+  // failed turn's user card, and the host resubmits that turn's own
+  // parts. Answered `turnAccepted` or `sendFailed` for `localId`, as a
+  // send is. Never an automatic resubmit: only this press sends it.
+  z.object({
+    type: z.literal('retryTurn'),
+    localId: stringSchema.check(z.minLength(1)),
+    turnId: stringSchema.check(z.minLength(1)),
+  }),
+  // Continue after a spent session budget (M88, D67 item 16): the webview
+  // rendered the optimistic card under `localId` from the failed turn's
+  // user card, and the host resubmits that turn's own parts. Answered
+  // `turnAccepted` or `sendFailed` for `localId`, as a retry is. Only a
+  // turn whose failure named the budget may continue this way.
+  z.object({
+    type: z.literal('continueTurn'),
+    localId: stringSchema,
+    turnId: stringSchema,
+  }),
+  // Resume later after a limit (M88, D67 item 16): the failed turn's row
+  // offers it at the offer's default minute, and the host opens the
+  // schedule editor with the fixed resume prompt seeded at that minute
+  // in the same session. No optimistic card: the editor is the answer,
+  // or a notice saying why the turn can no longer be resumed.
+  z.object({
+    type: z.literal('resumeLater'),
+    turnId: stringSchema,
+    defaultAtMs: numberSchema,
   }),
   // The user pressed Stop.
-  z.object({ type: z.literal('runManualHook'), name: z.string().check(z.minLength(1)) }),
+  z.object({ type: z.literal('runManualHook'), name: stringSchema.check(z.minLength(1)) }),
   z.object({ type: z.literal('cancelTurn') }),
   z.object({ type: z.literal('signIn'), method: z.enum(SIGN_IN_METHODS) }),
   z.object({ type: z.literal('installMuseCode') }),
@@ -538,6 +644,9 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('clearConversation'), attachmentEpoch: z.optional(numberSchema) }),
   // "/compact": ask the host to summarise older context.
   z.object({ type: z.literal('compact') }),
+  // The compaction card's Unpin (RLF-PINNED): drop one pinned constraint,
+  // named by its verbatim text.
+  z.object({ type: z.literal('unpinConstraint'), text: stringSchema }),
   // "/handoff …": distil this conversation into a brief for a fresh one
   // (M74). `requestId` correlates the brief's dialog; `goal` is the text
   // after the command. The host cards the accepted request itself.
@@ -570,9 +679,12 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   // runtime surface parses the request, the panel parses the answer.
   z.object({ type: z.literal('schedulesRequest'), message: scheduleWebviewMessageSchema }),
   // Scheduled prompts v2 (M115): open the surface over this workspace.
+  // `seed: 'composer'` (M88, D67 item 15) seeds the editor with the
+  // composer's own text: the Schedule This Prompt command's entry.
   z.object({
     type: z.literal('openSchedules'),
     view: z.enum(['list', 'timeline', 'editor']),
+    seed: z.optional(z.literal('composer')),
   }),
   // "/export" and "Export Session Log…" (M30): Markdown, or Muse Code's JSON log.
   z.object({ type: z.literal('exportConversation'), format: z.enum(EXPORT_FORMATS) }),
@@ -605,7 +717,13 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('removeAttachment'), id: stringSchema }),
   // Editor resources dropped onto the composer (`text/uri-list`).
   z.object({ type: z.literal('droppedUris'), uris: z.array(stringSchema) }),
-  z.object({ type: z.literal('hostAction'), action: z.enum(HOST_ACTIONS) }),
+  z.object({
+    type: z.literal('hostAction'),
+    action: z.enum(HOST_ACTIONS),
+    // A settings search for `openSettings` (M88, D67 item 16): the failed
+    // row's budget button deep-links to the budget setting itself.
+    query: z.optional(stringSchema),
+  }),
   // M107 U–C1: the chip's popover controls; the host runs each through its command.
   z.strictObject({
     type: z.literal('resourceAction'),
@@ -628,7 +746,7 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
     feedback: z.optional(stringSchema),
   }),
   // Question card: Cancel declines the prompt; the model sees a cancelled result (M16).
-  z.object({ type: z.literal('cancelQuestion'), userInputId: z.string() }),
+  z.object({ type: z.literal('cancelQuestion'), userInputId: stringSchema }),
   // M112: explicit session identity rejects answers from stale surfaces.
   answerOpenQuestionSchema,
   dismissOpenQuestionSchema,
@@ -637,9 +755,9 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   // against the schema before they reach the server), or decline or cancel.
   z.object({
     type: z.literal('elicitationAnswer'),
-    elicitationId: z.string(),
+    elicitationId: stringSchema,
     action: z.enum(['accept', 'decline', 'cancel']),
-    values: z.optional(z.record(z.string(), z.unknown())),
+    values: z.optional(z.record(stringSchema, z.unknown())),
   }),
   // Question card: one answer per question.
   z.object({
@@ -652,6 +770,24 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('clarifyQuestion'),
     userInputId: stringSchema,
     text: stringSchema.check(z.maxLength(CLARIFICATION_MAX_CHARS)),
+  }),
+  // "Send feedback" on an assistant turn's menu (C-M106-3R2): the dialog
+  // first previews the scrubbed note, then sends the approved note with its
+  // classification. Files and the session record are never attached: no
+  // captured frame certifies them. `requestId` drops stale answers; the
+  // classification travels as a plain string and the host re-validates it
+  // against the client-selected vocabulary before dispatch.
+  z.object({
+    type: z.literal('previewFeedback'),
+    requestId: numberSchema,
+    note: stringSchema.check(z.maxLength(FEEDBACK_NOTE_MAX_CHARS)),
+  }),
+  z.object({
+    type: z.literal('submitFeedback'),
+    requestId: numberSchema,
+    sessionId: stringSchema,
+    classification: stringSchema,
+    note: stringSchema.check(z.maxLength(FEEDBACK_NOTE_MAX_CHARS)),
   }),
   // A running command to the background (the row's button, M46); Ctrl+B is
   // the host's own command.
@@ -673,7 +809,7 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('decideTeamMerge'),
     taskId: stringSchema,
-    decision: z.enum(['merge', 'discard']),
+    decision: z.enum(['merge', 'discard', 'undo']),
   }),
   // The "waiting for you" card's answer: queue, the main agent, raise, cancel.
   z.object({
@@ -687,6 +823,8 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('resetTeamEntry'), entryId: stringSchema }),
   // The Agent map's Stop all team tasks.
   z.object({ type: z.literal('stopAllTeamTasks') }),
+  // M120 lane P: Move to… on a waiting task, to another role.
+  z.object({ type: z.literal('moveTeamTask'), taskId: stringSchema, role: stringSchema }),
   // A `!` prompt (M46): the command, without the `!`.
   z.object({ type: z.literal('runUserShell'), command: stringSchema }),
   // Tool row: fetch one page of a stored output or patch document.
@@ -722,7 +860,7 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   // An edit row's Revert (M87, PLAN.md D66 item 17): that edit's stored patch
   // reverse-applied after the file-action confirmation, as one step of
   // "Rewind Code to Here" is (M13, M72).
-  z.object({ type: z.literal('revertEdit'), itemId: z.string(), outputRef: z.string() }),
+  z.object({ type: z.literal('revertEdit'), itemId: stringSchema, outputRef: stringSchema }),
   // A tool row's path: open the file, selecting the changed lines when known (M16, `LineRange`).
   z.object({
     type: z.literal('openFile'),
@@ -793,6 +931,29 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   }),
   // Session history (M6).
   z.object({ type: z.literal('listSessions') }),
+  // Bookmarks (M88): set or remove one in this workspace; answered by `bookmarks`.
+  z.object({
+    type: z.literal('bookmarkSet'),
+    backend: z.enum(BACKEND_KINDS),
+    sessionId: stringSchema,
+    title: stringSchema,
+    isBookmarked: booleanSchema,
+  }),
+  // Prompt sequences (M88): the dialog's list, save and delete; answered by `sequenceLibrary`.
+  z.object({ type: z.literal('requestSequences') }),
+  z.object({ type: z.literal('sequenceSave'), sequence: savedSequenceSchema }),
+  z.object({
+    type: z.literal('sequenceDelete'),
+    scope: z.enum(['user', 'workspace']),
+    id: stringSchema,
+  }),
+  // A run's start and stop; answered by `sequenceState`, ended in words.
+  z.object({
+    type: z.literal('sequenceStart'),
+    scope: z.enum(['user', 'workspace']),
+    id: stringSchema,
+  }),
+  z.object({ type: z.literal('sequenceStop') }),
   // The session board (M77): every conversation in the window and its worktrees.
   z.object({ type: z.literal('requestSessionBoard') }),
   // The read-only legal scan (M97, PLAN.md D76): the report asks the host
@@ -829,6 +990,10 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('cancelBestOfN'), runId: stringSchema }),
   // The Agent map reads a subagent's own session (M14).
   z.object({ type: z.literal('readChildSession'), sessionId: stringSchema }),
+  // History's "while you were away" recap for one stored session (M127).
+  z.object({ type: z.literal('recapSession'), sessionId: stringSchema }),
+  // The session-lists dialog's three live lists (M127).
+  z.object({ type: z.literal('requestSessionLists') }),
   // The Agent map's owner controls (M18, M48), including reopen and readResult.
   z.object({
     type: z.literal('subagentControl'),
@@ -841,6 +1006,17 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
     subagentId: stringSchema,
     body: stringSchema,
     isFollowup: booleanSchema,
+  }),
+  // The workflow card's owner controls (RLF-M47): cancel/pause/resume on
+  // the run, skip/retry on a running agent. childId names the agent;
+  // childLabel is the display name the card shows, for the retry confirm.
+  // The attempt is never sent: the host re-reads the run and re-keys.
+  z.object({
+    type: z.literal('workflowControl'),
+    workflowRunId: stringSchema,
+    control: z.enum(WORKFLOW_CONTROLS),
+    childId: z.optional(stringSchema),
+    childLabel: z.optional(stringSchema),
   }),
   z.object({
     type: z.literal('resumeSession'),
@@ -878,9 +1054,12 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('renameSession'), name: stringSchema }),
   // Account & usage (M8): ask for the subscription window; answered by usageReport.
   z.object({ type: z.literal('readUsage') }),
+  // Resume after a spent window without typed detail (M88, D67 item 16):
+  // read the usage for one failed turn's offer; answered by resumeUsage.
+  z.object({ type: z.literal('usageForResume'), turnId: stringSchema }),
   // The usage dialog's uploaded-files section (M105 lane F): delete one
   // file or all of ours; answered by a fresh uploadedFilesReport.
-  z.object({ type: z.literal('deleteUploadedFile'), fileId: z.string() }),
+  z.object({ type: z.literal('deleteUploadedFile'), fileId: stringSchema }),
   z.object({ type: z.literal('deleteAllUploadedFiles') }),
   // Voice dictation (M9): the microphone button / Ctrl+D. Recognised text
   // comes back as `insertText`; the button state as `dictationState`.
@@ -899,24 +1078,30 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('gitAction'), action: z.enum(GIT_ACTIONS) }),
   z.object({
     type: z.literal('gitCommit'),
-    message: z.string(),
+    message: stringSchema,
     /** Stage every change first, new files included. */
     includeUnstaged: z.boolean(),
   }),
   z.object({
     type: z.literal('gitCreatePullRequest'),
     /** The branch the form showed: a different one now refuses the request. */
-    head: z.string(),
-    base: z.string(),
-    title: z.string(),
-    body: z.string(),
+    head: stringSchema,
+    base: stringSchema,
+    title: stringSchema,
+    body: stringSchema,
     isDraft: z.boolean(),
   }),
   // Report a problem (M93 lane W): the preview dialog's requests. Strict:
   // the dialog's choices and bounded identifiers only. `ref` is the
   // sanitized handoff from an error row, a notice or the render fallback —
   // which recorded event the user means, never its text.
-  z.strictObject({ type: z.literal('openReport'), ref: z.optional(reportEventRefSchema) }),
+  z.strictObject({
+    type: z.literal('openReport'),
+    ref: z.optional(reportEventRefSchema),
+    // Where the person was when the dialog opened (lane REPORTFLOW): the
+    // panel's own state in fixed words, for the report's facts.
+    panelState: z.optional(z.enum(REPORT_PANEL_STATES)),
+  }),
   // A description edit, a section switch or an item removal: the host
   // rebuilds lane P's sealed draft and answers with a fresh `reportDraft`.
   z.strictObject({
@@ -925,7 +1110,7 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
     // echoes it on the rebuilt draft, so an older reply never settles a
     // newer choice.
     revision: z.int().check(z.gte(1)),
-    description: z.string().check(z.maxLength(REPORT_DESCRIPTION_MAX_CHARS)),
+    description: stringSchema.check(z.maxLength(REPORT_DESCRIPTION_MAX_CHARS)),
     includeFacts: z.boolean(),
     includeEvents: z.boolean(),
     removedEventIndexes: z
@@ -937,7 +1122,10 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('exportReport'),
     via: z.enum(REPORT_EXPORT_CHANNELS),
-    hash: z.string().check(z.minLength(REPORT_HASH_HEX_CHARS), z.maxLength(REPORT_HASH_HEX_CHARS)),
+    hash: stringSchema.check(
+      z.minLength(REPORT_HASH_HEX_CHARS),
+      z.maxLength(REPORT_HASH_HEX_CHARS),
+    ),
   }),
   // The scrubbed webview failure (M93 lane W): window.onerror,
   // unhandledrejection and React-boundary posts carry lane 0's bounded
@@ -948,17 +1136,24 @@ const webviewToHostMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('reportWebviewError'),
     ...reportWebviewErrorSchema.shape,
   }),
+  playbookEnvelopeSchema,
+  // M108 X: the Developer options page's requests. The host validates the
+  // payload against the developer request schema; the page carries no
+  // authority of its own.
+  z.strictObject({ type: z.literal('developerRequest'), request: z.unknown() }),
 ])
 
 export type WebviewToHostMessage =
   z.infer<typeof webviewToHostMessageSchema> | TeamTreeAction | EstimatorToHostMessage
 
-const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
+export const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('sharingResult'),
-    id: z.string(),
-    value: z.unknown(),
-    error: z.optional(z.string()),
+    id: stringSchema,
+    // Optional: the host answers undefined for a failure and for actions
+    // with no result, and the JSON transport drops the key (RLWINFIX).
+    value: z.optional(z.unknown()),
+    error: z.optional(stringSchema),
   }),
   z.strictObject({ type: z.literal('openSharing'), surface: z.enum(['prompts', 'chat']) }),
   // Posted on attach and each registry change; terminal updates settle both views.
@@ -968,10 +1163,10 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('openHelp') }),
   z.object({
     type: z.literal('referenceValues'),
-    error: z.optional(z.boolean()),
-    model: z.string(),
-    values: z.record(z.string(), z.string()),
-    nls: z.record(z.string(), z.string()),
+    error: optionalBooleanSchema,
+    model: stringSchema,
+    values: z.record(stringSchema, stringSchema),
+    nls: z.record(stringSchema, stringSchema),
   }),
   // Reply to `ready`: everything the shell needs to render its first frame.
   z.object({
@@ -1033,8 +1228,8 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     /** Host-authored identity for plan notice persistence; no raw account id or credential. */
     planAccount: z.optional(
       z.object({
-        providerId: z.string().check(z.regex(/^(?!meta$)[a-z][a-z0-9-]{0,31}$/u)),
-        accountIdHash: z.string().check(z.regex(/^[a-f0-9]{64}$/u)),
+        providerId: stringSchema.check(z.regex(/^(?!meta$)[a-z][a-z0-9-]{0,31}$/u)),
+        accountIdHash: stringSchema.check(z.regex(/^[a-f0-9]{64}$/u)),
       }),
     ),
   }),
@@ -1074,10 +1269,21 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('sessionList'),
     sessions: z.array(sessionRowSchema),
     archivedIds: z.array(stringSchema),
-    openQuestionCounts: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(0)))),
+    openQuestionCounts: z.optional(z.record(stringSchema, z.number().check(z.int(), z.minimum(0)))),
     // `false` where the host cannot delete a stored session (D26); absent means offered.
     canDeleteSessions: z.optional(booleanSchema),
+    // `false` where the backend keeps no recaps; absent means offered.
+    canRecapSessions: z.optional(booleanSchema),
   }),
+  // Bookmarks (M88): this workspace's records, posted with the session list and after `bookmarkSet`.
+  z.object({ type: z.literal('bookmarks'), bookmarks: z.array(bookmarkRecordSchema) }),
+  // Prompt sequences (M88): the library, and the run in this conversation, if any.
+  z.object({
+    type: z.literal('sequenceLibrary'),
+    sequences: z.array(savedSequenceSchema),
+    hasWorkspace: booleanSchema,
+  }),
+  z.object({ type: z.literal('sequenceState'), run: z.optional(sequenceRunViewSchema) }),
   // A resumed or forked session's history: the transcript is rebuilt from it.
   z.object({
     type: z.literal('historyLoaded'),
@@ -1099,6 +1305,14 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     // blocks offer Copy only, as a share file's do.
     imported: z.optional(z.literal(true)),
   }),
+  // Resume after a spent window without typed detail (M88, D67 item
+  // 16): the usage read for one failed turn's offer, or none when the
+  // read found nothing. Answered for usageForResume, always.
+  z.object({
+    type: z.literal('resumeUsage'),
+    turnId: stringSchema,
+    usage: z.optional(subscriptionUsageSchema),
+  }),
   // Account & usage (M8): the backend this window runs on and the
   // subscription window the CLI last observed (absent on a key, or before
   // the first turn). Sent for readUsage and again on every usage/changed.
@@ -1110,6 +1324,13 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     account: z.optional(accountFactsSchema),
     /** From the CLI's trace logs on this machine (M14); absent on the Model API. */
     insights: z.optional(z.object({ day: usageInsightsSchema, week: usageInsightsSchema })),
+    /**
+    The trace read's state for the same sentences the usage page shows:
+    `empty` (the listing found no file) is the only case for the "no
+    trace logs" sentence; `behind` and `unavailable` carry the page's
+    notices. Absent when the read was clean.
+    */
+    insightsState: z.optional(z.enum(['empty', 'behind', 'unavailable'])),
     /** This window's tallies per BYO provider (M95); absent until one is used. */
     providers: z.optional(z.array(providerUsageRowSchema)),
     /** The Usage Team section (M96 lane U2); absent where the team cannot run. */
@@ -1132,6 +1353,23 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     sessionId: stringSchema,
     name: z.optional(stringSchema),
     items: z.array(itemSnapshotSchema),
+  }),
+  // One stored session's recap for History (M127): the outcome is open.
+  z.object({
+    type: z.literal('sessionRecap'),
+    sessionId: stringSchema,
+    outcome: stringSchema,
+    title: z.optional(stringSchema),
+    text: z.optional(stringSchema),
+    reason: z.optional(stringSchema),
+  }),
+  // The current session's live lists (M127): a list is absent where the
+  // backend keeps none, and the dialog says so per section.
+  z.object({
+    type: z.literal('sessionLists'),
+    tasks: z.optional(z.array(backgroundTaskRowSchema)),
+    hooks: z.optional(z.array(sessionHookRowSchema)),
+    plugins: z.optional(z.array(sessionPluginRowSchema)),
   }),
   // A local share file rendered read-only (M84, PLAN.md D49): the panel
   // shows it in a modal that can act on nothing. `exportedAt` is ISO 8601.
@@ -1166,7 +1404,7 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
   // the chip says it is unavailable rather than keep an old reading.
   z.strictObject({
     type: z.literal('resourceStatus'),
-    status: z.nullable(z.string().check(z.minLength(1), z.maxLength(RESOURCE_STATUS_MAX_CHARS))),
+    status: z.nullable(stringSchema.check(z.minLength(1), z.maxLength(RESOURCE_STATUS_MAX_CHARS))),
   }),
   // Show resources' open, for the document whose nonce it names; it acks the seq.
   z.strictObject({
@@ -1174,14 +1412,20 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     seq: resourceSeqSchema,
     nonce: documentNonceSchema,
   }),
+  // The Judge section's usage, for Account & usage (M98 lane FP). The same
+  // snapshot the Models panel validates. A subscription-only snapshot never
+  // asks for a charge; the host sends it, the dialog only renders it.
+  z.strictObject({ type: z.literal('judgeUsage'), usage: judgePanelSnapshotSchema }),
   // A message the host sent itself (M79: a plan's brief): the pending card,
   // as the composer's own Send would have made it. `turnAccepted` or
-  // `sendFailed` follows with the same `localId`.
+  // `sendFailed` follows with the same `localId`. `scheduled` (M88, D67
+  // item 15) marks a timed send's card, sent on its schedule.
   z.object({
     type: z.literal('briefSubmitted'),
     localId: stringSchema.check(z.minLength(1)),
     text: stringSchema,
     attachments: z.array(attachmentSchema),
+    scheduled: z.optional(booleanSchema),
   }),
   // The host accepted a sendMessage. Model API also returns its durable user-item ID.
   // `disposition` (M87, PLAN.md D66) is the backend's word for what became
@@ -1208,22 +1452,22 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
   // `attachmentAdded`; absent, the backend could not give them back.
   z.object({
     type: z.literal('queuedWithdrawn'),
-    localId: z.string().check(z.minLength(1)),
-    attachmentsKept: z.optional(z.boolean()),
+    localId: stringSchema.check(z.minLength(1)),
+    attachmentsKept: optionalBooleanSchema,
   }),
   // The host did not take it back (M87): the card stays, `reason` says why.
   z.object({
     type: z.literal('withdrawRefused'),
-    localId: z.string().check(z.minLength(1)),
-    reason: z.string(),
+    localId: stringSchema.check(z.minLength(1)),
+    reason: stringSchema,
   }),
   // M92e (PLAN.md D71): the prompt holds a detected secret, so nothing was
   // sent. The panel shows its dialog (Send anyway / Edit); the transcript
   // card already rendered is replaced by this redacted text.
   z.object({
     type: z.literal('secretPromptDetected'),
-    localId: z.string(),
-    redactedText: z.string(),
+    localId: stringSchema,
+    redactedText: stringSchema,
   }),
   // The command's admission result. Correlation protects a newer composer draft.
   z.object({
@@ -1246,7 +1490,7 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
   // `/handoff …`, and a refused confirm keeps the dialog.
   z.strictObject({
     type: z.literal('reportCommandResult'),
-    requestId: z.string(),
+    requestId: stringSchema,
     accepted: z.boolean(),
   }),
   z.object({
@@ -1271,11 +1515,11 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
   // opens the panel, and again when targets or defaults change.
   z.object({
     type: z.literal('schedulesSurface'),
-    workspaceKey: z.string(),
+    workspaceKey: stringSchema,
     targets: z.array(
       z.strictObject({
-        id: z.string(),
-        label: z.string(),
+        id: stringSchema,
+        label: stringSchema,
         target: scheduleTargetSchema,
         capability: scheduleSourceCapabilitySchema,
       }),
@@ -1283,6 +1527,9 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     defaultDraft: scheduleDraftSchema,
     nowMs: z.number(),
     initialView: z.enum(['list', 'timeline', 'editor']),
+    // Seed the editor with the composer's own text (M88, D67 item 15):
+    // the panel answers only while its composer holds a draft.
+    seedFromComposer: z.optional(booleanSchema),
   }),
   // The session's user-invocable skills (palette "Skills" group).
   z.object({ type: z.literal('skillList'), skills: z.array(skillOptionSchema) }),
@@ -1292,6 +1539,16 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('mentionResults'),
     requestId: numberSchema,
     items: z.array(mentionItemSchema),
+  }),
+  // The feedback dialog's answers, correlated by its `requestId`: the
+  // scrubbed preview, then the send's outcome or its refusal. Stale answers
+  // (a closed dialog's id) are dropped by the bridge.
+  z.object({ type: z.literal('feedbackPreview'), requestId: numberSchema, note: stringSchema }),
+  z.object({
+    type: z.literal('feedbackOutcome'),
+    requestId: numberSchema,
+    outcome: z.optional(stringSchema),
+    error: z.optional(stringSchema),
   }),
   z.object({
     type: z.literal('attachmentAdded'),
@@ -1348,7 +1605,7 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     eof: booleanSchema,
   }),
   // The host did not move or stop this task (M46): the row's button is free again.
-  z.object({ type: z.literal('taskRefused'), itemId: z.string() }),
+  z.object({ type: z.literal('taskRefused'), itemId: stringSchema }),
   // Git and pull requests (M71, PLAN.md D49): the panel's cards and forms.
   z.object({ type: z.literal('gitState'), state: gitStateSchema }),
   z.object({ type: z.literal('gitCommitForm'), form: commitFormSchema }),
@@ -1405,16 +1662,32 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     // still shows instead of waiting for a draft that never comes.
     session: z.int().check(z.gte(1)),
     revision: z.int().check(z.gte(0)),
-    description: z.string().check(z.maxLength(REPORT_DESCRIPTION_MAX_CHARS)),
+    description: stringSchema.check(z.maxLength(REPORT_DESCRIPTION_MAX_CHARS)),
     includeFacts: z.boolean(),
     includeEvents: z.boolean(),
     items: z.array(reportDraftItemSchema).check(z.maxLength(REPORT_RECENT_EVENT_COUNT + 1)),
-    title: z.string(),
-    text: z.string(),
-    hash: z.string().check(z.minLength(REPORT_HASH_HEX_CHARS), z.maxLength(REPORT_HASH_HEX_CHARS)),
+    title: stringSchema,
+    text: stringSchema,
+    hash: stringSchema.check(
+      z.minLength(REPORT_HASH_HEX_CHARS),
+      z.maxLength(REPORT_HASH_HEX_CHARS),
+    ),
     canUseVscodeReporter: z.boolean(),
     recordingUnavailable: z.boolean(),
+    // Nothing can connect (lane REPORTFLOW): the dialog offers the landing
+    // screen's own two actions above the form.
+    connectHint: z.boolean(),
+    // A rebuild that refused re-posts the previous draft with the failed
+    // choice's revision and this mark (lane REPORTFLOW R2): the dialog's
+    // own status line says the preview could not be updated. Absent on a
+    // fresh draft.
+    rebuildFailed: optionalBooleanSchema,
   }),
+  // The open found no draft to show (lane REPORTFLOW R2): the build refused
+  // after the snapshot, so the waiting dialog stops working and the
+  // transcript notice (already posted) says why. No session: no dialog owns
+  // this failure.
+  z.object({ type: z.literal('reportFailed') }),
   // What an export attempt answered (M93 lane W): lane P's outcome mapped
   // to fixed words, so the dialog states failures plainly with no raw
   // text. `issueFallback` (the over-long draft, copied with a paste note)
@@ -1425,10 +1698,13 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     // for another draft (edited since, or a dialog closed and reopened) is
     // never shown beside the current one.
     session: z.int().check(z.gte(1)),
-    hash: z.string().check(z.minLength(REPORT_HASH_HEX_CHARS), z.maxLength(REPORT_HASH_HEX_CHARS)),
+    hash: stringSchema.check(
+      z.minLength(REPORT_HASH_HEX_CHARS),
+      z.maxLength(REPORT_HASH_HEX_CHARS),
+    ),
     via: z.enum(REPORT_EXPORT_CHANNELS),
     ok: z.boolean(),
-    issueFallback: z.optional(z.boolean()),
+    issueFallback: optionalBooleanSchema,
     reason: z.optional(z.enum(REPORT_EXPORT_REASONS)),
   }),
   // The extension's `museSpark.estimate` command: focus the composer with
@@ -1444,6 +1720,28 @@ const hostToWebviewMessageSchema = z.discriminatedUnion('type', [
     accountId: z.optional(stringSchema),
     generation: z.optional(numberSchema),
   }),
+  // A workflow run paused or resumed through this panel (RLF-M47): the
+  // wire carries no paused state, so the host tells the card after an
+  // accepted pause or resume, and the card offers the other control.
+  z.object({
+    type: z.literal('workflowPaused'),
+    workflowRunId: stringSchema,
+    paused: booleanSchema,
+  }),
+  playbookEnvelopeSchema,
+  // M108 X: the developer owner's answers and pushed snapshots. `version`
+  // is the install's own, shown beside the page for the seven-click
+  // unlock; `reply` parses against the developer reply schema. `badge`
+  // carries the localized badge text because the header paints from
+  // startup English, which never carries the deferred developer group.
+  z.object({
+    type: z.literal('developerReply'),
+    version: stringSchema,
+    badge: z.nullable(stringSchema),
+    reply: z.unknown(),
+  }),
+  // M108 X: the palette's Developer options command opens the page.
+  z.object({ type: z.literal('openDeveloper') }),
 ])
 
 export type HostToWebviewMessage =

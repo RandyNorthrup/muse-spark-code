@@ -42,11 +42,46 @@ import ts from 'typescript'
 export const CLASSES = ['NARROW', 'REPORTED', 'SWALLOW', 'GENERIC', 'CLEANUP']
 
 /** A call that carries the error's kind into the record, redacted. */
-const REDACTING_FNS = new Set(['failureForLog', 'stderrForLog', 'wireWordForLog'])
+const REDACTING_FNS = new Set([
+  'failureForLog',
+  'stderrForLog',
+  'wireWordForLog',
+  // causeForLog (logText.ts), verified by reading: failureForLog plus only
+  // the error's token-shaped machine code word.
+  'causeForLog',
+  // Lane RLACP: internalFaultForLog unwraps `cause` chains and returns
+  // failureForLog's own words (a name or kind and code, never raw text),
+  // so it redacts exactly what failureForLog does.
+  'internalFaultForLog',
+  // Lane RLF-JUDGEFIX: errorNameForLog (core/logging.ts), verified by
+  // reading: the error's name, or a fixed phrase for a non-error. It
+  // never touches the message, so paths and accounts cannot pass; it is
+  // failureForLog's fallback branch, factored out for bundles that must
+  // not import the Muse Code backend's log text.
+  'errorNameForLog',
+])
 /** A call that records the failure under a fixed-vocabulary code. */
-const CODE_RECORD_FNS = new Set(['observeError', 'recordError', 'reportError'])
+const CODE_RECORD_FNS = new Set([
+  'observeError',
+  'recordError',
+  'reportError',
+  // Lane RLF-M104D: `showBridgeFailure` (webview/bridges/failure.ts),
+  // verified by reading: it makes the surface inert and shows one focused
+  // fixed-vocabulary localized alert (crashTitle + companionLaunchFailed);
+  // an unavailable carrier cannot receive its own error report, so the
+  // shown alert is the failure's record on a portable surface.
+  'showBridgeFailure',
+])
 /** A `report(x, error)`-shaped call posts the failure to the host's record. */
-const ERROR_SINK_FNS = new Set(['report', 'notify', 'record'])
+const ERROR_SINK_FNS = new Set([
+  'report',
+  'notify',
+  'record',
+  // Lane RLACP: an `onError` error port counts only when the error itself
+  // is passed (a fixed value without it still fails), the same bar as the
+  // other sinks.
+  'onError',
+])
 /**
 A formatter whose result reaches the failure record with the error: the
 webview's M39 host channel (`postMessage(webviewErrorReport(source, error))`).
@@ -122,9 +157,30 @@ function calleeName(expression) {
   return ts.isPropertyAccessExpression(target) ? target.name.text : undefined
 }
 
+/**
+The team scheduler's failure port, verified by reading its production
+binding: `SchedulerDependencies.failure` (teamPool.ts) and
+`TeamSchedulingDeps.failure` (teamScheduling.ts) are bound in teamHost.ts
+to `deps.log.warn(describeError(error))`, and describeError passes the
+message through redactSecrets. Scoped to `deps`/`this.deps` receivers with
+the error itself passed, the same bar as the other sinks, so an unrelated
+`failure()` cannot bless a handler.
+*/
+function isFailurePortCall(node, binding) {
+  if (!ts.isCallExpression(node)) return false
+  const target = unparen(node.expression)
+  if (!ts.isPropertyAccessExpression(target) || target.name.text !== 'failure') return false
+  const receiver = unparen(target.expression)
+  const isDepsReceiver =
+    (ts.isIdentifier(receiver) && receiver.text === 'deps') ||
+    (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'deps')
+  return isDepsReceiver && node.arguments.some((argument) => carriesCause(argument, binding))
+}
+
 /** A call that funnels the error into a sink: `report(kind, error)`. */
 function isErrorSinkCall(node, binding) {
   if (!ts.isCallExpression(node)) return false
+  if (isFailurePortCall(node, binding)) return true
   const name = calleeName(node.expression)
   if (name === undefined) return false
   if (ERROR_SINK_FNS.has(name))
@@ -191,6 +247,10 @@ const SAFE_ERROR_FNS = new Set([
   'errorKind',
   'errorName',
   'codeOf',
+  // `usageFailureForLog` (core/usage/failures.ts) returns only a fixed
+  // known word, `wireWordForLog` of the error's `.code`, or a fixed
+  // fallback; a message carrying a path or content never matches.
+  'usageFailureForLog',
 ])
 
 /** A logger call (`log.warn(...)`, never `console.*`). */
@@ -224,11 +284,7 @@ function isRawErrorLog(node, binding) {
   }
   const collect = (current, inside) => {
     if (ts.isIdentifier(current) && current.text === binding) {
-      if (inside) {
-        redacted.add(true)
-      } else {
-        redacted.add(false)
-      }
+      redacted.add(inside)
       return
     }
     if (!inside && ts.isCallExpression(current)) {
@@ -714,8 +770,7 @@ export function checkBaseline(entries, baseline) {
     accepted.set(key, (accepted.get(key) ?? 0) + 1)
   }
   for (const entry of entries) {
-    if (entry.class !== 'SWALLOW' && entry.class !== 'GENERIC' && entry.class !== 'CLEANUP')
-      continue
+    if (!['SWALLOW', 'GENERIC', 'CLEANUP'].includes(entry.class)) continue
     const key = JSON.stringify([entry.file, entry.class, entry.identity])
     const remaining = accepted.get(key) ?? 0
     if (remaining === 0)

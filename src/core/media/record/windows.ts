@@ -12,13 +12,16 @@ import {
 import { UI_TEXT, fill } from '../../../shared/l10n/text'
 import { mediaInfoSchema, screenRecordingOptionsSchema } from '../../../shared/media'
 import type { MediaInfo } from '../../../shared/media'
-import { recordingNotFound, windowsRecordingPlaces } from './driver'
+import { recordingNotFound, windowsRecordingPlaces } from './latest'
 import type {
   ScreenRecordingDriver,
   ScreenRecordingOptions,
   ScreenRecordingResult,
   ScreenRecordingRun,
 } from './driver'
+
+/** The Windows helper's own output bound. */
+export const WINDOWS_RECORDING_HELPER_MAX_BYTES = MEDIA_MAX_UPLOAD_MIB * MEDIA_FILE_ID_MIN_BYTES
 
 const helperFrame = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('recording') }),
@@ -85,7 +88,7 @@ function unavailable(): string {
 Whether the removal failure is a lock a scanner may still hold: busy,
 denied, or not yet empty. Anything else is not worth the bounded wait.
 */
-function isRemoveRetriable(error: unknown): boolean {
+export function isRemoveRetriable(error: unknown): boolean {
   return (
     isErrno(error, 'EBUSY') ||
     isErrno(error, 'EPERM') ||
@@ -100,16 +103,24 @@ function isErrno(error: unknown, code: string): boolean {
 
 export function windowsScreenRecorder(deps: WindowsRecorderDeps): WindowsScreenRecorder {
   let active: ScreenRecordingRun | undefined
-  const remove = async (directory: string) => {
-    for (let attempt = 1; ; attempt++) {
+  const remove = async (directory: string, isCancelled: () => boolean) => {
+    for (let attempt = 1; ; attempt += 1) {
       try {
         await deps.removeDirectory(directory)
         return
       } catch (error: unknown) {
-        // Already removed is done. A scanner's lock retries bounded; any
-        // other failure surfaces at once instead of burning the attempts.
+        // Already removed is done. A scanner's lock retries until the
+        // directory is gone, the person's cancel ends the wait, or the
+        // attempts run out (safety limit, D121 clarification,
+        // RLF-SAFELIMITS); then the real error surfaces with its kind.
+        // Any other failure surfaces at once with its cause.
         if (isErrno(error, 'ENOENT')) return
-        if (!isRemoveRetriable(error) || attempt >= SCREEN_RECORDING_REMOVE_ATTEMPTS) throw error
+        if (
+          !isRemoveRetriable(error) ||
+          isCancelled() ||
+          attempt >= SCREEN_RECORDING_REMOVE_ATTEMPTS
+        )
+          throw error
         await new Promise<void>((resolve) => setTimeout(resolve, SCREEN_RECORDING_REMOVE_RETRY_MS))
       }
     }
@@ -139,7 +150,7 @@ export function windowsScreenRecorder(deps: WindowsRecorderDeps): WindowsScreenR
     if (
       !Number.isSafeInteger(deps.maxBytes) ||
       deps.maxBytes <= 0 ||
-      deps.maxBytes > MEDIA_MAX_UPLOAD_MIB * MEDIA_FILE_ID_MIN_BYTES ||
+      deps.maxBytes > WINDOWS_RECORDING_HELPER_MAX_BYTES ||
       (options !== undefined && !screenRecordingOptionsSchema.safeParse(options).success)
     )
       return refused(unavailable())
@@ -318,10 +329,10 @@ export function windowsScreenRecorder(deps: WindowsRecorderDeps): WindowsScreenR
       if (isCancelled()) end(true)
       let cleanup: Promise<void> | undefined
       // Share in-flight/successful cleanup, but let a later discard retry a
-      // failure after a scanner's lock has outlasted the bounded attempts.
+      // failure the person's cancel left behind.
       const removePreview = async () => {
         try {
-          await remove(outputDirectory)
+          await remove(outputDirectory, isCancelled)
         } catch (error) {
           cleanup = undefined
           throw error
@@ -376,7 +387,7 @@ export function windowsScreenRecorder(deps: WindowsRecorderDeps): WindowsScreenR
     } catch {
       unsubscribe?.()
       active = undefined
-      if (directory !== undefined) await remove(directory)
+      if (directory !== undefined) await remove(directory, isCancelled)
       return refused(unavailable())
     }
   }

@@ -20,6 +20,7 @@ import {
   MUSE_TRUST_WORKSPACE_ARG,
 } from '../../../shared/constants'
 import { reportForStop, type WorkerReportOutcome } from './report'
+import { isWonderTierModel, wonderTierRefusal } from '../../../shared/wonderTier'
 import {
   assertWorkerRoot,
   recheckWorkerRoot,
@@ -54,15 +55,17 @@ capture, research §4.7), so Muse Code itself refuses that worker's file
 writes and shell. A trusted workspace loads its rules and skills.
 `isContributorMode` is the person's own Muse Code settings
 (`contributor_mode_enabled`); absent reads as off, never defaulted on.
-@unwired M96 worker serve arguments
+`postureArgs` are the editor's own sandbox flags, placed after `serve`.
 */
 export function workerServeArgs(
   kind: MuseWorkerHostKind,
   isTrusted: boolean,
   isContributorMode = false,
+  postureArgs: readonly string[] = [],
 ): readonly string[] {
   return [
     ...MUSE_SERVE_ARGS,
+    ...postureArgs,
     ...(kind === 'readOnly' ? [MUSE_DISABLE_WRITE_ARG, MUSE_DISABLE_SHELL_ARG] : []),
     ...(isContributorMode ? [MUSE_CONTRIBUTOR_MODE_ARG, MUSE_CONTRIBUTOR_MODE_ON] : []),
     isTrusted ? MUSE_TRUST_WORKSPACE_ARG : MUSE_DISABLE_SHELL_ARG,
@@ -150,6 +153,9 @@ export async function buildWorkerSessionConfig(input: {
   readonly approvalMode: ApprovalMode
   readonly mcpServers: Readonly<Record<string, SessionMcpServer>>
 }> {
+  // A Wonder-tier id named by the pool is refused before any session
+  // starts (RLF-WONDER): no request is sent for it as a standard model.
+  if (isWonderTierModel(input.modelId)) throw new Error(wonderTierRefusal(input.modelId))
   const grant = await assertWorkerRoot({ ...input, folder: input.task.folder })
   userServerExclusion(input.exclusiveUserServers)
   return {
@@ -167,8 +173,12 @@ export type MuseWorkerApprovalRequest =
   | { readonly kind: 'writeFile'; readonly path: string }
   | { readonly kind: 'other'; readonly tool: string }
 
-/** `deny` is answered without asking; `askUser` becomes the user's labelled card. */
-export type MuseWorkerApprovalAnswer = 'deny' | 'askUser'
+/**
+`deny` is answered without asking; `askUser` becomes the user's labelled card;
+`allow` is the team's own `run_checks`, the person's configured commands, answered
+yes once without asking.
+*/
+export type MuseWorkerApprovalAnswer = 'deny' | 'askUser' | 'allow'
 
 export interface MuseCodeWorkerDeps {
   readonly task: WorkerTask
@@ -190,7 +200,6 @@ Runs one Muse Code worker's task: a session per task on the window's team
 host (the read-only host for a `read-only` role, never the
 conversation's), in the task's folder, with the bridge's servers. The
 worker ends its last message with the `muse-team-report` block.
-@unwired M96 Muse worker runner
 */
 export async function runMuseCodeWorker(deps: MuseCodeWorkerDeps): Promise<{
   readonly sessionId: string

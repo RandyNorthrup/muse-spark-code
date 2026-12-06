@@ -1,3 +1,5 @@
+import { hardwareStop, type HardwareStop } from '../../core/maker/guard/hardwareCommands'
+import type { HardwareContext } from '../../core/maker/guard/httpCommands'
 // The file system and shell the Model API tool harness runs on (M7): the
 // workspace's own files through node:fs, the file listing through the same
 // lister the @-mention index uses (so .gitignore applies), and one shell
@@ -27,6 +29,7 @@ import type {
   ShellTimeLimit,
   ToolIo,
 } from '../../core/backends/modelapi/tools'
+import { wireWordForLog } from '../../core/logging'
 import { setLongTimeout, startStillWaiting, stillWaitingText } from '../../core/timeouts'
 import type { ToolImageIo } from '../../core/toolImages'
 import {
@@ -38,15 +41,18 @@ import {
   HOOK_OUTPUT_MAX_BYTES,
   HOOK_STDIN_MAX_BYTES,
   MEDIA_READ_MAX_BYTES,
+  MAKER_STOP_DEADLINE_MS,
   UI_TEXT,
   MODEL_TEXT,
   PDF_HEADER_WINDOW_BYTES,
+  RUNTIME_MAKER_AGENT_SHELL,
   SEARCH_TIMEOUT_MS,
   SHELL_DRAIN_GRACE_MS,
   SHELL_OUTPUT_MAX_CHARS,
   type TERMINAL_ENV_KEYS,
   TOOL_FILE_MAX_BYTES,
   TOOL_FILE_MAX_MIB,
+  WINDOWS_POWERSHELL_COMMAND_ARGS,
   WINDOWS_POWERSHELL_RELATIVE_PATH,
   WINDOWS_POWERSHELL_UTF8_PREAMBLE,
 } from '../../shared/constants'
@@ -62,6 +68,7 @@ import {
   shellEnvironment,
   hookEnvironment,
   resolveExecutable,
+  noWorkspaceChildEnvironment,
   workspaceChildEnvironment,
 } from '../../core/execGuard'
 import { fileReadIdentity } from '../../core/fs/fileIdentity'
@@ -79,7 +86,12 @@ import { withoutCredentials } from '../../core/credentialEnvironment'
 import { powerShellQuoted } from '../../core/shellQuote'
 import { fill, uiLocale } from '../../shared/l10n/text'
 import { canonicalPath } from '../canonicalPath'
-import { foldersMade, writeFileAtomically, writeFileIfUnchanged } from '../fsAtomic'
+import {
+  foldersMade,
+  renameReplacing,
+  writeFileAtomically,
+  writeFileIfUnchanged,
+} from '../fsAtomic'
 import { spawnMcpJob } from './mcpJobLaunch'
 import { joinStatement, newShellJob } from './shellJob'
 import { resourceEnvironment, type ResourceLease } from '../../core/resources/launch'
@@ -153,6 +165,7 @@ export async function runResourceCommand(
 }
 
 export interface ToolIoDeps {
+  readonly hardwareContext?: () => HardwareContext
   /** Lazy, per-session broker route supplied by the registered requester owner. */
   readonly vault?: (() => Promise<VaultExecService>) | undefined
   readonly platform: NodeJS.Platform
@@ -252,7 +265,63 @@ export function searchOnWorker(
 const ENOENT = 'ENOENT'
 const BASH = 'bash'
 const POWERSHELL = 'powershell'
+/** The end of a Windows PowerShell hook line: the hook's own exit code, else 1 (never a success it did not report). */
+const HOOK_EXIT_TRAILER =
+  '$__hookok = $?; $__hookcode = $LASTEXITCODE; if ($__hookok) { exit 0 }; if ($__hookcode) { exit $__hookcode }; exit 1'
 const PATH_VARIABLE = 'PATH'
+// curl's own --fail exit for an HTTP error; a Stop answered without 2xx reports it too.
+const CURL_HTTP_ERROR_EXIT = 22
+
+/**
+On Windows a governed hook starts through the native job launcher, as a
+bounded CLI command does (`runResourceCommand`): no PowerShell is started for
+it, and the launcher's job is the tree the governor reads. Undefined where no
+governor is configured or the launcher is unavailable: PowerShell then joins
+the job first and starts cmd.exe. The launcher is checked before every launch
+(a changed helper is refused and never runs), and a refusal gives the admitted
+lease back.
+*/
+async function governedHookLauncher(
+  platform: NodeJS.Platform,
+  resource: ResourceLease | undefined,
+): Promise<Awaited<ReturnType<typeof resourceWindowsJob>>> {
+  if (resource === undefined || platform !== 'win32') return undefined
+  try {
+    const launcher = await resourceWindowsJob()
+    await launcher?.verify()
+    return launcher
+  } catch (error: unknown) {
+    resource.complete(true)
+    throw error
+  }
+}
+
+/**
+A hook's launch arguments. The command itself uses cmd, as Muse Code does.
+PowerShell reports only 0 or 1 for a `-Command` that ends in a failed native
+command, so its line ends by exiting with the hook's own code (a hook that
+exits 2 blocks its event, as it does everywhere else): `$?` first, then
+`$LASTEXITCODE`, and anything else fails as 1.
+*/
+function hookArguments(
+  platform: NodeJS.Platform,
+  command: string,
+  hookProgram: string,
+  isNative: boolean,
+  job: ShellJob | undefined,
+  isGoverned: boolean,
+): readonly string[] {
+  if (isNative) return ['/D', '/S', '/C', `"${command}"`]
+  return platform === 'win32'
+    ? shellArguments(
+        platform,
+        `& ${powerShellQuoted(hookProgram)} /D /S /C ${powerShellQuoted(command)}; ${HOOK_EXIT_TRAILER}`,
+        job,
+        isGoverned,
+      )
+    : ['-c', command]
+}
+
 function isMissingFile(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === ENOENT
 }
@@ -383,12 +452,11 @@ export function shellArguments(
   isFenced = false,
 ): readonly string[] {
   if (platform === 'win32')
+    // The shared argument list: one way to start Windows PowerShell. The
+    // command is inline (`-Command`, no script file), so the process-scope
+    // `-ExecutionPolicy Bypass` it carries changes nothing on the machine.
     return [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-Command',
+      ...WINDOWS_POWERSHELL_COMMAND_ARGS,
       `${job === undefined ? '' : joinStatement(job, isGoverned)}${WINDOWS_POWERSHELL_UTF8_PREAMBLE}${command}`,
     ]
   return isFenced ? ['--noprofile', '--norc', '-c', command] : ['-lc', command]
@@ -618,6 +686,89 @@ export function toolImagePreviewIo(
   }
 }
 
+export function createHardwareStopRunner(
+  deps: Pick<ToolIoDeps, 'platform' | 'systemRoot' | 'log'>,
+): (stop: HardwareStop) => Promise<ShellResult> {
+  return (stop) => runHardwareStop(deps, stop)
+}
+
+async function runHardwareStop(
+  deps: Pick<ToolIoDeps, 'platform' | 'systemRoot' | 'log'>,
+  stop: HardwareStop,
+): Promise<ShellResult> {
+  if (stop.kind === 'serial') {
+    // An open or write the device never finishes cannot hold Stop's caller: past
+    // the deadline delivery is unconfirmed, and a late handle still writes and closes.
+    const delivery = (async () => {
+      const port = await open(stop.address, 'w')
+      try {
+        await port.writeFile(Buffer.from(stop.payload, 'latin1'))
+      } finally {
+        await port.close()
+      }
+      return true
+    })()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const isDelivered = await Promise.race([
+        delivery,
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(false)
+          }, MAKER_STOP_DEADLINE_MS)
+        }),
+      ])
+      if (!isDelivered)
+        return {
+          stdout: '',
+          stderr: 'Stop delivery timed out',
+          exitCode: null,
+          isTimedOut: true,
+          isCancelled: false,
+        }
+    } finally {
+      clearTimeout(timer)
+    }
+    return { stdout: '', stderr: '', exitCode: 0, isTimedOut: false, isCancelled: false }
+  }
+  const file =
+    deps.platform === 'win32'
+      ? path.win32.join(deps.systemRoot ?? '', 'System32', 'curl.exe')
+      : '/usr/bin/curl'
+  if (!(deps.platform === 'win32' ? path.win32 : path.posix).isAbsolute(file))
+    return unstartedShell('Absolute Stop transport unavailable')
+  const nullDevice = deps.platform === 'win32' ? 'NUL' : '/dev/null'
+  // A redirect is never followed and exits 0 under --fail, so delivery is
+  // confirmed only by the 2xx status --write-out prints; the body is discarded
+  // so stdout carries nothing else (D83).
+  const result = await runCommand({
+    file,
+    args: [
+      '-q',
+      '--config',
+      nullDevice,
+      '--noproxy',
+      '*',
+      '--fail',
+      '--output',
+      nullDevice,
+      '--write-out',
+      '%{http_code}',
+      '-X',
+      'POST',
+      stop.address,
+    ],
+    cwd: process.cwd(),
+    env: noWorkspaceChildEnvironment(deps.platform, {}, realpathSync),
+    timeoutMs: MAKER_STOP_DEADLINE_MS,
+    signal: undefined,
+    tree: { platform: deps.platform, systemRoot: deps.systemRoot, log: deps.log },
+  })
+  return result.exitCode === 0 && !/^2\d\d$/.test(result.stdout)
+    ? { ...result, exitCode: CURL_HTTP_ERROR_EXIT }
+    : result
+}
+
 export function createToolIo(deps: ToolIoDeps): ToolIo {
   // Shells and hooks run with the workspace as their working directory, so
   // their interpreters are resolved outside it (resolved through links).
@@ -636,6 +787,41 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
   )
   const hasUnsavedChanges = (absolutePath: string) =>
     deps.unsavedFiles().some((open) => isSamePath(open, absolutePath, deps.platform))
+  // The byte-range file execution (dist/toolRange.js, D6): the windowed
+  // reader and the streaming splice live in their own chunk, loaded on the
+  // first range addressed call, so whole-file turns never carry them. Each
+  // caller fails its own safe way: a bundle that cannot load refuses the
+  // call that needed it with the chunk named, never a silent fallback.
+  // Loaded once per ToolIo: a load that failed is not kept, so the next
+  // range call tries again.
+  let rangeLoad: Promise<Required<Pick<ToolIo, 'readFileRange' | 'spliceFileRange'>>> | undefined
+  async function fileRangeIo(): Promise<
+    Required<Pick<ToolIo, 'readFileRange' | 'spliceFileRange'>>
+  > {
+    rangeLoad ??= (async () => {
+      const entry = await import('./toolRangeEntry.js')
+      return entry.createFileRangeIo({
+        uiText: UI_TEXT,
+        uiLocale: uiLocale(),
+        platform: deps.platform,
+        sleep: pause,
+        checkOpenedFile: (absolutePath, file, expectedCanonicalPath) =>
+          checkedOpenedFile(absolutePath, file, expectedCanonicalPath, deps.platform),
+        isMissingFile,
+        renameReplacing,
+        hasUnsavedChanges,
+        assertWorkspaceCurrent: deps.assertWorkspaceCurrent,
+      })
+    })()
+    try {
+      return await rangeLoad
+    } catch (error) {
+      rangeLoad = undefined
+      const name = error instanceof Error ? wireWordForLog(error.name) : 'unknown'
+      deps.log(`toolRange.js failed (${name})`)
+      throw new Error(UI_TEXT.toolRangeUnavailable, { cause: error })
+    }
+  }
   const configuredHookShell = deps.env()['SHELL']
   const hookProgram = hookProgramFor(deps, configuredHookShell, lookupWorkspace)
   // Each call's child environment is guarded for the workspace it runs in.
@@ -806,6 +992,61 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
       }
       return decodeText(bytes, absolutePath)
     },
+    // The size without the bytes, for range addressing.
+    async fileSize(absolutePath, expectedCanonicalPath) {
+      let file: FileHandle
+      try {
+        file = await open(absolutePath, 'r')
+      } catch (error: unknown) {
+        if (isMissingFile(error)) {
+          return
+        }
+        throw error
+      }
+      try {
+        await checkedOpenedFile(absolutePath, file, expectedCanonicalPath, deps.platform)
+        const metadata = await file.stat()
+        return metadata.size
+      } finally {
+        await file.close()
+      }
+    },
+    // One byte window of a file of any size, with the file's size, mtime
+    // and text shape, so reads and edits reach past the whole-read cap by
+    // range. The implementation loads with dist/toolRange.js on the first
+    // range addressed call; a bundle that cannot load refuses this call
+    // with the chunk named.
+    async readFileRange(absolutePath, expectedCanonicalPath, range, signal) {
+      const rangeIo = await fileRangeIo()
+      return await rangeIo.readFileRange(absolutePath, expectedCanonicalPath, range, signal)
+    },
+    // Replace bytes `[start, end)` of the file with `replacement`,
+    // streaming the rest through a temporary file so a range edit never
+    // loads the whole file. The implementation loads with dist/toolRange.js
+    // on the first range addressed call; a bundle that cannot load refuses
+    // this call with the chunk named.
+    async spliceFileRange(
+      absolutePath,
+      expectedCanonicalPath,
+      expected,
+      start,
+      end,
+      replacement,
+      options,
+      signal,
+    ) {
+      const rangeIo = await fileRangeIo()
+      return await rangeIo.spliceFileRange(
+        absolutePath,
+        expectedCanonicalPath,
+        expected,
+        start,
+        end,
+        replacement,
+        options,
+        signal,
+      )
+    },
     async readBytes(absolutePath, maxBytes, expectedCanonicalPath, signal, observeSource) {
       try {
         const read = await readBoundedFile(
@@ -956,6 +1197,7 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
     searchFiles: (job, signal) =>
       searchOnWorker(deps.searchWorkerPath, job, SEARCH_TIMEOUT_MS, signal),
     realPath: canonicalPath,
+    runHardwareStop: createHardwareStopRunner(deps),
     async runShell(
       command,
       cwd,
@@ -967,6 +1209,15 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
       resourceKind = 'toolShell',
     ) {
       if (command.includes('secret://')) return unstartedShell(UI_TEXT.vault.noAccess)
+      const context = deps.hardwareContext?.()
+      if (context?.isHardwareWorkspace === true) {
+        const stop = hardwareStop(
+          command,
+          deps.platform === 'win32' ? 'powershell' : 'bash',
+          context,
+        )
+        if (stop !== undefined) return await runHardwareStop(deps, stop)
+      }
       if (interpreter === undefined) {
         const missing = deps.platform === 'win32' ? 'Windows PowerShell' : BASH
         return unstartedShell(`${missing} was not found on the absolute entries of PATH`)
@@ -983,11 +1234,10 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
       }
       const job = assembly === undefined ? undefined : newShellJob(assembly)
       resource = await prepareResourceJob(resource, job)
-      try {
-        assertCanRun?.()
-      } catch {
+      const refusal = entryRefusal(assertCanRun)
+      if (refusal !== undefined) {
         resource?.complete(true)
-        // No workspace process has started; cancellation is proven at this boundary.
+        // No workspace process has started; retain the owner's no-entry refusal.
         return refusedShellEntry()
       }
       const isFenced = !isInteractive || (deps.agentFence?.() ?? true)
@@ -996,7 +1246,7 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
         args: shellArguments(deps.platform, command, job, resource !== undefined, isFenced),
         cwd,
         env: shellEnvironment(
-          deps.env(),
+          isInteractive ? deps.env() : { ...deps.env(), [RUNTIME_MAKER_AGENT_SHELL]: '1' },
           deps.platform,
           deps.systemRoot,
           isInteractive ? (deps.passEnvironmentVariables?.() ?? []) : [],
@@ -1010,6 +1260,7 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
         tree: { platform: deps.platform, systemRoot: deps.systemRoot, log: deps.log },
         job,
         resource,
+        assertCanStart: assertCanRun,
       })
     },
     ...(deps.vault && {
@@ -1048,7 +1299,15 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
         }
       },
     }),
-    async runHook(command, payload, cwd, timeoutMs, signal, extraEnvNames) {
+    async runHook(
+      command,
+      payload,
+      cwd,
+      timeoutMs,
+      signal,
+      extraEnvNames,
+      assertCanStart?: () => void,
+    ) {
       // dispatchHooks enforces this too. Keep the adapter bounded when it is
       // called directly, before any hook subprocess starts.
       if (Buffer.byteLength(payload) > HOOK_STDIN_MAX_BYTES) {
@@ -1058,20 +1317,21 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
       if (hookProgram === undefined || file === undefined) {
         return unstartedShell('Hook shell is unavailable')
       }
-      const assembly = deps.platform === 'win32' ? await deps.shellJobAssembly?.() : undefined
-      const job = assembly === undefined ? undefined : newShellJob(assembly)
       let resource = await admitResource('hook', signal)
-      // On Windows PowerShell joins the job first, then starts cmd.exe with
-      // the configured command. The command itself uses cmd, as Muse Code does.
-      const args =
-        deps.platform === 'win32'
-          ? shellArguments(
-              deps.platform,
-              `& ${powerShellQuoted(hookProgram)} /D /S /C ${powerShellQuoted(command)}`,
-              job,
-              resource !== undefined,
-            )
-          : ['-c', command]
+      const nativeJob = await governedHookLauncher(deps.platform, resource)
+      const assembly =
+        nativeJob === undefined && deps.platform === 'win32'
+          ? await deps.shellJobAssembly?.()
+          : undefined
+      const job = assembly === undefined ? undefined : newShellJob(assembly)
+      const args = hookArguments(
+        deps.platform,
+        command,
+        hookProgram,
+        nativeJob !== undefined,
+        job,
+        resource !== undefined,
+      )
       resource = await prepareResourceJob(resource, job)
       // Lane K: the hook-process start shared by every session and the
       // lazy window/Tab bundles, held in the lazily loaded hook runtime so
@@ -1092,7 +1352,7 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
       }
       try {
         return await runCommand({
-          file,
+          file: nativeJob === undefined ? file : hookProgram,
           args,
           cwd,
           env: hookEnvironment(deps.env(), deps.platform, extraEnvNames, workspaceFor(cwd)),
@@ -1101,8 +1361,11 @@ export function createToolIo(deps: ToolIoDeps): ToolIo {
           tree: { platform: deps.platform, systemRoot: deps.systemRoot, log: deps.log },
           job,
           resource,
+          nativeJob,
+          isVerbatim: nativeJob !== undefined,
           stdin: payload,
           maxOutputBytes: HOOK_OUTPUT_MAX_BYTES,
+          assertCanStart,
         })
       } finally {
         release()
@@ -1160,6 +1423,8 @@ export class BoundedText {
 
 export interface CommandRun {
   readonly nativeJob?: Awaited<ReturnType<typeof resourceWindowsJob>>
+  /** With `nativeJob`: `args` are the command line verbatim (a `cmd.exe /S /C` line), not quoted one by one. */
+  readonly isVerbatim?: boolean | undefined
   readonly maxOutputChars?: number | undefined
   readonly resource?: ResourceLease | undefined
   readonly file: string
@@ -1195,6 +1460,8 @@ export interface CommandRun {
   readonly hasExternalTimeout?: boolean
   /** Per-stream byte ceiling, killing the tree when crossed. */
   readonly maxOutputBytes?: number | undefined
+  /** Last synchronous fence, after args/env preparation and immediately before native spawn. */
+  readonly assertCanStart?: (() => void) | undefined
 }
 
 /** The spawned process, or the Error spawn threw before any process existed. */
@@ -1217,7 +1484,7 @@ function startProcess(run: CommandRun) {
             args: run.args,
             cwd: run.cwd,
             env: resourceEnvironment(run.env, run.resource),
-            isVerbatim: false,
+            isVerbatim: run.isVerbatim === true,
             resource: run.resource,
             log: run.tree.log,
           })
@@ -1225,6 +1492,20 @@ function startProcess(run: CommandRun) {
     return child
   } catch (error: unknown) {
     return error instanceof Error ? error : new Error(String(error), { cause: error })
+  }
+}
+
+/**
+The owner's final admission, captured as data: a throw is the documented
+no-entry refusal, so the caller settles with `refusedShellEntry` and starts
+nothing instead of treating a refusal as a process failure.
+*/
+function entryRefusal(assert: (() => void) | undefined): { readonly cause: unknown } | undefined {
+  try {
+    assert?.()
+    return undefined
+  } catch (error: unknown) {
+    return { cause: error }
   }
 }
 
@@ -1251,6 +1532,11 @@ export function runCommand(run: CommandRun): Promise<ShellResult> {
       return
     }
     const startedAt = Date.now()
+    const refusal = entryRefusal(run.assertCanStart)
+    if (refusal !== undefined) {
+      resolve(refusedShellEntry())
+      return
+    }
     const child = startProcess(run)
     if (child instanceof Error) {
       run.resource?.complete(true)
@@ -1275,7 +1561,7 @@ export function runCommand(run: CommandRun): Promise<ShellResult> {
       kill ??= (async () => {
         try {
           if (run.terminateTree) await run.terminateTree(child)
-          else await killTree(child, run.tree, startedAt, run.job, run.resource)
+          else await killTree(child, run.tree, startedAt, run.job, run.resource, run.signal)
         } catch (error: unknown) {
           // A feeder's failed containment returns no output (M109); a refused
           // registered stop settles as a failure (M107).

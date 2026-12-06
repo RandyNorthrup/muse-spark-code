@@ -12,7 +12,8 @@ import { realpathSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { UI_TEXT } from '../../../shared/constants'
-import { compileJob, jobFileName, type JobBuild } from '../../backend/jobBuild'
+import { compileJob } from '../../backend/jobBuild'
+import { jobFileName, type JobBuild } from '../../backend/staleJobs'
 import { isResourcePaused } from '../../../core/resources/launch'
 
 const build: JobBuild = {
@@ -65,6 +66,8 @@ export async function windowsVaultExecutable(deps: {
     const compile = async () => {
       const prepare = async (parent: string) => {
         const directory = path.join(parent, `vault-helper-${randomUUID()}`)
+        // Inline `-EncodedCommand`, no script file: the execution policy does
+        // not gate it, so this launch does not use the shared Bypass list.
         await runCompiler(
           powershell.file,
           [

@@ -142,6 +142,41 @@ describe('M80 args (A1–A10, F1)', () => {
     const search: PaidUseRequest = { feature: 'webSearch', priceUsd: Usd.from(1).toAmount() }
     expect(isHeadlessPaidUseAllowed(rich, richUsd, false, search, false)).toBe(false)
   })
+  // The per-server opt-out from MCP deferral, for one run: a list, as --untrusted-file is.
+  it('takes the MCP servers that always load, repeated, through the real command line', () => {
+    const parsed = parseCommandLine([
+      'exec',
+      '--backend',
+      'modelApi',
+      '--max-budget-usd',
+      '1',
+      '--mcp-defer-tokens',
+      '100',
+      '--mcp-always-load',
+      'github',
+      '--mcp-always-load',
+      'slack',
+      'task',
+    ])
+    if (parsed.command !== 'exec') throw new Error('exec did not parse')
+    expect(parsed.options.mcpAlwaysLoad).toEqual(['github', 'slack'])
+    expect(parsed.options.mcpDeferTokens).toBe(100)
+    // What the run's agent is built from carries the list on.
+    expect(serveOptionsFor(parsed.options).mcpAlwaysLoad).toEqual(['github', 'slack'])
+  })
+
+  it('refuses an always-load flag off the Model API, and one with no name', () => {
+    const museCode = parseExec({ backend: 'museCode', 'mcp-always-load': ['github'] }, ['task'])
+    expect(museCode.ok).toBe(false)
+    const values = { backend: 'modelApi', 'max-budget-usd': '1' }
+    expect(parseExec({ ...values, 'mcp-always-load': [' '] }, ['task'])).toEqual({
+      ok: false,
+      reason: fill(UI_TEXT.execServerNameEmpty, { flag: '--mcp-always-load' }),
+    })
+    const plain = parseExec(values, ['task'])
+    expect(plain.ok && plain.options.mcpAlwaysLoad).toEqual([])
+  })
+
   it('M106 accepts a schema file only on the bounded Model API path and omits the unused option', () => {
     const values = { backend: 'modelApi', 'max-budget-usd': '1' }
     const plain = parseExec(values, ['task'])
@@ -294,18 +329,20 @@ describe('M80 args (A1–A10, F1)', () => {
   ])('A4–A7 refuse unsafe/conflicting/unknown options %j', (values) => {
     expect(parseExec(values, ['hi']).ok).toBe(false)
   })
-  it('keeps the policy cap without the flag and refuses a value above it at parsing', () => {
+  it('keeps the policy cap without the flag and leaves the model ceiling to the run', () => {
     const base = { backend: 'modelApi', 'max-budget-usd': '1' }
     const plain = parseExec(base, ['hi'])
     if (!plain.ok) throw new Error(plain.reason)
     expect(plain.options.maxOutputTokens).toBeUndefined()
     const lowered = parseExec({ ...base, 'max-output-tokens': '2000' }, ['hi'])
     expect(lowered.ok && lowered.options.maxOutputTokens).toBe(2000)
-    expect(parseExec({ ...base, 'max-output-tokens': '32768' }, ['hi']).ok).toBe(true)
-    expect(parseExec({ ...base, 'max-output-tokens': '32769' }, ['hi'])).toEqual({
-      ok: false,
-      reason: fill(UI_TEXT.execOutputCapExceeded, { cap: '32768' }),
-    })
+    // D121: parsing sets no ceiling of ours — the selected model's own
+    // maximum refuses a larger value where the model is known (the run's
+    // output cap), so Meta's 131,072 and beyond all parse here.
+    for (const value of ['32768', '131072', '200000']) {
+      const parsed = parseExec({ ...base, 'max-output-tokens': value }, ['hi'])
+      expect(parsed.ok && parsed.options.maxOutputTokens).toBe(Number(value))
+    }
     for (const bad of ['0', '1.5', 'many'])
       expect(parseExec({ ...base, 'max-output-tokens': bad }, ['hi'])).toEqual({
         ok: false,
@@ -353,6 +390,21 @@ describe('M80 args (A1–A10, F1)', () => {
       if (!accepted.ok) throw new Error(accepted.reason)
       expect(accepted.options.timeoutMs).toBe(Number(value) * 1000)
     }
+  })
+  it('C-M95-SUB accepts --subscription and refuses it with --key-stdin or museCode', () => {
+    const accepted = parseExec({ backend: 'modelApi', 'max-budget-usd': '1', subscription: true }, [
+      'hi',
+    ])
+    if (!accepted.ok) throw new Error('subscription was refused')
+    expect(accepted.options.subscription).toBe(true)
+    expect(serveOptionsFor(accepted.options)).toMatchObject({ subscription: true })
+    expect(
+      parseExec(
+        { backend: 'modelApi', 'max-budget-usd': '1', subscription: true, 'key-stdin': true },
+        ['hi'],
+      ).ok,
+    ).toBe(false)
+    expect(parseExec({ backend: 'museCode', subscription: true }, ['hi']).ok).toBe(false)
   })
   it('accepts full bounded Model API options and the two alternate prompt sources', () => {
     const values = {

@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { isEntryPoint } from './lib/entryPoint.mjs'
 
 const RELEASE = z.object({
   isDraft: z.boolean(),
@@ -85,16 +85,14 @@ export function ensureGithubRelease(tag, notes, artifacts, execute = run) {
   }
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-) {
+if (isEntryPoint(import.meta.url)) {
   const [tag, notes, ...artifacts] = process.argv.slice(2)
   try {
     if (tag === undefined || notes === undefined) throw new Error('Tag and notes required')
     ensureGithubRelease(tag, notes, artifacts)
   } catch {
     console.error('GitHub Release creation or asset verification failed; see docs/RELEASING.md')
+    // eslint-disable-next-line unicorn/no-top-level-side-effects -- the main-guard runs this only when the file is the program, never on import; the rule does not prove reachability (PLAN §8, RLF-UNICORN79).
     process.exitCode = 1
   }
 }

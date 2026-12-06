@@ -17,13 +17,13 @@
 // transport bounds alone cannot see (absolute paths, traversal, URLs).
 
 import * as z from 'zod/mini'
+import { fastPathAuditSchema, type FastPathAudit } from '../../shared/fastPathAudit'
 import { BACKEND_KINDS, reportWebviewErrorSchema, type BackendKind } from '../../shared/protocol'
 import {
   REPORT_ERROR_CODE_MAX_CHARS,
   REPORT_ERROR_CODES,
   REPORT_PACKAGE_FRAME_PATHS,
   REPORT_EVENT_KINDS,
-  REPORT_FRAME_PATH_MAX_CHARS,
   REPORT_JOURNAL_ENTRY_MAX_BYTES,
   REPORT_JOURNAL_MAX_AGE_MS,
   REPORT_JOURNAL_MAX_BYTES,
@@ -34,13 +34,10 @@ import {
   type ReportEventKind,
 } from '../../shared/constants'
 import { redactSecrets } from '../redact'
+import { scrubFramePath as scrubSharedFramePath } from '../../shared/framePath'
 
 /** A version as a short token (a dotted triple), never a sentence. */
 const VERSION_TOKEN = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/
-/** A URI scheme prefix (`https:`, `file:`, `vscode-remote:`): never a journal path. */
-const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/
-/** A Windows drive root (`C:/`): never a journal path. */
-const DRIVE_ROOT = /^[A-Za-z]:\//
 /** A window instance id as a file stem: what the recorder itself generates. */
 const INSTANCE_STEM = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 /** A journal file name, capturing the owning instance. */
@@ -73,6 +70,8 @@ export const flightRecordSchema = z.strictObject({
   count: z.optional(z.int().check(z.gte(0))),
   /** The scrubbed stack's verified frames, most recent call first. */
   frames: flightFramesSchema,
+  /** A fast-path allow's audit facts (§9.6): closed vocabularies, never content. */
+  audit: z.optional(fastPathAuditSchema),
 })
 export type FlightRecord = z.infer<typeof flightRecordSchema>
 
@@ -94,7 +93,7 @@ export interface FlightFrameInput {
   readonly column: number
 }
 
-/** Raw caller data for one failure: scrubbed and validated before writing. */
+/** Raw caller data for one failure or audit: scrubbed and validated before writing. */
 export interface FlightEventInput {
   readonly kind: ReportEventKind
   /** The raw error class; an unknown shape becomes the fixed unknown word. */
@@ -104,6 +103,8 @@ export interface FlightEventInput {
   readonly backend?: BackendKind
   readonly count?: number
   readonly frames?: readonly FlightFrameInput[]
+  /** A fast-path allow's audit facts (§9.6); anything off-schema is omitted, never guessed. */
+  readonly audit?: FastPathAudit
 }
 
 /** Why a record was refused: fixed words, never the offending text. */
@@ -149,20 +150,13 @@ function scrubVersion(version: string): string | undefined {
 }
 
 /**
-A frame path the journal may hold: relative, with no empty, dot or
-dot-dot segments, no backslashes, no drive root and no URI scheme. A path
-the redactor changes (a secret-shaped value) never lands: the frame is
-dropped, not repaired.
+A frame path the journal may hold: one of the package's own shipped
+files, then the shared scrub (relative, no empty, dot or dot-dot
+segments, no backslashes, no drive root, no URI scheme, nothing the
+redactor changes).
 */
 function scrubFramePath(path: string): string | undefined {
-  const scrubbed = redactSecrets(path)
-  if (scrubbed !== path || !REPORT_PACKAGE_FRAME_PATHS.has(path)) return undefined
-  if (scrubbed.length === 0 || scrubbed.length > REPORT_FRAME_PATH_MAX_CHARS) return undefined
-  if (scrubbed.includes('\\')) return undefined
-  if (scrubbed.startsWith('/')) return undefined
-  if (DRIVE_ROOT.test(scrubbed) || URI_SCHEME.test(scrubbed)) return undefined
-  const segments = scrubbed.split('/')
-  return segments.some((segment) => ['', '.', '..'].includes(segment)) ? undefined : scrubbed
+  return REPORT_PACKAGE_FRAME_PATHS.has(path) ? scrubSharedFramePath(path) : undefined
 }
 
 function scrubFrames(frames: readonly FlightFrameInput[] | undefined): FlightFrame[] {
@@ -184,6 +178,20 @@ function scrubFrames(frames: readonly FlightFrameInput[] | undefined): FlightFra
   return kept
 }
 
+/**
+An audit the journal may hold: on-schema, and its engine token
+unchanged by the redactor. Anything else omits the audit while the
+record itself still lands: the skip fact outranks its details.
+*/
+function scrubAudit(audit: FastPathAudit | undefined): FastPathAudit | undefined {
+  if (audit === undefined) return undefined
+  const parsed = fastPathAuditSchema.safeParse(audit)
+  return !parsed.success ||
+    (parsed.data.engine !== undefined && redactSecrets(parsed.data.engine) !== parsed.data.engine)
+    ? undefined
+    : parsed.data
+}
+
 function assemble(input: {
   kind: string
   code: string
@@ -192,6 +200,7 @@ function assemble(input: {
   backend: string | undefined
   count: number | undefined
   frames: readonly FlightFrameInput[] | undefined
+  audit: FastPathAudit | undefined
   at: number
 }): BuiltFlightRecord {
   if (!isEventKind(input.kind)) return { ok: false, reason: 'unknownKind' }
@@ -206,6 +215,7 @@ function assemble(input: {
     return { ok: false, reason: 'badCount' }
   }
   if (!Number.isSafeInteger(input.at) || input.at < 0) return { ok: false, reason: 'invalid' }
+  const audit = scrubAudit(input.audit)
   const candidate = {
     v: REPORT_JOURNAL_VERSION,
     kind: input.kind,
@@ -216,6 +226,7 @@ function assemble(input: {
     ...(input.backend !== undefined && { backend: input.backend }),
     ...(input.count !== undefined && { count: input.count }),
     frames: scrubFrames(input.frames),
+    ...(audit !== undefined && { audit }),
   }
   const parsed = flightRecordSchema.safeParse(candidate)
   if (!parsed.success) return { ok: false, reason: 'invalid' }
@@ -235,6 +246,7 @@ export function buildFlightRecord(input: FlightEventInput, at: number): BuiltFli
     backend: input.backend,
     count: input.count,
     frames: input.frames,
+    audit: input.audit,
     at,
   })
 }
@@ -261,6 +273,7 @@ export function buildWebviewFlightRecord(
     backend: undefined,
     count: undefined,
     frames: parsed.data.frames,
+    audit: undefined,
     at,
   })
 }
@@ -275,12 +288,21 @@ A stored record must still look like one the recorder wrote: the fixed
 code and version vocabularies and verified frame paths. Anything else was
 tampered with after writing and is skipped, never trusted or exported.
 */
+function isStoredAudit(audit: FastPathAudit | undefined): boolean {
+  return (
+    audit === undefined ||
+    (fastPathAuditSchema.safeParse(audit).success &&
+      (audit.engine === undefined || redactSecrets(audit.engine) === audit.engine))
+  )
+}
+
 function isStoredRecord(record: FlightRecord): boolean {
   return (
     scrubCode(record.code) === record.code &&
     scrubVersion(record.ext) === record.ext &&
     scrubVersion(record.host) === record.host &&
-    record.frames.every((frame) => scrubFramePath(frame.path) === frame.path)
+    record.frames.every((frame) => scrubFramePath(frame.path) === frame.path) &&
+    isStoredAudit(record.audit)
   )
 }
 
@@ -389,8 +411,7 @@ export function tempOwnerPid(name: string): number | undefined {
 
 /** The marker this activation sets before normal startup. */
 export function buildMarkerText(instance: string, pid: number, at: number): string | undefined {
-  if (!INSTANCE_STEM.test(instance)) return undefined
-  if (!Number.isSafeInteger(pid) || pid < 0) return undefined
+  if (!INSTANCE_STEM.test(instance) || !Number.isSafeInteger(pid) || pid < 0) return undefined
   return !Number.isSafeInteger(at) || at < 0
     ? undefined
     : `${JSON.stringify({ v: REPORT_JOURNAL_VERSION, instance, pid, at })}\n`
@@ -414,7 +435,7 @@ export function parseMarkerText(name: string, text: string): FlightMarker | unde
     return undefined
   }
   const parsed = flightMarkerSchema.safeParse(candidate)
-  return !parsed.success || parsed.data.instance !== owned ? undefined : parsed.data
+  return parsed.success && parsed.data.instance === owned ? parsed.data : undefined
 }
 
 /**

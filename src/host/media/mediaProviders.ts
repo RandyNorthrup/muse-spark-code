@@ -1,21 +1,31 @@
 // M105 lane W: the VS Code host's media providers. Activation carries only
 // these small factories; the attach port, the preview command and the
-// platform drivers load lazily from dist/media.js and dist/screenRecord.js.
+// platform drivers load lazily from dist/media.js, dist/screenRecord.js
+// and dist/screenRecordDrivers.js.
 // Images and documents keep their established pipeline; video and audio bind
 // to the window's attached-media registry on models whose captured record
 // takes them (lane V seam 1), and refuse with the gate's reason elsewhere.
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { lstat, open, type FileHandle } from 'node:fs/promises'
-import { BYTES_PER_MIB, type MEDIA_AUDIO_ACTION_OPTIONS } from '../../shared/constants'
+import path from 'node:path'
+import {
+  BYTES_PER_MIB,
+  type MEDIA_AUDIO_ACTION_OPTIONS,
+  XAI_IMAGE_MEDIA_TYPES,
+  XAI_MAX_IMAGE_BYTES,
+} from '../../shared/constants'
 import type { MediaModelCapabilities } from '../../core/media/modalityGate'
 import { reopeningSource, type AttachedMedia } from '../../core/media/attachedMedia'
 import { MediaContributorConsent } from '../../core/media/contributorConsent'
+import { parseModelRef } from '../../shared/modelRef'
 import type { MediaLimits } from '../../core/media/limits'
+import { confineToRoot } from '../../core/fs/confine'
+import { isErrno } from '../../core/fs/errno'
 import { isProtectedPath } from '../../core/protectedPaths'
 import { isPrivateFileName } from '../../shared/privateFiles'
 import type { MediaAttachDeps } from './mediaAttach'
-import { isRecordingTempPath } from './recordingLatest'
+import { recordingTempAbsolute } from './recordingLatest'
 
 export interface MediaHostSettings {
   readonly mediaMaxUploadMiB: number
@@ -44,15 +54,18 @@ const INLINE_DOCUMENT_FORMATS = ['application/pdf']
 
 /**
 Project the selected model from established behavior, never a guess: image
-and document formats are what the request builder encodes today. Video,
-audio and Files stay unknown here; the attach bundle overlays the captured
-record (`mediaEntry.ts`), which activation never carries. D121: no inline
-byte bound of ours — no provider documents one for models in general, so
-none is enforced locally and each provider answers for its own sizes at
-send (Meta's documented maxima live in its capability record and its
-captured capabilities, enforced where a record is held).
+and document formats are what the request builder encodes today, narrowed
+to the provider's documented image bounds where research names them (xAI:
+jpg/jpeg and png up to 20 MiB, XAI-G11). Video, audio and Files stay
+unknown here; the attach bundle overlays the captured record
+(`mediaEntry.ts`), which activation never carries. D121: no inline byte
+bound of ours — no provider documents one for models in general, so none
+is enforced locally and each provider answers for its own sizes at send
+(Meta's documented maxima live in its capability record and its captured
+capabilities, enforced where a record is held).
 */
 export function projectMediaCapabilities(modelId: string): MediaModelCapabilities {
+  const isXai = parseModelRef(modelId)?.providerId === 'xai'
   return {
     modelId,
     modelName: modelId,
@@ -60,7 +73,8 @@ export function projectMediaCapabilities(modelId: string): MediaModelCapabilitie
     modalities: {
       image: {
         support: 'yes',
-        formats: INLINE_IMAGE_FORMATS,
+        formats: isXai ? [...XAI_IMAGE_MEDIA_TYPES] : INLINE_IMAGE_FORMATS,
+        ...(isXai && { inlineMaxBytes: XAI_MAX_IMAGE_BYTES }),
       },
       document: {
         support: 'yes',
@@ -141,9 +155,29 @@ export interface MediaSourceOpenDeps {
   /**
   The host's recording temp root. Recorder-produced files under it skip
   workspace confinement (the driver made them); everything else is
-  confined. Windows separators normalize before the prefix check.
+  confined. Separators normalize and `.` / `..` collapse before the
+  prefix check; the open uses that collapsed path.
   */
   readonly recordingTempRoot: string
+}
+
+/**
+The path to open for a recording spelled inside the root, or undefined when
+one of its directories leads out through a link (a same-user plant under the
+root: a spelling inside it says nothing about where a link goes). Only the
+directories walk here; the final name stays as spelled, and a link there is
+refused by the `lstat` below whether it stays inside or not.
+*/
+async function recordingOpenPath(root: string, recording: string): Promise<string | undefined> {
+  try {
+    const folder = await confineToRoot(root, path.dirname(recording))
+    return folder === undefined ? undefined : path.join(folder, path.basename(recording))
+  } catch (error: unknown) {
+    // NARROW: a folder that cannot be walked refuses the attach, as a file that
+    // is already gone does. Anything but a filesystem failure keeps its kind.
+    if (isErrno(error)) return undefined
+    throw error
+  }
 }
 
 /**
@@ -154,9 +188,8 @@ throws the read failure. The fd pins the file between the sniff reads.
 export function createMediaSourceOpen(deps: MediaSourceOpenDeps): MediaAttachDeps['open'] {
   return async (file) => {
     let absolute: string
-    if (isRecordingTempPath(deps.recordingTempRoot, file.fsPath)) {
-      absolute = file.fsPath
-    } else {
+    const recording = recordingTempAbsolute(deps.recordingTempRoot, file.fsPath)
+    if (recording === undefined) {
       let checked: Awaited<ReturnType<MediaSourceOpenDeps['canonicalRelativePath']>>
       try {
         checked = await deps.canonicalRelativePath(file.fsPath)
@@ -172,6 +205,10 @@ export function createMediaSourceOpen(deps: MediaSourceOpenDeps): MediaAttachDep
         return
       }
       absolute = checked.checkedAbsolute
+    } else {
+      const walked = await recordingOpenPath(deps.recordingTempRoot, recording)
+      if (walked === undefined) return
+      absolute = walked
     }
     // A link, a directory or a file that is already gone refuses before any
     // handle exists; only a handle that later fails reads as unreadable.

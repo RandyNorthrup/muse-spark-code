@@ -19,9 +19,9 @@ import {
   LOOPBACK_NO_PROXY_ENTRIES,
   MUSE_BIN_PREFIX,
   MUSE_CMD_FILE,
-  MUSE_CREDENTIAL_FILE_SEGMENTS,
   MUSE_POSIX_EXECUTABLE,
   MUSE_POSIX_INSTALL_SEGMENTS,
+  MUSE_SHELL_DROP_META_API_KEY_VARIABLE,
   MUSE_VERSION_FILE,
   MUSE_WINDOWS_EXE_SUFFIX,
   MUSE_WINDOWS_INSTALL_SEGMENTS,
@@ -264,20 +264,20 @@ export function withLoopbackBypass<T extends NodeJS.ProcessEnv>(
   return bypassed
 }
 
-export interface CredentialPathInput {
-  readonly platform: NodeJS.Platform
-  readonly homeDir: string
-  readonly xdgConfigHome: string | undefined
+/**
+Ask Muse Code 1.4.21+ (`muse serve`) to drop any ambient user `META_API_KEY`
+before spawning shell, `!`, or Monitor child commands (AGENTS rule 8, RLF-UPSDK2).
+Setting this flag cannot introduce a workspace PATH entry: a guarded environment
+stays guarded.
+*/
+export function withMuseShellKeyDrop<T extends NodeJS.ProcessEnv>(
+  env: T,
+  platform: NodeJS.Platform,
+): T {
+  const hardened: T = { ...env }
+  setEnvironmentVariable(hardened, platform, MUSE_SHELL_DROP_META_API_KEY_VARIABLE, '1')
+  return hardened
 }
 
-/**
-Where the CLI stores its browser-login credential. The binary honours
-`XDG_CONFIG_HOME` on every platform (Windows included) and otherwise uses
-`~/.config`; `MUSE_AUTH_PATH` is honoured only by the POSIX launcher, so it
-is deliberately not consulted here.
-*/
-export function credentialFilePath(input: CredentialPathInput): string {
-  const p = pathModule(input.platform)
-  const configHome = input.xdgConfigHome ?? p.join(input.homeDir, '.config')
-  return p.join(configHome, ...MUSE_CREDENTIAL_FILE_SEGMENTS)
-}
+export type { CredentialPathInput } from './credentialPath'
+export { credentialFilePath } from './credentialPath'

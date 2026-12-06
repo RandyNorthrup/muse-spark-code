@@ -58,6 +58,58 @@ it('uses record effort tiers in the composer palette', () => {
   })
 })
 
+it('carries the served catalogue on the effort slider widget', () => {
+  const groups = pricedPalette({
+    ...context,
+    models: [
+      {
+        modelId: 'muse-spark-1.3',
+        displayLabel: 'Muse',
+        isDefault: true,
+        variants: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        reasoningEffortVariants: [{ tier: 'xhigh', description: 'Deepest analysis' }],
+        defaultReasoningEffort: 'max',
+      },
+    ],
+  })
+  expect(flattenPalette(groups).find((item) => item.id === 'effort')?.widget).toMatchObject({
+    catalogue: {
+      variants: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+      reasoningEffortVariants: [{ tier: 'xhigh', description: 'Deepest analysis' }],
+      defaultReasoningEffort: 'max',
+    },
+  })
+})
+
+it('explains a refused tier on the effort row itself, where a screen reader reaches it (RVCM1063D #6)', () => {
+  const groups = pricedPalette({
+    ...context,
+    models: [
+      {
+        modelId: 'muse-spark-1.3',
+        displayLabel: 'Muse',
+        isDefault: true,
+        variants: ['low', 'high', 'turbo'],
+        reasoningEffortVariants: [{ tier: 'turbo', description: 'Turbo boost' }],
+        defaultReasoningEffort: 'high',
+      },
+    ],
+  })
+  const row = groups.flatMap((group) => group.items).find((item) => item.id === 'effort')
+  expect(row?.isDisabled).toBe(false)
+  expect(row?.detail).toContain('Turbo boost')
+})
+
+it('says why the effort row is disabled when no tier selects (RVCM1063D #6)', () => {
+  const groups = pricedPalette({
+    ...context,
+    models: [{ modelId: 'muse-spark-1.3', displayLabel: 'Muse', isDefault: true, variants: [] }],
+  })
+  const row = groups.flatMap((group) => group.items).find((item) => item.id === 'effort')
+  expect(row?.isDisabled).toBe(true)
+  expect(row?.detail).toBe(EN.execEffortUnavailable)
+})
+
 it('disables the effort palette row when the record has no effort tiers', () => {
   const groups = pricedPalette({
     ...context,
@@ -596,7 +648,7 @@ describe('filterPalette', () => {
     const filtered = filterPalette(groups, 'DEPLOY')
     expect(filtered.map((group) => group.id)).toEqual(['skills'])
     expect(filtered[0]?.items.map((item) => item.id)).toEqual(['skill:acme:deploy'])
-    expect(filterPalette(groups, 'free the window').map((g) => g.id)).toEqual(['slash'])
+    expect(filterPalette(groups, 'free the context window').map((g) => g.id)).toEqual(['slash'])
     expect(filterPalette(groups, 'zzz')).toEqual([])
     expect(filterPalette(groups, '  ')).toBe(groups)
   })
@@ -622,6 +674,7 @@ describe('slashCommandsOf', () => {
     const names = commands.map((command) => command.name)
     expect(names).toEqual([
       'resume',
+      'sequences',
       'commit',
       'push',
       'pr',
@@ -661,7 +714,7 @@ describe('slashCommandsOf', () => {
       action: { type: 'openModelPicker' },
     })
     expect(commands.find((command) => command.name === 'compact')?.detail).toBe(
-      'Summarise older context to free the window',
+      'Summarise older context to free the context window',
     )
     // M45: /goal readies the prompt for an objective.
     expect(commands.find((command) => command.name === 'goal')?.action).toEqual({
@@ -773,7 +826,9 @@ describe('buildPalette: paid features (M33, PLAN.md D30)', () => {
       [
         'Automatic compaction (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'autoCompaction', isOn: true },
       ],
@@ -805,14 +860,18 @@ describe('buildPalette: paid features (M33, PLAN.md D30)', () => {
       [
         'Scheduled Prompts (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'scheduledPrompts', isOn: true },
       ],
       [
         'Auto Reviewer (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'autoReviewer', isOn: true },
       ],
@@ -826,14 +885,18 @@ describe('buildPalette: paid features (M33, PLAN.md D30)', () => {
       [
         'Team Workers (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'teamWorkers', isOn: true },
       ],
       [
         'Tab Completions (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'tab', isOn: true },
       ],
@@ -848,14 +911,18 @@ describe('buildPalette: paid features (M33, PLAN.md D30)', () => {
       [
         'Judge (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'judge', isOn: true },
       ],
       [
         'Explain Findings (Paid)',
         'muse-spark-1.1, muse-spark-1.2, muse-spark-1.3: $1.250/1M input, $0.150/1M cached input, $4.250/1M output tokens\n' +
-          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens',
+          'muse-spark-1.2-contributor, muse-spark-1.3-contributor: $0.100/1M input, $0.0020/1M cached input, $0.200/1M output tokens\n' +
+          'muse-wonder-1.0: $4.000/1M input, $0.200/1M cached input, $20.000/1M output tokens\n' +
+          'muse-ember-1.0: $0.100/1M input, $0.0040/1M cached input, $0.500/1M output tokens. From 200,001 input tokens: input $0.300, output $1.500 per million.',
         { kind: 'toggle', isOn: false },
         { type: 'setPaidFeature', feature: 'legalExplanation', isOn: true },
       ],

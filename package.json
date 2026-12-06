@@ -104,6 +104,41 @@
         "category": "%command.category%"
       },
       {
+        "command": "museSpark.openDevices",
+        "title": "%command.openDevices.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.enableHardware",
+        "title": "%command.enableHardware.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.disableHardware",
+        "title": "%command.disableHardware.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.addMachine",
+        "title": "%command.addMachine.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.removeMachine",
+        "title": "%command.removeMachine.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.stopMachine",
+        "title": "%command.stopMachine.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.openDeviceLog",
+        "title": "%command.openDeviceLog.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "museSpark.insertMentionReference",
         "title": "%command.insertMentionReference.title%",
         "category": "%command.category%"
@@ -121,6 +156,11 @@
       {
         "command": "museSpark.setUpSandbox",
         "title": "%command.setUpSandbox.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.setUpLocalJudge",
+        "title": "%command.setUpLocalJudge.title%",
         "category": "%command.category%"
       },
       {
@@ -319,6 +359,11 @@
         "category": "%command.category%"
       },
       {
+        "command": "museSpark.developerOptions",
+        "title": "%command.developerOptions.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "museSpark.nextOpenQuestion",
         "title": "%command.nextOpenQuestion.title%",
         "category": "%command.category%"
@@ -373,6 +418,11 @@
       {
         "command": "museSpark.connectCopilot",
         "title": "%command.connectCopilot%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.connectGrok",
+        "title": "%command.connectGrok%",
         "category": "%command.category%"
       },
       {
@@ -433,6 +483,11 @@
       {
         "command": "museSpark.lockVault",
         "title": "%command.lockVault.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "museSpark.vaultUndoRetired",
+        "title": "%command.vaultUndoRetired.title%",
         "category": "%command.category%"
       },
       {
@@ -589,18 +644,6 @@
         {
           "command": "museSpark.showScheduleTimeline",
           "when": "museSpark.scheduleDeliveryCertified"
-        },
-        {
-          "command": "museSpark.vault",
-          "when": "false"
-        },
-        {
-          "command": "museSpark.lockVault",
-          "when": "false"
-        },
-        {
-          "command": "museSpark.estimate",
-          "when": "false"
         }
       ],
       "view/title": [
@@ -869,6 +912,26 @@
           "description": "%config.modelApiPromptCacheRetention.description%",
           "scope": "machine"
         },
+        "museSpark.modelApiPromptCacheTtl": {
+          "type": "string",
+          "enum": [
+            "default",
+            "12h"
+          ],
+          "enumDescriptions": [
+            "%config.modelApiPromptCacheTtl.enumDescriptions.default%",
+            "%config.modelApiPromptCacheTtl.enumDescriptions.12h%"
+          ],
+          "default": "default",
+          "description": "%config.modelApiPromptCacheTtl.description%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiPromptCacheBreakpoints": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.modelApiPromptCacheBreakpoints.description%",
+          "scope": "machine"
+        },
         "museSpark.modelApiScheduledPrompts": {
           "type": "boolean",
           "default": true,
@@ -1070,6 +1133,12 @@
           "description": "%config.modelApiSessionBudgetUsd.description%",
           "scope": "machine"
         },
+        "museSpark.useMuseCodeSubscription": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.useMuseCodeSubscription.description%",
+          "scope": "machine"
+        },
         "museSpark.modelApiRepoMap": {
           "type": "boolean",
           "default": false,
@@ -1086,6 +1155,23 @@
           "type": "integer",
           "default": 0,
           "description": "%config.modelApiMaxToolOutputBytes.description%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiMcpDeferTokens": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.modelApiMcpDeferTokens.description%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiMcpAlwaysLoad": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "description": "%config.modelApiMcpAlwaysLoad.description%",
           "scope": "machine"
         },
         "museSpark.turnCheckpoints": {
@@ -1283,6 +1369,25 @@
             }
           }
         },
+        "museSpark.modelApiSensitiveReads": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "default": null,
+          "markdownDescription": "%config.modelApiSensitiveReads.markdownDescription%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiMemoryAfterUntrustedAsk": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.modelApiMemoryAfterUntrustedAsk.description%",
+          "scope": "machine"
+        },
         "museSpark.modelApiAutoReviewer": {
           "type": "boolean",
           "default": true,
@@ -1295,6 +1400,38 @@
           "description": "%config.museCodeAutoReviewer.description%",
           "scope": "machine"
         },
+        "museSpark.judge.engine": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "same",
+            "separate",
+            "both",
+            "off"
+          ],
+          "enumDescriptions": [
+            "%config.judge.engine.enumDescriptions.auto%",
+            "%config.judge.engine.enumDescriptions.same%",
+            "%config.judge.engine.enumDescriptions.separate%",
+            "%config.judge.engine.enumDescriptions.both%",
+            "%config.judge.engine.enumDescriptions.off%"
+          ],
+          "default": "auto",
+          "description": "%config.judge.engine.description%",
+          "scope": "machine"
+        },
+        "museSpark.judge.separate": {
+          "type": "string",
+          "default": "",
+          "description": "%config.judge.separate.description%",
+          "scope": "machine"
+        },
+        "museSpark.judge.fastPathOff": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.judge.fastPathOff.description%",
+          "scope": "machine"
+        },
         "museSpark.browserCheckExtraHosts": {
           "type": "array",
           "default": [],
@@ -1302,6 +1439,44 @@
             "type": "string"
           },
           "description": "%config.browserCheckExtraHosts.description%",
+          "scope": "machine"
+        },
+        "museSpark.teamExternalAgents": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "type": "string"
+              },
+              "pays": {
+                "type": "string",
+                "enum": [
+                  "key",
+                  "subscription",
+                  "local"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "command"
+            ]
+          },
+          "description": "%config.teamExternalAgents.description%",
           "scope": "machine"
         },
         "museSpark.browserCheckRuntime": {
@@ -1346,13 +1521,20 @@
         },
         "museSpark.tabModel": {
           "type": "string",
-          "enum": [
-            "muse-spark-1.3",
-            "muse-spark-1.3-contributor"
-          ],
-          "enumDescriptions": [
-            "%config.tabModel.enumDescriptions.standard%",
-            "%config.tabModel.enumDescriptions.contributor%"
+          "anyOf": [
+            {
+              "enum": [
+                "muse-spark-1.3",
+                "muse-spark-1.3-contributor"
+              ],
+              "enumDescriptions": [
+                "%config.tabModel.enumDescriptions.standard%",
+                "%config.tabModel.enumDescriptions.contributor%"
+              ]
+            },
+            {
+              "pattern": "^[^/\\s]+/\\S+$"
+            }
           ],
           "default": "muse-spark-1.3",
           "description": "%config.tabModel.description%",
@@ -1363,6 +1545,13 @@
           "minimum": 0,
           "default": 0,
           "description": "%config.tabDailyBudgetUsd.description%",
+          "scope": "machine"
+        },
+        "museSpark.tabMaxOutputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "%config.tabMaxOutputTokens.description%",
           "scope": "machine"
         },
         "museSpark.tabLanguages": {
@@ -1418,22 +1607,6 @@
           ],
           "default": "yield",
           "description": "%config.tabWithCopilot.description%",
-          "scope": "machine"
-        },
-        "museSpark.judge.engine": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "same",
-            "off"
-          ],
-          "enumDescriptions": [
-            "%config.judge.engine.enumDescriptions.auto%",
-            "%config.judge.engine.enumDescriptions.same%",
-            "%config.judge.engine.enumDescriptions.off%"
-          ],
-          "default": "auto",
-          "description": "%config.judge.engine.description%",
           "scope": "machine"
         },
         "museSpark.shell.passEnvironmentVariables": {
@@ -1538,10 +1711,30 @@
           "default": "",
           "description": "%config.suggestedProvider.description%"
         },
+        "museSpark.grokClientId": {
+          "type": "string",
+          "default": "",
+          "description": "%config.grokClientId.description%",
+          "scope": "machine"
+        },
         "museSpark.modelApiAutoCompaction": {
           "type": "boolean",
           "default": true,
           "description": "%config.modelApiAutoCompaction.description%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiAutoCompactThresholdTokens": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.modelApiAutoCompactThresholdTokens.description%",
+          "scope": "machine"
+        },
+        "museSpark.modelApiAutoCompactTailTokens": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.modelApiAutoCompactTailTokens.description%",
           "scope": "machine"
         },
         "museSpark.modelApiStrictTools": {
@@ -1573,12 +1766,34 @@
           "description": "%config.modelApiMaxRetries.description%",
           "minimum": 0
         },
+        "museSpark.museCodeMaxRetries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "scope": "machine",
+          "description": "%config.museCodeMaxRetries.description%",
+          "minimum": 0
+        },
+        "museSpark.museCodeQuotaContinue": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "%config.museCodeQuotaContinue.description%"
+        },
         "museSpark.modelApiTeamWorkers": {
           "type": "boolean",
           "default": true,
           "description": "%config.modelApiTeamWorkers.description%",
           "scope": "machine",
           "deprecationMessage": "%config.modelApiTeamWorkers.description%"
+        },
+        "museSpark.refusalFallback": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.refusalFallback.description%",
+          "scope": "machine"
         },
         "museSpark.usageHistory": {
           "type": "boolean",
@@ -1709,26 +1924,30 @@
           "description": "%config.mediaConverterPath.description%",
           "scope": "machine"
         },
+        "museSpark.serialPythonPath": {
+          "type": "string",
+          "default": "",
+          "maxLength": 4096,
+          "description": "%config.serialPythonPath.description%",
+          "scope": "machine"
+        },
         "museSpark.accountSwap": {
           "type": "boolean",
           "default": true,
           "description": "%config.accountSwap.description%",
-          "scope": "machine",
-          "deprecationMessage": "%config.accountSwap.description%"
+          "scope": "machine"
         },
         "museSpark.accountParallel": {
           "type": "boolean",
           "default": true,
           "description": "%config.accountParallel.description%",
-          "scope": "machine",
-          "deprecationMessage": "%config.accountParallel.description%"
+          "scope": "machine"
         },
         "museSpark.accounts.severalOnThisDevice": {
           "type": "boolean",
           "default": false,
           "description": "%config.accounts.severalOnThisDevice.description%",
-          "scope": "machine",
-          "deprecationMessage": "%config.accounts.severalOnThisDevice.description%"
+          "scope": "machine"
         },
         "museSpark.github.useGhLogin": {
           "type": "boolean",
@@ -1809,6 +2028,15 @@
           "default": true,
           "scope": "machine",
           "description": "%config.linuxDictationModel.description%"
+        },
+        "museSpark.editorChatModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "%config.editorChatModels.description%"
         }
       }
     },
@@ -1871,26 +2099,49 @@
             "completionEvents": [
               "onCommand:museSpark.startWithOwnModel"
             ]
+          },
+          {
+            "id": "judgeSetup",
+            "title": "%walkthrough.gettingStarted.step.judgeSetup.title%",
+            "description": "%walkthrough.gettingStarted.step.judgeSetup.description%",
+            "media": {
+              "markdown": "resources/walkthrough/judge-setup.md"
+            },
+            "completionEvents": [
+              "onCommand:museSpark.setUpLocalJudge"
+            ]
           }
         ]
+      }
+    ],
+    "languageModelChatProviders": [
+      {
+        "vendor": "muse-spark-code",
+        "displayName": "%displayName%"
       }
     ]
   },
   "scripts": {
     "clean": "rimraf dist coverage",
-    "build": "node scripts/check-tokens.mjs && node scripts/build.mjs --production && node scripts/check-bundle-size.mjs && node scripts/check-bundle-split.mjs && node scripts/gen-lazy-registry.mjs --check && node scripts/check-host-globals.mjs && node scripts/third-party-notices.mjs && node scripts/check-legal-build-records.mjs",
+    "build": "node scripts/check-tokens.mjs && node scripts/build.mjs --production && node scripts/build-desktop.mjs --production && node scripts/check-bundle-size.mjs && node scripts/check-bundle-split.mjs && node scripts/gen-lazy-registry.mjs --check && node scripts/check-host-globals.mjs && node scripts/third-party-notices.mjs && node scripts/check-legal-build-records.mjs",
     "notices": "node scripts/build.mjs --production && node scripts/third-party-notices.mjs --write",
     "build:dev": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "ui:look": "node scripts/ui-look.mjs",
     "harness:playbook": "node test/harness/playbook-axe.mjs",
+    "harness:team": "node test/harness/team-roles-check.mjs",
     "harness:pseudo": "node scripts/pseudo-l10n.mjs",
     "readme:shots": "node scripts/readme-shots.mjs",
+    "desktop:harness": "node scripts/desktop-harness.mjs",
+    "desktop:qemu": "node scripts/qemu-desktop-test.mjs",
     "test:a11y": "node scripts/a11y.mjs",
     "check:badges": "node scripts/check-badges.mjs",
     "check:l10n": "node scripts/check-l10n.mjs",
+    "check:font-coverage": "node scripts/check-font-coverage.mjs",
+    "desktop:l10n": "node desktop/crates/l10n/tools/generate.mjs",
     "check:reference": "node scripts/gen-reference.mjs --check",
     "check:host-api": "node scripts/check-host-api.mjs",
+    "check:mhp": "node scripts/mhp-schema.mjs --check",
     "check:plan": "node scripts/check-plan.mjs",
     "check:catches": "node scripts/catch-inventory.mjs --check",
     "plan:archive": "node scripts/plan-archive.mjs",
@@ -1906,17 +2157,25 @@
     "format:check": "prettier --check .",
     "lint": "run-s lint:js lint:css lint:ps",
     "lint:js": "run-s lint:js:main lint:js:unit lint:js:tests",
-    "lint:js:main": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js . --ignore-pattern \"test/**\" --max-warnings=0",
+    "lint:js:main": "run-s lint:js:core lint:js:surfaces lint:js:rest",
+    "lint:js:core": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js src/core --max-warnings=0",
+    "lint:js:surfaces": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js src/host src/webview src/acp src/shared --max-warnings=0",
+    "lint:js:rest": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js . --ignore-pattern \"test/**\" --ignore-pattern \"src/core/**\" --ignore-pattern \"src/host/**\" --ignore-pattern \"src/webview/**\" --ignore-pattern \"src/acp/**\" --ignore-pattern \"src/shared/**\" --max-warnings=0",
     "lint:js:unit": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js test/unit --max-warnings=0",
     "lint:js:tests": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js test --ignore-pattern \"test/unit/**\" --max-warnings=0",
     "lint:css": "stylelint \"src/**/*.css\" --max-warnings=0",
     "lint:ps": "node scripts/lint-ps.mjs",
-    "typecheck": "run-s typecheck:host typecheck:webview typecheck:unit typecheck:e2e typecheck:integration",
+    "typecheck": "run-s typecheck:host typecheck:webview typecheck:desktop typecheck:unit typecheck:e2e typecheck:integration typecheck:faults",
     "typecheck:host": "tsc -p tsconfig.json --noEmit",
+    "typecheck:desktop": "tsc -p desktop/tsconfig.json --noEmit",
+    "build:desktop": "node scripts/build-desktop.mjs",
+    "package:desktop": "node scripts/package-desktop-app.mjs",
+    "stage:desktop-pty": "node scripts/stage-desktop-pty.mjs",
     "typecheck:webview": "tsc -p src/webview/tsconfig.json --noEmit",
     "typecheck:unit": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p test/unit/tsconfig.json --noEmit",
-    "typecheck:e2e": "tsc -p test/e2e/tsconfig.json --noEmit",
+    "typecheck:e2e": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p test/e2e/tsconfig.json --noEmit",
     "typecheck:integration": "tsc -p test/integration/tsconfig.json --noEmit",
+    "typecheck:faults": "tsc -p test/faults/tsconfig.json --noEmit",
     "deadcode": "knip",
     "cycles": "node scripts/cycles.mjs",
     "duplication": "jscpd",
@@ -1928,14 +2187,18 @@
     "test:integration:run": "vscode-test",
     "security:audit": "node scripts/audit.mjs",
     "security:secrets": "gitleaks git --redact --no-banner .",
-    "quality:gates": "run-s format:check lint typecheck check:badges check:tokens check:l10n check:reference check:host-api check:plan check:roadmap check:catches check:usable-reply check:wrap-up-request check:no-output-cap check:no-round-cap check:workflow-scripts deadcode cycles duplication test:unit build security:audit",
+    "check:crypto": "node scripts/check-crypto-inventory.mjs",
+    "sbom:cbom": "node scripts/release-cbom.mjs",
+    "quality:gates": "run-s format:check lint typecheck check:badges check:tokens check:art check:l10n check:reference check:host-api check:mhp check:plan check:roadmap check:editor-matrix check:catches check:crypto check:usable-reply check:wrap-up-request check:no-output-cap check:no-round-cap check:workflow-scripts deadcode cycles duplication test:unit build security:audit",
     "quality": "run-s quality:gates test:a11y test:legal-a11y security:secrets security:sast",
     "quality:ci": "run-s quality:gates test:a11y test:integration",
     "vscode:prepublish": "npm run build",
     "package": "npm run build && node scripts/package-vsix.mjs",
     "package:acp": "node scripts/build.mjs --production && node scripts/exec-schema.mjs --check && node scripts/package-acp.mjs",
+    "package:node-image": "node scripts/package-node-image.mjs",
+    "check:node-image": "node scripts/check-node-image.mjs",
     "images": "node scripts/render-images.mjs",
-    "prepare": "node scripts/install-git-hooks.mjs",
+    "prepare": "node scripts/install-git-hooks.mjs && node scripts/node-pty-helper-mode.mjs",
     "security:sast": "node scripts/sast.mjs",
     "schema:exec": "node scripts/exec-schema.mjs",
     "test:legal-a11y": "node scripts/legal-a11y.mjs",
@@ -1944,8 +2207,15 @@
     "lazy-registry:generate": "node scripts/gen-lazy-registry.mjs",
     "real-life": "node scripts/real-life/run.mjs",
     "check:lazy-registry": "node scripts/gen-lazy-registry.mjs --check",
-    "build:tokens": "node scripts/build-tokens.mjs",
-    "check:tokens": "node scripts/check-tokens.mjs"
+    "build:tokens": "node scripts/build-tokens.mjs && node scripts/build-tokens-desktop.mjs",
+    "build:tokens:desktop": "node scripts/build-tokens-desktop.mjs",
+    "check:tokens": "node scripts/check-tokens.mjs && node scripts/build-tokens-desktop.mjs --check",
+    "build:cursors": "node scripts/build-cursors.mjs",
+    "build:icons": "node scripts/build-icons.mjs",
+    "check:art": "node scripts/build-cursors.mjs --check && node scripts/build-icons.mjs --check && node scripts/build-desktop-art.mjs --check && node scripts/build-companion-art.mjs --check",
+    "build:node-auth": "node scripts/build-node-auth.mjs",
+    "check:editor-matrix": "node scripts/gen-editor-matrix.mjs --check",
+    "editor-matrix:generate": "node scripts/gen-editor-matrix.mjs"
   },
   "lint-staged": {
     "{*.{ts,tsx,mjs},!(vendor)/**/*.{ts,tsx,mjs}}": [
@@ -1959,69 +2229,120 @@
     "{*.{json,jsonc,md,yml,yaml},!(vendor)/**/*.{json,jsonc,md,yml,yaml}}": "prettier --write"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "1.8.0",
+    "@agentclientprotocol/sdk": "2.12.1",
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/merge": "6.12.3",
+    "@codemirror/search": "6.7.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@electron/fuses": "2.1.3",
     "@eslint/js": "10.0.1",
-    "@muse-code/sdk": "1.4.10",
+    "@lezer/highlight": "1.2.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@muse-code/sdk": "1.4.25",
+    "@resvg/resvg-js": "2.6.2",
+    "@simplewebauthn/browser": "14.0.0",
+    "@simplewebauthn/server": "14.0.3",
     "@testing-library/dom": "10.4.2",
-    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
     "@types/jsdom": "30.0.0",
     "@types/mocha": "10.0.10",
     "@types/node": "22.20.5",
+    "@types/oidc-provider": "9.13.1",
     "@types/pngjs": "6.0.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
     "@types/vscode": "1.99.0",
     "@types/vscode-webview": "1.57.5",
-    "@vitest/coverage-v8": "5.0.3",
+    "@vitest/coverage-v8": "5.1.1",
     "@vscode/test-cli": "0.0.15",
     "@vscode/test-electron": "3.1.0",
-    "@vscode/vsce": "4.0.0",
-    "axe-core": "4.14.0",
+    "@vscode/vsce": "4.1.1",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-unicode11": "0.9.0",
+    "@xterm/addon-web-links": "0.12.0",
+    "@xterm/addon-webgl": "0.19.0",
+    "@xterm/headless": "6.0.0",
+    "@xterm/xterm": "6.0.0",
+    "axe-core": "4.14.1",
+    "codemirror": "6.0.2",
     "dpdm": "4.3.0",
+    "electron": "45.2.1",
     "esbuild": "0.28.2",
-    "eslint": "10.12.0",
+    "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
-    "eslint-plugin-unicorn": "77.0.0",
+    "eslint-plugin-unicorn": "79.0.0",
     "husky": "9.1.7",
-    "jscpd": "5.4.1",
-    "jsdom": "30.1.2",
-    "knip": "6.41.0",
-    "lint-staged": "17.6.0",
-    "npm-run-all2": "9.0.3",
-    "ovsx": "1.2.0",
-    "playwright-core": "1.64.0",
-    "prettier": "3.9.10",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "rimraf": "6.1.3",
+    "ink": "8.0.0",
+    "ink-testing-library": "4.0.0",
+    "jscpd": "5.4.3",
+    "jsdom": "30.1.3",
+    "knip": "6.48.0",
+    "lint-staged": "17.6.2",
+    "node-pty": "1.1.0",
+    "npm-run-all2": "9.1.0",
+    "ovsx": "1.4.0",
+    "playwright-core": "1.65.1",
+    "prettier": "3.10.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rimraf": "6.1.4",
+    "string-width": "8.3.0",
     "stylelint": "17.16.0",
     "stylelint-config-standard": "40.0.0",
+    "stylelint-use-logical": "2.1.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.1",
-    "vitest": "5.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.1",
+    "vscode-jsonrpc": "10.0.0",
+    "wrap-ansi": "10.0.2",
     "yaml": "2.9.1",
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   },
   "overrides": {
-    "serialize-javascript": "7.1.1",
+    "serialize-javascript": "7.1.3",
     "diff": "8.0.3",
     "source-map-js": "1.2.2",
-    "follow-redirects": "1.16.1",
-    "vite": "8.3.4"
+    "follow-redirects": "1.16.2",
+    "vite": "8.3.4",
+    "markdown-it": "14.3.3",
+    "@azure/msal-node": "7.1.0",
+    "cross-spawn": "7.1.2",
+    "hono": "4.13.23",
+    "@hono/node-server": "2.1.11",
+    "glob": "14.0.6",
+    "minimatch": "11.0.10",
+    "jsdom": {
+      "undici": "8.12.2"
+    },
+    "cheerio": {
+      "undici": "7.30.5"
+    }
   },
   "dependencies": {
-    "@napi-rs/keyring": "2.1.1",
+    "@napi-rs/keyring": "2.1.2",
+    "@sigstore/bundle": "5.0.0",
+    "@sigstore/tuf": "5.0.0",
+    "@sigstore/verify": "4.1.2",
     "highlight.js": "11.12.0",
     "html-encoding-sniffer": "7.0.0",
     "jpeg-js": "0.4.4",
     "lz-string": "1.5.0",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",
-    "mdast-util-to-markdown": "2.2.0",
+    "mdast-util-to-markdown": "2.2.3",
     "micromark-extension-gfm": "3.0.0",
-    "parse5": "8.0.1",
+    "oidc-provider": "9.13.3",
+    "parse5": "8.1.1",
     "pngjs": "7.0.0",
+    "qrcode-generator": "2.0.4",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "smol-toml": "1.9.1"

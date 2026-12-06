@@ -50,7 +50,7 @@ export const fontPackSchema = z
           )
         )
       },
-      { message: 'Invalid font pack size, families or asset extensions' },
+      { error: 'Invalid font pack size, families or asset extensions' },
     ),
   )
 export type FontPack = z.infer<typeof fontPackSchema>

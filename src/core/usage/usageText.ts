@@ -21,7 +21,11 @@ import type { UsagePageState, UsageTotals } from '../../shared/usagePage'
 import type { UsdAmount } from '../../shared/usdSchema'
 
 export type UsageTextFormat = 'markdown' | 'plain'
-function certaintyLabel(certainty: UsageCertainty): string {
+function certaintyLabel(certainty: UsageCertainty, provider?: string): string {
+  // A Meta plan row bills the Muse Code plan (C-M95-SUB: the subscription);
+  // any other plan row keeps the shared label, as do older rows, which
+  // name no provider.
+  if (certainty === 'plan' && provider === 'meta') return USAGE_TEXT.certaintyMuseCodePlan
   const keys = {
     reported: 'certaintyReported',
     computed: 'certaintyComputed',
@@ -39,7 +43,7 @@ function certaintyNote(certainty: UsageCertainty): string | undefined {
   if (certainty === 'plan') return USAGE_TEXT.apiEquivalentNote
   return
 }
-function amount(value: UsdAmount | undefined): string {
+function amount(value: number | string | UsdAmount | undefined): string {
   return value === undefined ? USAGE_TEXT.unknown : formatUsd(value, 2)
 }
 function count(value: number | undefined): string {
@@ -140,7 +144,7 @@ export function usageText(
     row(
       planName !== undefined && cost.certainty === 'plan'
         ? planName
-        : certaintyLabel(cost.certainty),
+        : certaintyLabel(cost.certainty, cost.provider),
       `${amount(cost.usd)} · ${plural(USAGE_TEXT.recordCount, cost.records)}`,
     )
     if (cost.apiEquivalentUsd !== undefined)
@@ -171,12 +175,19 @@ export function usageText(
       if (previous === undefined || limit.observedAt >= previous.observedAt) latest.set(key, limit)
     }
   }
+  /** A not-read marker: windowless, with neither a balance nor raw headers. */
+  const isNotRead = (limit: UsageLimitSnapshot): boolean =>
+    limit.windows.length === 0 && limit.account === undefined && limit.raw === undefined
   for (const limit of state.limits) {
     const isLatestSource = latest.get(limitKey(limit)) === limit
     const windows = limit.windows.filter(
       (window) => latest.get(limitKey(limit, window.id)) === limit,
     )
     if (!isLatestSource && windows.length === 0) continue
+    if (isLatestSource && isNotRead(limit)) {
+      row(limit.provider, USAGE_TEXT.limitNotReadYet)
+      continue
+    }
     row(
       limit.plan === undefined ? limit.provider : planLabel(limit.plan),
       fill(USAGE_TEXT.asOf, { date: formatDateTime(limit.observedAt) }),

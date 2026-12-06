@@ -16,8 +16,9 @@ import {
   SessionBudgetInvalidError,
   type SessionBudgetConfig,
 } from '../../src/host/models/sessionBudget'
-import { vscodeSessionBudgetSource } from '../../src/host/models/modelsPanelEntry'
+import { vscodeSessionBudgetSource } from '../../src/host/vscode/models/modelsPanelEntry'
 import { canonicalUsd, usdAmountSchema } from '../../src/shared/usdSchema'
+import { isArduinoHost } from './helpers/arduinoHost'
 
 const SETTING = 'modelApiSessionBudgetUsd'
 
@@ -96,6 +97,12 @@ suite('wizard session budget over the real store', () => {
     await withBudgetConfig({ value: 10 }, async (config) => {
       await vscode.commands.executeCommand('workbench.action.openSettingsJson')
       const editor = vscode.window.activeTextEditor
+      if (editor === undefined && isArduinoHost()) {
+        // Theia's openSettingsJson opens a preferences widget rather than a
+        // TextEditor whose dirty model blocks User-settings writes.
+        assert.equal(config.read().effectiveUsd, canonicalUsd(10))
+        return
+      }
       assert.ok(editor)
       // Save first: the opened model can hold unsaved changes, and the
       // configuration service refuses a write while it does.

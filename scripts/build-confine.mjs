@@ -3,10 +3,16 @@ import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
+import { isEntryPoint } from './lib/entryPoint.mjs'
+import {
+  nativeCompileFlags,
+  nativeCompiler,
+  nativeCompilerEnv,
+  nativeLinkFlags,
+} from './lib/nativeBuildEnv.mjs'
 
-async function buildConfine(directory) {
+export async function buildConfine(directory) {
   if (process.platform !== 'linux' && process.platform !== 'darwin')
     throw new Error('B1 is confined on Linux (Landlock) and macOS (Seatbelt) only')
   if (!['x64', 'arm64'].includes(process.arch)) throw new Error('Unsupported B1 architecture')
@@ -61,24 +67,22 @@ async function buildConfine(directory) {
   writeFileSync(path.join(directory, 'policy.h'), `${header.join('\n')}\n`)
   const binary = path.resolve(directory, 'muse-confine')
   execFileSync(
-    '/usr/bin/cc',
+    nativeCompiler(),
     [
-      '-std=c11',
-      '-O2',
-      '-Wall',
-      '-Wextra',
-      '-Werror',
-      '-Wconversion',
-      '-Wshadow',
+      ...nativeCompileFlags({
+        baseFlags: ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow'],
+        stripWhenNoDebug: false,
+      }),
       '-I',
       directory,
       process.platform === 'darwin'
         ? 'native/confine/MuseSparkConfineMac.c'
         : 'native/confine/MuseSparkConfine.c',
+      ...nativeLinkFlags({}),
       '-o',
       binary,
     ],
-    { stdio: 'inherit', env: { PATH: '/usr/bin:/bin' } },
+    { stdio: 'inherit', env: nativeCompilerEnv() },
   )
   await esbuild.build({
     entryPoints: ['src/core/judge/fast/inspectExec.ts'],
@@ -93,5 +97,4 @@ async function buildConfine(directory) {
   return binary
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)
-  await buildConfine(path.resolve('temp', 'confine'))
+if (isEntryPoint(import.meta.url)) await buildConfine(path.resolve('temp', 'confine'))

@@ -451,14 +451,15 @@ export class UploadLedger implements SessionUploadLifecycle {
     signal?.throwIfAborted()
     if (!(await this.isCurrentAccount())) return
     for (const entry of state.entries) {
-      if (entry.sessions.length > 0) continue
       // RULE 1: a file in use is never deleted, in either scope.
-      if (pinCountOf(state, entry.file.fileId) > 0) continue
+      if (entry.sessions.length > 0 || pinCountOf(state, entry.file.fileId) > 0) continue
       if (scope === 'release' && releaseIds !== undefined && !releaseIds.has(entry.file.fileId))
         continue
+      // A file that lives until deleted carries no expiry and is never swept.
       if (
         scope === 'sweep' &&
-        Math.floor(this.deps.now() / MILLISECONDS_PER_SECOND) < entry.file.expiresAt
+        (entry.file.expiresAt === undefined ||
+          Math.floor(this.deps.now() / MILLISECONDS_PER_SECOND) < entry.file.expiresAt)
       )
         continue
       await this.requireAccount()
@@ -955,7 +956,7 @@ export class UploadLedger implements SessionUploadLifecycle {
               fileId: file.fileId,
               name: file.name,
               bytes: file.bytes,
-              expiresAt: file.expiresAt,
+              ...(file.expiresAt !== undefined && { expiresAt: file.expiresAt }),
             })
         }
       }

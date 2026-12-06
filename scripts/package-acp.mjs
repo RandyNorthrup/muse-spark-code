@@ -18,10 +18,13 @@
 
 import { execFile, execFileSync } from 'node:child_process'
 import {
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -39,9 +42,9 @@ import { packLegalDataArchive } from './lib/legalArchive.mjs'
 import { packRuntimeArchive } from './lib/packageArchive.mjs'
 import { ACP_BUNDLES as BUNDLES, acpUsageAssets } from './lib/acpBundles.mjs'
 import { removePackageStage, writeStageReceipt } from './lib/packageStage.mjs'
+import { normalizeTgzFile } from './lib/reproducibleTar.mjs'
 
 const STAGE = path.join('dist', 'acp-package')
-
 const NATIVE_DEPENDENCY = '@napi-rs/keyring'
 const SCHEMAS = [
   'exec-result-v1.schema.json',
@@ -102,20 +105,28 @@ const pageAssets = [
   'dist/webview/voiceCompanion.js',
   'dist/webview/voiceCompanion.css',
 ]
+function readRegularUtf8(source, message) {
+  const fd = openSync(source, 'r')
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(message)
+    return readFileSync(fd, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
 // Every installed display language needs the usage family too (lane L).
 for (const table of readdirSync('l10n')) {
   if (!/^ui\..+\.json$/u.test(table)) continue
   const source = path.join('l10n', table.replace(/^ui\./u, 'usage.'))
-  if (!statSync(source).isFile()) throw new Error(`${source} is missing`)
-  JSON.parse(readFileSync(source, 'utf8'))
+  JSON.parse(readRegularUtf8(source, `${source} is missing`))
 }
 for (const schema of SCHEMAS) {
   const source = path.join('docs', 'schemas', schema)
-  if (!statSync(source).isFile()) {
-    throw new Error(`${source} is not a regular file: run "npm run schema:exec" first`)
-  }
   // A missing or malformed contract must stop packaging, never ship silently.
-  JSON.parse(readFileSync(source, 'utf8'))
+  JSON.parse(
+    readRegularUtf8(source, `${source} is not a regular file: run "npm run schema:exec" first`),
+  )
 }
 
 try {
@@ -128,7 +139,16 @@ try {
   for (const bundle of BUNDLES) {
     copyFileSync(path.join('dist', bundle), path.join(STAGE, 'dist', bundle))
   }
+  // M103 (D83.16): the maker companion page is the shared panel, served by
+  // the runtime from its own dist/webview, so the package carries it.
+  cpSync('dist/webview', path.join(STAGE, 'dist', 'webview'), {
+    recursive: true,
+    filter: (source) => !source.endsWith('.map'),
+  })
   cpSync('dist/legal-data', path.join(STAGE, 'dist', 'legal-data'), { recursive: true })
+  // M104 lane D: the portable panel graph and its manifest, served to
+  // native and companion hosts from the agent's own installation.
+  cpSync('dist/webview/portable', path.join(STAGE, 'dist/webview/portable'), { recursive: true })
   stageCiLauncher(process.cwd(), STAGE, CI_LAUNCHER_SOURCES)
   for (const source of pageAssets) {
     const staged = path.join(STAGE, source)
@@ -139,6 +159,10 @@ try {
     mkdirSync(path.join(STAGE, path.dirname(source)), { recursive: true })
     copyFileSync(source, path.join(STAGE, source))
   }
+  // M103: the Linux polkit policy the maker's OS authentication installs.
+  const polkitPolicy = path.join('native', 'linux', 'org.muse-spark-code.maker.policy')
+  mkdirSync(path.join(STAGE, path.dirname(polkitPolicy)), { recursive: true })
+  copyFileSync(polkitPolicy, path.join(STAGE, polkitPolicy))
   // The darwin app bundles and vault helpers ship only where darwin pieces
   // do: the universal package (both architectures, like the Linux helpers)
   // and the darwin targets (their own architecture only). Their absence
@@ -170,6 +194,21 @@ try {
     }
   }
   cpSync(RUNNER_HELPERS, path.join(STAGE, RUNNER_HELPERS), { recursive: true })
+  // Classic Vim's plugin (M66): the person copies it beside their Vim
+  // packages (editors/vim/README.md). Every file below must stage; a
+  // missing one stops packaging, never ships a half plugin.
+  for (const file of [
+    'plugin/muse_spark.vim',
+    'autoload/muse_spark.vim',
+    'doc/muse_spark.txt',
+    'README.md',
+  ]) {
+    const source = path.join('editors', 'vim', file)
+    if (!existsSync(source) || !statSync(source).isFile()) {
+      throw new Error(`Required Vim plugin file is missing: ${source}`)
+    }
+  }
+  cpSync(path.join('editors', 'vim'), path.join(STAGE, 'editors', 'vim'), { recursive: true })
   const tables = readdirSync('l10n')
     .filter((file) => /^ui\.[^/]+\.json$/.test(file))
     .map((file) => [
@@ -224,6 +263,7 @@ try {
       'jetbrains',
       'neovim',
       'emacs',
+      'vim',
       'jupyter',
       'ai',
       'agent',
@@ -236,6 +276,7 @@ try {
       'ci',
       'dist',
       'design',
+      'editors',
       'native',
       'l10n',
       'schemas',
@@ -289,6 +330,7 @@ try {
     renameSync(path.join('dist', packedName), path.join('dist', targeted))
     packedName = targeted
   }
+  normalizeTgzFile(path.join('dist', packedName))
   execFileSync(
     process.execPath,
     ['test/packaging/moduleExports.test.mjs', 'acp', path.join('dist', packedName)],

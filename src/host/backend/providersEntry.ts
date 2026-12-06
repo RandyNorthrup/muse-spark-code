@@ -11,11 +11,16 @@ export * as modelMetadata from '../../core/providers/modelMetadata'
 export * as credentialRecord from '../../core/providers/credentialRecord'
 export * as endpointPolicy from '../../core/providers/endpointPolicy'
 export * as modelFilters from '../../core/providers/modelFilters'
-export * as modelRef from '../../core/providers/modelRef'
+export * as modelRef from '../../shared/modelRef'
 export * as pkce from '../../core/providers/pkce'
 export * as presets from '../../core/providers/presets'
 export * as priceCard from '../../core/providers/priceCard'
+export * as providerSpend from '../../core/providers/providerSpend'
+export * as providerSpendKeyUsage from '../../core/providers/providerSpendKeyUsage'
 export * as providersFile from '../../core/providers/providersFile'
+// M95c part 6: the custom request headers' record, read by the codec
+// client's per-attempt auth, the editor's header manager and the CLI.
+export * as requestHeaders from '../../core/providers/requestHeaders'
 export * as scanDiff from '../../core/providers/scanDiff'
 export * as suggest from '../../core/providers/suggest'
 export * as tokenCount from '../../core/providers/tokenCount'
@@ -32,6 +37,8 @@ export { createModelsPanelSeam } from '../../core/providers/panelSeam'
 // record across the seam instead of carrying a copy of it.
 export { metaCapabilityRecord } from '../../core/providers/capabilityRecord'
 export { recordPlanUsage } from '../../core/providers/subscriptions/planUsage'
+export { parsePlanLimitHeaders } from '../../core/providers/subscriptions/planUsage'
+export * as planRefusals from '../../core/providers/subscriptions/planRefusals'
 export {
   connectOpenRouterAccount,
   createOpenRouterPanelUsage,
@@ -42,6 +49,7 @@ export {
   promptOpenRouterCode,
   OPENROUTER_ORIGIN,
 } from '../providers/openRouter'
+export * as huggingface from '../providers/huggingface'
 export { startOAuthLoopback } from '../providers/oauthLoopback'
 export { metaResolvedModel } from '../../core/backends/modelapi/modelPolicy'
 export { isPkceState, pkceRandom } from '../../core/providers/pkce'

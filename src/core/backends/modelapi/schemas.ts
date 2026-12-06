@@ -183,6 +183,11 @@ export const usageSchema = z.object({
         // of writes. Absent TTL information stays unknown, never guessed.
         cache_write_tokens: z.optional(z.number()),
         cache_write_tokens_1h: z.optional(z.number()),
+        // RLPROVSYNC: the 12-hour-written subset of `cache_write_tokens`
+        // (OpenAI GPT-5.6 and later report it per TTL), disjoint from the
+        // 30-minute remainder and from the 1-hour subset. Absent where the
+        // provider reports none.
+        cache_write_tokens_12h: z.optional(z.number()),
       }),
     ),
   ),
@@ -249,6 +254,19 @@ export const streamEventSchema = z.discriminatedUnion('type', [
   }),
 ])
 export type StreamEvent = z.infer<typeof streamEventSchema>
+
+/** Terminal response events: whichever carries usage settles the paying lease. */
+const TERMINAL_RESPONSE_TYPES: ReadonlySet<string> = new Set([
+  'response.completed',
+  'response.incomplete',
+  'response.failed',
+])
+
+export function isTerminalResponseEvent(
+  event: StreamEvent,
+): event is Extract<StreamEvent, { readonly response: ResponseObject }> {
+  return TERMINAL_RESPONSE_TYPES.has(event.type)
+}
 
 /** Just the discriminator, to tell an unknown event type from a malformed one. */
 export const eventTypeSchema = z.object({ type: z.string() })
@@ -505,6 +523,51 @@ export function withStrictTools(
           : Object.defineProperty(converted, 'previewFields', preview)
       })
     : tools
+}
+
+/**
+Claude rejects (on the Anthropic API and on Bedrock) a request whose
+strict tools exceed its limits with one of these messages (Pi #11416,
+`constrained-sampling.ts`): 20 strict tools, 16 union-typed parameters.
+*/
+const STRICT_TOOL_LIMIT_ERROR_MESSAGES: readonly string[] = [
+  'The compiled grammar is too large',
+  'Too many strict tools (',
+  'Schemas contains too many parameters with union types (',
+]
+
+/** Whether a provider error message says the request's strict tools exceed the provider's limits. */
+export function isStrictToolLimitErrorMessage(message: string): boolean {
+  return STRICT_TOOL_LIMIT_ERROR_MESSAGES.some((limit) => message.includes(limit))
+}
+
+/**
+Preferred-strict tools back to the declarations the session built (Pi
+#11416's retry shape): the strict rewrite's original parameters with
+`strict: false`, so a provider strict-limit refusal is sent again
+without constrained decoding. Tools that never went strict pass
+through untouched; there is no require tier, every strict tool here is
+preferred. The preserved original rides along, still absent from JSON.
+*/
+export function withoutStrictTools(
+  tools: readonly FunctionToolDefinition[],
+): FunctionToolDefinition[]
+export function withoutStrictTools(tools: readonly ToolDefinition[]): ToolDefinition[]
+export function withoutStrictTools(tools: readonly ToolDefinition[]): ToolDefinition[] {
+  return tools.map((tool) => {
+    if (tool.type !== 'function' || !tool.strict) return tool
+    const restored: FunctionToolDefinition = {
+      ...tool,
+      parameters: tool[ORIGINAL_TOOL_PARAMETERS] ?? tool.parameters,
+      strict: false,
+    }
+    // Host tools curate even an absent field list. Spreading drops this
+    // nonenumerable descriptor and wrongly admits schema-derived fields.
+    const preview = Object.getOwnPropertyDescriptor(tool, 'previewFields')
+    return preview === undefined
+      ? restored
+      : Object.defineProperty(restored, 'previewFields', preview)
+  })
 }
 
 /** Strict optional properties are nullable on the wire; restore omission for tool parsers. */

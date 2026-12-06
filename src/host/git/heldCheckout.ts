@@ -40,7 +40,7 @@ import { mkdir } from 'node:fs/promises'
 import { failureForLog } from '../../core/backends/musecode/logText'
 import { canonicalPath } from '../canonicalPath'
 import { createFileExclusively } from '../fsAtomic'
-import { GitUnavailableError } from './gitExtension'
+import { GitUnavailableError } from '../vscode/git/gitExtension'
 import { UNTRUSTED_CHECKOUT_OPTIONS } from './untrustedGit'
 
 export interface HeldCheckoutDeps {
@@ -198,6 +198,8 @@ export function createHeldCheckout(deps: HeldCheckoutDeps): HeldCheckout {
         platform: deps.platform,
         realpath: realpathSync,
       }),
+      // Safety limit (D121 clarification, RLF-SAFELIMITS): a listing
+      // git never finishes ends with words after five minutes.
       timeoutMs: GIT_WORKTREE_TIMEOUT_MS,
       onStdout: (chunk) => {
         records.push(...listing.take(chunk))

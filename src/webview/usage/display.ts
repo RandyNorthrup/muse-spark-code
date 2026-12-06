@@ -1,4 +1,8 @@
-import { MILLISECONDS_PER_SECOND, TOKENS_PER_MILLION } from '../../shared/constants'
+import {
+  CACHE_WRITE_12H_HOURS,
+  MILLISECONDS_PER_SECOND,
+  TOKENS_PER_MILLION,
+} from '../../shared/constants'
 import { USAGE_TEXT } from '../../shared/l10n/usageTable'
 import {
   fill,
@@ -57,7 +61,11 @@ export function kindLabel(kind: UsageKind): string {
     count: USAGE_TEXT.kindCount,
   }[kind]
 }
-export function certaintyLabel(certainty: UsageCertainty): string {
+export function certaintyLabel(certainty: UsageCertainty, provider?: string): string {
+  // A Meta plan row bills the Muse Code plan (C-M95-SUB: the subscription);
+  // any other plan row keeps the shared label, as do older rows, which
+  // name no provider.
+  if (certainty === 'plan' && provider === 'meta') return USAGE_TEXT.certaintyMuseCodePlan
   return {
     reported: USAGE_TEXT.certaintyReported,
     computed: USAGE_TEXT.certaintyComputed,
@@ -193,7 +201,15 @@ export function totalsFacts(
       label: fill(USAGE_TEXT.cacheWrite1hTokens, { duration: formatUnit(1, 'hour') }),
       value: count(totals.tokens.cacheWrite1h),
     },
+    {
+      label: fill(USAGE_TEXT.cacheWrite12hTokens, {
+        duration: formatUnit(CACHE_WRITE_12H_HOURS, 'hour'),
+      }),
+      value: count(totals.tokens.cacheWrite12h),
+    },
     { label: USAGE_TEXT.reasoningTokens, value: count(totals.tokens.reasoning) },
+    { label: USAGE_TEXT.definitionTokens, value: count(totals.definitionTokens) },
+    { label: USAGE_TEXT.rulesTokens, value: count(totals.rulesTokens) },
     { label: USAGE_TEXT.requests, value: count(totals.records) },
     { label: USAGE_TEXT.totalTime, value: duration(totals.durationMs) },
     { label: USAGE_TEXT.firstToken, value: duration(totals.firstTokenMs) },

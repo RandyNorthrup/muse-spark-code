@@ -4,8 +4,12 @@
 // the removed provider with its key, since the secret is kept until the
 // window passes.
 
-import { PROVIDER_UNDO_WINDOW_MS } from '../../shared/constants'
-import { deleteProviderCredential, type RecordStore } from './credentialRecords'
+import { PROVIDER_HEADERS_SECRET_PREFIX, PROVIDER_UNDO_WINDOW_MS } from '../../shared/constants'
+import {
+  deleteProviderAdminCredential,
+  deleteProviderCredential,
+  type RecordStore,
+} from './credentialRecords'
 import type { ProviderEntry, ProvidersStore } from './providerPorts'
 
 /** A removal waiting out its Undo window. */
@@ -20,10 +24,29 @@ export interface RemovalStore {
   save(pending: readonly PendingRemoval[]): Promise<void>
 }
 
-/** The clock, injected so tests own the ten seconds. */
+/**
+Time for the Undo window: the process clock in production and tests
+alike. Tests that need a closed window backdate the pending's
+`removedAt` instead of owning the clock.
+*/
 export interface RemovalClock {
   now(): number
   schedule(ms: number, run: () => void): { cancel(): void }
+}
+
+/** The process clock: real time and real timers. */
+export function systemRemovalClock(): RemovalClock {
+  return {
+    now: () => Date.now(),
+    schedule: (ms, run) => {
+      const timer = setTimeout(run, ms)
+      return {
+        cancel: () => {
+          clearTimeout(timer)
+        },
+      }
+    },
+  }
 }
 
 export interface ProviderRemovalDeps {
@@ -31,7 +54,6 @@ export interface ProviderRemovalDeps {
   readonly secrets: RecordStore
   readonly pending: RemovalStore
   readonly clock: RemovalClock
-  readonly undoWindowMs?: number | undefined
   readonly serialize?: <T>(run: () => Promise<T>) => Promise<T>
 }
 
@@ -52,7 +74,7 @@ export interface ProviderRemoval {
 }
 
 export function createProviderRemoval(deps: ProviderRemovalDeps): ProviderRemoval {
-  const undoWindowMs = deps.undoWindowMs ?? PROVIDER_UNDO_WINDOW_MS
+  const undoWindowMs = PROVIDER_UNDO_WINDOW_MS
   const timers = new Map<string, { cancel(): void }>()
   let operations = Promise.resolve()
   const serialize =
@@ -73,9 +95,12 @@ export function createProviderRemoval(deps: ProviderRemovalDeps): ProviderRemova
     })
   const deleteRemovedSecret = async (id: string): Promise<void> => {
     const entries = await deps.providers.list()
-    if (entries.every((entry) => entry.id !== id)) {
-      await deleteProviderCredential(deps.secrets, id)
-    }
+    if (entries.some((entry) => entry.id === id)) return
+    await deleteProviderCredential(deps.secrets, id)
+    // Removing the provider removes its admin report key too.
+    await deleteProviderAdminCredential(deps.secrets, id)
+    // And its custom request headers (M95c part 6), which may hold a credential.
+    await deps.secrets.delete(`${PROVIDER_HEADERS_SECRET_PREFIX}${id}`)
   }
 
   const dropPending = async (id: string): Promise<readonly PendingRemoval[]> => {

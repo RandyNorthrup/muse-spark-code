@@ -1,16 +1,21 @@
 import { UserRefusalError } from '../../refusal'
+import type { AttemptBillingRoute, BillingRoute } from './billingRoute'
+import type { PaidUseRequest } from '../../../shared/paid'
 import { notify } from '../../events/notify'
 import type { PaidAuthority } from '../../paid/paidAuthority'
-import type { PaidQuote, SearchSettlement } from '../../../shared/paid'
+import type { PaidQuote, SearchSettlement, SubagentUsage } from '../../../shared/paid'
+import type { UsdAmount } from '../../../shared/usd'
 import {
   ModelApiPacing,
   metaPacingLimits,
   type PacingClass,
   type PacingProvider,
+  type PacingWaitLimit,
   type RequestPacer,
 } from './pacing'
 import {
   MODEL_API_BASE_URL,
+  CREDENTIAL_STORE_ERROR_KIND,
   HTTP_TOO_MANY_REQUESTS,
   HTTP_STATUS,
   NON_BILLABLE_HTTP_REJECTIONS,
@@ -30,7 +35,7 @@ import { createHash } from 'node:crypto'
 
 import type { SpendClaim } from '../../paid/spendClaim'
 import type { MediaRequestAccounting } from '../../media/mediaCost'
-import { fill, formatDateTime } from '../../../shared/l10n/text'
+import { fill, formatDateTime, formatNumber } from '../../../shared/l10n/text'
 import {
   classifyRetry,
   effectiveMaxRetries,
@@ -47,11 +52,11 @@ import {
   type NetworkAdvice,
   networkFailureMessage,
 } from '../../networkFailure'
-import { redactSecrets } from '../../redact'
+import { redactSecrets, scrubRefusalLeak } from '../../redact'
 import { scrubSecrets, secretRedactor, type SecretScrubPort } from '../../../shared/redact'
 export { redactSecrets } from '../../redact'
 import { errorBodySchema, type StreamEvent } from './schemas'
-import { scrubRefusalLeak } from './providerRefusal'
+import { isModelApiError, MissingApiKeyError, ModelApiError } from './modelApiError'
 import type { UnattendedRun } from '../../schedules/unattended'
 import type { ModelApiClientDeps } from './client'
 
@@ -61,9 +66,16 @@ import {
   type UsageHeaders,
 } from '../../../shared/usageJournal'
 import type { AuthHeaders, AuthSource } from './authSource'
-import { DeadlineError, startStillWaiting, stillWaitingText, withDeadline } from '../../timeouts'
+import {
+  abortableSleep,
+  DeadlineError,
+  startStillWaiting,
+  stillWaitingText,
+  withDeadline,
+} from '../../timeouts'
 
 export interface TransportDeps {
+  readonly isCredentialCurrent?: () => boolean
   readonly vaultScrub?: SecretScrubPort
   readonly streamIdleMs?: number
   /**
@@ -205,43 +217,6 @@ export async function readBoundedText(response: Response): Promise<string> {
   }
 }
 
-export class ModelApiError extends Error {
-  /** The provider's request id, when its answer carried one (lane PROVERR). */
-  public requestId: string | undefined
-  /** The answer's parsed `Retry-After`, when it carried one (lane PROVERR). */
-  public retryAfterMs: number | undefined
-  public constructor(
-    message: string,
-    /** HTTP status, or 0 when the request never got a response. */
-    public readonly status: number,
-    /** The envelope's `error.type` (`rate_limit_error`, …), when any. */
-    public readonly kind: string | undefined,
-    /** The envelope's `error.code` (`invalid_api_key`, …), when any. */
-    public readonly code: string | undefined,
-  ) {
-    super(message)
-    this.name = 'ModelApiError'
-  }
-}
-
-/** The providers and Model API bundles have separate constructors (D6). */
-export function isModelApiError(value: unknown): value is ModelApiError {
-  return (
-    value instanceof ModelApiError ||
-    (typeof value === 'object' &&
-      value !== null &&
-      'name' in value &&
-      (value.name === 'ModelApiError' || value.name === 'CredentialOriginError') &&
-      'message' in value &&
-      typeof value.message === 'string' &&
-      'status' in value &&
-      typeof value.status === 'number' &&
-      Number.isFinite(value.status) &&
-      (!('kind' in value) || value.kind === undefined || typeof value.kind === 'string') &&
-      (!('code' in value) || value.code === undefined || typeof value.code === 'string'))
-  )
-}
-
 /** Diagnostics cross the privacy boundary; executable/model content stays intact. */
 export function redactStreamDiagnostics(
   event: StreamEvent,
@@ -311,26 +286,6 @@ export async function rethrowStreamError(
   if (isUserRefusal(error) && !isModelApiError(error) && redact(error.message) === error.message)
     throw error
   throw redactModelApiError(error, redact, status)
-}
-
-/** Thrown when the key is absent: the caller decides how to prompt. */
-export class MissingApiKeyError extends Error {
-  public constructor() {
-    super('No Model API key is stored')
-    this.name = 'MissingApiKeyError'
-  }
-}
-
-/** Lazy Node bundles have distinct constructors; use the shared error shape. */
-export function isMissingApiKeyError(error: unknown): error is MissingApiKeyError {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    error.name === 'MissingApiKeyError' &&
-    'message' in error &&
-    typeof error.message === 'string'
-  )
 }
 
 const JSON_MEDIA_TYPE = 'application/json'
@@ -476,6 +431,90 @@ export function isPacingGoverned(
   return modelId !== undefined && (path === '/responses' || provider !== 'meta')
 }
 
+/**
+The pacing bucket a request observes into. Token-count requests keep
+their own bucket: Anthropic documents a separate rate limit for its
+count endpoint (platform.claude.com/docs/en/build-with-claude/
+token-counting, read 2026-10-22), so count answers must never shape the
+message bucket's headroom, and message answers never the count one.
+*/
+export function pacingAccountFor(
+  provider: string,
+  baseUrl: string,
+  keyDigest: string,
+  isCountRequest: boolean,
+): string {
+  const account = `${provider}:${baseUrl}:${keyDigest}`
+  return isCountRequest ? `${account}:count` : account
+}
+
+/**
+The pacing wait's sentence: the provider-documented limit when one binds
+the wait, else the established headroom reason. Pure — admission calls
+this per wait — so the telling is provable with descriptor values as
+plain input and no provider answering.
+*/
+export function pacingWaitReason(limit: PacingWaitLimit): string {
+  switch (limit.kind) {
+    case 'burst': {
+      return UI_TEXT.modelApiPacingBurstWaiting
+    }
+    case 'concurrency': {
+      return fill(UI_TEXT.modelApiPacingConcurrencyWaiting, {
+        limit: formatNumber(limit.limit),
+      })
+    }
+    default: {
+      return UI_TEXT.modelApiPacingWaiting
+    }
+  }
+}
+
+/**
+A response body that frees the admission's held concurrency slot when it
+settles: read to the end, cancelled, or errored. The release runs exactly
+once; the bytes pass through untouched.
+*/
+export function releaseSlotOnSettled(
+  body: ReadableStream<Uint8Array>,
+  release: () => void,
+): ReadableStream<Uint8Array> {
+  let hasReleased = false
+  const done = (): void => {
+    if (hasReleased) return
+    hasReleased = true
+    release()
+  }
+  const reader = body.getReader()
+  return new ReadableStream<Uint8Array>({
+    pull: async (controller) => {
+      try {
+        const next = await reader.read()
+        if (next.done) {
+          reader.releaseLock()
+          done()
+          controller.close()
+        } else {
+          controller.enqueue(next.value)
+        }
+      } catch (error: unknown) {
+        // The read failed: cancel the source and free the slot, then
+        // rethrow so the wrapper errors with the same reason a direct
+        // read would have raised.
+        void reader.cancel(error).catch(ignoreClosingError)
+        reader.releaseLock()
+        done()
+        throw error
+      }
+    },
+    cancel: (reason) => {
+      done()
+      void reader.cancel(reason).catch(ignoreClosingError)
+      reader.releaseLock()
+    },
+  })
+}
+
 /** One retry the client is about to make, for the transcript's notice. */
 export interface RetryNotice {
   readonly phase?: 'pacing'
@@ -523,6 +562,7 @@ export function noRetryBudget(): RetryBudget {
 
 /** In-memory identity of an explicitly confirmed scheduled Model API run. */
 export interface ConfirmedModelRequest {
+  readonly paidRequest?: PaidUseRequest
   readonly modelId: string
   readonly keyDigest: string
   readonly providerId?: string | undefined
@@ -621,9 +661,21 @@ export function rateLimitHeaders(headers: Headers): UsageHeaders {
   return kept
 }
 
+/** Internal accounting result for one reservation, never a provider wire shape. */
+export type ResponseAttemptOutcome =
+  | { readonly kind: 'billed'; readonly usage: SubagentUsage }
+  | { readonly kind: 'ambiguous' | 'released' }
+
 export interface ResponseAttemptGuard {
   /** After retry accounting/backoff, allow the owner to rebuild the next request. */
   readonly beforeRetry?: () => void
+  /** Frozen Meta auth/pricing snapshot; never forwarded to another provider's auth. */
+  readonly billingRoute?: BillingRoute | undefined
+  /** Compare-only after admission: a fresh route may refuse, never replace auth. */
+  readonly confirmBillingRoute?: (() => Promise<void>) | undefined
+  /** The account lease's before-send fence (D88.7): runs adjacent to the send. */
+  readonly beforeRequestStarted?: () => void
+  readonly paidRequest?: PaidUseRequest
   readonly mediaAccounting?: MediaRequestAccounting
   readonly pacingClass?: PacingClass
   readonly searchQuote?: PaidQuote
@@ -631,6 +683,12 @@ export interface ResponseAttemptGuard {
   readonly prepareRetry?: (keyDigest: string, signal: AbortSignal) => Promise<void>
   /** Durable admission before the synchronous credential/gate fence. */
   readonly prepare?: () => Promise<void>
+  /** One durable transport-attempt ceiling; its callback closes that exact claim. */
+  readonly reserveUsage?: (maximum: {
+    readonly inputTokens: number
+    readonly outputTokens: number
+    readonly costUsd?: UsdAmount | undefined
+  }) => Promise<void> | Promise<(outcome: ResponseAttemptOutcome) => void | Promise<void>>
   readonly reservePaidRequest?: ModelApiClientDeps['reservePaidRequest']
   readonly paidFeature?: PaidFeature
   readonly paidEstimatedInputTokens?: number
@@ -678,33 +736,6 @@ export function whenAborted(signal: AbortSignal): {
   }
 }
 
-/**
-Production `TransportDeps.sleep` (lane PR225FIX2): a real timer cleared
-the moment `signal` aborts, so a retry wait a Stop abandons leaves no
-timer behind (deliberately still referenced while it runs: an unaborted
-wait holds the process exactly as before, only an abandoned one is
-gone). Resolves early on abort; the caller observes the abort itself
-(`pause`'s race rejects with the turn's cancellation, registered before
-this listener).
-*/
-export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise<void>((done) => {
-    if (signal?.aborted === true) {
-      done()
-      return
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      done()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(timer)
-      done()
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
 const ownerPacers = new WeakMap<object, RequestPacer>()
 
 export class RequestTransport {
@@ -740,18 +771,31 @@ export class RequestTransport {
   }
 
   /** Read authorization fresh for every attempt. */
-  private async headers(url: string): Promise<AuthHeaders> {
-    if (this.deps.auth !== undefined) {
-      return await this.deps.auth.headers(url)
-    }
-    const key = await this.deps.apiKey?.()
-    if (key === undefined) {
-      throw new MissingApiKeyError()
-    }
-    return {
-      redact: (text) => redactSecrets(text, [key]),
-      values: { Authorization: `Bearer ${key}`, 'Content-Type': JSON_MEDIA_TYPE },
-      keyDigest: createHash('sha256').update(key).digest('hex'),
+  private async headers(url: string, authKey?: string): Promise<AuthHeaders> {
+    try {
+      if (authKey === undefined && this.deps.auth !== undefined) {
+        return await this.deps.auth.headers(url)
+      }
+      const key = authKey ?? (await this.deps.apiKey?.())
+      if (key === undefined) {
+        throw new MissingApiKeyError()
+      }
+      return {
+        redact: (text) => redactSecrets(text, [key]),
+        values: { Authorization: `Bearer ${key}`, 'Content-Type': JSON_MEDIA_TYPE },
+        keyDigest: createHash('sha256').update(key).digest('hex'),
+      }
+    } catch (error: unknown) {
+      // Runtime/bundled constructors differ; native diagnostics never cross this boundary.
+      if (error instanceof Error && error.name === 'StoreUnavailableError') {
+        throw new ModelApiError(
+          UI_TEXT.acpCredentialStoreNoAnswer,
+          0,
+          CREDENTIAL_STORE_ERROR_KIND,
+          CREDENTIAL_STORE_ERROR_KIND,
+        )
+      }
+      throw error
     }
   }
 
@@ -901,7 +945,7 @@ export class RequestTransport {
     multipart?: { readonly body: ReadableStream<Uint8Array>; readonly contentType: string },
     expectedAccountId?: string,
   ): Promise<Response> {
-    if (!/^\/files(?:\?after=file-[A-Za-z0-9_-]+|\/file-[A-Za-z0-9_-]+)?$/u.test(route))
+    if (!/^\/files(?:\?after=file-[A-Za-z0-9_-]+|\/file[-_][A-Za-z0-9_-]+)?$/u.test(route))
       throw new Error('Invalid Files route')
     const sent = await this.sendDirect(route, method, signal, multipart, expectedAccountId)
     if (!sent.response.ok)
@@ -986,6 +1030,7 @@ export class RequestTransport {
   public async streamRequest(
     path: string,
     init: {
+      readonly billingRoute: AttemptBillingRoute
       readonly body: unknown
       readonly headers?: Readonly<Record<string, string>>
       readonly modelId?: string
@@ -1137,12 +1182,28 @@ export class RequestTransport {
 
   /**
   The retries one call may use (lane RETRYLIMITS): the person's
-  `museSpark.modelApiMaxRetries` setting when set, else the provider's
-  documented maximum, else undefined (unbounded: the provider's own
-  Retry-After waits and stop answers govern the loop).
+  `museSpark.modelApiMaxRetries` setting capped by the provider's
+  documented maximum, the person's value alone where the provider
+  documents none, else the industry-standard default (D228).
   */
-  public maxRetries(): number | undefined {
+  public maxRetries(): number {
     return effectiveMaxRetries(this.deps.personCap?.(), documentedLimits(this.deps))
+  }
+
+  /**
+  The retries an explicit bound allows (D228): the person's setting
+  capped by the provider's documented maximum, or the person's value
+  alone where the provider documents none — never the industry
+  fallback. Only this guards an ambiguous send (lane PR225FIX2): a
+  request that may have arrived and executed is sent again only within
+  a bound the person set or the provider documented.
+  */
+  public explicitMaxRetries(): number | undefined {
+    const personCap = this.deps.personCap?.()
+    const providerMaxRetries = documentedLimits(this.deps).maxRetries
+    return personCap === undefined || providerMaxRetries === undefined
+      ? (personCap ?? providerMaxRetries)
+      : Math.min(personCap, providerMaxRetries)
   }
 
   /**
@@ -1173,6 +1234,7 @@ export class RequestTransport {
   public async request(
     path: string,
     init: {
+      readonly billingRoute: AttemptBillingRoute
       readonly method: 'GET' | 'POST'
       readonly body?: unknown
       readonly modelId?: string
@@ -1186,6 +1248,18 @@ export class RequestTransport {
       so it is not.
       */
       readonly headers?: Readonly<Record<string, string>>
+      /**
+      Set where the caller built a token-count request (`tokenCount.ts`,
+      the client's own count): its answer paces under the count bucket,
+      never the message one (`pacingAccountFor`).
+      */
+      readonly countRequest?: boolean
+      /**
+      An explicit credential for this request (a paid image on the
+      stored key while chat bills the subscription): exact redaction and
+      the digest follow the override, never the default key.
+      */
+      readonly authKey?: string
       readonly retries?: 'all' | 'rateLimitOnly'
       readonly paid?: {
         readonly claim: SpendClaim
@@ -1235,7 +1309,7 @@ export class RequestTransport {
       const allowed = this.maxRetries()
       onRetry?.({
         attempt: attempt + 1,
-        maxAttempts: allowed === undefined ? undefined : allowed + 1,
+        maxAttempts: allowed + 1,
         delayMs: delay,
         reason,
       })
@@ -1244,7 +1318,7 @@ export class RequestTransport {
       // Lane PR225W1: the person's limit is live — a change mid-wait (to 0
       // during a long Retry-After) refuses the dispatch the pre-wait check
       // accepted, instead of sending one request past the new ceiling.
-      if (attempt >= (this.maxRetries() ?? UNBOUNDED_RETRIES)) throw refused
+      if (attempt >= this.maxRetries()) throw refused
     }
     // How long the answer took, retries included, at trace level (M39).
     const startedAt = this.deps.now()
@@ -1263,7 +1337,12 @@ export class RequestTransport {
       }
       let credentials: Awaited<ReturnType<RequestTransport['headers']>>
       try {
-        credentials = await this.headers(url)
+        credentials = await this.headers(
+          url,
+          this.deps.auth === undefined
+            ? (init.billingRoute.billing?.credential ?? init.authKey)
+            : undefined,
+        )
       } catch (error: unknown) {
         // Same test as isAborted(signal): a stop cancels the attempt.
         if (signal?.aborted) {
@@ -1277,6 +1356,18 @@ export class RequestTransport {
       if (isAborted(signal)) {
         throw new ModelApiError('cancelled', NETWORK_FAILURE_STATUS, undefined, undefined)
       }
+      if (
+        attempt > 0 &&
+        init.billingRoute.billing !== undefined &&
+        init.authKey === undefined &&
+        init.billingRoute.requiresCredentialCheck &&
+        credentials.keyDigest !== (await this.currentKeyDigest())
+      )
+        throw new Error(
+          confirmed === undefined
+            ? UI_TEXT.subscriptionKey.billingChanged
+            : UI_TEXT.scheduleConfirmationExpired,
+        )
       admitAttempt?.check?.()
       await this.deps.verifyEndpoint?.(url)
       if (isAborted(signal)) {
@@ -1312,38 +1403,20 @@ export class RequestTransport {
           throw new UserRefusalError(UI_TEXT.paidDailyLedgerUnavailable, 'daily_ledger')
       }
       assertScheduleAuthority()
-      const account = `${provider.identity.provider}:${this.deps.baseUrl}:${credentials.keyDigest}`
-      const kind = init.pacingClass ?? 'foreground'
-      if (isGoverned) {
-        // No admission deadline of our own (owner 2026-10-16): the wait
-        // ends at headroom, a 429 pause, or Stop, saying so while it lasts.
-        await this.pacing.acquire(
-          account,
-          kind,
-          init.estimatedTokens ?? 0,
-          signal ?? new AbortController().signal,
-          (delayMs) => {
-            const allowed = this.maxRetries()
-            onRetry?.({
-              phase: 'pacing',
-              attempt,
-              maxAttempts: allowed === undefined ? undefined : allowed + 1,
-              delayMs,
-              reason: UI_TEXT.modelApiPacingWaiting,
-            })
-          },
-        )
-        admitAttempt?.check?.()
-        if (kind !== 'foreground' && credentials.keyDigest !== (await this.currentKeyDigest()))
-          throw new Error(UI_TEXT.notSignedInReason)
-      }
       if (isAborted(signal))
         throw new ModelApiError('cancelled', NETWORK_FAILURE_STATUS, undefined, undefined)
-      assertScheduleAuthority()
+      const account = pacingAccountFor(
+        provider.identity.provider,
+        this.deps.baseUrl,
+        credentials.keyDigest,
+        init.countRequest === true,
+      )
+      const kind = init.pacingClass ?? 'foreground'
       // Local consent refusal is outside the transport retry catch: it never
       // becomes another billable attempt.
       await admitAttempt?.prepare?.()
       admitAttempt?.check?.()
+      await admitAttempt?.confirmBillingRoute?.()
       if (init.paid !== undefined) {
         if (init.paid.isSent) {
           throw new UserRefusalError(UI_TEXT.sessionBudgetRetryUnavailable, 'retry_unbounded')
@@ -1357,6 +1430,7 @@ export class RequestTransport {
       )
         throw new UserRefusalError(UI_TEXT.sessionBudgetSearchUnavailable, 'search_unbounded')
       admitAttempt?.mediaAccounting?.check()
+      if (this.deps.isCredentialCurrent?.() === false) throw new MissingApiKeyError()
       admitAttempt?.(credentials.keyDigest)
       if (isAborted(signal)) {
         throw new ModelApiError('cancelled', NETWORK_FAILURE_STATUS, undefined, undefined)
@@ -1405,6 +1479,9 @@ export class RequestTransport {
       const dispatch = () => {
         admitAttempt?.check?.()
         assertScheduleAuthority()
+        // The account lease's before-send fence (D88.7) runs adjacent to the
+        // send with the admission observer, exactly as before the consolidation.
+        admitAttempt?.beforeRequestStarted?.()
         noteConfirmedRequestStarted(confirmed, admitAttempt)
         if (init.paid !== undefined) {
           init.paid.isSent = true
@@ -1413,12 +1490,54 @@ export class RequestTransport {
         dispatchState.isStarted = true
         return this.fetchWithIdleDeadline(url, requestInit)
       }
+      // No admission deadline of our own (owner 2026-10-16): the wait
+      // ends at headroom, a 429 pause, or Stop, saying so while it lasts.
+      // Admission sits adjacent to dispatch, so every held concurrency
+      // slot has a release on every exit below: the checks' catch, the
+      // dispatch catch, the failure path past describeFailure, and the
+      // settled-body wrapper on success.
+      let releaseSlot: (() => void) | undefined
+      if (isGoverned) {
+        releaseSlot = await this.pacing.acquire(
+          account,
+          kind,
+          init.estimatedTokens ?? 0,
+          signal ?? new AbortController().signal,
+          (delayMs, limit) => {
+            const allowed = this.maxRetries()
+            onRetry?.({
+              phase: 'pacing',
+              attempt,
+              maxAttempts: allowed + 1,
+              delayMs,
+              reason: limit === undefined ? UI_TEXT.modelApiPacingWaiting : pacingWaitReason(limit),
+            })
+          },
+          { model: init.modelId, provider: provider.identity.provider },
+        )
+        // The checks after the wait re-read live state a rotation,
+        // revocation or schedule change may have moved while waiting; any
+        // refusal here frees the slot the wait just held, since nothing
+        // is sent.
+        try {
+          assertScheduleAuthority()
+          admitAttempt?.check?.()
+          if (kind !== 'foreground' && credentials.keyDigest !== (await this.currentKeyDigest()))
+            throw new Error(UI_TEXT.notSignedInReason)
+        } catch (error: unknown) {
+          releaseSlot?.()
+          throw error
+        }
+      }
       const sent = this.pacing.snapshot(account)
       let response: Response
       try {
         const run = this.deps.scheduledRun?.()
         response = await (run === undefined ? dispatch() : run.dispatch(dispatch))
       } catch (error: unknown) {
+        // Nothing answers on this attempt: its held slot (if any) frees
+        // with it, whether dispatch started or a fence refused first.
+        releaseSlot?.()
         // A scheduled run that refused before dispatch never started: its
         // error passes on raw, before any send-failure handling.
         if (!dispatchState.isStarted) throw error
@@ -1469,8 +1588,10 @@ export class RequestTransport {
         // have arrived and executed — so it is sent again only within an
         // explicit bound (the person's setting or the provider's documented
         // maximum). With neither, the failure ends the request here instead
-        // of replaying a possibly-executed paid send without end.
-        const allowed = this.maxRetries()
+        // of replaying a possibly-executed paid send without end. D228's
+        // industry fallback never qualifies: it bounds answered failures,
+        // never an ambiguous send.
+        const allowed = this.explicitMaxRetries()
         const refused = new ModelApiError(reason, NETWORK_FAILURE_STATUS, undefined, undefined)
         if (
           isRateLimitOnly ||
@@ -1512,8 +1633,22 @@ export class RequestTransport {
             ),
           )
           .map(([, value]) => (value.startsWith('Bearer ') ? value.slice('Bearer '.length) : value))
+        // A held slot spans send to completion: the wrapper frees it when
+        // the caller settles the body, so streaming answers stay counted
+        // while they stream. A null body is already complete: its slot
+        // frees at once.
+        let settled = response
+        if (releaseSlot !== undefined) {
+          if (response.body === null) releaseSlot()
+          else
+            settled = new Response(releaseSlotOnSettled(response.body, releaseSlot), {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers,
+            })
+        }
         return {
-          response,
+          response: settled,
           redact: credentials.redact,
           redactContent: secretRedactor(secrets, false),
         }
@@ -1524,6 +1659,9 @@ export class RequestTransport {
         credentials.redact,
         this.deps.now(),
       )
+      // The failure read consumed the answer: the attempt's slot frees
+      // here, whether the failure retries or ends the request.
+      releaseSlot?.()
       if (NON_BILLABLE_HTTP_REJECTIONS.has(response.status)) {
         admitAttempt?.mediaAccounting?.refused()
         admitAttempt?.onRefused?.(response.status)
@@ -1547,11 +1685,7 @@ export class RequestTransport {
       const isRetryable =
         (this.deps.isRetryableFailure?.(failure) ?? decision.retry) &&
         (!isRateLimitOnly || response.status === HTTP_TOO_MANY_REQUESTS)
-      if (
-        !isRetryable ||
-        !canRetryWithinBudget(budget, attempt) ||
-        attempt >= (this.maxRetries() ?? UNBOUNDED_RETRIES)
-      ) {
+      if (!isRetryable || !canRetryWithinBudget(budget, attempt) || attempt >= this.maxRetries()) {
         if (
           response.status >= HTTP_STATUS.internalServerError &&
           provider.identity.provider === 'meta'

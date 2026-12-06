@@ -1,5 +1,19 @@
 # Security policy
 
+The unshipped paired-device integration uses owner-only pairing/journal stores
+and execution-host secrets, bilateral fingerprint confirmation and exact peer
+certificate pins. The production Devices tab and its lazy service loader are
+registered, but no listener or execution adapter is: lane K's owner binding
+arrives first, and every K-owned action refuses explicitly until it does.
+An authenticated peer is still untrusted input; receiver-local grants, policy,
+per-action approval and paid consent remain mandatory. Revocation closes the
+current transport and blocks future authority; an offline peer cannot be made
+to forget previously received context. The operating system and logged-in
+account are trusted: same-user processes, administrators and a compromised
+editor can inspect in-memory keys or act through local authorities. Native
+Windows protection and physical-action qualification remain open. See
+[M100 certification](docs/certification/m100.md) and PLAN D80/D215/§9.
+
 Muse Spark Code (Unofficial) runs a coding agent inside VS Code: it reads
 and edits files in your workspace, runs shell commands with your approval,
 and sends your prompts to Meta. Security problems in that surface are taken
@@ -17,9 +31,49 @@ Please do not open a public issue for a vulnerability.
   contains no credentials), the steps to reproduce, and what an attacker
   gains.
 
-You will get an acknowledgement within seven days. A confirmed
-vulnerability is fixed in a patch release and credited in the changelog
-unless you prefer otherwise.
+You will receive an acknowledgment within **7 days**. Our vulnerability
+response process is:
+
+1. **Triage (within 7 days):** confirm reproduction, scope, affected versions,
+   and assign a CVSS severity score inside the private GitHub Security Advisory.
+2. **Private fix:** develop and test the patch privately in the advisory's
+   temporary fork, with a regression test that fails on the vulnerable code.
+3. **CVE assignment:** request a CVE identifier through GitHub Security
+   Advisories when the impact warrants one.
+4. **Coordinated release:** publish a patch release across GitHub Releases,
+   Visual Studio Marketplace, Open VSX, and npm, publish the advisory with
+   reporter credit (unless you prefer to remain anonymous), and note the fix
+   in `CHANGELOG.md`.
+5. **Disclosure target:** **90 days** from initial report to public disclosure
+   (shorter once a patch is released or if active exploitation is observed).
+
+Treat **cryptographic weaknesses** — weak randomness, nonce reuse, non-constant-time
+secret comparisons, algorithm downgrade paths, insufficient key length, or
+deprecated primitives — as security vulnerabilities and report them through
+this same private channel. See [docs/security/cryptography.md](docs/security/cryptography.md)
+for our full cryptographic inventory and post-quantum readiness statement, and
+[docs/assurance-case.md](docs/assurance-case.md) for our threat model, trust
+boundaries, and security review record.
+
+## Verifying a download
+
+Every release publishes cryptographic digests and provenance attestations:
+
+- **GitHub Releases checksums:**
+  ```sh
+  sha256sum -c SHA256SUMS --ignore-missing
+  ```
+- **GitHub Sigstore keyless build provenance** (signed by `.github/workflows/release.yml` on `refs/tags/vX.Y.Z`):
+  ```sh
+  gh attestation verify <downloaded-file> --repo RandyNorthrup/muse-spark-code
+  ```
+- **npm package (`muse-spark-code-acp`) signatures and SLSA v1 provenance:**
+  ```sh
+  npm audit signatures
+  ```
+- **Visual Studio Marketplace:** VS Code verifies the Marketplace signature automatically on install.
+
+Version tags (`v*`) are currently unsigned; package integrity relies on the checksums, Sigstore attestations, npm provenance, and Marketplace signatures above (see [docs/RELEASING.md](docs/RELEASING.md)).
 
 ## Supported versions
 
@@ -84,6 +138,24 @@ Releases and npm.
   guessed wire field, calibration label from approvals or new ledger is
   introduced. See [Judge](docs/judge.md) and its
   [certification record](docs/certification/m98.md).
+
+- **Fast-judge approval paths (M125 lanes F1 and F2).** Present but inert:
+  no session supplies a helper path, so the hold's bundle never loads; no
+  platform is certified (`JUDGE_FAST_B1_READY_PLATFORMS` is empty); and no
+  confinement helper ships with the product. Every approval runs today's
+  reviewer unchanged. The B1 inspect boundary itself is proven outside the
+  product: on Linux the helper confines each open with Landlock per-file
+  read grants plus a seccomp filter, and on macOS with a generated Seatbelt
+  profile, and on both `stat` is reported from the walked operands without
+  starting a program (D217). The B2 check core (command grammar, definition
+  closure, owner baseline over git, frozen snapshot, the capture-verified
+  system-call allow-list) is built and tested, but its contained run path
+  does not exist yet: nothing executes a check in confinement. Proofs:
+  [F1a](docs/certification/m125-f1a.md),
+  [F1b](docs/certification/m125-f1.md),
+  [F2](docs/certification/m125-f2.md),
+  [macOS parity](docs/certification/paritymac.md) and
+  [RLF-M125](docs/certification/rlf-m125.md).
 
 - **Accounts and local profiles (M108).** Account credentials use separate
   origin-bound slots in SecretStorage or the runtime's OS credential store;
@@ -205,6 +277,21 @@ Releases and npm.
   Code CLI are found by absolute path only: an empty or relative `PATH`
   entry (which means the working directory, the workspace) is never
   searched, and `museBinaryPath` must be absolute.
+- **The native Windows job helper.** On Windows the resource governor, the
+  team workers' file commands and launches, the playbook's contained job and
+  the legacy shell stop run one compiled helper
+  (`native/windows/MuseSparkJob.cs`) as a program of its own. It is started
+  by its absolute path, in its own folder, with `PATH` given empty, so
+  neither Windows' program lookup nor its DLL search reaches the workspace
+  (the current folder) or a folder on the parent's `PATH`; the payload still
+  gets the working folder it is meant to have, as an argument. The helper
+  starts only fully qualified programs (a bare name or a relative path is
+  refused before anything starts) and restricts its own DLL loads to its
+  folder and `%windows%\system32`
+  (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)`;
+  `DefaultDllImportSearchPaths(System32)` on every platform invoke). A
+  program or DLL planted under a trusted name, first on the parent's `PATH`
+  and in the workspace, is never run or loaded.
 - **Turn checkpoints.** They live in a git repository of the extension's
   own in a canonical-root namespace under extension global storage, never
   in the workspace's `.git` (no object,
@@ -646,6 +733,15 @@ Malformed configured provider records refuse before any fallback key read.
 
 More detail: `docs/PRIVACY.md` and PLAN.md §9.
 
+The packaged Muse Judge phase-2 factory starts no service at activation.
+Explicit CLI/MCP dispatch loads it without a chat backend; unavailable source
+and offline/surface adapters refuse before inference. Its loopback boundary
+requires exact Host, rejects every Origin, authenticates every request with
+a fresh private bearer and bounds streamed input before calling an injected
+runtime. macOS extended ACLs refuse startup. Installed Windows ACL and
+integrated admitted-source receipts remain required before that surface is
+supported; fake boundary tests do not certify durable paid admission.
+
 ## Headless CI boundary (M80, PLAN D65)
 
 The frozen M80 contract adds memory-only stdin authentication to exec and a
@@ -802,6 +898,22 @@ unavailable until approved captures and identity-owning adapters exist. Schedule
 saves, mail and browser destinations likewise require the M115/M109/M110 authorities;
 no unbound destination is presented as delivered.
 
+## Issue watchdog (M115w)
+
+The watchdog reads a repository's issues and posts as your own GitHub
+sign-in, read silently from the credential store only by the commands that
+call GitHub; no token is printed, logged or put in a record. Issue titles,
+bodies and comments are untrusted data: the evidence pack fences them, the
+guard names instruction-like phrases, and no code path takes a command, a
+path, a label or a permission from issue text. Until M109's taint lane
+merges the watchdog is report only and posts the acknowledgement alone; a
+spam verdict closes its record without any post. Every post carries an
+automated note and an invisible marker naming its flow, round and kind; the
+step that reads, posts and records runs under the repository's cross-process
+lock, so a restart or a second window never posts the same thing twice.
+Public posts are English. Its record files hold the policy, each issue's
+stage, findings, a hash of the title and body, and no credential.
+
 ## Multimodal adapter boundary (M105)
 
 Companion media upload is an unmounted M104 integration adapter, not a new
@@ -814,7 +926,7 @@ credentials. Production mounting waits for M104's guarded launch exchange and
 private storage; provider consumption waits for captured capability, consent,
 exact budget and Files ledger bindings. Missing ports refuse explicitly.
 
-## MCP connector boundary (M124 local phase, PLAN D106)
+## MCP connector boundary (M124, PLAN D106 and D240)
 
 - **Authority stays here.** A connection grant (workspaces, scope
   families, content, user library) is created only with a typed
@@ -848,3 +960,48 @@ exact budget and Files ledger bindings. Missing ports refuse explicitly.
 - **Child processes.** The runtime removes credential variables from its
   environment before the connector loads; the only process the connector
   starts is the fixed OS opener with the checked loopback URL.
+- **The HTTPS endpoint is the person's own (D240).** `mcp serve-http`
+  binds loopback unless the person names a wider address, serves plain
+  HTTP only on loopback behind a tunnel of theirs, and runs no service,
+  domain or account of ours. Its authorization server is the PC itself
+  (`oidc-provider`): authorization code with PKCE S256, tokens bound to
+  this one resource and verified on every request, rotating refresh
+  tokens whose reuse ends the sign-in, and consent that needs an owner
+  code printed only in the connector's terminal. Discovery and the
+  sign-in redirect use only the public URL the person set, so a
+  forwarded host or an absolute-form request line cannot point the
+  token, key or revocation address somewhere else. Tokens are stored as
+  digests in the same owner-only folder; revoking the grant or removing
+  a client ends its tokens at once. A sign-in grants no authority beyond
+  the connection grant above, and no token becomes a provider key or
+  reaches a child process.
+
+## Home node LAN profile (M110a0 S0)
+
+- **Verified install.** The LAN installer (`deploy/install/install.sh`)
+  refuses any tarball whose SHA-256 entry or GitHub attestation does not
+  verify for the exact file, and refuses reinstalls, unknown versions and
+  non-root runs. The layout step pins every mode (directories 0755, files
+  0644, the state root and workspaces 0700) and fails the install when a
+  member is missing or the node runtime cannot be read.
+- **Two users, one bus.** `muse-node` (10001) owns the state and serves;
+  `muse-tools` (10002) will run tools with no write access to it; both
+  share the `muse-bus` (10003) group. Fixed numeric ids keep ownership
+  identical across reinstalls.
+- **The node's port only.** The profile opens `8443/tcp` and nothing else;
+  the guides bind a chosen LAN address, never a wildcard, on native Linux
+  and both Docker Desktops.
+- **Wipe destroys.** `wipe --confirm-wipe` holds the lock, destroys the
+  key slots and the identity, then removes the state root and the recorded
+  workspace volume together. Without the flag, or on a running node, it
+  refuses and keeps everything.
+- **Stale locks are the operator's.** A crash leaves `service.lock`
+  behind; the CLI refuses while the file exists, and recovery is an
+  explicit `rm` after checking no node runs — never automatic.
+- **No credentials in the installer.** Attestation runs under the
+  operator's own `gh` sign-in; the installer takes no key, token or
+  passphrase and stores none.
+- **Residuals:** serving still refuses `unavailable` (no supervisor yet),
+  so no listener, passkey or session boundary is claimed; the attestation
+  success path and every host runbook in
+  `docs/certification/m110a0-hosts.md` await their PCs.

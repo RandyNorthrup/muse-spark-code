@@ -16,6 +16,299 @@
 import { forms } from './forms'
 
 export const EN = {
+  nodeWorkspace: {
+    controlCharacter: 'Control character',
+    selectionDeleted: 'Selection deleted',
+    currentBranch: 'Current branch',
+    refresh: 'Refresh',
+    search: 'Search files',
+    path: 'File path',
+    save: 'Save file',
+    saved: 'File saved.',
+    diff: 'Review changes',
+    original: 'Saved version',
+    modified: 'Edited version',
+    stage: 'Stage file',
+    fetch: 'Fetch',
+    pull: 'Pull',
+    branches: 'Branches',
+    branchName: 'New branch name',
+    createBranch: 'Create branch',
+    noFiles: 'No files found.',
+    discard: 'Discard edits',
+    unsaved: 'Save or discard your edits before closing this file.',
+    truncated: 'This diff is truncated. Refresh for the current changes.',
+    destination: 'SSH destination',
+    hostKey: 'Verified host key',
+    head: 'Current commit',
+    networkConfirm: 'Verify {action} to {remote} on {ref} at {head}.',
+    binaryReplaced:
+      'The upload replaced the open file with bytes that are not UTF-8 text. The editor was closed.',
+  },
+  // M110a0: node labels and messages; consumers read UI_TEXT at runtime.
+  // M110-A1: console recovery and browser trust instructions.
+  nodeAuth: {
+    lockout:
+      'Passkey sign-in is locked. Use the local node console to issue a new one-time setup code and enroll a replacement passkey.',
+    windows:
+      'Windows: import the compared certificate into your user certificate store, then restart the browser.',
+    macos:
+      'macOS: import the compared certificate in Keychain Access, trust it for this node, then restart the browser.',
+    linux:
+      'Linux: import the compared certificate using your browser’s certificate manager, then restart the browser.',
+    firefox:
+      'Firefox uses its own certificate manager. If it cannot trust this non-CA certificate, pairing is unavailable pending platform qualification.',
+    verified:
+      'I compared the downloaded certificate’s full SHA-256 fingerprint with the node console and installed that certificate.',
+    download: 'Download node certificate',
+    trustRequired:
+      'Install the compared certificate before creating or using a passkey. Clicking through a warning does not establish trust.',
+  },
+  nodeLabels: {
+    title: 'Muse Spark Code Node (Unofficial)',
+    files: 'Workspace files',
+    editor: 'File editor',
+    terminal: 'Workspace terminal',
+    git: 'Git changes',
+    dashboard: 'Node dashboard',
+    audit: 'Audit log',
+    diagnostics: 'Diagnostics',
+    cpu: 'CPU usage',
+    memory: 'Memory usage',
+    disk: 'Disk space',
+    uptime: 'Uptime',
+    sharedSandbox: 'Shared sandbox',
+    attended: 'Attended',
+    unattended: 'Unattended',
+    sealed: 'Key store sealed',
+    unsealed: 'Key store unlocked',
+    fingerprint: 'Certificate fingerprint',
+    pairBrowser: 'Pair this browser',
+    signin: 'Sign in with a passkey',
+    enroll: 'Create owner passkey',
+    stepUp: 'Verify your identity',
+    setupCode: 'One-time setup code',
+    name: 'Node name',
+    address: 'LAN interface',
+    deployKey: 'SSH deploy public key',
+    lock: 'Lock node',
+    unlock: 'Unlock key store',
+    wipe: 'Wipe node',
+    stopAll: 'Stop everything',
+    screenReader: 'Screen-reader mode',
+    terminalPerson: 'Your terminal',
+    terminalModel: 'Model terminal',
+    terminalShared: 'Shared terminal',
+    newTerminal: 'New terminal',
+    attachTerminal: 'Attach terminal',
+    terminalId: 'Terminal ID',
+    close: 'Close',
+    sessions: 'Sessions',
+    workspaces: 'Workspaces',
+    version: 'Version',
+    challenges: 'Pending sign-in challenges',
+    help: 'Node help',
+    whatsNew: "What's new",
+    upload: 'Upload file',
+    download: 'Download file',
+    trustWorkspace: 'Trust workspace',
+  },
+  nodeMessages: {
+    sharedSandbox: 'All workspaces share one sandbox. Tools run as a separate user.',
+    trustCertificate:
+      'Compare {fingerprint} with the node console before trusting this certificate on this PC.',
+    changedCertificate:
+      'The node certificate changed. Compare its fingerprint and pair this browser again.',
+    nameRequired: 'Passkeys require a trusted HTTPS domain name. Connect using {name}.',
+    nameUnresolved:
+      'The node name {name} does not resolve. Configure LAN DNS or a hosts-file entry on this PC.',
+    setupExpires: 'This setup code expires at {time} and can enroll one owner passkey.',
+    reloadSignsIn: 'This page keeps its session in memory. Reloading requires sign-in again.',
+    stepUpFor: 'Verify your identity to {action}.',
+    locked: 'The node is locked. All sessions and terminals ended; the key store is sealed.',
+    sealedAtBoot: 'The key store starts sealed after every restart. Unlock it to use stored keys.',
+    noObserver: 'No person is attached. Approval requests wait and expire as refusals.',
+    paidConsent:
+      'Paid extras ask before the first charge, show the price, and share the daily budget {budget}.',
+    deployKey:
+      'Add this public deploy key to your git host. Only the git page can use its private key.',
+    wipeConfirm: 'Wipe {name}? This removes the node’s keys, state and workspaces.',
+    listenChoice: 'The node will listen only on the LAN interface you choose.',
+    museCodeUnavailable:
+      'Muse Code is unavailable until container sandbox and headless sign-in checks pass.',
+    terminalOpened: 'Opened terminal {id} in {workspace}.',
+    terminalEnded: 'Terminal {id} ended with exit code {code}.',
+    auditRetention: 'Audit storage is capped at {size} and retained for {days}.',
+    unofficial: 'This node is unofficial and is not endorsed by Meta.',
+    unexpectedFailure: 'The node hit an unexpected failure and kept running.',
+  },
+  nodeTerminal: {
+    connecting: 'Connecting…',
+    ended: 'Terminal ended.',
+    chunkFailed: 'The terminal could not be loaded.',
+    retry: 'Retry',
+  },
+  nodeDashboard: {
+    noSessions: 'No sessions.',
+    noWorkspaces: 'No workspaces.',
+    pendingChallenges: 'Pending challenges',
+    nodeId: 'Node ID',
+    sessionWeb: 'Web',
+    sessionTui: 'TUI',
+    sessionEditor: 'Editor',
+    trusted: 'Trusted',
+    untrusted: 'Untrusted',
+  },
+  nodeAudit: {
+    filterAll: 'All events',
+    filterSignin: 'Sign-ins',
+    filterSignup: 'Enrollments',
+    filterTerminal: 'Terminals',
+    filterKeys: 'Keys',
+    filterNode: 'Node',
+    filterGit: 'Git',
+    filterApproval: 'Approvals',
+    allowed: 'Allowed',
+    refused: 'Refused',
+    noEntries: 'No audit entries.',
+    more: 'Show more',
+    signinEnroll: 'Enrolled',
+    signinSignin: 'Signed in',
+    signinSignout: 'Signed out',
+    signinLockout: 'Locked out',
+    terminalStart: 'Started',
+    terminalEnd: 'Ended',
+    terminalSizes: '{input} received, {output} sent',
+    keySet: 'Stored',
+    keyUnlock: 'Unlocked',
+    keyUse: 'Used',
+    keySeal: 'Sealed',
+    keyProvider: 'Provider key',
+    keyDeploy: 'Deploy key',
+    gitStage: 'Staged',
+    gitCommit: 'Committed',
+    gitBranch: 'Branched',
+    gitFetch: 'Fetched',
+    gitPull: 'Pulled',
+    gitPush: 'Pushed',
+    approvalPaid: 'Paid',
+    kindStepUp: 'Verification',
+  },
+  nodeDiagnostics: {
+    title: 'Diagnostics',
+    healthTitle: 'Health',
+    healthComponent: 'Component',
+    healthStatus: 'Status',
+    healthDetail: 'Detail',
+    ready: 'Ready',
+    notReady: 'Not ready',
+    unknown: 'Unknown',
+    metricsTitle: 'Metrics',
+    logsTitle: 'Logs',
+    tracesTitle: 'Traces',
+    crashesTitle: 'Crashes',
+    logTime: 'Time',
+    logSeverity: 'Severity',
+    logComponent: 'Component',
+    logMessage: 'Message',
+    traceName: 'Span',
+    traceDuration: 'Duration',
+    traceStatus: 'Status',
+    crashKind: 'Kind',
+    crashSignal: 'Signal',
+    exportOff: 'Export is off. Telemetry stays on this machine.',
+    exportOn: 'Exporting to {endpoint}',
+    emptyMetrics: 'No metrics yet.',
+    emptyLogs: 'No log records yet.',
+    emptyTraces: 'No traces yet.',
+    emptyCrashes: 'No crash records.',
+    dropped: forms({ one: '{count} record dropped', other: '{count} records dropped' }),
+    unavailable: 'Diagnostics are unavailable: {reason}',
+    refresh: 'Refresh',
+    retry: 'Retry',
+    chunkFailed: 'The diagnostics page could not be loaded.',
+    chartKeyboard: 'Use the arrow keys to move between time buckets.',
+    chartBucket: '{date}: {values}',
+    chartEmpty: 'No points in this range.',
+    showDataTable: 'Show Chart Data',
+    metricSummary: '{series} from {from} to {to}',
+    traceError: 'Error',
+    traceSpans: forms({ one: '{count} span', other: '{count} spans' }),
+    unreadable: forms({ one: '{count} file unreadable', other: '{count} files unreadable' }),
+    logTrace: 'Trace',
+    logDebug: 'Debug',
+    logInfo: 'Info',
+    logWarn: 'Warn',
+    logFatal: 'Fatal',
+    statMin: 'Min',
+    statAvg: 'Average',
+    statMax: 'Max',
+  },
+  nodeHelp: {
+    title: 'Node help',
+    files: 'Workspace files: browse, edit, upload and download this workspace.',
+    terminal: 'Terminal: a shell in this workspace. Opening one verifies your identity.',
+    dashboard: 'Dashboard: readings, sessions and workspaces on this node.',
+    audit: 'Audit log: sign-ins and every audited event, newest first.',
+    diagnostics: 'Diagnostics: health, metrics, logs, traces and crash records from this machine.',
+    git: 'Git changes: status, stage, commit and branch; network moves verify your identity.',
+    sandbox: 'All workspaces share one sandbox until workspace sandboxes land.',
+  },
+  nodeWhatsNew: {
+    title: "What's new on this node",
+    terminal: 'Terminal: a shell in the workspace, with sign-in audit for every session.',
+    dashboard: 'Dashboard: CPU, memory and disk readings with sessions and workspaces.',
+    audit: 'Audit log: sign-ins and node events, newest first.',
+    sandbox: 'Two-user preview: every workspace shares one sandbox for now.',
+  },
+  nodeErrors: {
+    invalidRequest: 'The request is invalid.',
+    unavailable: 'The node feature is unavailable.',
+    unauthenticated: 'Sign in to continue.',
+    forbidden: 'This session cannot perform that action.',
+    stepUpRequired: 'Verify your identity before this action.',
+    expired: 'This request or session expired.',
+    locked: 'The node is locked.',
+    conflict: 'The file or branch changed. Refresh before retrying.',
+    tooLarge: 'The request exceeds the size limit.',
+    rateLimited: 'Too many requests. Wait before retrying.',
+    notText: 'This file is not UTF-8 text.',
+    noSuchWorkspace: 'The workspace does not exist.',
+    notFound: 'The requested item was not found.',
+    cancelled: 'The action was cancelled.',
+    untrusted: 'Trust the workspace before running repository code.',
+    unsupported: 'This operation is not supported on this node.',
+    running: 'The node is running. Stop it before wiping.',
+    failed: 'The node command failed.',
+  },
+  // M110 T: terminal surface, read only at render/dispatch time.
+  tuiInvalidFrame: 'The node sent an invalid or oversized frame.',
+  tuiConnecting: 'Connecting to the node…',
+  tuiAttended: 'Attended',
+  tuiUnattended: 'Unattended',
+  tuiResources: 'CPU {cpu}; memory {memory}',
+  tuiSealed: 'Key store sealed',
+  tuiUnlocked: 'Key store unlocked',
+  tuiPaidCost: 'Paid: {price}. Shared daily budget: {budget}.',
+  tuiFingerprint: 'Certificate SHA-256: {fingerprint}',
+  tuiSetupCode: 'One-time setup code: {code}',
+  tuiYou: 'You',
+  tuiAgent: 'Agent',
+  tuiAnswered: 'Request answered.',
+  tuiUnsafeSocket: 'The local socket and its folder must be private and owned by this user.',
+  tuiDisconnected: 'The node connection ended or could not be opened.',
+  tuiStopRequested: 'Stop everything requested.',
+  tuiInputTooLong: 'The message is too long.',
+  tuiApprovalFocus:
+    'Press Tab to focus this request, then press its number. Pasted choices are ignored.',
+  tuiApprovalTooLarge: 'The full request does not fit. Enlarge the terminal; choices are disabled.',
+  tuiKeys: 'Esc: Stop all | Tab: views | ↑/↓: scroll | Enter: send | numbers: choose',
+  tuiUsage:
+    'Usage: muse-spark-code-acp tui [--screen-reader] [--no-color] [--reduced-motion] [--nerd-font]',
+  tuiRendererMissing: 'The terminal renderer is not installed.',
+  tuiLineKeys:
+    'Esc: Stop all. /stop /chat /diff /tasks /status. Enter sends. Choose an approval by number; Enter alone never approves.',
+  tuiUnexpectedFailure: 'The terminal hit an unexpected failure and stopped.',
   companionVoiceCancel: 'Cancel',
   companionVoiceFailed:
     'Dictation failed or was refused. Check microphone permission, the selected engine and the daily budget, then record again. A paid request already sent may still be charged.',
@@ -27,6 +320,19 @@ export const EN = {
     'Dictate in the browser and review before sending to your owning ACP session or terminal. System recognition is free on Windows and macOS; paid Muse Voice asks for consent and shares the daily budget.',
   companionVoiceReview: 'Review transcript before sending',
   companionVoiceTitle: 'Dictate',
+  editorChatTitle: 'Editor chat',
+  editorChatModel: 'Offer {model} to editor chat',
+  editorChatRefused:
+    'Editor chat request refused. Check model opt-in, known prices, token limits and workspace trust.',
+  editorChatEnable: 'Enable',
+  editorChatRates:
+    '{input} input / {output} output (including reasoning) per million tokens; {cached} cache read / {write} cache write / {write1h} 1-hour cache write per million tokens',
+  editorChatFees: '{request} per request / {image} per image',
+  editorChatTier: 'From {tokens} input tokens: {rates}',
+  editorChatConsent:
+    'Offer {model} to editor chat? {rates}. All installed extensions can call this model using your key. The subscription pays none of this.',
+  referenceEditorChat:
+    'Opt chosen priced or local models into VS Code chat; calls appear in Usage & cost. Requires VS Code 1.104+ and a trusted, non-confidential workspace. Native Muse needs no BYO provider; recorded confirmation covers all rates before spending.',
   // M107 / D87: resource surfaces and manifest-ready settings text.
   resourceTitle: 'Resources',
   resourceHarnessInTree:
@@ -50,7 +356,13 @@ export const EN = {
   resourceRelocatedNotice: 'Queued work moved to {device} because this machine is busy.',
   resourceRelocationNoRoute:
     'Relocation requires a paired device or runner route. Work stays on this machine.',
+  resourceRelocationNoTarget:
+    'No approved runner route is active. Work stays on this machine. Paired-device relocation is unavailable.',
   resourceUnavailable: 'This reading is unavailable on this machine.',
+  resourceUnavailableWhy: 'This reading is unavailable on this machine: {cause}',
+  resourceCleanupRemoved: 'Leftover temporary folders from earlier sessions were removed.',
+  resourceCleanupRefused:
+    'Some leftover temporary folders could not be verified, so they were left in place.',
   resourceGovernorOff: 'Resource limits are off on this machine.',
   resourceStatusRefused: 'The latest resource status could not be read, so no readings are shown.',
   resourceTransport: 'Transport Failures',
@@ -110,6 +422,8 @@ export const EN = {
   resourceMemoryAmple: 'Ample Headroom',
   referenceResources:
     'Resource, service and transport pressure reduce admission. Each job has observed process and birth limits; cleanup removes only recorded temp roots.',
+  referenceResourceMemory:
+    'On macOS, memory headroom includes free, inactive and purgeable pages. Older runtimes use the signed helper; a failed reading stays unknown.',
   resourceGovernorDescription:
     'Keep this machine responsive by slowing or deferring work started by the harness. On by default.',
   resourceCpuMaxPercentDescription:
@@ -123,7 +437,8 @@ export const EN = {
     'Optional disk busy limit in percent. Unset means no disk probe.',
   resourceRelocateDescription:
     'Relocation requires a paired device or runner route. Work stays on this machine.',
-  resourceRelocatePairedDescription: 'No paired-device route is bound. Work stays on this machine.',
+  resourceRelocatePairedDescription:
+    'Use an approved paired device with normal resource load once relocation is available.',
   resourceRelocateAskDescription: 'Ask before moving queued work.',
   resourceRelocateOffDescription: 'Keep work on this machine.',
   // M106: loop previews, structured answers, health and explicit feedback.
@@ -153,19 +468,98 @@ export const EN = {
     'Output schema validation: local (the selected model has no structured-output format).',
   outputSchemaReadFailed: 'Could not read the output schema: {detail}',
   modelApiPacingWaiting: 'Waiting for rate limit headroom…',
+  modelApiPacingConcurrencyWaiting:
+    'Waiting for a DeepSeek request slot (account concurrency {limit})…',
+  modelApiPacingBurstWaiting: "Spreading requests evenly for Azure's small-window rate evaluation…",
   modelApiStatusLabel: 'Meta API Status',
   modelApiStatusUnavailable: 'Status unavailable',
   modelApiStatusOpen: 'Open Service Status',
   modelApiServiceFailure: 'The service returned an error. Check its status or try again.',
+  modelApiSendFailed:
+    'The model request failed before a response arrived ({detail}). It was not sent again: a request over a pinned connection may already have reached the provider.',
+  // C-M95-SUB: the Model API backend on the Muse Code subscription. The
+  // refusals name the fix and never carry the key. (The opt-in's Title Case
+  // label comes from its setting id, `museSpark.useMuseCodeSubscription`.)
+  subscriptionKey: {
+    paidSearch: 'This response’s model tokens also bill your stored Model API key at {price}.',
+    billingChanged: 'The billing account changed. This attempt was refused; try again.',
+    signInAgain:
+      'Muse Code subscription is on, but the Muse Code CLI holds no subscription sign-in here. A pay-as-you-go key (`muse auth set`) does not count. Sign in with your Muse account (`muse login`), then try again — or use a Model API key instead.',
+    cannotRead:
+      'Muse Code subscription is on, but the Muse Code sign-in file cannot be read. Sign the Muse Code CLI in again, then try again — or use a Model API key instead.',
+    keychainBacked:
+      'Muse Code subscription is on, but this sign-in lives in the login keychain, which cannot be read here. Use a Model API key instead.',
+    paidNeedsKey:
+      'Muse Code subscription covers chat. This paid extra needs a stored Model API key: store one and try again.',
+  },
   feedbackFailed: 'Could not submit feedback.',
+  feedbackUploaded: 'Feedback uploaded.',
+  // C-M106-3R2: the restored feedback dialog offers exactly what the 1.4.4
+  // capture certifies: a note with its classification. Files and the session
+  // record are never offered (record-attached receipts keep refusing), so
+  // the privacy line promises a note-only upload. Read only by the lazy
+  // dialog chunk, except the title, which also labels the turn-menu entry.
+  feedbackTitle: 'Send feedback to Muse Code',
+  feedbackClassification: 'Classification',
+  feedbackNote: 'Note',
+  feedbackPrivacy:
+    'Muse Code uploads your classification and note. No files or session record are attached.',
+  feedbackSend: 'Send feedback',
+  feedbackSending: 'Sending feedback…',
+  feedbackClassificationBug: 'Bug',
+  feedbackClassificationBadResult: 'Bad result',
+  feedbackClassificationGoodResult: 'Good result',
+  feedbackClassificationOther: 'Other',
+  // C-M106-3: the 1.4.4 capture certifies the note-only receipt only; a
+  // record-attached receipt refuses with this upstream request instead of
+  // reporting an uncertified outcome.
+  feedbackRecordUnsupported:
+    'This Muse Code version cannot verify a session-record feedback upload (upstream SDK request pending). The outcome is unknown.',
+  // C-M106-3R3 (RVCM1063 #1/#8): every outcome the receipt type can carry
+  // (the SDK's FeedbackSubmitOutcome taxonomy) gets its own sentence. Only
+  // `uploaded` reads as success; anything else settles the dialog as a
+  // failure with the sentence for what actually happened.
+  feedbackRecorded:
+    'Feedback was recorded without an upload receipt, so the upload is unconfirmed.',
+  feedbackAcceptedWithoutReceipt:
+    'Feedback was accepted but no receipt was returned, so the upload is unconfirmed.',
+  feedbackTrackingFailed: 'Feedback was sent but its delivery could not be tracked.',
+  feedbackTrackingUncertain: 'Feedback was sent but its delivery is uncertain.',
+  feedbackDark: 'Feedback is switched off in this version of Muse Code, so nothing was sent.',
+  feedbackDisabled: 'Feedback is disabled, so nothing was sent.',
+  feedbackNoCredential:
+    'No credential is stored, so the feedback was not sent. Sign in and try again.',
+  feedbackAuthRejected:
+    'The sign-in was rejected, so the feedback was not sent. Sign in again and retry.',
+  feedbackRateLimited: 'The feedback service is rate limited. Try again later.',
+  feedbackUnknownOutcome: 'The feedback upload ended with an unrecognized outcome ({outcome}).',
+  // C-M106-3R3 (RVCM1063 #2): the note stops at the protocol maximum, with
+  // a counter; a refused preview or submit settles the dialog with why.
+  feedbackNoteTooLong: 'The note is over the {max}-character limit. Shorten it and try again.',
+  feedbackNoteCounter: '{used} of {max}',
   // M102: the shared usage page; its full table is a separate lazy family.
   usagePageTitle: 'Usage & Cost',
   uploadsName: 'Uploaded Files',
   paletteUsagePage: 'Track cost, tokens and limits across editors.',
   openUsagePage: 'Open Usage Page',
   acpUsageDescription: 'Show usage and cost across models, or open the usage page.',
+  // M104 lane D: React fallbacks for portable panels.
+  presentationRolesTitle: 'Roles',
+  presentationTrafficTitle: 'Message Traffic',
+  fallbackContinue: 'Continue',
+  fallbackNoMatches: 'No matching items',
+  fallbackNotifications: 'Notifications',
+  fallbackStatus: 'Status',
+  fallbackSettings: 'Settings',
+  fallbackTerminal: 'Terminal Output',
+  fallbackBefore: 'Before',
+  fallbackAfter: 'After',
+  fallbackEmpty: 'No entries',
+  fallbackWorktrees: 'Worktrees',
+  fallbackActionFailed: 'The action failed. Try again.',
   companionLaunchFailed:
     'Could not open the panel. Return to your editor and open Muse Spark Code again to get a fresh launch link.',
+  companionPanelTitle: 'Muse Spark Code panel',
   // M118: prompt library and local sharing; read UI_TEXT at use time.
   promptLimits: 'The prompt exceeds the size limit, or this scope has too many prompts.',
   promptWorkspaceRequired: 'Open a workspace to save workspace prompts.',
@@ -206,6 +600,44 @@ export const EN = {
   promptInsert: 'Insert Into Chat',
   promptPrintConfirm: 'Print prepared text',
   promptFileInvalid: 'The prompt file is invalid or unsupported.',
+  // M88: prompt sequences; read UI_TEXT at use time.
+  sequenceLibrary: 'Prompt Sequences',
+  sequenceEmpty: 'No prompt sequences yet.',
+  sequenceNew: 'New Sequence',
+  sequenceEdit: 'Edit Sequence',
+  sequenceSave: 'Save Sequence',
+  sequenceDelete: 'Delete Sequence',
+  sequenceDeleteConfirm: 'Delete this sequence?',
+  sequenceScope: 'Available in',
+  sequenceStep: 'Step {index}',
+  sequenceSteps: 'Steps',
+  sequenceStepCount: forms({ one: '{count} step', other: '{count} steps' }),
+  sequenceAddStep: 'Add Step',
+  sequenceRemoveStep: 'Remove Step',
+  sequenceRun: 'Run',
+  sequenceStop: 'Stop',
+  sequenceStartTitle: 'Run “{name}”?',
+  sequenceStartConversation: 'Conversation',
+  sequenceStartDetail: forms({
+    one: '{count} message is sent to this conversation, each after the previous turn completes.',
+    other:
+      '{count} messages are sent to this conversation, each after the previous turn completes.',
+  }),
+  sequenceStartBilled: 'On the Model API, each message is billed as a normal turn.',
+  sequenceModeWarning: 'This conversation is in {mode} mode: steps run without asking.',
+  sequenceRunning: 'Sequence “{name}”: step {step} of {total}',
+  sequenceStopped: 'Sequence stopped after step {step}: {reason}',
+  sequenceDone: 'Sequence “{name}” finished.',
+  sequenceReasonStopped: 'stopped',
+  sequenceReasonFailed: 'the turn failed',
+  sequenceReasonCancelled: 'the turn was cancelled',
+  sequenceReasonSwitched: 'the conversation changed',
+  sequenceStepRequired: 'Every step needs text.',
+  sequenceNeedsStep: 'A sequence needs at least one step.',
+  sequenceAlreadyRunning: 'A prompt sequence is already running in this conversation.',
+  sequenceNoSession: 'Open a conversation before running a sequence.',
+  referenceSequences:
+    'Run saved prompts in order from the palette: each step is sent after the previous turn completes. A failed turn, Stop or a session switch ends the run.',
   shareChat: 'Share Chat…',
   sharePrompt: 'Share Prompt…',
   shareFull: 'Full Transcript',
@@ -236,6 +668,197 @@ export const EN = {
   shareTooLarge: 'This share exceeds the file size or transcript limit.',
   shareAttachmentUnavailable: 'Selected attachment content is unavailable in this range.',
   sharePreviewExpired: 'The preview changed or expired. Preview again before sharing.',
+  // M118 phase 2 (D242): the secret gist destination. The gist scope is
+  // asked only at Share time, with `shareGistScopeConsent` saying what it
+  // allows; declining refuses only the gist route (`shareGistDeclined`).
+  shareGist: 'Secret gist',
+  shareGistScopeConsent:
+    'Sharing to a secret gist needs the gist permission, which lets Muse Spark Code create and delete secret gists on your GitHub account. Copy, file and browser sharing need no permission.',
+  shareGistAllow: 'Allow',
+  shareGistDeny: 'Deny',
+  shareGistDeclined:
+    'Secret gist sharing needs the gist permission, which was declined. Copy, file and browser sharing still work.',
+  // {url}: the new secret gist's link, shown to the person.
+  shareGistPublished: 'Secret gist created: {url}',
+  shareGistUnpublished: 'The secret gist was deleted.',
+  shareGistNotSecret: 'GitHub did not make a secret gist, so nothing was shared.',
+  // {url}: a gist GitHub made public against the request, for the person
+  // to delete by hand after the automatic delete failed.
+  shareGistLeftPublic:
+    'GitHub made a public gist instead of a secret one, and it could not be deleted. Delete it at {url}.',
+  shareGistDeleteConfirm: 'Delete this secret gist? This cannot be undone.',
+  shareGistDelete: 'Delete',
+  shareGistInvalid: 'That is not a gist id or a gist link.',
+  shareGistFileUnsafe:
+    'That file name cannot be shared. Use one name, with no folder, home or account in it.',
+  shareGistCopyLink: 'Copy link',
+  shareGistOpen: 'Open in Browser',
+  shareGistUnpublish: 'Unpublish',
+  // M100/D80: lazy Devices setup, observations and recovery.
+  devices: {
+    desktopHeap:
+      'Windows could not initialize the worker (STATUS_DLL_INIT_FAILED). Run fewer concurrent workers, run the receiver in the interactive session, or ask an administrator to raise the desktop heap and reboot. No retry or registry change was made.',
+    pool: 'Pool',
+    entry: 'Entry',
+    usageKinds: {
+      known: 'Known usage',
+      estimated: 'Estimated usage',
+      uncertain: 'Uncertain usage',
+    },
+    offHelp:
+      'Devices is off by default. Pairing and offering work each require an explicit local choice.',
+    importInvitation: 'Import invitation',
+    importConfirmation: 'Import confirmation',
+    peerFingerprint: 'Peer fingerprint',
+    fingerprintMatches: 'I compared both screens and the fingerprint matches',
+    confirmFingerprint: 'Confirm fingerprint',
+    invalidMessage:
+      'The device message is invalid or the request failed. Existing work and liability are kept.',
+    retry: 'Retry',
+    renderUnavailable: 'Devices could not display the latest observation. Reload to recover.',
+    unpairedHelp: 'This device is not paired. Pair both devices before offering work.',
+    revokedHelp: 'This pair was revoked. Pair again; previous unresolved work remains blocked.',
+    localApprovalHelp:
+      'Approvals and paid consent are requested on the executing device. Open that device to answer; pairing grants no approval.',
+    capacityHelp:
+      'The receiving pool is at capacity. Wait for locally proved retirement; do not reassign uncertain work.',
+    grantHelp:
+      'The receiving device must approve the repository mapping, base snapshot and local offer.',
+    unknown: 'Unknown',
+    observationHelp: 'Status is the last observation, not proof that work has stopped.',
+    noOffers: 'No approved offers',
+    payer: 'Payer',
+    readiness: 'Model readiness',
+    address: 'Private address',
+    port: 'TCP port',
+    retryAddress: 'Save address and retry paired identity',
+    capHelp:
+      'Caps apply to this offered window only. Narrowing a cap takes effect at the next controlled boundary.',
+    saveOffer: 'Review and save local offer',
+    confirmUnlink: 'Confirm unlink',
+    cancel: 'Cancel',
+    costOwnership:
+      'Each device keeps its own sign-ins and charges. Its local paid modal asks before the first charge, showing the model price and shared daily budget. No fleet budget or subscription entitlement is transferred.',
+    working: 'Waiting for local host…',
+    retainedLiability: 'Retained spending liability: {amount}',
+    payers: { subscription: 'Subscription', apiKey: 'API key', local: 'Local', unknown: 'Unknown' },
+    readinessStates: { ready: 'Ready', unavailable: 'Unavailable', unknown: 'Unknown' },
+    unresolvedCount: forms({
+      one: '{count} unresolved attempt',
+      other: '{count} unresolved attempts',
+    }),
+    title: 'Devices',
+    pair: 'Pair device',
+    offer: 'Offer lanes',
+    offerChecks: 'Offer checks',
+    pause: 'Pause offers',
+    unlink: 'Unlink',
+    resume: 'Resume queue',
+    manualAddress: 'Manual address',
+    discovery: 'Discover on this LAN',
+    fingerprint: 'Fingerprint',
+    copyInvitation: 'Copy public invitation',
+    copyConfirmation: 'Copy confirmation',
+    scan: 'Scan QR or paste text',
+    compare: 'Compare this fingerprint on both screens before confirming.',
+    pairingHelp: 'Both devices must confirm. A public invitation alone grants no access.',
+    scopeHelp:
+      'Only the approved repository snapshot, task brief and result go to this device. Its own model receives the context.',
+    paidHelp:
+      'This device uses its own sign-ins and pays its own charges. Before the first paid use, local consent names the price {price} and shared daily budget {budget}.',
+    blockedHelp:
+      'Check {application} on {interface} at {address}:{port}: receiver offer, route and OS firewall permission. Ask an administrator for scoped access if needed. A timeout does not prove a firewall denial.',
+    unresolvedHelp:
+      'Reconnect and reconcile before resuming. Uncertain work keeps its occupied slots and spending liability; a timeout or retry cannot release it.',
+    unlinkHelp:
+      'Unlink removes this pair’s local key and connections. It cannot recall code or stop work already admitted on an offline peer.',
+    unsupportedHost:
+      'Pairing requires a qualified local desktop host. This host cannot offer lanes.',
+    waitingApproval: 'Waiting for approval on {device}',
+    lastObservation: 'Last observation',
+    taskBranch: 'Task branch',
+    rolesModels: 'Offered roles and models',
+    workers: 'Worker limit',
+    processes: 'Process limit',
+    heavyChecks: 'Heavy-check slots',
+    tokens: 'Token limit',
+    spend: 'Spend limit',
+    artifact: 'Result size limit',
+    offerScope: 'Repository mapping and exact base snapshot',
+    local: 'Local',
+    connected: 'Connected',
+    paused: 'Paused',
+    offline: 'Offline',
+    uncertain: 'Uncertain',
+    incompatible: 'Incompatible',
+    blocked: 'Blocked or unreachable',
+    bundleUnavailable: 'Devices could not load. Retry setup or reinstall the extension.',
+    protocolMismatch: 'Device protocol mismatch. Upgrade both devices and pair again.',
+    storageUnavailable:
+      'Device state cannot be saved or read. New work is blocked; preserve unresolved work and repair local storage.',
+    fingerprintChanged:
+      'Device fingerprint changed. Pair again; previous unresolved work remains blocked.',
+    settingsDescription:
+      'Enable paired LAN devices after mutual fingerprint confirmation and an explicit local offer. Off by default. Each executing device keeps its own credentials, approvals and charges.',
+    discoveryDescription:
+      'Enable optional LAN discovery for paired receivers that are offering work. Off by default. Advertises only an opaque service id, port and protocol version; discovery grants no trust.',
+    throttled: 'Throttled',
+    throttledHelp:
+      'New attempts are throttled. Admitted work keeps running; nothing is duplicated or lost.',
+    unknownSince: 'Unknown since {time}',
+    grantExpired: 'This grant expired. Ask the receiving device for a new grant.',
+    resultQuarantined:
+      'A late result arrived after its lease and is quarantined instead of applied.',
+    ownerMismatch: 'This pair key belongs to a different owner. Pair again as the right owner.',
+    stepUpWaiting: 'Waiting for step-up approval on {device}.',
+    qrCodeName: 'QR code of the public invitation',
+    qrReload:
+      'The QR code could not load; the text invitation works on its own. Try again reloads this panel: pasted text is kept, and Pair device shows your invitation again.',
+    discoveryAdvertises:
+      'Discovery advertises {service} on port {port} (protocol version {version}). Discovery grants no trust.',
+    owners: 'Owners and grants',
+    grantRepository: 'Repository',
+    grantQuota: 'Quota',
+    grantExpiry: 'Expires',
+    revokeGrant: 'Revoke grant',
+    power: 'Power',
+    powerAc: 'AC power',
+    powerBattery: 'Battery',
+    powerUnknown: 'Unknown',
+    sleepInhibited: 'Sleep inhibited',
+    cpuPressure: 'CPU',
+    memoryPressure: 'Memory',
+    diskPressure: 'Disk',
+    transportResets: 'Transport resets',
+    blockedRecovery:
+      'If the listening application is running, allow {application} through the operating-system firewall for {interface}, or ask an administrator for scoped access to {address}:{port}. Nothing here changes the firewall, and access may still need approval.',
+    // RLF-DEVICES: the exact-payload approval dialog.
+    makerApprovalTitle: 'Approve machine send',
+    makerSendOnce: 'Send once',
+    makerReject: 'Reject',
+    makerTarget: 'Target',
+    makerOperation: 'Action',
+    makerOperationConnect: 'Open connection',
+    makerOperationProgram: 'Program firmware',
+    makerOperationActuate: 'Send commands',
+    makerKindPrinter: '3D printer',
+    makerKindCnc: 'CNC machine',
+    makerKindMcu: 'Microcontroller',
+    makerSimulator: 'Simulator',
+    makerSimNote: 'Simulator receipts never qualify real hardware.',
+    makerPayload: 'Exact payload',
+    makerPayloadEmpty: 'No bytes: opening the port only.',
+    makerDigest: 'SHA-256',
+    makerAnalysis: 'Analysis',
+    makerBounds: 'Bounds (mm)',
+    makerMaxTemp: 'Maximum temperature',
+    makerMaxFeed: 'Maximum feed',
+    makerUnknownCommands: 'Unknown commands',
+    makerWarningPortReset: 'Opening a port may reset the board.',
+    makerExpires: 'Expires {expiry}',
+    makerApprovalClosed: 'Closing rejects the send.',
+  },
+
   // M117 / D97: portable estimator surfaces, help and future manifest copy.
   estimateTitle: 'Estimator',
   estimateGoal: 'Goal',
@@ -296,10 +919,23 @@ export const EN = {
   estimateDenied: 'Server creation was denied.',
   estimateWaiting: 'Waiting for {dependency}.',
   estimateRunning: 'Estimating…',
+  referenceEstimateFacts:
+    'Forecasts retain observed account blocks, name unread capacity and distinguish default from configured thresholds. Future refill rates remain unknown unless reported. Observations belong to their account and sign-in generation; known balances and percentage allowances constrain current work with unknown renewal.',
   estimateFailed: 'Estimate failed: {detail}',
+  estimateCredentialChanged: 'The provider credential changed: estimate again.',
   // A refused estimate's omitted lanes: {count} is the lanes the estimator
   // did not name, rendered in the report's language from that number.
   estimateMissingMore: forms({ one: 'and {count} more', other: 'and {count} more' }),
+  estimateNoAccountReader: 'Unknown account limits on {source}.',
+  estimateLimitsUnread: 'Unknown: limits unread for {source}.',
+  estimateRefillUnknown: 'Future refill period and rate unknown: {source}.',
+  estimatePlanWindowUnknown:
+    '{source}: {percent} used; {reset}; window period and lane demand unknown.',
+  estimatePercentDemandUnknown: 'Percent demand of these lanes unknown: {source}; resets {reset}.',
+  estimateResetUnknown: 'reset unknown',
+  estimateCiUnread: 'CI capacity unknown: no reader.',
+  estimateSettingsDefault: 'Default settings: {source}.',
+  estimateSettingsConfigured: 'Configured settings: {source}.',
   estimateSchedule: 'Lane Schedule',
   estimateGantt: 'Schedule for {goal}, with the critical path and P50 and P90 finish marks.',
   estimateOptimizeDescription:
@@ -359,6 +995,9 @@ export const EN = {
   estimateWaveStarted: 'Started {lanes}.',
   referenceAgentControls:
     'Agent controls; Interrupt; Stop; Resume; Close agent; Reopen agent; Mark result read; Send message; Follow-up task',
+  referenceMuseCodeSubscriptionName: 'Muse Code subscription',
+  referenceMuseCodeSubscriptionSummary:
+    'Meta chat uses the Muse Code plan; enabled paid extras require a stored Model API key and consent.',
 
   referenceBestOfNRequirements:
     'Candidates require Model API, the paid feature enabled, a trusted Git workspace, Git 2.36 or newer, and no configured Git filter or hook programs. A finite session budget requires an owned parent budget scope shared by candidates. Set attempt and request limits, compare results or cancel, then take selected changes by applying and staging without a commit.',
@@ -382,10 +1021,13 @@ export const EN = {
   referenceExecImages:
     'Headless images require --image-generation, acceptEdits and an affordable hard budget. No price question is shown; requests requiring permission are refused.',
   referenceProviders:
-    'List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.',
+    'List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.',
+  referenceProvidersUsage:
+    'Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.',
   referenceCliOptions: {
     'context-window':
       '--context-window <tokens>: Enter the context window loaded on the local server. Manual values override scanned limits.',
+    hardware: '--hardware  Allow maker hardware tools (the workspace must also enable hardware)',
     'resource-governor':
       '--resource-governor on|off: Keep this machine responsive by throttling or deferring harness work. On by default.',
     'cpu-max': '--cpu-max <percent>: Throttle when CPU stays above this percentage for 30 seconds.',
@@ -395,6 +1037,8 @@ export const EN = {
     preset: '--preset: Provider',
     as: '--as: Provider',
     address: '--address: Address',
+    days: '--days <n>: Spend report period in days',
+    admin: '--admin: Use the admin report key instead of the inference key',
     format: '--format <format>: Export',
     privacy: '--privacy: Any provider may be used, including ones that train on data.',
     'private-ok':
@@ -414,6 +1058,8 @@ export const EN = {
       '--trust-workspace                Load the folder’s rules, skills and memory',
     maintenance: 'Run the Setup maintenance event instead of init.',
     'muse-binary': '--muse-binary <path>             The Muse Code CLI to run',
+    subscription:
+      '--subscription                 Drive the Model API backend with the Muse Code subscription instead of a key (its calls count against the plan)',
     'shell-sandbox': '--shell-sandbox auto|muse|off    Muse Code’s shell sandbox',
     'allow-dangerously-skip-permissions':
       '--allow-dangerously-skip-permissions  Offer the Bypass permissions mode',
@@ -427,6 +1073,8 @@ export const EN = {
       '--muse-voice                     Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first)',
     'scheduled-prompts':
       '--scheduled-prompts              Offer paid scheduled prompts (Model API backend; its price is asked first)',
+    'no-user-mcp-servers':
+      '--no-user-mcp-servers            Serve only while your Muse Code settings turn on no MCP server (a team worker never inherits them)',
     verbose: '--verbose                        Log every detail on stderr',
     'questions-defer-after':
       '--questions-defer-after <seconds>  Defer questions after this many seconds; no limit unless you set one (0, the default, never defers)',
@@ -439,6 +1087,10 @@ export const EN = {
     record: 'Refused for headless runs: nobody is there to preview a recording.',
     'permission-mode': 'Choose how Muse asks before it acts.',
     model: 'Choose the model for this run.',
+    engine: 'Which judge answers: auto, same, separate or both.',
+    separate: 'The separate source id, without a credential.',
+    'budget-usd': 'Run cap in USD, exact to nine decimals.',
+    'timeout-ms': 'Request timeout in milliseconds.',
     add: '--add <model>: Offer this model on the entry; repeat the option for more models.',
     remove:
       '--remove <model>: Stop offering this model on the entry; repeat the option for more models.',
@@ -448,13 +1100,23 @@ export const EN = {
       '--provider <id>                   The provider the account belongs to (auth set/status/clear).',
     account: '--account <id>                    The account to use (auth set, exec).',
     'account-pool':
-      '--account-pool                  Request account pooling. Requires a bound resource owner; excludes key-stdin in CI.',
+      '--account-pool                  Model API: pool at request boundaries; existing budgets still bind. Excludes key-stdin in CI.',
     effort: 'Choose how much effort Muse puts into each reply.',
     output: 'Choose the result format: text, json or jsonl.',
     'max-budget-usd': 'Set the spending reservation limit in USD for this run.',
+    team: '--team: Run engine teams with Model API, acceptEdits and a hard budget shared by every worker; prompts deny, merges enter the run working tree.',
+    'serve-team':
+      '--team: Offer the stored team in ACP sessions: the orchestrator can delegate to its workers, and merges ask in the editor.',
+    // D261: `exec --refusal-fallback`.
+    'refusal-fallback':
+      '--refusal-fallback: With --team, a task or chat turn an agent refuses moves to the next agent in its role; a paid one this run would have to ask about stops it instead.',
     'max-requests':
       'Set the maximum number of model requests; without it, there is no request limit.',
     'max-tool-output-bytes': 'Raise the per-tool-result byte guard for this run.',
+    'mcp-defer-tokens':
+      'Defer MCP tool schemas past this many estimated definition tokens, loading them through tool search; 0 always loads every schema.',
+    'mcp-always-load':
+      'Keep this MCP server’s tools loaded while --mcp-defer-tokens defers the rest; repeat it for more servers.',
     'max-output-tokens':
       'Lower the run’s output cap in tokens; absent is the model’s policy cap, never above it.',
     timeout:
@@ -501,23 +1163,43 @@ export const EN = {
     'share-out': '--out <file>: Write the shared text to a file instead of stdout.',
     'sharing-json': '--json: Print the machine-readable result instead of the human preview.',
     fast: '--fast: Use the plan catalogue’s Fast tier (2x speed, increased usage). Off by default: it uses more of your plan allowance.',
+    'exec-provider':
+      'Run on this provider (Model API backend); --model is then <provider>/<model>.',
+    'scan-timeout': 'Set the scan deadline in seconds; without it the scan runs until it finishes.',
+    'lsp-trust-workspace':
+      'Trust this folder: Tab reads its files, its hooks run, and Allow Always is offered.',
+    tab: 'Offer paid Tab completions on the stored Model API key; the editor asks first, naming the price.',
+    'tab-model': 'The model Tab completions use.',
+    'tab-daily-budget-usd':
+      'Stop Tab for the day at this many US dollars; 0, the default, sets no budget.',
+    'tab-max-output-tokens':
+      'Cap each Tab request at this many output tokens; 0, the default, is the model’s own maximum.',
+    'tab-trigger': 'Serve Tab as you type (automatic) or only on request (onInvoke).',
+    'panel-stdio': 'Speak MHP on standard input and output, one JSON message per line.',
+    'panel-companion': 'Serve the portable panel as a loopback browser companion',
   },
   referenceScanSecrets:
     'Scan a UTF-8 patch file for secrets and fail on detection. --key-stdin also checks for the exact in-memory Model API key; no key is stored.',
   referenceVault:
     'Work with the per-user credential vault from a terminal: setup, recover, reset, status, unlock, lock, list, add, grants, audit, import and watch. Values never print; the broker holds them. Reset can also replace unknown writer ownership after explicit confirmation.',
   referenceVaultHelp: 'Show the per-user credential vault command usage.',
+  referenceNode:
+    'Serve this machine as the home node: init, serve, status, stop, lock, unlock and wipe.',
   referenceVaultPanel:
     'Open the per-user credential vault in the Models & Agents panel: set it up or unlock it, manage items and grants, and lock it. Not yet available on Windows.',
   referenceVaultLock: 'Lock the per-user credential vault now, ending every use in every window.',
+  referenceVaultUndoRetired:
+    'Restore a retired vault entry as the current value, picked from the list of retired entries.',
   referenceAuthClear: 'Remove the stored Model API key.',
   referenceAuthStatus:
     'List the stored keys (the Model API key and every configured provider key); the exit code reports whether any key is stored.',
   referenceAuthGitHub:
     'Sign in to GitHub for pull requests with GitHub’s device flow: enter the printed code at github.com/login/device; the token stays in this computer’s credential store. logout deletes it, status says whether one is stored.',
+  referenceAccountRequests:
+    'ACP native Meta requests select accounts at request boundaries. Headless --account-pool opts into pooling; account caps and shared budgets still bind.',
   referenceAccountsTitle: 'Several Accounts per Provider',
   referenceAccounts:
-    'Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid consent stays per workspace for now.',
+    'Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid uses billed to the default account keep this workspace’s consent; another account’s first paid use asks for that account, naming its price and the shared daily budget.',
   referenceDeveloper:
     'Show or unlock machine-local developer options. Profile operations require a connected resource owner.',
   referenceTabLanguages: 'Choose a language to switch Tab suggestions on or off for it.',
@@ -533,9 +1215,13 @@ export const EN = {
   referenceInstallSkills:
     "Copy project_setup, feature_delivery and quality_retrofit into Muse Code's configuration and link them as skills.",
   referenceExecContract:
-    'Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.',
+    'Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.',
   referenceBriefHelp:
     'help / --help / -h: ACP / CLI. help <command> / <command> --help: Usage, options and examples for one command. help --all: Commands, settings and features, with descriptions and documentation.',
+  referenceJudgeUsage:
+    'Usage: {command} judge ask|calibrate|report|mcp [options] < request.json; {command} judge serve|lint|scan|setup|remove [options]. Setup and removal change nothing without --yes. Exit codes: 0 done, 2 usage, 4 failed.',
+  referenceWatchdog:
+    'Watch GitHub issues from the terminal: list, status, pause, resume, poll, policy, evidence, apply, decide and resolve.',
   referenceKeyStdin:
     'auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin.',
   referenceModalKeys: 'Close the dialog or move focus within it.',
@@ -550,6 +1236,18 @@ export const EN = {
   referenceDictationKeys: 'records your voice into the composer (tap to toggle, hold to talk)',
   referenceNewlineKeys: 'Insert a new line in the draft.',
   referenceSendKeys: 'Send the draft using the gesture selected by useCtrlEnterToSend.',
+  referenceNodeTreeKeys:
+    'Move between files, expand or collapse a folder, or open the active file.',
+  referenceNodeEditorKeys: 'Save the open file.',
+  referenceEditorGroupKeys:
+    'Move between tabs, cycle tabs, close a tab, focus a group by number, or close the menu.',
+  referenceDesktopResizeKeys: 'Make the panel taller or shorter.',
+  referenceDesktopTerminalSearchKeys:
+    'Move between the terminal find matches, or close the find bar.',
+  referenceDesktopProblemsKeys: 'Move through the problems and open the selected one.',
+  referenceDesktopPanelTabsKeys: 'Move between the bottom panel tabs.',
+  referenceSettingsKeys:
+    'Move through settings pages, open one, move focus in a dialog, or close it.',
   referenceThinking:
     'Choose how much effort Muse puts into each reply. Thinking: On = effort; Off = museCode:none / modelApi:minimal.',
   referenceSandbox:
@@ -569,7 +1267,7 @@ export const EN = {
   referenceAttachments:
     'Attach files by selecting or dropping them, and paste images into the composer. PNG, JPEG, GIF and WebP images require a selected model with vision. PDF attachments require Model API. Trusted indexed workspace text files can be attached; protected or confidential files are refused. The limits below apply before sending.',
   referenceScreenRecording:
-    'Direct screen recording is unavailable in this build. Choose an existing recording file.',
+    "Record your screen with this computer's own recorder where it has one, choosing microphone and system sound for each recording, and preview it before it is attached. When this computer cannot record, the command says why; choose an existing recording file instead.",
   referenceLatestRecording:
     'Attach the most recent screen recording again without recording a new one. Requires a readable recording and verified video upload support.',
   referenceUploadedFiles:
@@ -590,7 +1288,7 @@ export const EN = {
   referenceCodeIntelExtra:
     'Use editor language services for definitions, references, symbols, calls and safe renames. Hover Repo map (mcp__ide__repoMap / repo_map).',
   referenceContext:
-    'Click to compact now Summarise older context to free the window Cannot rewind before the latest compaction.',
+    'Click to compact now Summarise older context to free the context window Cannot rewind before the latest compaction.',
   referenceBundled:
     'Bundled skills: project_setup, feature_delivery, quality_retrofit. muse_gadgets is available on Model API only.',
   referenceExports:
@@ -617,7 +1315,7 @@ export const EN = {
   referencePaidContexts:
     'Interactive Model API extras ask before spending and share the daily budget. Muse Code images need a stored Model API key and explicit opt-in; their spending is outside that daily ledger. Muse Voice reserves the shared daily budget on both backends. ACP paid features default off and require Model API flags and editor permission. ACP and headless Model API requests reserve against the runtime daily budget; headless also requires a hard run budget. Headless images require acceptEdits and the image flag. Account & usage can forget workspace paid-use grants.',
   referenceAcp:
-    'Installed skills add dynamic slash commands. This static reference does not list them. ACP handles local /help, /report, /playbook, /compact, /legal, /playback, /usage, /resources, /resources resume, /usage resources, /questions, /answer, /prompt, /share, /whatsnew and /agents plus installed skills; panel slash commands, settings and editor dialogs in the linked reference are extension workflows.',
+    'Installed skills add dynamic slash commands. This static reference does not list them. ACP handles local /help, /report, /playbook, /compact, /legal, /playback, /usage, /resources, /resources resume, /usage resources, /questions, /answer, /prompt, /share, /whatsnew and /agents plus installed skills; /playbook answers locally in every editor; panel slash commands, settings and editor dialogs in the linked reference are extension workflows.',
   referenceCiOtherTitle: 'Other CI systems',
   referenceCiOther:
     'Digest-pinned headless review/fix templates for GitLab, Azure, Jenkins and Bitbucket. Node reads the key and publishes outside the checkout; every template uploads those files. GitLab/Bitbucket external-temp copies and Bitbucket process isolation remain unqualified. Declare extra key binding names in MUSE_CI_KEY_ALIASES. Fake tests only; see docs/ci-other-systems.md.',
@@ -654,6 +1352,7 @@ export const EN = {
   referenceNewTab: 'Open a new Muse Spark conversation in an editor tab.',
   referenceFocus: 'Move keyboard focus between the chat input and editor.',
   referenceTasks: 'Open this conversation’s task list in a separate editor tab.',
+  referenceDevices: 'Open the Devices tab to link this editor with your other devices.',
   referenceDiagnostics: 'Show local backend and extension diagnostics.',
   referenceReport: 'Preview a scrubbed problem report before saving or sending it.',
   referenceInProgress: 'In progress.',
@@ -664,6 +1363,25 @@ export const EN = {
   referenceTerminal: 'Open the Muse Code CLI in the editor’s terminal.',
   referenceRules: 'Create or open AGENTS.md in the workspace root.',
   referenceWalkthrough: 'Open the Getting Started walkthrough.',
+  xcodeTitle: 'Xcode Companion — Muse Spark Code (Unofficial)',
+  xcodeOpenWorkspace: 'Open Workspace',
+  xcodeRuntime: 'Runtime Executable',
+  xcodeOpenPanel: 'Open Panel',
+  xcodeAsk: 'Ask Muse About Selection',
+  xcodeExplain: 'Explain Selection',
+  xcodeFix: 'Fix Selection',
+  xcodeTab: 'Insert Tab Completion',
+  xcodeApprove: 'Approve Buffer Edit',
+  xcodeReplacement: 'Proposed replacement (paste code from the panel)',
+  xcodeUnavailable: 'This runtime does not provide this command yet.',
+  xcodeStartFailed:
+    'Could not start the companion panel. Check the runtime and reopen the workspace.',
+  xcodeEditRefused: 'The buffer changed or the selection is invalid. No edit was applied.',
+  xcodeRuntimeNeeded: 'Choose a runtime that supports panel --companion.',
+  xcodeOpenFile: 'Open in Xcode',
+  xcodeWorkspaceRequired: 'Open an Xcode project or workspace folder first.',
+  xcodeChooseRuntime: 'Choose Runtime',
+  xcodeDenied: 'Edit denied.',
   referenceRetry: 'Retry preparation of the Windows job for plugin hooks.',
   referencePlaybookCommand:
     'Show or change the orchestrator playbook journal for this workspace (starts no backend).',
@@ -713,9 +1431,30 @@ export const EN = {
   playbookCommandFailed: 'The playbook command could not be completed.',
   playbookHelpDescription:
     'Show review strikes, design decisions, safety refusals and rule settings.',
-  playbookCommandUsage: 'Use `playbook status|record|settings`.',
+  playbookCommandUsage: 'Use `playbook status|record|settings|run <name> [--heavy] [--full-gate]`.',
+  // `playbook run`: no check commands in the workspace settings.
+  playbookNoChecks:
+    'No check commands are configured; name them in the museSpark.checkCommands setting.',
+  // {name}: the check name as typed; {checks}: the configured names, comma-separated.
+  playbookUnknownCheck: 'Unknown check {name} (known checks: {checks}).',
+  // `playbook run`: the workspace settings file exists but does not parse.
+  playbookSettingsInvalid: 'The workspace .vscode/settings.json is not valid.',
+  // `playbook run`: the file parses but its check commands fail the setting's schema.
+  playbookChecksInvalid:
+    'The museSpark.checkCommands setting is invalid, so no check commands are available.',
   playbookSave: 'Save Settings',
   playbookSaved: 'Playbook settings saved.',
+  // C-M116-6: the panel's answers to findings, and what a conversation is told.
+  playbookAnswerReason: 'Reason',
+  playbookAnswerWhySafe: 'Why It Is Safe for Now',
+  playbookAnswerFollowUp: 'Follow-up',
+  playbookNotCertified:
+    'Playbook: this round could not be certified, so it does not count as passed.',
+  playbookEvidenceUnreadable:
+    'Playbook: a reviewed file, or what a subagent changed, could not be read, so the playbook cannot tell whether this review is its own. The review was not sent.',
+  playbookRecordStale: 'The playbook record could not be read. What is shown may be out of date.',
+  playbookMuseCodeStarts:
+    'Muse Code starts subagents without asking. The playbook counts their rounds and reviews their work, and cannot stop a start.',
   playbookStrikeBadge: forms({ one: '{count} review round', other: '{count} review rounds' }),
   playbookRules: {
     threeStrikes: 'Redesign After Fix Rounds',
@@ -797,7 +1536,16 @@ export const EN = {
     fallbackReviewer:
       'Playbook: {actor} reviews {module} as the recorded fallback reviewer ({reason}).',
     residualOpen: 'Needs you: {lane} has open residuals: {missing}.',
+    contributionBlocked: '{reason}',
   },
+  playbookBlockedName:
+    'Playbook finding for {child}: a file whose name is withheld reads as a secret. This child’s round was counted.',
+  playbookBlockedLarge:
+    'Playbook finding for {child}: the patch is {size}, above the {bound} bound. This child’s round was counted.',
+  playbookBlockedUnreadable:
+    'Playbook finding for {child}: the contribution could not be read. This child’s round was counted.',
+  playbookBlockedMany:
+    'Playbook finding for {child}: changed-file count: {count}; bound: {bound}. This child’s round was counted.',
   // STARTUP017: a restored settlement row's words paint with chat startup;
   // the rest of the schedule English loads with the schedule surfaces.
   scheduleSettlement: {
@@ -832,6 +1580,12 @@ export const EN = {
       stateUnknown: 'State unknown — Retry',
       retry: 'Retry',
       dateTimeUtc: 'Date and Time (UTC)',
+      // A timed send's moment (M88, D67 item 15): the once trigger reads
+      // in the person's own time, whole minutes, at least a minute ahead.
+      dateTimeLocal: 'Date and Time',
+      // Saving a once trigger less than a minute ahead is refused: the
+      // send could never go on time.
+      onceTooSoon: 'A one-shot send goes at least a minute ahead.',
       anchorDate: 'Anchor Date (in the Schedule’s Time Zone)',
       minutes: 'Interval in Minutes',
       everyDays: 'Every N Days',
@@ -869,6 +1623,8 @@ export const EN = {
       format: 'Format',
       args: 'Arguments',
       destinations: 'Destinations',
+      destinationsPending:
+        'Report destinations are not ready yet. They arrive with a later update.',
     },
     runtime: {
       usage:
@@ -1008,6 +1764,11 @@ export const EN = {
       targetUnavailable: 'This schedule’s target is unavailable in this host.',
       targetClosed: 'The target closed.',
       deliveryFailed: 'Delivery failed: {reason}',
+      deferredEventGaveUp: forms({
+        one: 'The scheduled event for {scheduleId} failed {count} time and will not run again: {reason}',
+        other:
+          'The scheduled event for {scheduleId} failed {count} times and will not run again: {reason}',
+      }),
       schedulePaused: 'The schedule was paused before delivery.',
       scheduleDeleted: 'The schedule was deleted before delivery.',
       scheduleEdited: 'The schedule’s timing, target or delivery mode changed.',
@@ -1036,6 +1797,9 @@ export const EN = {
       lostOnceClaim:
         'This fire no longer owns the once-only consent. Renew consent for another fire.',
       capReached: 'The schedule or shared daily cap does not admit this paid fire.',
+      scheduleTeamUnquotable:
+        'Set a task token ceiling on the role’s key entry to schedule it: its spend cannot be quoted without one.',
+      scheduleTeamFailed: 'The scheduled team run failed.',
       paidUnavailable: 'This paid operation is unavailable or was not approved for this schedule.',
       changedConsent:
         'This schedule’s paid consent is missing or changed. Renew it before another paid fire.',
@@ -1094,8 +1858,6 @@ export const EN = {
     recordingScreenPermissionRequired: 'Screen Recording permission has not been granted.',
     recordingMicrophonePermissionDenied: 'Microphone permission was denied.',
     recordingMicrophonePermissionRestricted: 'Microphone access is restricted by system policy.',
-    recordingMicrophonePermissionPending:
-      'Microphone permission is undecided. Start a recording to request access.',
 
     nativeMicrophonePurpose:
       "Muse Spark Code uses the microphone to type your speech into the composer. With paid Muse Voice enabled, it sends the audio to Meta's Muse Voice Transcribe; otherwise macOS recognizes it. Screen recordings include microphone audio only when you select it. You preview each screen recording before attaching it.",
@@ -1168,6 +1930,7 @@ export const EN = {
     poolUsage: '{used} of {pool} stored',
     replayOmitted: '{name} ({duration}) was left out: {model} does not take {kind}.',
     attachRecording: 'Attach Screen Recording…',
+    recordingDiscarded: 'The recording was discarded; nothing was attached.',
     attachLatestRecording: 'Attach Latest Screen Recording',
     recordingCountdown: 'Recording: {remaining} remaining',
     recordingElapsed: 'Recording: {elapsed} elapsed',
@@ -1183,6 +1946,7 @@ export const EN = {
     recordingFailed:
       'Screen recording failed. Check available storage and recording support, then try again.',
     recordingOpenPermissions: 'Open Screen Recording Settings',
+    recordingOpenMicrophonePermissions: 'Open Microphone Settings',
     recordingUnavailable: 'Screen recording is unavailable: {reason}',
     recordingRemote:
       'This window runs on a remote host with no local screen. Use the companion page or choose a recording file.',
@@ -1286,6 +2050,31 @@ export const EN = {
     // {reason}: this app's own word for what it could not build or read.
     requestNotBuilt:
       'This app could not prepare the ChatGPT plan request ({reason}). Nothing was sent.',
+    grokNoticeTitle: 'You’re Using Your Grok Subscription',
+    grokNoticeDetail:
+      'SuperGrok or X Premium requests share your subscription allowance; they add none.',
+    // OPENAI-G27: one true sentence per documented plan refusal.
+    chatGptNotEligible:
+      'Your ChatGPT plan cannot be used for this account. Sign in with an eligible account, or choose an API-key model.',
+    chatGptUsageUnavailable:
+      'ChatGPT could not check plan usage. Your sign-in is kept. Try again later.',
+    // {detail}: the provider's error.param (or message), a technical name.
+    chatGptUnsupportedCapability:
+      'ChatGPT refused this request ({detail}). Change the request and try again.',
+    chatGptRouteNotSupported:
+      'This ChatGPT request used an unsupported route. Try again, and report it if it persists.',
+    chatGptInvalidUser: 'ChatGPT could not confirm this account. Sign in again.',
+    chatGptGrantNotAuthorized:
+      'ChatGPT did not permit this request for the current sign-in. Sign in again, or choose an API-key model.',
+    // OPENAI-G28: the plan's reported limit windows; absent when unreported.
+    planPrimaryWindow: 'Primary window',
+    planSecondaryWindow: 'Secondary window',
+    // {percent}: the used share, already formatted.
+    planLimitUsed: '{percent} used',
+    // {minutes}: the window length, already formatted.
+    planLimitWindow: '{minutes}-minute window',
+    // {when}: the reset moment, already formatted.
+    planLimitResets: 'Resets {when}',
   },
   untitledConversation: 'Untitled',
   crashTitle: 'The Panel Hit an Error',
@@ -1309,6 +2098,35 @@ export const EN = {
   // Shown while a turn runs: Enter then steers the running turn.
   composerQueuePlaceholder: 'Queue another message…',
   queuedLabel: 'Queued',
+  // A timed send's user card (M88, D67 item 15): marked, so the live
+  // transcript shows the message went on its schedule, not by hand.
+  sentOnSchedule: 'Sent on schedule',
+  // Muse Code timed sends while META_API_KEY is set in the window (M88,
+  // D67 item 15): creation and admission refuse, since a send would bill
+  // that key instead of the signed-in account.
+  museCodeOnceEnvKeyRefused:
+    'Muse Code timed sends are unavailable while META_API_KEY is set in this window: a send would bill that key, not the signed-in account.',
+  // A Muse Code timed send refused at admission (M88, D67 item 15): the
+  // sign-in changed since it was scheduled.
+  museCodeOnceAccountChanged:
+    "Muse Code's sign-in changed since this send was scheduled, so the send was refused. Schedule it again to send under the current sign-in.",
+  // A timed send refused at its fire (M88, D67 item 15): said in the
+  // conversation with the schedule's name, never silent.
+  timedSendRefused: 'Timed send “{name}” was refused: {reason}',
+  // A timed send skipped before it was sent (M88, D67 item 15).
+  timedSendSkipped: 'Timed send “{name}” was skipped: {reason}',
+  // A timed send whose moment passed unsent (M88, D67 item 15).
+  timedSendMissed: 'Timed send “{name}” was missed: {reason}',
+  // A resume offer built from the usage report, not a typed limit
+  // signal (M88, D67 item 16): the row says what it rests on.
+  resumeUsageReportNote: 'Based on the latest usage report.',
+  // Timed sends removed after a sign-in change (M88, D67 item 15): the
+  // transcript says why, with the count.
+  museCodeOnceCleared: forms({
+    one: "Muse Code's sign-in changed since a timed send was scheduled, so the send was removed. Schedule it again to send under the current sign-in.",
+    other:
+      "Muse Code's sign-in changed since {count} timed sends were scheduled, so the sends were removed. Schedule them again to send under the current sign-in.",
+  }),
   queuedMenuLabel: 'Queued Message Actions',
   queuedEdit: 'Edit',
   queuedEditTitle: 'Take the message out of the queue and back into the prompt box',
@@ -1335,6 +2153,8 @@ export const EN = {
   installStartAction: 'Install Muse Code',
   installConfirmDetail:
     'Meta publishes this command. It downloads and runs an installer on this machine:',
+  installTermsNote: 'Running the installer means you accept Meta’s terms of service.',
+  installTermsAction: 'Read Meta’s terms',
   installConfirmAction: 'Run Installer',
   installCancelAction: 'Cancel',
   installWaiting: 'Installing Muse Code in the terminal…',
@@ -1405,6 +2225,11 @@ export const EN = {
   // resumable, so choosing the reported model and resending continues it.
   modelNotKeptAfterRestart:
     'Muse Code reports this conversation runs on {active} instead of {wanted}, so the message was not sent. Choose the model again and resend to continue it.',
+  // Meta's list came back with zero rows for a signed-in account
+  // (RLF-EMPTYCAT): the models already shown stay, and the list is
+  // asked again. One sentence, true with and without last-good rows.
+  metaCatalogueEmptyRetrying:
+    'Meta’s model list came back empty, so the models already shown stay in place while we ask for the list again.',
   surfaceClosed: 'The panel was closed',
   hostStartFailed: 'The backend could not start',
   decisionErrorNotice:
@@ -1516,6 +2341,7 @@ export const EN = {
     // M91: `/hook run`, a Manual hook from spark-hooks.json.
     hookRun: 'Run one of your Manual hooks from spark-hooks.json now.',
     loop: 'Schedule a prompt in this Model API conversation.',
+    sequences: 'Run saved prompts in order, each after the previous turn completes.',
     importSession: 'Resume an exported session file on the Model API backend.',
     review: 'Ask Muse to review your changes, or what you describe.',
     reviewUncommitted: 'Muse reviews your staged and unstaged changes.',
@@ -1811,6 +2637,10 @@ export const EN = {
     one: '{count} more not offered',
     other: '{count} more not offered',
   }),
+  mcpStateHeldBack: forms({
+    one: '{count} tool held back: its text changed',
+    other: '{count} tools held back: their text changed',
+  }),
   mcpStateFailed: 'Not running: {reason}',
   mcpStateRestricted: 'Not started: this workspace is in Restricted Mode',
   mcpStateNotLoaded: 'Not loaded: see the warning',
@@ -1835,6 +2665,42 @@ export const EN = {
     'No MCP server is loaded: {servers} set both “required” and “mode”. Keep only “mode”.',
   mcpNoServersUnreadable:
     'No MCP server is loaded: Muse Code’s settings file could not be read ({reason}).',
+  // Tool-definition pins (SEC-MCP-PIN, D42). {server}: the MCP server's
+  // name; {tools}: the held-back tool names, joined.
+  mcpToolsHeldBack:
+    'MCP server {server} changed what these tools say or accept, so they are held back and not offered: {tools}. Open MCP Servers, pick {server}, and review the new text to accept it, or keep refusing the tools.',
+  mcpShowToolDescriptions: 'Show Tool Descriptions',
+  mcpShowToolDescriptionsDetail: 'Every tool’s full text, exactly as the server sent it',
+  mcpReviewHeldBack: 'Review Held-Back Tools',
+  mcpReviewHeldBackDetail: 'Read the changed text, then accept it or keep refusing the tools',
+  mcpReviewHeldBackPlaceholder:
+    'The full new text is open beside this. Accept it only if it still says what you expect.',
+  mcpAcceptHeldBack: 'Accept the New Text',
+  mcpKeepRefusing: 'Keep Refusing',
+  mcpHeldBackAccepted: 'The new tool text from {server} is accepted; its tools are offered again.',
+  mcpHeldBackKept: 'The changed tools from {server} stay refused and are not offered.',
+  mcpToolDescriptionsTitle: 'Tools of MCP server {server}',
+  mcpToolDescriptionsNone: 'This server has listed no tools yet.',
+  mcpToolHeldBackMark: 'Held back: this text changed since it was pinned, and is not offered.',
+  mcpToolNoDescription: '(The server sent no description for this tool.)',
+  // Shared resources (M96 lane B, D75): the registry, the leases and the bridge.
+  // M96b (PLAN.md D75): a worker approval's title starts with the role and
+  // the agent. {role}: the worker's role; {agent}: the agent running it;
+  // {detail}: what the approval is about.
+  acpTeamPermissionTitle: '{role} · {agent}: {detail}',
+  // RLF-ACPTEAM (M96b): the team config option is fixed at session start,
+  // as the panel's conversation mode is (the tools are declared then).
+  acpTeamFixedForSession:
+    'Team use is chosen when the session starts. Start a new session to change it.',
+  // D261: the refusal fallback as a team session's config option.
+  acpRefusalFallback: 'Move Refused Work to the Next Agent',
+  acpRefusalFallbackDetail:
+    'When an agent refuses a task or a chat turn, the next available agent in its role takes it. A paid agent is asked about first.',
+  acpTeamRolesUnavailable:
+    'There is no Roles section in this editor. Edit the stored team file named in the ACP guide.',
+  // The editor has no permission prompt (or the prompt failed). The step is
+  // refused, and the person hears that instead of a silent discard.
+  acpTeamUnanswered: 'The editor did not answer, so this team step was refused.',
   // Shared resources (M96 lane B, D75): the registry, the leases and the bridge.
   teamResourcesTitle: 'Tools and Devices',
   teamResourcesDetail: 'Which MCP servers and devices the team shares, and who may use them',
@@ -1981,6 +2847,9 @@ export const EN = {
     'The model call helpers could not be loaded, so hook call fields are unavailable; reinstall the extension and reload the window. The log has the details.',
   modelApiToolsPreviewUnavailable:
     'The model call helpers could not be loaded, so argument previews are unavailable; reinstall the extension and reload the window. The log has the details.',
+  // dist/toolRange.js failed to load.
+  toolRangeUnavailable:
+    'The file range helpers could not be loaded, so files cannot be read or edited by byte range; reinstall the extension and reload the window. The log has the details.',
   // The Model API shell's kept working directory. {path}: workspace-relative.
   shellDirectory: 'In {path}',
   shellDirectoryReset:
@@ -1992,11 +2861,14 @@ export const EN = {
   elicitationDecline: 'Decline',
   elicitationCancel: 'Cancel',
   elicitationRequired: 'Required',
+  elicitationSecretField: 'This asks for a secret for {server}. It is typed masked.',
   // {field}: the field's title, or its name when it has none.
   elicitationInvalid: '{field} does not fit what {server} asked for.',
   elicitationDeclinedByHook: 'A hook declined this request from {server}: {reason}',
   elicitationAnsweredByHook: 'One of your hooks answered this request from {server}.',
   elicitationExpired: 'The request from {server} is no longer waiting.',
+  mcpElicitationTimedOut:
+    'The request from {server} went unanswered for {seconds} seconds, so it settled as cancelled. No answer was sent.',
   // The http and mcp_tool hook handlers. {host}: a host name; {tool}: a tool name.
   hookHttpHostRefused: 'An http hook was refused: {host} is not an allowed host.',
   hookHttpSchemeRefused: 'An http hook was refused: only HTTPS is allowed.',
@@ -2118,6 +2990,10 @@ export const EN = {
   gitExtensionMissing: 'VS Code’s built-in Git extension is not available in this window.',
   gitExtensionDisabled: 'VS Code’s Git is turned off (git.enabled).',
   gitNoRepository: 'This workspace is not in a git repository that VS Code’s Git has open.',
+  gitWorkspaceNotRepository: 'This workspace is not in a git repository.',
+  gitProgramMissing: 'Git is not installed on this computer, or it is not on the PATH.',
+  signOutInTerminal:
+    'To sign out, run “muse-spark-code-acp auth clear” (Model API) or “muse logout” (Muse Code) in a terminal, then check again.',
   gitNothingToCommit: 'There is nothing to commit.',
   gitNothingStaged:
     'Nothing is staged. Tick “Include unstaged changes and new files”, or stage some first.',
@@ -2148,6 +3024,8 @@ export const EN = {
   gitHubOnly: 'Pull requests open on github.com only, and the remote “{remote}” is not there.',
   gitHubSignInDeclined: 'GitHub sign-in was not given, so nothing was sent to GitHub.',
   gitHubFailed: 'The GitHub request failed',
+  gitHubLeaseEndpointRefused:
+    'Nothing was sent: the editor’s GitHub sign-in reaches only GitHub’s own API, and this request was for another address.',
   gitHubAnswered: 'GitHub answered {status}',
   gitHubResponseInvalid: 'GitHub returned a response in an unexpected format.',
   gitHubCommitInvalid: 'Not a commit ID: {sha}',
@@ -2182,6 +3060,11 @@ export const EN = {
   gitCommitAction: 'Commit',
   gitCommitConfirm: 'Commit these changes?',
   gitOperationChanged: 'Repository, conversation or trust changed. Open the form again.',
+  gitMachineBusy: 'Git could not run because the machine is busy. Try again.',
+  gitResourceUnavailable:
+    'Git could not run because resource admission or the process helper is unavailable.',
+  gitMemoryLimit: 'Git was stopped because its process tree reached the memory limit.',
+  gitForkStopped: 'Git was stopped for fork protection.',
   gitCommandConsequences:
     'Git may run repository hooks, signing programs or credential helpers. Cancellation stops later steps; a Git or GitHub call already started may finish.',
   gitCommitting: 'Committing…',
@@ -2235,6 +3118,117 @@ export const EN = {
     editorLease: 'the editor’s GitHub sign-in',
     deviceFlow: 'Muse Spark’s GitHub sign-in',
     ghLogin: 'the GitHub CLI (gh)',
+  },
+  watchdog: {
+    title: 'Issue watchdog',
+    ack: {
+      body: 'Thank you for the report. It is now being triaged, and any follow-up will be posted here.',
+      automatedNote:
+        'This message was posted automatically by the repository maintainer’s issue watchdog.',
+    },
+    reply: {
+      needsInfo:
+        'Thank you. Before this can move forward, a little more information is needed:\n\n{questions}\n\nPlease reply here; this issue will be looked at again when you do.',
+      duplicate:
+        'This looks like a duplicate of #{duplicate}. If that issue does not cover what you reported, please say so here and this will be looked at again.',
+      alreadyFixed:
+        'This was fixed in {fixedIn}. Please update, and reopen this issue if you still see it.',
+      invalid:
+        'This cannot be acted on as written: {reason}. Please open a new issue with the missing detail.',
+      fixed: 'This is fixed by {pullRequest} and shipped in {version}. Thank you for the report.',
+    },
+    states: {
+      seen: 'Seen',
+      acknowledged: 'Acknowledged',
+      triaged: 'Triaged',
+      awaitingInfo: 'Waiting for information',
+      planned: 'Planned',
+      replied: 'Replied',
+      closed: 'Closed',
+    },
+    waits: {
+      seen: 'The acknowledgement has not been posted yet',
+      acknowledged: 'Waiting for its triage',
+      triaged: 'Waiting for your decision',
+      awaitingInfo: 'Waiting for the reporter’s answer',
+      planned: 'Waiting for the fix and its verification',
+      replied: 'Nothing: replied',
+      closed: 'Nothing: closed',
+    },
+    cli: {
+      empty: 'The watchdog is not watching any repository yet.',
+      notWatched: 'This repository is not watched.',
+      paused: 'Watchdog paused for {repository}.',
+      resumed: 'Watchdog resumed for {repository}.',
+      alreadyPaused: 'The watchdog is already paused for {repository}.',
+      notPaused: 'The watchdog is not paused for {repository}.',
+      invalidRepository: 'Give a repository as owner/name.',
+      watching: 'Watching {repository}.',
+      usage:
+        'Use `watchdog list|status [repository] [number]|pause <repository>|resume <repository>|poll <repository>|policy <repository> [label|template|watch-labels|ignore-authors|posts|close <value>]|evidence <repository> <number>|apply <repository> <number> <findings>|decide <repository> <number>|resolve <repository> <number> <evidence>`.',
+      notSignedIn: 'Sign in to GitHub first, then run `auth github`.',
+      invalidIssue: 'Give an issue number.',
+      invalidEvidence: 'The verification evidence did not have the expected shape.',
+      applyNeedsAck: 'This issue is not waiting for triage.',
+      decideNeedsTriage: 'This issue has no triage to decide.',
+      resolveNeedsPlan: 'This issue has no plan to resolve.',
+      overdue: 'overdue',
+      commandFailed: 'The watchdog command could not be completed.',
+      unavailable: 'The watchdog is unavailable.',
+      description: 'List, poll and decide watched GitHub issues.',
+      pausedWord: 'Paused',
+      issueCount: forms({ one: '{count} issue', other: '{count} issues' }),
+      noIssues: 'No issues recorded.',
+      triagedAs: 'Triaged as {verdict}.',
+      decided: 'Decided: {outcome}.',
+      posted: 'Posted.',
+      closedNote: 'Closed.',
+      notVerified: 'Not verified: {notes}.',
+      unknownIssue: 'This issue is not being watched.',
+      alreadyPosted: 'The reply is already posted.',
+      policyHeading: 'Policy for {repository}:',
+      policySet: 'Set {key} for {repository}.',
+      policyInvalid: 'That value is not allowed for {key}. Use {allowed}.',
+      policyUnknownKey:
+        'Unknown policy key. Use label, template, watch-labels, ignore-authors, posts or close.',
+      proposedReply: 'The reply it would post:',
+    },
+    poll: {
+      skippedPullRequest: 'a pull request, not an issue',
+      skippedLocked: 'locked',
+      skippedAuthor: 'an ignored author',
+      skippedLabels: 'outside the watched labels',
+      alreadyAcked: 'already acknowledged',
+      ackPosted: 'acknowledged',
+    },
+    verdicts: {
+      valid: 'Valid',
+      needsInfo: 'Needs information',
+      duplicate: 'Duplicate',
+      alreadyFixed: 'Already fixed',
+      inHand: 'In hand',
+      invalid: 'Invalid',
+      spam: 'Spam',
+    },
+    outcomes: {
+      planEntry: 'Plan entry',
+      fixLane: 'Fix lane',
+    },
+    planDraft: {
+      intro: 'Watchdog plan draft for {repository}#{number} (verdict: {verdict}).',
+      issue: 'Issue',
+      findings: 'Findings',
+      questions: 'Open questions',
+    },
+    triage: {
+      unreadable: 'The triage did not come back as findings.',
+    },
+    refusal: {
+      spamHeld: 'Held as suspected spam: nothing was posted.',
+      approvalRequired: 'This post needs your approval first.',
+      reportOnly:
+        'Report only: nothing beyond the acknowledgement is posted until the safety review lands.',
+    },
   },
   gitHubSignOut: 'Sign Out',
   gitHubSignOutFailed: 'GitHub sign-out could not finish. Try again.',
@@ -2294,7 +3288,7 @@ export const EN = {
   openPullRequestOpenedHeld:
     'Pull request #{number} opened in a new window, held until you trust it there.',
   compactItem: '/compact',
-  compactDetail: 'Summarise older context to free the window',
+  compactDetail: 'Summarise older context to free the context window',
   clearItem: '/clear',
   logoutItem: '/logout',
   openLog: 'Open Output Log',
@@ -2485,12 +3479,19 @@ export const EN = {
     footer: 'Renderer {version}; ICU {icu}; locale {locale}',
     notFound: 'Not found: {id}. Nearest matches: {nearest}',
     generationFailed: 'The report could not be generated.',
+    generationReason: 'The report could not be generated: {reason}',
+    releaseNeedsVersion: 'A release report needs a version.',
+    milestoneNeedsId: 'A milestone report needs a milestone id.',
+    estimateNeedsScope: 'An estimate report needs a scope.',
+    reportKindsHeading: 'Available reports:',
     gitXcodeStub:
       'Git cannot run on this Mac: it resolves to Apple’s Xcode stub, whose developer tools cannot start. Install the Command Line Tools (xcode-select --install), or switch to the installed tools (sudo xcode-select --switch /Library/Developer/CommandLineTools), then try again.',
     noHistory: 'No report history yet.',
     networkOff: 'Report network sources are off.',
     signInRequired: 'Sign in to GitHub to read this source.',
     noPlan: 'This project has no structured plan.',
+    noCustomKeybindings: 'There are no custom keybindings.',
+    noCheckRuns: 'No check runs have been recorded yet.',
     planDrift: 'Plan format at line {line}: {detail}',
     automatedNote: 'This report was generated automatically.',
     post: 'Post',
@@ -2559,10 +3560,14 @@ export const EN = {
   },
   reportRowsMore: forms({ one: '{count} more', other: '{count} more' }),
   reportProblemsMore: forms({ one: '{count} more problem', other: '{count} more problems' }),
+  checkRunsUnreadable: forms({
+    one: '{count} check run could not be read.',
+    other: '{count} check runs could not be read.',
+  }),
   reportCliUsage:
     'Generate a deterministic report from named sources, without a model call.\n  {command} report <kind> [args] [--format md|html|json|text] [--out <file>]\n  [--as-of <ISO>] [--lang <locale>] [--network] [--from <file.json>]\n  [--diff previous|<file.json>] [--full] [--strict] [--fail-on <conditions>]\n  {command} report history\n  {command} report problem\n',
   reportCliKinds:
-    'Kinds: project, milestone <id>, release <version|latest>, changes [since <ref>], quality, usage [period], session, keybindings, accounts, security, estimate <milestone>, playbook, schedules.\n',
+    'Kinds: project, milestone <id>, release <version|latest>, changes [since <ref>], quality, usage [period], session, keybindings, accounts, security, estimate <milestone>, playbook, issues [--repo <owner/name>], schedules.\n',
   reportIssue: 'Report an Issue…',
   // Report a problem (M93, PLAN.md D72): the crash offer, the report
   // dialog's labels and actions, and the export outcomes. The preview shows
@@ -2573,6 +3578,16 @@ export const EN = {
   reportThisAction: 'Report This',
   reportTitle: 'Report a Problem',
   reportDescriptionLabel: 'What were you doing when it happened?',
+  // Report a problem (lane REPORTFLOW): the field asks three short prompts.
+  reportDescriptionHintDid: 'What you did',
+  reportDescriptionHintExpected: 'What you expected',
+  reportDescriptionHintInstead: 'What happened instead',
+  // Shown when nothing can connect (lane REPORTFLOW): one sentence and the
+  // landing screen's own two actions, above the form. It never blocks the report.
+  reportConnectHint:
+    'Nothing can connect yet. Sign in or add a key first — or send the report as is.',
+  reportSignInAction: 'Sign in to Muse Code',
+  reportAddKeyAction: 'Add a Model API key',
   reportIncludeFacts: 'Include Support Facts',
   reportIncludeEvents: 'Include Recent Events',
   reportPreviewLabel: 'Preview',
@@ -2583,11 +3598,18 @@ export const EN = {
   reportCancelAction: 'Cancel',
   reportCopied: 'The report was copied to the clipboard.',
   reportCopyFailed: 'The report could not be copied. Copy it from the preview instead.',
+  // The editor-native fallback has no preview to copy from (lane REPORTFLOW
+  // R2): its copy failure names the other way out instead.
+  reportFallbackCopyFailed: 'The report could not be copied. Save it to a file instead.',
+  // The pick's title says why the dialog is not what opened (lane REPORTFLOW R2).
+  reportFallbackTitle: 'The report window could not open. Choose another way to report.',
   reportSaved: 'The report was saved.',
   reportSaveFailed: 'The report could not be saved.',
   reportBuildFailed: 'The report could not be built.',
+  // The over-long fallback already copied the draft (lane REPORTFLOW R2):
+  // this says what was done, not what was already done.
   reportUrlTooLong:
-    'The report is too long to open in a browser address. Copy it instead, then paste it into the new-issue form.',
+    'The report is too long to open in a browser address. It was copied to the clipboard — paste it into the new-issue form.',
   reportRecordingUnavailable:
     'Event recording was unavailable, so this report has no recent events.',
   reportDescriptionWarning:
@@ -2604,6 +3626,9 @@ export const EN = {
   reportUpdating: 'Updating the preview…',
   reportStaleDraft:
     'The report changed while exporting. The preview below is current — export again.',
+  // A refused rebuild re-posts the last good draft (lane REPORTFLOW R2):
+  // the status line says so beside what stays on screen.
+  reportRebuildFailed: 'The preview could not be updated, so the last good preview is still shown.',
   reportIssueOpened: 'The issue page was opened in the browser.',
   reportIssueOpenFailed: 'The issue page could not be opened. Copy the report instead.',
   reportVscodeReporterOpened: 'The VS Code issue reporter was opened.',
@@ -2708,7 +3733,7 @@ export const EN = {
   // the extension for; the second sentence when the host is beyond loopback.
   browserCheckConfirmTitle: 'Muse Code wants to open {url} in a headless browser',
   browserCheckConfirmDetail:
-    'The page loads in a fresh private browser profile that is deleted afterwards. All its traffic goes through the extension’s own proxy, which lets through only plain http to this computer and the hosts in museSpark.browserCheckExtraHosts.',
+    'The browser uses a temporary private profile and a proxy. Private addresses require an exact dev-server origin in museSpark.browserCheckExtraHosts. Maker companion origins are always refused.',
   browserCheckConfirmDetailWiden:
     '{host} is not this computer. Allowing lets this one check reach it, over https and WebSockets too. That traffic is encrypted, so the extension cannot inspect it, and a site there may sign in as you with this computer’s account (on Windows in particular).',
   // M81 A1: the question before the browser check's runtime is downloaded,
@@ -2731,19 +3756,19 @@ export const EN = {
     other: '{count} failed requests',
   }),
   browserCheckBlockedRequests: forms({
-    one: '{count} request blocked beyond this computer',
-    other: '{count} requests blocked beyond this computer',
+    one: '{count} request blocked',
+    other: '{count} requests blocked',
   }),
   // Why a check did not happen or did not finish.
   browserCheckUrlRefused:
-    'Only an http:// or https:// address with a plain host name or IP address, and no user name or password, can be opened.',
+    'This address cannot be opened. Private addresses require an exact dev-server origin in museSpark.browserCheckExtraHosts; maker companion origins are always refused.',
   browserCheckInvalidArguments:
     'The browser check was asked for with arguments that are not valid, so nothing was opened.',
   // The runtime's preparation (M81 A1): why no verified browser was ready.
   browserCheckRuntimeMissing:
     'The browser check’s browser is not installed and could not be downloaded now. Check the connection and try again.',
   browserCheckRuntimeUnsupported:
-    'The browser check is not available on this computer. It supports Windows x64, Linux x64 and macOS.',
+    'The browser check is not available on this computer. It supports Windows x64, Linux x64/ARM64 and macOS.',
   browserCheckRuntimeOutdated:
     'The browser check’s browser is more than 45 days old. Update Muse Spark Code to use the browser check again.',
   browserCheckRuntimeIntegrity:
@@ -2801,6 +3826,12 @@ export const EN = {
   packRecalled: 'Recalled characters {start} to {end} of {total} from packed output {id}',
   packRecallNotFound: 'No literal match in packed output {id} from character {offset}.',
   promptCacheMiss: 'Prompt cache missed {tokens} reusable input tokens.',
+  // 4-H4: the tool_search row and the deferral notice say what loaded.
+  toolSearchLoaded: 'Loaded {count} MCP tool(s) for the next request: {names}',
+  toolSearchLoadedNone: 'No deferred MCP tool matches that search.',
+  toolSearchAlreadyLoaded: 'Already loaded: {names}',
+  mcpToolsDeferred:
+    '{deferred} of {total} MCP tools now load on demand through Find Tools instead of riding every request (about {tokens} definition tokens). Set museSpark.modelApiMcpDeferTokens to 0 to always load them.',
   packRecallInvalid: 'The recall request was malformed, so nothing was read back.',
   packRecallUnknownId:
     'No packed output in this conversation has the id {id}, so nothing was read back.',
@@ -2862,7 +3893,8 @@ export const EN = {
     other: '{files} and {count} more files',
   }),
   // M67: the code intelligence rows when VS Code's language services cannot answer.
-  codeIntelNoService: 'No language service answered for {path}, or it declares no symbols.',
+  codeIntelNoService:
+    'No language service answered for {path}, or it declares no symbols. Use search and read_file instead.',
   codeIntelTimedOut: 'The language service did not answer within {seconds} seconds.',
   repoMapNoService: 'No language service answered for the workspace’s symbols.',
   // The paid-use popup before an image, on either backend (M34, M44, M58).
@@ -2911,6 +3943,11 @@ export const EN = {
   questionDeclined: 'Declined',
   questionDismissed: 'Dismissed',
   questionExpired: 'Expired',
+  questionsExpiredNotice: forms({
+    one: 'One older question expired unanswered: only the newest {max} questions stay open. Its text is kept on its card.',
+    other:
+      '{count} older questions expired unanswered: only the newest {max} questions stay open. Their text is kept on their cards.',
+  }),
   questionAnswer: 'Answer',
   questionDismiss: 'Dismiss',
   questionExpand: 'Expand Question',
@@ -2942,6 +3979,8 @@ export const EN = {
   acpQuestionsHelp: 'List the open questions in this conversation.',
   openQuestionsCount: forms({ one: '{count} open question', other: '{count} open questions' }),
   openQuestionsTabCount: forms({ one: '{count} Open', other: '{count} Open' }),
+  openQuestionsStatusFailed:
+    'The editor did not take the open-questions count, so the one it shows may be out of date. Your questions are safe in the conversation.',
   clarifyNotAccepted: 'The explanation was not accepted',
   /** Replying to an output and quoting a highlighted passage (M17). */
   messageActions: 'Message Actions',
@@ -3065,6 +4104,19 @@ export const EN = {
   historyShowArchived: 'Show Archived',
   historyArchive: 'Archive',
   historyUnarchive: 'Unarchive',
+  historyRecap: 'Recap',
+  historyRecapLoading: 'Reading the recap…',
+  recapUnsupported: 'Recaps need the Muse Code backend.',
+  recapFailed: 'The recap could not be read',
+  sessionListsTitle: 'Session lists',
+  sessionListsTasks: 'Background tasks',
+  sessionListsHooks: 'Hooks',
+  sessionListsPlugins: 'Plugins',
+  sessionListsEmpty: 'Nothing here.',
+  sessionListsDisabled: 'Off',
+  sessionListsUnavailable: 'Not available on this backend.',
+  sessionListsFailed: 'The session lists could not be read',
+  sessionListsRefresh: 'Refresh',
   historyDeleteConfirm: 'Delete the conversation {name}?',
   historyDeleteConfirmDetail: 'It leaves History for good. This cannot be undone.',
   historyDeleted: 'Deleted {name}',
@@ -3073,6 +4125,18 @@ export const EN = {
   historyCurrent: 'Current',
   historyForkMark: 'Fork',
   historyTurns: forms({ one: '{count} turn', other: '{count} turns' }),
+  // M88: bookmarks; read UI_TEXT at use time.
+  bookmarkAdd: 'Bookmark',
+  bookmarkRemove: 'Remove bookmark',
+  bookmarkCurrentTitle: 'Bookmark this conversation',
+  historyGroupBookmarked: 'Bookmarked',
+  bookmarkedState: 'Bookmarked',
+  bookmarkUnavailable: 'Not available here',
+  bookmarkNoWorkspace: 'Bookmarks need an open folder.',
+  bookmarksUnavailable: 'Bookmarks are unavailable.',
+  sequencesUnavailable: 'Prompt sequences are unavailable.',
+  referenceBookmarks:
+    'Bookmark conversations from History or the header star. A bookmarked Model API session is kept past cleanup; bookmarks sync only with saved prompts sync on.',
   resumeItem: 'Resume',
   resumeDetail: 'Pick a previous conversation in this workspace',
   renameTitle: 'Rename This Conversation',
@@ -3261,7 +4325,7 @@ export const EN = {
   dictationUnavailableWindows:
     'Voice dictation needs Windows PowerShell, which was not found (SystemRoot is not set).',
   dictationUnavailableDarwin:
-    'Voice dictation needs the macOS helper (native/darwin/{app}/Contents/MacOS/muse-dictate), which this build does not include.',
+    'Voice dictation needs the macOS helper (native/darwin/{app}/Contents/MacOS/muse-dictate), which this build does not include. Reinstall Muse Spark Code; in a source checkout, build it with “bash native/darwin/build.sh”.',
   // After `dictationFailed`, when voice's own code did not load (a damaged install).
   dictationNotLoaded:
     'the dictation code could not be loaded; reinstall the extension and reload the window. The log has the details.',
@@ -3269,6 +4333,8 @@ export const EN = {
   announceStoppedListening: 'Stopped listening',
   // Model API backend (M7).
   allowOnce: 'Allow Once',
+  // A separate judge route's grant: it covers that route until the window closes.
+  paidAllowInWindow: 'Allow in this window',
   allowSessionPrefix: 'Always allow in this session:',
   reject: 'Reject',
   modelApiStalled:
@@ -3295,6 +4361,8 @@ export const EN = {
     'Muse Code applies your approvals in this conversation but reports an error for each one (a fault in its approval record, not in your choices). Each card follows what Muse Code does next; a new conversation does not have the fault.',
   approvalLedgerFaultUpdate:
     'Muse Code applied your approval but could not save its approval record. Update Muse Code to 1.4.3 or later with {command}, then restart Muse Code. Each card follows what Muse Code does next; a new conversation also avoids the fault.',
+  approvalPersistenceFault:
+    'Muse Code took too long to save that decision and reported an error, but the decision took effect (a fault in Muse Code, not in your choice). The card follows what Muse Code does next.',
   museCodeRestartAsked:
     'Muse Code was stopped. Your next message starts it again and continues this conversation.',
   // CLI recovery (2026-10-03): a steer whose answer never came may still reach the turn.
@@ -3332,6 +4400,8 @@ export const EN = {
   sessionViewHealthChanged: 'The session view health changed.',
   turnForegroundCompleted:
     'The turn finished its visible work; background checks are still running.',
+  sessionClosed: 'The session was unloaded from this host.',
+  sessionLeaveCompleted: 'The session handoff finished.',
   modelRouteUnserved:
     'The signed-in account cannot serve this conversation’s model; choose another model from the model menu.',
   viewGapReloaded: 'Some updates from Muse Code were missed, so the conversation was reloaded.',
@@ -3359,11 +4429,25 @@ export const EN = {
   backendDetail: 'Which engine runs this conversation: automatic, Muse Code, or the Model API.',
   backendMuseCode: 'Muse Code (Your Muse Subscription)',
   backendModelApi: 'Meta Model API (Your Key, Pay as You Go)',
+  backendExternal: 'External Agent (Its Own Account)',
   modelApiBackendNotice:
     'This conversation runs on the Meta Model API with the extension’s own tools (read, edit, write, search, list, shell). Its sessions are kept in this workspace’s extension storage.',
   installOrKeyDetail:
     'The Muse Code CLI hosts conversations for this extension; without it you can still use a Meta Model API key.',
   compactionDone: 'Context compacted',
+  compactionDoneDetail: forms({
+    one: 'Compacted {count} turn into a summary ({before} entries before, {after} after).',
+    other: 'Compacted {count} turns into a summary ({before} entries before, {after} after).',
+  }),
+  pinnedAcrossCompaction: 'Pinned across compaction:',
+  pinnedAcrossCompactionList: 'Pinned across compaction:\n{items}',
+  unpinConstraint: 'Unpin',
+  unpinConstraintLabel: 'Unpin the pinned constraint: {constraint}',
+  pinnedConstraintRemoved: 'Pinned constraint removed: {constraint}',
+  pinnedConstraintsUnsupported: 'Pinned constraints are not available on this backend.',
+  pinnedConstraintsName: 'Pinned constraints',
+  referencePinnedConstraints:
+    'Side constraints you state are carried word for word past compaction; see them on the compaction card and unpin any of them.',
   referenceManualCompaction:
     'Summarize the conversation with /compact and keep recent turns verbatim.',
   autoCompactionName: 'Automatic compaction',
@@ -3592,6 +4676,8 @@ export const EN = {
   agentRetryNoCheckpoint:
     'Retry is unavailable for this agent: it has no isolated checkpoint. Shared workspace changes are kept.',
   agentContinueUnavailable: 'Continue is unavailable for this agent or its current state.',
+  playbookResumePaused:
+    'The machine has paused new work, so this agent cannot be resumed now. Try again when the machine is idle.',
   agentGone: 'That agent is no longer in this conversation.',
   referenceAgentOutcomes:
     'Agents show activity and evidence-backed outcomes. Select an ended agent for its bounded receipt and attempt history. Continue keeps its session and changes after confirmation; Retry requires an isolated checkpoint. Missing evidence is shown as unverified. ACP: /agents, /agents receipt ID, /agents continue ID, /agents retry ID.',
@@ -3743,6 +4829,31 @@ export const EN = {
     checkSlots: 'Check Slots',
     perCopy: 'Each Working Copy',
   },
+  // M96d machine coordinator: every refusal says why the window keeps its own scheduler.
+  coordinatorStoreTooLarge:
+    'The machine coordinator’s record is too large to read safely, so this window keeps its own scheduler.',
+  coordinatorStoreAmbiguous:
+    'The machine coordinator’s record is damaged or unclear, so this window keeps its own scheduler. Nothing was deleted.',
+  coordinatorStoreIdentity:
+    'The machine coordinator’s record belongs to another store, so this window keeps its own scheduler.',
+  coordinatorEpochReused:
+    'The machine coordinator refused a reused session, so this window keeps its own scheduler.',
+  coordinatorLedgerOwned:
+    'Another process already coordinates this machine, so this window keeps its own scheduler.',
+  coordinatorLedgerOwnerUncertain:
+    'The machine coordinator cannot tell whether another process still coordinates this machine, so this window keeps its own scheduler.',
+  coordinatorSyncFailed:
+    'The machine coordinator could not save its record, so this window keeps its own scheduler.',
+  coordinatorModeWindowStorage:
+    'Machine-wide coordination is off: this store cannot hold it. This window keeps its own scheduler.',
+  coordinatorModeWindowNative:
+    'Machine-wide coordination is off: this machine’s process control is not qualified yet. This window keeps its own scheduler.',
+  coordinatorModeWindowScope:
+    'Machine-wide coordination is off: complete process containment is not proved here. This window keeps its own scheduler.',
+  coordinatorModeBlockedGrants:
+    'Machine-wide coordination is blocked: earlier grants are still open. This window keeps its own scheduler until they settle.',
+  coordinatorEndpointPathTooLong:
+    'The machine coordinator cannot listen here: the address is too long. This window keeps its own scheduler.',
   teamTrafficMetrics: {
     utilisation: 'Lane Utilisation',
     queueDepth: 'Queue Depth',
@@ -3783,6 +4894,7 @@ export const EN = {
     testFailed: 'Runner self-test failed',
     commandTooLong:
       'The Windows runner command exceeds the process command-line limit. Shorten the setup command or check.',
+    executionPolicy: "This machine's policy does not allow scripts to run; nothing was started.",
     hostKeyNotice:
       'Connect once from your own terminal to verify and trust this host key: {fingerprint}.',
     inputHangNotice:
@@ -3806,6 +4918,29 @@ export const EN = {
       'Git’s lock is held: {path}. Apply later or open a terminal; the extension never removes another process’s lock.',
     changedDuringLanding:
       'Changed during landing: {path}. Undo merge is available only while the landed bytes still match.',
+    fileHeld:
+      'A program is holding {path}, so the landing stopped and put back what it had written. Close the program and land again.',
+    changedDuringLandingNoUndo:
+      'Changed during landing: {path}. The landing stopped there, and what it had already written stays in your files. Review them with Git before you land anything else.',
+    landingStale:
+      'The workspace changed after this merge was checked, so nothing landed. Land it again to check it against your current files.',
+    landingDenied:
+      'This landing was not approved, so nothing landed. Land it again to be asked again.',
+    landingBusyOpen:
+      'An earlier landing is still open, so nothing landed. Recover it, then land this one again.',
+    landingBusyThen: 'Nothing landed: land it again after that.',
+    landingBranchedThen:
+      'Nothing landed in your files: the change is kept on branch {branch}, ready to merge after that.',
+    heldByLock:
+      'Git’s lock is held at {path}. If no Git command is running, remove that file yourself: Muse Spark Code never removes a lock it did not take.',
+    heldByLanding:
+      'Another landing holds Git’s lock at {path}. Wait for it to finish; if its window is gone, remove that file yourself and recover the landing.',
+    heldByOperation: 'A Git operation is in progress ({path}). Finish or abort it.',
+    heldByWindow: 'Another window is landing in this repository. Wait for it to finish.',
+    checksFailed: 'Check {name} failed on the merged result, so nothing landed.',
+    landingOpen: 'An earlier landing did not finish: {path}. Recover it before the next one.',
+    landingUnsaved: 'Save or close {path} first: a landing would overwrite its unsaved changes.',
+    undoKept: 'Undone, except {path}: changed after the landing, so kept as it is.',
     unverifiedCheck: 'Unverified check: {command}. No matching command was run by this attempt.',
     journalBroken:
       'The team journal could not be read: {path}. The broken file was kept; review recovery before resuming.',
@@ -3872,13 +5007,6 @@ export const EN = {
   },
   workflowAgentsLabel: 'Workflow Agents',
   // A workflow agent's status before it ends; one not listed shows as it came.
-  workflowChildStatuses: {
-    scheduled: 'Queued',
-    started: 'Running',
-    usage: 'Running',
-    completed: 'Completed',
-    terminal: 'Finished',
-  },
   // An agent the workflow gave no label; {number} counts from 1.
   workflowChildUntitled: 'Agent {number}',
   workflowAttempt: 'Attempt {attempt}',
@@ -3897,6 +5025,22 @@ export const EN = {
   // The Workflow tool's row.
   workflowLaunched: 'Launched: it runs in the background and reports back to this conversation.',
   workflowScriptSaved: 'Script saved at {path}',
+  // The run card's owner controls (RLF-M47): Cancel, Pause and Resume on a
+  // live run, Skip on a running agent. Retry reuses agentRetry.
+  workflowCancel: 'Cancel',
+  workflowPause: 'Pause',
+  workflowSkip: 'Skip',
+  // The card's own mark while the run stays paused through this panel.
+  workflowPaused: 'Paused',
+  workflowControlFailed: 'The workflow command was refused',
+  // The run is gone (missing_run) or already settled (already_terminal).
+  workflowRunEnded: 'That workflow run is not running any more',
+  // A child control needs the in-flight attempt (invalid_target otherwise).
+  workflowChildNotRunning: 'That workflow agent is not running right now',
+  // The attempt moved between the panel's read and the command (stale_attempt).
+  workflowChildMovedOn: 'That agent moved on; try again',
+  // The session's backend offers no workflow controls (the Model API runs none).
+  workflowUnsupported: 'This backend runs no workflows',
   backgroundTasksCount: forms({
     one: '{count} Background Task',
     other: '{count} Background Tasks',
@@ -3904,6 +5048,15 @@ export const EN = {
   backgroundTasksLabel: 'Background Tasks',
   backgroundBadge: 'Background',
   subagentRowLabel: 'Agent',
+  // The node's team and nodes pages (M110c lane U3): the worker liveness
+  // words, the capabilities label and the empty-nodes sentence.
+  nodeTeam: {
+    live: 'Live',
+    quiet: 'Quiet',
+    gone: 'Gone',
+    capabilities: 'Capabilities',
+    noNodes: 'No nodes have joined',
+  },
   // The team tree and cards (M96 lane U2): the Agent map's team tree, the
   // delegation, switch, waiting-for-you and merge cards, the worker label's
   // group excluded (it splices technical names), and the Usage Team section.
@@ -4012,7 +5165,12 @@ export const EN = {
   usageInsightNone: 'No CLI activity recorded in this window.',
   usageInsightUnavailable: 'Not available on this backend: the Model API has no local trace logs.',
   usageInsightNoLogs: 'No Muse Code trace logs were found on this machine yet.',
+  usageInsightsBehindNote:
+    'These numbers may be behind: a trace log could not be read, so an earlier count stands in.',
+  usageInsightsUnavailableNote: 'The trace logs could not be read, so no CLI activity is shown.',
   usageInsightTotals: '{attempts} across {sessions}',
+  usageNotRecorded: 'Usage for this run was not recorded ({reason}).',
+  usageNotRead: 'Usage history could not be read ({reason}).',
   modelAttemptsCount: forms({
     one: '{count} model attempt',
     other: '{count} model attempts',
@@ -4266,9 +5424,6 @@ export const EN = {
   scheduleRun: 'Run Now (Paid)',
   scheduleCancel: 'Cancel Schedule',
   scheduleEnablePaid: 'Enable Paid Runs',
-  scheduleRunJob: 'Run Scheduled Prompt {id}',
-  scheduleEnableJob: 'Enable Paid Runs for Scheduled Prompt {id}',
-  scheduleCancelJob: 'Cancel Scheduled Prompt {id}',
   scheduleCreated: 'Scheduled prompt {id} created. It will wait for you when due.',
   scheduleCancelled: 'Scheduled prompt {id} cancelled.',
   scheduleUnknown: 'Scheduled prompt {id} was not found in this conversation and key.',
@@ -4537,6 +5692,14 @@ export const EN = {
     'This computer’s credential store is unavailable, so stored keys cannot be checked.',
   acpKeyCleared: 'The Meta Model API key was removed from this computer’s credential store.',
   // {reason}: the operating system's own error.
+  acpOutsideWorkspaceRefused:
+    'Outside the workspace; nothing was read or written. Approval cannot widen workspace access.',
+  // {path}: the refused path or search pattern, as the user wrote it.
+  acpRefusalOutsideWorkspace: 'Path {path} is outside the workspace; nothing was read or written.',
+  acpRefusalLinkEscape:
+    'Path {path} leads outside the workspace through a link; nothing was read or written.',
+  acpCredentialStoreNoAnswer:
+    'The credential store did not answer. This request was not sent; try again.',
   acpStoreUnavailable:
     'This computer’s credential store cannot be used ({reason}). On Linux the agent needs a running, unlocked Secret Service, such as GNOME Keyring or KWallet.',
   acpStoreNames: {
@@ -4544,14 +5707,94 @@ export const EN = {
     macos: 'the macOS Keychain',
     linux: 'the Secret Service keyring',
   },
-  acpNoModels: 'The backend offers no model this agent may use.',
+  acpNoModels:
+    'The backend offers no model this agent may use. Check that you are signed in or have stored a key, and that this computer can reach the provider’s server, then try again.',
+  // The folder an editor asked a session to open (it is never echoed: it can name an account).
+  acpFolderNotAbsolute: 'The editor must give the folder to open as a full path.',
+  acpFolderMissing:
+    'The folder to open cannot be used: it does not exist, is not a folder, or this account may not open it. Check the path and open it again.',
   acpPromptBusy: 'A prompt is already running in this session.',
+  // Started with --no-user-mcp-servers while the person's Muse Code settings turn MCP servers on.
+  acpUserMcpServersConfigured:
+    'Started with --no-user-mcp-servers, but your Muse Code settings turn on MCP servers, and Muse Code has no switch that leaves them out for one run. Turn them off in that file (enabled: false), or start without --no-user-mcp-servers.',
+  // The same flag, with a settings file that cannot be read.
+  acpUserMcpServersUnreadable:
+    'Started with --no-user-mcp-servers, but your Muse Code settings file cannot be read, so this agent cannot tell whether it turns on MCP servers. Repair the file, or start without --no-user-mcp-servers.',
+  // {detail}: the failure's fixed-vocabulary cause (an error name, code or kind).
+  acpSessionStartFailed:
+    'The session could not be started ({detail}). The Muse Spark log has the details.',
+  // A prompt (or a session setting) arrives for a session whose backend
+  // died, and bringing the backend back fails: what stopped, whether
+  // anything was lost, what to do. Never a request id or a path.
+  acpBackendRestartCliGone:
+    'Muse Code stopped and cannot be started again. Nothing was sent and the conversation is unchanged; repair the Muse Code installation, then try again.',
+  acpBackendRestartSessionLost:
+    'Muse Code restarted, but this conversation is no longer there, so its history is lost. Start a new session to continue.',
+  acpBackendRestartGaveUp:
+    'Muse Code stopped and could not be restarted after several tries. Nothing was sent and the conversation is unchanged; check the Muse Code installation, then try again.',
+  // {detail}: the failure's fixed-vocabulary cause (an error name, code or kind).
+  acpTurnStartFailed:
+    'The turn could not be started ({detail}). The Muse Spark log has the details.',
+  createdRegistrySave: {
+    // {reason}: why the save failed, one of the clauses below.
+    failed:
+      'The created-resources registry could not be saved ({reason}). The Muse Spark log has the details.',
+    refused: 'the system helper refused the save',
+    unsafe: 'a safety check on the saved registry failed',
+    invalid: 'the saved registry was invalid',
+    io: 'the save could not be written',
+    contended: 'another running copy kept saving first; try again',
+  },
+  // A shipped native helper that is missing or that this computer cannot start.
+  // {helper}: its file or signed app name. {command}: the build command of a
+  // source checkout, which a packaged product does not have.
+  nativeHelper: {
+    missingInstalled:
+      'The native helper {helper} is missing from this installation of Muse Spark Code, so this could not start. Reinstall Muse Spark Code.',
+    missingSource:
+      'The native helper {helper} is not built in this source checkout, so this could not start. Build it with “{command}”, then try again.',
+    unloadableInstalled:
+      'The native helper {helper} is installed, but this computer cannot run it (it may be damaged, blocked by the system or built for another processor), so this could not start. Reinstall Muse Spark Code.',
+    unloadableSource:
+      'The native helper {helper} is built, but this computer cannot run it (it may be damaged, blocked by the system or built for another processor), so this could not start. Rebuild it with “{command}”, then try again.',
+    unsupported:
+      'Muse Spark Code ships no native helper for {platform} on {arch}, so this could not start.',
+    windowsJob:
+      'The Windows job helper could not be prepared, so this could not start. Muse Spark Code compiles it on first use with Windows PowerShell 5.1 from the files in its native/windows folder: reinstall Muse Spark Code, and check that Windows PowerShell starts and that security software is not blocking it.',
+  },
+  // Muse Code (`muse serve`) ended before it answered. The CLI's own words are
+  // free text that can name a path or an account, so each sentence is ours,
+  // chosen by what the CLI was captured writing or by its exit status.
+  // {version}: the auth schema version number. {code}: the exit status number.
+  museStart: {
+    authFile:
+      'Muse Code could not read its sign-in file (muse/auth.json in its configuration folder), so it did not start. Repair or delete that file, then sign in again.',
+    authSchema:
+      'Muse Code’s sign-in file is in a format this Muse Code does not support (version {version}), so it did not start. Delete the file (muse/auth.json in its configuration folder) and sign in again, or update Muse Code.',
+    cannotRun:
+      'This computer would not run Muse Code (exit status {code}), so this could not start. Check that the file is the Muse Code program and that you may run it, or reinstall it.',
+    exited:
+      'Muse Code stopped while it was starting (exit status {code}), so this could not start. The Muse Spark log has the details; running “muse serve” in a terminal shows what Muse Code says.',
+  },
   acpQuestionFormMessage: 'Muse has a question for you.',
   acpQuestionAsked:
     'Muse has a question; this editor cannot show it as a form, so answer in your next message:',
   acpUnknownArgument: 'Unknown argument: {argument}',
+  // {command}: the slash command as typed. {commands}: the nearest known
+  // commands. A message starting with \/ sends a literal leading slash.
+  acpUnknownCommand: String.raw`Unknown command {command}. Nearest commands: {commands}. Send /help for the full list. To send a message starting with a slash, start it with \/.`,
+  // {topic}: the /help topic as typed.
+  acpHelpUnknownTopic: 'No help for {topic}. Send /help for the command list.',
+  // The /help footer for slash handling: unknown commands stay local, and
+  // \/ sends a literal leading slash.
+  acpCommandHelpNote: String.raw`A slash message the agent does not know is answered here, never sent to the model. /help <command> explains one command. To send a literal leading slash, start the message with \/.`,
   // {argument}: the paid feature's flag as typed.
   acpPaidNeedsModelApi: '{argument} needs --backend modelApi: paid features bill a Model API key.',
+  // {argument}: the subscription flag as typed.
+  acpSubscriptionNeedsModelApi:
+    '{argument} needs --backend modelApi: the Muse Code subscription pays for Model API calls.',
+  execSubscriptionStdin:
+    '--subscription and --key-stdin cannot be combined: one credential per run.',
   // {command}: the executable's name. The options and values stay as typed.
   acpFontUi: 'UI Font',
   acpFontCode: 'Code Font',
@@ -4567,7 +5810,7 @@ export const EN = {
     '  {command} [options] login        Sign in to Muse Code in this terminal',
     '  {command} auth set|status|clear  Store, check or remove the Meta Model API key',
     '  {command} auth set|status|clear --provider <id>  Store, check or remove a provider key (read from stdin)',
-    '  {command} providers list|add|test|remove|connect|usage  Manage model providers',
+    '  {command} providers list|add|test|remove|connect|usage <id>  Manage model providers',
     '  {command} exec [options] <prompt>  Run one headless turn',
     '  {command} scan-secrets <file> [--key-stdin]  Count likely secrets in one file (prints only the number; exits 0 when clean, 10 when a secret is found, 2 for misuse)',
     '  {command} report [options]  Print a scrubbed problem report (starts no backend, opens no browser)',
@@ -4585,6 +5828,9 @@ export const EN = {
     '  --web-search                     Offer paid web search (Model API backend; its price is asked first)',
     '  --image-generation               Offer paid image generation (Model API backend; its price is asked first)',
     '  --muse-voice                     Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first)',
+    '  --subscription                   Drive the Model API backend with the Muse Code subscription instead of a key',
+    '  --no-user-mcp-servers            Serve only while your Muse Code settings turn on no MCP server (a team worker never inherits them)',
+    '  --no-auto-compaction             Disable automatic compaction',
     '  --verbose                        Log every detail on stderr',
     '  --help, --version',
     '  {command} --trust-workspace setup [--maintenance]  Run the Setup hooks and exit',
@@ -4646,12 +5892,27 @@ export const EN = {
     purposeReport: 'Print a scrubbed problem report.',
     purposeLegal: 'Run the read-only legal scan.',
     purposeFonts: 'Install the optional fonts for standalone surfaces.',
-    purposePlaybook: 'Show or change the orchestrator playbook.',
+    purposePlaybook: 'Show or change the orchestrator playbook, or run one of its check commands.',
+    purposeLsp:
+      'Serve Tab completions to an editor over the Language Server Protocol on stdin and stdout.',
+    noteLsp:
+      'Without --tab nothing is billed and the credential store is never read. With it, each new price asks in the editor first; Allow Always is offered only with --trust-workspace.',
+    purposeSupervise:
+      'Run another command of this agent so that stop can end it, with every process it started.',
+    purposeStop: 'Stop every supervised run started in this folder, with every process it started.',
+    purposePanel:
+      'Serve a Muse panel over MHP to an editor host (--stdio) or a browser window (--companion): its conversations, and this agent’s settings and storage, for the folder it starts in.',
+    notePanel:
+      'A setting written here is the one this agent itself reads: user settings stay in the data folder’s settings.json and resources.json. Settings that choose what runs or what is billed are yours alone and refuse the workspace scope. No key or token is ever stored.',
     purposeSetup: 'Run the Setup hooks and exit.',
     purposeUsage: 'Show usage and cost across models.',
     purposeResources: 'Show machine pressure and recent history.',
     purposeShare: 'Share a conversation: copy it, save it to a file, or open it in a browser.',
     purposePrompts: 'Save, list, use and share reusable prompt templates.',
+    purposeJudge: 'Ask Muse Judge for verdicts on standard input.',
+    judgeServeLintNote:
+      'serve and lint take their own flags; the options below belong to ask, calibrate, report and mcp.',
+    purposeWatchdog: 'Watch GitHub issues: list, poll, triage, decide and resolve.',
     // {entry}: the provider entry id.
     modelsList: 'Models for {entry}:',
     // {reason}: the user's one-line reason for forcing the model.
@@ -4689,12 +5950,38 @@ export const EN = {
   // values, as typed (`serve --help`).
   cliValueInvalid: 'Invalid value for {option}; run {help} for the accepted values and bounds.',
   execLimitInvalid: 'Invalid number or limit for {flag}.',
+  execServerNameEmpty: '{flag} needs the name of an MCP server.',
   execTrustRefused: 'Headless runs refuse workspace trust and bypass permissions.',
   execModeRefused: 'Headless runs permit only plan or acceptEdits.',
   execWebSearchUnbounded: 'Hosted web search has no bounded allowance and is refused.',
   execPaidNeedsEdits: 'Image generation requires acceptEdits.',
+  execVoiceNeedsEdits: 'Muse Voice transcription requires acceptEdits.',
   // {options}: the refused command-line options as typed, joined by commas.
   execModelApiOnly: 'These options require the Model API backend (--backend modelApi): {options}.',
+  execTeamNeedsEdits: '--team needs --permission-mode acceptEdits.',
+  execRefusalFallbackNeedsTeam: '--refusal-fallback needs --team.',
+  execTeamWorkerUnsupported: 'Headless teams run only engine workers; {kind} cannot run in CI.',
+  execTeamConfigInvalid: 'Headless team configuration is invalid: {reason}.',
+  execTeamConfigNotJson: 'team.json is not JSON.',
+  execTeamConfigNotObject: 'team.json must hold a single object.',
+  execTeamConfigLowersOnly:
+    'team.json entry {entry} is not allowed: the workspace file can only lower existing limits.',
+  execTeamConfigBadEntry: 'team.json entry {entry} is not valid.',
+  execTeamStateUnreadable:
+    'The stored headless team cannot be read; check the workspace team file.',
+  execTeamReviewerUnsupported:
+    'team.json requires reviewer {entry}; this runner offers only code review.',
+  execTeamMergeMarkers:
+    'The branch still shows conflict markers at {detail}; resolve them and merge again.',
+  execTeamMergeHeldProtected:
+    'Protected paths need approval, so the branch is held at {ref}. Approve them and merge again, or remove {ref} to discard the work.',
+  execTeamMergeHeldReview:
+    'The required review is not complete, so the branch is held at {ref}. Collect the review and merge again, or remove {ref} to discard the work.',
+  execTeamMergeBlocked: 'The merge cannot proceed for task {entry}: {detail}.',
+  execTeamMergeFailedHeld:
+    'The merge failed: {detail} The branch is held at {ref}; merge again once fixed, or remove {ref} to discard the work.',
+  execTeamMergeFailedKept:
+    'The merge failed: {detail} Its branch could not be held, so the work is kept in {folder}. Recover it from there before the next headless run cleans stale runs.',
   // {options}: the refused command-line options as typed, joined by commas.
   execMuseCodeOnly:
     'These options require the Muse Code backend, the default without --backend modelApi: {options}.',
@@ -4712,6 +5999,19 @@ export const EN = {
   execUnknownModel: 'This model is not available for this run.',
   execEffortUnavailable: 'This effort is not available for this model.',
   execFastUnavailable: 'Fast is not available for this model.',
+  // {tier}: a served effort tier outside the extension's vocabulary, by its catalogue name or description.
+  effortTierUnsupported:
+    '{tier} cannot be selected: the extension does not support this effort tier.',
+  modelNotOnProvider: 'Model "{model}" is not offered by provider "{provider}". {remedy}',
+  modelNotInSession:
+    'Model "{model}" is not offered in this session. Choose one of the models offered instead.',
+  unknownModelListModels: 'Run "{command}" to see the models it offers.',
+  unknownModelPickOffered: 'Choose one of the models offered instead.',
+  chatPartNotSupported: 'The "{kind}" part cannot be sent to this model.',
+  effortNotForModel:
+    'Effort "{effort}" is not available for model "{model}". Use one of: {levels}.',
+  effortNoneForModel:
+    'Effort "{effort}" is not available for model "{model}": it offers no effort levels.',
   execTimedOut: 'The run reached its deadline.',
   execBudgetRefused: 'The next request exceeds the remaining budget.',
   // EXECPROV round 5: a budget refusal names both remedies with numbers. The
@@ -4740,8 +6040,16 @@ export const EN = {
   // bound is used instead. The provider's own error never reaches this line.
   execCountBytesFallback:
     'The provider input count failed, so the byte bound reserves this request instead.',
-  // A --max-output-tokens value above the policy cap is refused at parsing.
-  // {cap} is the absolute ceiling every policy cap sits at or below.
+  // The same fallback with the redacted HTTP failure named: {status} is the
+  // count answer's status, {type} its error type. Never content.
+  execCountBytesFailed:
+    'The provider input count failed (HTTP {status}, {type}), so the byte bound reserves this request instead.',
+  // An exact provider count larger than the request itself was rejected:
+  // its own reason the byte bound is used instead.
+  execCountBytesOverLength:
+    'The provider input count exceeded the request size, so the byte bound reserves this request instead.',
+  // A --max-output-tokens value above the selected model's own maximum is
+  // refused where the model is known. {cap} is that maximum in tokens.
   execOutputCapExceeded: '--max-output-tokens exceeds the output cap of {cap} tokens.',
   // EXECPROV round 5 (5a): a missing price is not a budget stop. {model} is
   // the requested ref; {file} is the runner's own providers file, where a
@@ -4773,6 +6081,25 @@ export const EN = {
     'The last request exceeded its reservation by {overage} ({cost} charged, {reserved} reserved). The run stopped before another request.',
   execBudgetBreach: 'Observed accounting exceeded its reservation.',
   execIncomplete: 'The response did not complete.',
+  execIncompleteTransport:
+    'The connection to the model was lost. The session is kept and can be resumed.',
+  turnPausedNetwork:
+    'Paused: the model connection was lost at {time}; attempt {attempt}, retrying.',
+  turnPausedNetworkCapped:
+    'Paused: the model connection was lost at {time}; attempt {attempt} of {cap}, retrying.',
+  nodeLivenessOnline: 'Online',
+  nodeLivenessOffline: 'Offline',
+  nodeLivenessUnreachable: 'Unreachable since {time}, retrying',
+  nodeWaitingRow:
+    'Waiting: {node} unreachable since {time}, retrying, attempt {attempt}, next in {delay}',
+  packsVerifyUnavailable: 'Pack verification is unavailable in this build.',
+  peekSlashDescription: "Peek at an agent's event stream (read-only).",
+  peekUsage: '/peek [agent-id]',
+  peekNoAgents: 'No agents are running in this session.',
+  peekUnknownAgent: 'Unknown agent: {id}',
+  peekAttachmentsRefused: '/peek takes no attachments: send it alone.',
+  toolchainsFeatureName: 'Toolchains',
+  referenceToolchains: 'The toolchains installed on this machine, with their versions.',
   execDeniedStop: 'An approval denial stopped this run.',
   execInterrupted: 'The run was interrupted.',
   execOutputStalled: 'Output closed or stalled.',
@@ -4849,6 +6176,24 @@ export const EN = {
   providerKeyNeeded: '{provider} needs its key from stdin (--key-stdin).',
   providerNotConfigured: '{provider} is not configured; add it with providers add first.',
   providerSecretUnreadable: 'The stored {provider} credential cannot be read; enter the key again.',
+  // M95c part 6: a provider’s custom request headers (editor pickers and `providers headers`).
+  providerHeaders: {
+    button: 'Request Headers',
+    pick: 'Request headers for {provider}',
+    add: 'Add a header…',
+    name: 'Header name, for example OpenAI-Project',
+    value:
+      'Value for {name}, sent only to {origin}. It is kept in your credential store and never shown again.',
+    nameInvalid:
+      'A header name uses letters, digits and the symbols ! # $ % & * + - . ^ _ | ~ only.',
+    nameReserved: '{name} is sent by Muse Spark Code itself and cannot be set here.',
+    valueInvalid: 'A header value is one line of printable characters.',
+    unreadable: 'The stored request headers for {provider} cannot be read; set them again.',
+    none: 'No request headers are set for {provider}.',
+    list: '{provider} sends these request headers: {names}.',
+    usage:
+      'Usage: {command} providers headers <id> [set|unset <name>]; a value is read from standard input.',
+  },
   // {reason}: the technical detail (a file error or a refused write).
   providerSaveFailed: 'Could not save the providers file ({reason}).',
   // {stored}: the origin the credential was stored for; {current}: where the provider points now.
@@ -4863,6 +6208,22 @@ export const EN = {
     one: 'Key works · {count} model.',
     other: 'Key works · {count} models.',
   }),
+  // `providers refresh`: {provider}: the entry id; {models}: the added ids.
+  providerRefreshAdded: forms({
+    one: 'Stored 1 new model on {provider}: {models}.',
+    other: 'Stored {count} new models on {provider}: {models}.',
+  }),
+  // {provider}: the entry id; {models}: filed ids the live list lacks.
+  providerRefreshMissing: 'Still configured on {provider} but no longer listed: {models}.',
+  // {provider}: the entry id.
+  providerRefreshCurrent: forms({
+    one: '{provider} is already current: 1 model.',
+    other: '{provider} is already current: {count} models.',
+  }),
+  // Refresh on use: {model}: the native model id; {provider}: the entry id.
+  providerModelStoredOnUse: 'Stored {model} on {provider} from the provider’s live list.',
+  providerModelStoreFailed:
+    'Could not store {model} on {provider}; this run proceeds without updating the file.',
   // {model}: the `<provider>/<model>` ref whose tool calling is unconfirmed.
   providerModelNoToolCalling:
     '{model} cannot run the coding agent because tool calling is not confirmed for it.',
@@ -4987,9 +6348,6 @@ export const EN = {
   providerModelNoPrice: '{ref} cannot run: it has no price card, so no run can reserve for it.',
   execProviderNeedsModelApi: '--provider needs --backend modelApi.',
   execProviderModelRequired: 'This provider run needs --model provider/model.',
-  // {provider}: the provider id the run asked for.
-  execProviderNotReady:
-    'Provider runs need the provider transport lane; request validation passed for {provider}.',
   execUsage: 'exec [options] <prompt> | exec [options] --prompt-file <path> | exec [options] -',
   execScanUsage: 'scan-secrets <file> [--key-stdin] [--timeout <seconds>]',
   scanSecretsExits: 'Exits 0 when clean, 10 when a secret is found, 2 for misuse.',
@@ -5004,6 +6362,9 @@ export const EN = {
   genericExits: 'Exits 0 on success, 1 on failure, 2 for misuse.',
   // share/prompts: a cancelled or refused share is EXEC_EXIT.denied (7).
   sharingExits: 'Exits 0 on success, 7 when cancelled or refused, 2 for misuse, 1 on failure.',
+  // The playbook's own exits (CLI_EXIT): `run` passes the check's exit code through.
+  playbookExits:
+    'Exits 0 on success, 1 on failure, 2 for misuse; run exits with the check’s own exit code.',
   execSummary:
     '{status}; requests {requests}; settled {settled}; uncertain {uncertain}; image attempts {imageAttempts}; returned {imagesReturned}; uncertain images {imagesUncertain}',
   execSummaryUpperBound:
@@ -5055,11 +6416,57 @@ export const EN = {
   announceApprovalFor: 'Approval needed for {tool}',
   // A failed turn's card when the backend gave no reason.
   turnFailed: 'The turn failed.',
-  turnRetrying: 'Attempt {attempt}/{maxAttempts} failed ({reason}); retrying in {seconds} s.',
-  // A retry notice with no retry limit (lane RETRYLIMITS): neither the
-  // provider nor the person sets one, so the provider governs.
-  turnRetryingUncapped:
-    'Attempt {attempt} failed ({reason}); retrying in {seconds} s (no retry limit set).',
+  // A failed turn the CLI judged resubmittable (TurnError.retryable): the
+  // service faltered mid-turn, the turn kept its work, and sending the
+  // message again continues it. The CLI's own detail follows in parentheses
+  // where the turn carried one (RLWINFIX2 item 3).
+  turnTransientFailed:
+    'Muse’s service could not finish the turn. The turn kept its work; send the message again to continue.',
+  // A spent subscription window (D252): the CLI's typed quota detail
+  // said the usage window ran out. Every surface says this with the
+  // reset in the person's local time; `{resetTime}` is the Intl
+  // date-time. Never transient, never internal.
+  subscriptionQuotaExhausted:
+    'Subscription quota exhausted. Your usage window resets at {resetTime}.',
+  // Retry on a failed turn the backend judged retryable (RLF-ACPTURNS):
+  // the error row's button resends the turn's own message.
+  turnRetryAction: 'Retry',
+  // Resume after a limit (M88, D67 item 16): the error row's button
+  // schedules the fixed resume prompt at the offer's default minute.
+  resumeLaterAction: 'Resume later…',
+  // A limit lifting more than six days out gets no resume timer (D67):
+  // the error row says when it lifts instead. `{time}` is the Intl
+  // date-time of the lift.
+  resumeLimitLifts: 'The limit lifts {time}.',
+  // A spent Model API session budget (D67): no timer refills it, so the
+  // error row offers the budget setting, then Continue.
+  budgetSettingAction: 'Budget setting',
+  // The retry was refused: the turn's message is gone, it failed beyond
+  // retrying, or the conversation moved on. Sending again still works.
+  turnRetryUnavailable: 'That turn can no longer be retried. Send your message again.',
+  // A retry pressed while a turn runs: the row's button is disabled
+  // then, so this answers only the race.
+  turnRetryBusy: 'Wait for the reply to finish, or stop it, before retrying.',
+  // Continue after a spent session budget (M88, D67 item 16): the
+  // refusals mirror retry's. Unavailable when the turn's message is
+  // gone, its failure named no budget, or the conversation moved on.
+  turnContinueUnavailable: 'That turn can no longer be continued. Send your message again.',
+  // A continue pressed while a turn runs: the row's button is disabled
+  // then, so this answers only the race.
+  turnContinueBusy: 'Wait for the reply to finish, or stop it, before continuing.',
+  // Resume later after a limit (M88, D67 item 16): the turn is gone or
+  // the conversation moved on, so no timer can name it.
+  turnResumeUnavailable:
+    'That turn can no longer be resumed. Schedule the prompt from the message box instead.',
+  turnRetrying: 'Retrying in {seconds} s (attempt {attempt} of {maxAttempts}).',
+  // A retry notice with no stated ceiling (an older CLI's own retry
+  // loop, which names none): the wait and the attempt still show.
+  turnRetryingUncapped: 'Retrying in {seconds} s (attempt {attempt}).',
+  // The opt-in wait until the subscription window resets (D252): the
+  // panel's wait row while the turn continues at the reset. `{resetTime}`
+  // is the Intl date-time; the row offers Stop like every wait.
+  turnQuotaWaiting:
+    'The usage window resets at {resetTime}; the turn continues then. You can stop the turn at any time.',
   // A 429 retry names the provider's own wait and when it ends, so a long
   // provider wait never reads as a silent stall; Stop ends it at any time.
   modelApiProviderRetryWait:
@@ -5207,8 +6614,61 @@ export const EN = {
   teamSwitchReasonUsageLimit: 'subscription usage limit reached',
   teamSwitchReasonUnavailable: 'agent unavailable',
   teamSwitchReasonReset: 'headroom back after reset',
+  // D261: the earlier agent in the role refused the task, so the next one
+  // in the role's order took it over.
+  teamSwitchReasonRefused: 'the earlier agent refused the task',
+  // D261: a refused task did not move. {from}: the model that refused;
+  // {to}: the role's next model; {role}: the role.
+  teamRefusalPaidDeclined:
+    '{from} refused this task. {to} is next in the {role} role, but its paid use was not allowed, so the task ends with the refusal.',
+  teamRefusalUnattended:
+    '{from} refused this task. {to} is next in the {role} role, but it is paid and this run cannot ask, so the task ends with the refusal.',
+  // D261: a refusal never moves to another account of the refusing agent's
+  // provider. {from}: the model that refused; {models}: the skipped models.
+  refusalOtherAccountSkipped:
+    '{from} refused this task. {models} run on the same provider under another account, and a refused turn never moves to another account of its provider, so the task ends with the refusal.',
   teamPoolNotStaffed: 'Role {role} has no entries in its pool: it is not staffed.',
   teamCapExceeded: '{entry} has no {measure}/{window} headroom left ({used} of {amount} used).',
+  teamRouteReason: 'Task matches the {role} area ({areas}).',
+  teamRouteNoMatch: 'Task matches no role area; it stays with engineering.',
+  teamRouteSplit: 'Split across {roles}.',
+  teamRouteCrossReview: '{author} work, cross-reviewed by {reviewer}.',
+  teamResumeBriefEmpty: 'Task {task} is new to {candidate}: no earlier work to resume.',
+  teamResumeBriefBorrow:
+    'Task {task} continues with {candidate}: borrowed from {lender} for {role}.',
+  teamResumeBriefRecall:
+    'Task {task} returns to {candidate}: the recall ended {ending}. Resume from {diff}: {commits}; new files: {files}.',
+  teamResumeBriefMove:
+    'Task {task} moves from {from} to {candidate}: {trigger}. Resume from {diff}: {commits}; new files: {files}.',
+  teamResumeBriefNoDiff: 'no diff',
+  teamResumeBriefNoCommits: 'no commits',
+  teamResumeBriefNoFiles: 'none',
+  teamCodingRoleFrontend: 'Build what the person sees: panels, pages, styles and interactions.',
+  teamCodingRoleBackend: 'Build what serves it: APIs, storage, workers and their contracts.',
+  teamCodingRoleEngineering: 'Build the shared core both sides run on: logic, tools and wiring.',
+  // M120 lane P: the preference editor (each role's borrow timers, each
+  // agent's secondary roles, per-role auto-order) and Move to… on a waiting
+  // task. {role} is a role name; timers are whole seconds.
+  teamBorrowTimersTitle: 'Borrow timers',
+  teamBorrowDemandWait: 'Demand wait (seconds)',
+  teamBorrowLookahead: 'Lookahead (seconds)',
+  teamBorrowFinishGrace: 'Finish grace (seconds)',
+  teamBorrowRecallWait: 'Recall wait (seconds)',
+  teamBorrowCooldown: 'Cooldown (seconds)',
+  teamBorrowDemandWaitFloor: 'The demand wait cannot go below 60 seconds.',
+  teamAutoOrder: 'Reorder this pool automatically from recorded outcomes',
+  teamSecondaryMain: 'Main role: {role}',
+  teamSecondaryTitle: 'Also helps with',
+  teamSecondaryAdd: 'Add a secondary role',
+  teamSecondaryRemove: 'Remove {role} from secondary roles',
+  teamSecondaryKeys: 'Alt+Up / Alt+Down move this role.',
+  teamSecondaryInvalid: 'Secondary roles must be other roles of this team, each once.',
+  teamSecondaryDangling: 'Secondary roles name an agent or role this team no longer has.',
+  teamRoleUnknown: 'Role {role} is not on this team.',
+  teamMoveTask: 'Move to…',
+  teamMoveToRole: 'Move to {role}',
+  teamMoveRunning: 'Stop the task first: only a waiting task can move to another role.',
+  teamMoveSettled: 'Only a waiting task can move to another role.',
   // Inline completions (M94, PLAN.md D73): the paid feature, the
   // once-per-window popup (Q-M94a), the status bar with its menu, the snooze
   // and the Account & usage row. {price} is a dollar amount in the display
@@ -5221,6 +6681,18 @@ export const EN = {
     'Tab sends the code around your cursor to Meta’s {model} model, billed to your Model API key at {price}. Today’s budget is {budget}; Tab stops for the day if it is reached. {training} Allow once covers this window until it closes; Allow always in this workspace never asks again here; Deny snoozes Tab in this window.',
   paidUseTabDetailNoBudget:
     'Tab sends the code around your cursor to Meta’s {model} model, billed to your Model API key at {price}. No daily budget is set, so Tab keeps suggesting until you turn it off or snooze it. {training} Allow once covers this window until it closes; Allow always in this workspace never asks again here; Deny snoozes Tab in this window.',
+  // M95c part 7: Tab on a bring-your-own model quotes its provider’s card ({billed} names who bills and at which rates).
+  tabByo: {
+    detail:
+      'Tab sends the code around your cursor to {model}, {billed}. Today’s budget is {budget}; Tab stops for the day if it is reached. Allow once covers this window until it closes; Allow always in this workspace never asks again here; Deny snoozes Tab in this window.',
+    detailNoBudget:
+      'Tab sends the code around your cursor to {model}, {billed}. No daily budget is set, so Tab keeps suggesting until you turn it off or snooze it. Allow once covers this window until it closes; Allow always in this workspace never asks again here; Deny snoozes Tab in this window.',
+    billedKey: 'billed to your {provider} key at {price}',
+    billedPlan: 'covered by your {provider} plan',
+    billedLocal: 'which runs on your own server at no charge per token',
+    rates:
+      '{input} input, {cached} cached input and {output} output per million tokens, plus {request} per request',
+  },
   tabTrainingContributor:
     'The contributor model is cheaper, and Meta trains on the code it is sent.',
   // The status bar item while the feature is on; {spend} is today's spend.
@@ -5232,6 +6704,10 @@ export const EN = {
   // Each state D73 names; {left} is the snooze's remaining time.
   tabStatusSnoozed: 'Tab snoozed ({left} left)',
   tabStatusBudget: 'Tab daily budget reached',
+  // Hitting the Tab daily budget is never silent: the notice names both the
+  // spend and the budget and how to raise it.
+  tabBudgetReachedDetail:
+    'Today’s Tab spend of {spent} has reached the daily budget of {budget}, so completions pause until tomorrow. To continue today, raise museSpark.tabDailyBudgetUsd in Settings.',
   tabStatusNoKey: 'Tab: no key',
   tabStatusUntrusted: 'Tab off in an untrusted workspace',
   tabStatusLanguageOff: 'Tab off for {language}',
@@ -5333,6 +6809,8 @@ export const EN = {
     one: '{count} approval declined',
     other: '{count} approvals declined',
   }),
+  bestOfNAttemptCost: 'reported spend {cost}',
+  bestOfNAttemptCostPartial: '{cost} reported, more pending',
   bestOfNAttemptFailed: 'Failed: {reason}',
   bestOfNTakenMark: 'Took {branch}',
   bestOfNDiffClipped: 'Diff clipped.',
@@ -5355,6 +6833,9 @@ export const EN = {
   bestOfNAttemptNotDone: 'Only a finished attempt can be taken.',
   bestOfNWorktreeFailed: 'Could not create the attempt worktrees: {reason}',
   bestOfNTaken: 'Applied and staged the preview from {branch}.',
+  bestOfNTakenSpend: 'Applied and staged the preview from {branch}. Reported use: {tokens}.',
+  bestOfNTakenSpendCost:
+    'Applied and staged the preview from {branch}. Reported use: {tokens}, reported spend {cost}.',
   bestOfNTakeFailed:
     'Could not apply and stage {branch}. Check the checkout before retrying: {reason}',
   paidConfirmAccept: 'Turn On',
@@ -5375,6 +6856,8 @@ export const EN = {
   usagePaidOnAlways: 'on, allowed always in this workspace',
   usagePaidAlwaysNote: 'Allowed always in this workspace, without asking: {features}.',
   usagePaidAskAgain: 'Ask Again Every Time',
+  // A separate judge route's window grant (its own popup's Allow in this window).
+  usagePaidRouteNote: 'Allowed in this window: the separate judge {model}.',
   usagePaidSearches: forms({ one: '{count} search', other: '{count} searches' }),
   usagePaidImages: forms({ one: '{count} image', other: '{count} images' }),
   usagePaidAudio: '{duration} of audio',
@@ -5404,6 +6887,8 @@ export const EN = {
   agentUnloaded:
     'The agent “{id}” did not start: {path} could not be loaded, and a definition there would take precedence. Fix or remove it, then start a new conversation.',
   subagentConsentDeclined: 'The paid child task was not approved.',
+  subagentResultClipped:
+    'This result was clipped to the first {kept} of {total} characters; the full result is kept in the child transcript.',
   subagentContributorBlocked:
     'The custom agent names a contributor-tier model, which cannot run while this workspace is confidential (museSpark.confidentialWorkspace).',
   subagentKeyChanged:
@@ -5423,6 +6908,29 @@ export const EN = {
   // keeps its tools; from the next turn `delegate` is refused.
   teamSingleModelAgain: 'Only one model is ready: the team applies from a new conversation.',
   teamRunnerUnavailable: '{tool} is unavailable: the team runner has not loaded in this window.',
+  // The team host service (M96 lane X): its tool answers and refused actions.
+  teamPlanShown: 'Team plan shown; nothing started.',
+  teamTasksStarted: 'Team tasks started: {count}',
+  teamTasksQueued: 'Team tasks queued: {count}',
+  teamMergeRework: 'The merge met conflicts: the task went back for rework.',
+  teamTaskUnknown: 'That team task is not open in this window.',
+  // A Wonder-tier id named for a Muse Code team worker (RLF-WONDER): its
+  // known tariff is the Wonder Model API tariff, not a standard Muse Code
+  // tier, so the request is never sent. {model}: the id the pool named.
+  teamWonderTierRefused:
+    '{model} cannot run as a standard Muse Code model in a team: it is a Wonder model, priced at the Wonder tariff, not a standard Muse Code tier, so no request was sent for it.',
+  teamWaitingUnknown: 'Nothing is waiting for this answer any more.',
+  teamBudgetUnavailable:
+    "A team task cannot start under a session budget until it can share this conversation's budget.",
+  teamTaskNoDiff: 'That team task has no branch to compare.',
+  teamTranscriptNotKept:
+    "A team worker's conversation closes with its task; its report and its diff stay.",
+  teamTaskBusy: 'That team task is already being merged or discarded.',
+  teamMergeUntrusted: 'Trust this workspace to merge a team task.',
+  teamMergeNeedsConversation:
+    'Open the conversation that started this team task to merge it there.',
+  teamMergePlanMode: 'Merging a team task is refused in Plan mode.',
+  teamReviewStarted: 'A reviewer started checking this branch; merge it once the review is in.',
   webSearchFailed: 'The search failed',
   // Under a reply that cites web pages (M33).
   citationsHeading: 'Sources',
@@ -5628,8 +7136,21 @@ export const EN = {
   // shows the value redacted, and no allow rule approves it on its own.
   approvalSecretNote:
     'This command contains a detected secret, shown redacted. It always asks: no allow rule approves it on its own.',
+  // D263: a sensitive file read. {path}: the file, as the tool names it.
+  approvalSensitiveReadNote:
+    'This will read {path} and send its contents to the model. Sensitive files ask first.',
+  // D263: a memory write after this turn read the web or an MCP result.
+  // {note}: the exact text the write would save, as the model wrote it.
+  approvalUntrustedMemoryNote:
+    'This turn read the web or an MCP result, so this memory asks first. The exact text to save is:\n{note}',
+  // D263: the sensitive-reads setting could not be read. {setting}: its name.
+  permissionSensitiveInvalid:
+    '{setting} could not be read, so the built-in sensitive file set applies instead. Fix the setting to choose your own list, or set it to an empty list to turn the ask off.',
   // Who answered a call no card was shown for (the row's "Decided" line).
   autoReviewerResolver: 'Auto Reviewer',
+  // The CLI's own reviewer deciding for one child (M116, PLAN.md D96.17):
+  // the row's "Decided" line names it and the child, never a waiting card.
+  cliReviewerDecision: 'Muse Code reviewer for {child}',
   commandRuleResolver: 'Command Rule',
   // The Auto reviewer's row and the card it leaves; {reason}: the reviewer's own words.
   autoReviewAllowed: 'Allowed: {reason}',
@@ -5640,6 +7161,15 @@ export const EN = {
     'The Auto reviewer is paused for this turn after repeated declines or failures, so you decide.',
   autoReviewerTripped:
     'The Auto reviewer stopped for the rest of this turn after repeated declines or failures. Every risky action asks you until you send your next message.',
+  // A rules file or skill body holding hidden characters (RLF-SECTEXT):
+  // {file} names the file, {class} is one of the three words below. The
+  // file loads unchanged; the warning fires once per file per session.
+  contextHiddenFile:
+    '{file} holds hidden characters ({class}), which do not show as the model reads them; it is loaded unchanged — check the file before trusting what it says.',
+  // The hidden-character classes, read inside the parentheses above.
+  contextHiddenBidi: 'bidirectional controls',
+  contextHiddenZeroWidth: 'zero-width spaces and joiners',
+  contextHiddenTag: 'tag characters',
   // The window's first review on Muse Code (M90, PLAN.md D69).
   museCodeReviewerNotice:
     'On by default. In Auto on Muse Code, only approvals for the running turn that no rule settles are eligible: one short Muse Code turn on your subscription in a hidden Plan session. Protected writes, paid calls, child tasks, questions, replayed or escalated requests, unknown subjects, requests without allow-once and sessions shared by panels are never reviewed. A successful review may allow once; declines, failures, busy sessions, timeouts or a tripped breaker show the approval card. Host exit recreates the side session. Turn it off with museSpark.museCodeAutoReviewer.',
@@ -5657,10 +7187,42 @@ export const EN = {
   paidConfirmJudge:
     'Your own chat model judges each risky Auto action that no rule settles, and can only add caution: a ready caution turns an allow into a question, or into a note on the approval card. Each judgment is billed to your Model API key at the conversation model’s token rates:\n{price}\nThe judge asks once before the first charge, with these prices and the shared daily budget: {budget}. Switching from a free source to a paid one asks again. On Muse Code the same calls run on your subscription instead.',
   usagePaidJudgeCalls: forms({ one: '{count} judgment', other: '{count} judgments' }),
+  // Phase-2 source/status labels; runtime availability is supplied by the source lanes.
+  paidConfirmJudgeEmbedding:
+    'An embedding request to {model} costs at most {price}, billed to your provider key. The shared daily budget is {budget}. Your subscription does not pay for this request. Allow once covers this window; switching from a free source or changing the price asks again.',
+  paidConfirmJudgeSystemOne:
+    'Experimental and untested: a SystemOne judge request to {model} at {recipient} costs at most {price}, billed to your own provider key. The judged action is sent there; the result only adds caution to your own model’s judgment and never answers you or decides alone. The shared daily budget is {budget}. Your subscription does not pay for this request. Allow in this window covers every request on this route until this window closes; Ask again every time in Account & usage, or a changed price, asks again.',
+  judgeSeparateNeedsKey: 'Separate judge needs its provider key in Models & Providers',
+  judgeSeparateNeedsCapture:
+    'Separate judge: this provider model needs a captured structured or logprob judge request first',
+  judgeSeparateNeedsInstall:
+    'Separate judge: the local judge needs a vetted install on a certified platform',
+  judgeSeparateUnknown: 'Separate judge: the configured id names no known source',
+  judgeSeparateUserSettingsOnly:
+    'Separate judge is set in workspace settings; paid settings are read from user settings only',
+  judgeSourceSame: 'Own chat model',
+  judgeSourceSeparate: 'Separate judge',
+  judgeSourceBoth: 'Own model and separate judge',
+  judgeLocalUnverified: 'Unverified local endpoint',
+  judgeSourceUntested: 'Experimental, untested; explicit opt-in required',
+  judgeNoAnswer: 'No judge answer ({reason}). Existing checks and approvals still apply.',
   judgeCaution: 'Muse Judge suggests caution. You decide; it cannot approve this action.',
+  judgeCliDescription: 'Muse Judge: verdicts, calibration, reports, serving and lint.',
+  judgeAdvisoryMissing:
+    'The background safety check did not finish, so no advisory is attached to this approval.',
   judgeSubscriptionNotice:
     'Muse Judge uses your chat model on your Muse subscription and counts against its limits. Each batch uses a fresh isolated Plan session. A tool-item guard cancels the session, but cannot prove that no tool ran. It can only add caution.',
   judgeStatusSame: 'Same Model',
+  judgeStatusSeparate: 'Separate model',
+  judgeStatusBoth: 'Both models',
+  judgeStatusUntested: 'Off: separate source has not been verified',
+  judgeStatusProfiles: 'Off: fitted profiles are missing',
+  judgeAutoNoSource: 'Same model: no separate source is available',
+  judgeAutoUntested: 'Same model: separate source has not been verified',
+  judgeAutoNoProfiles: 'Same model: fitted profiles are missing',
+  judgeAutoNoEvidence: 'Same model: held-out paired evaluation evidence is missing',
+  judgeEmbedNoLabels:
+    'The embedding shortcut needs hundreds of independent labels for this family; none recorded yet, so the full judge runs instead',
   judgeStatusOff: 'Off',
   judgeStatusUnavailable: 'Off: source unavailable or standing allow rules',
   judgeStatusConsent: 'Waiting for first-charge consent',
@@ -5668,6 +7230,203 @@ export const EN = {
   judgeStatusSlow: 'Off by default: too few results ready at the reviewer fence',
   judgeStatusSubscription: 'Subscription',
   judgeStatusPaid: 'Paid',
+  // M125 lane 0 (D107): the fast judge's status line and setup command.
+  judgeFastOff: 'Fast path off',
+  // M125 lane C (D107): the stuck chip's text; Stop and Steer reuse their own labels.
+  judgeLooksStuck: 'Looks stuck — the last tool calls are not making progress.',
+  judgeSteerTurn: 'Steer',
+  judgeNotSetUp: 'Judge: Not Set Up — Set Up',
+  judgeInstalling: 'Judge: Installing ({percent})',
+  referenceJudgeSetup: 'Scan this machine and install a local judge model.',
+  // M125 lane H (D107): the setup recommender's plain-words reasons. Sizes
+  // and latencies arrive formatted; families stay codes (technical detail).
+  judgeRecommend: {
+    pick: 'Recommended: {model} ({size}).',
+    fitGpu: "It fits in your GPU's memory.",
+    fitCpu: 'It fits in memory with room to spare.',
+    latency: 'Should answer in about {latency} at worst.',
+    classesOn: 'Fast enough for: {classes}.',
+    classesOff: 'Not fast enough for: {classes}.',
+    classInline: 'decisions before each request',
+    classSlack: 'decisions while you type',
+    classBoundary: 'decisions while the model works',
+    classPost: 'checks on each reply',
+    uncalibrated: 'Checks on replies stay off until it is calibrated for them.',
+    calibrated: 'Calibrated for: {families}.',
+    lowerQuality:
+      'A smaller model, lower quality: speed decisions only, never destructive-command review or vetoes.',
+    noneUnmeasured: 'Nothing to recommend yet: no model has verified timings on this computer.',
+    noneUnfit: 'No local judge fits this computer: nothing fast enough fits in memory and on disk.',
+    noneUncalibrated: 'No local judge is ready yet: the fitting models still need calibration.',
+    cpuOnly: 'No usable GPU was found; judging CPU-only options.',
+  },
+  // M125 lane W (D107 §8.1): the `judge scan|setup|remove` text
+  // steps. Codes (backends, classes, phases, reasons) stay codes;
+  // counts use forms; bytes and lists arrive formatted.
+  judgeSetupCli: {
+    scanOs: 'OS: {os} {arch} ({version})',
+    scanRam: 'RAM: {total} ({free} free)',
+    scanCpu: 'CPU: {model} ({cores}, {features})',
+    scanCores: forms({ one: '{count} core', other: '{count} cores' }),
+    scanGpu: 'GPU: {vendor} ({backend}): {reason}',
+    scanDiskFree: 'Disk: {free} free at {path}',
+    scanDiskUnknown: 'Disk: unreadable at {path}',
+    scanOllamaAbsent: 'Ollama: not installed',
+    scanOllama: 'Ollama: {version} at {path}, {state}',
+    ollamaRunning: 'running',
+    ollamaStopped: 'stopped',
+    unknownValue: 'unknown',
+    scanPick: 'Recommendation: {model} ({digest}, {backend}, p95 {p95})',
+    scanClasses: 'Classes: {classes}',
+    scanFitting: 'Also fits: {models}',
+    scanFitsNothing: 'Recommendation: fits nothing on this machine.',
+    planModel: 'Model: {model} ({digest})',
+    planSize: 'Download: about {bytes} plus the runtime archive',
+    planLicence: 'Licence: {name} ({url})',
+    planLicenceNoUrl: 'Licence: {name}',
+    planRuntime: 'Runtime: {version} ({url})',
+    planNoRuntime: 'Runtime: no pinned archive for {platform} ({backend})',
+    planPath: 'Installs to: {path}',
+    needsYes: 'Re-run with --yes to download and install.',
+    setupDone: 'Installed {model}: smoke {correct}/{total} correct.',
+    cannotSetup: 'Cannot set up ({reason}).',
+    setupFailed: 'Setup failed ({phase}/{reason}).',
+    setupProgress: '{phase} {done}/{total}',
+    removeNone: 'No local judge installed.',
+    removePlan: 'Installed: {model} at {path}. Re-run with --yes to remove.',
+    removeDone: 'Removed: {paths}.',
+    setupUsage:
+      'Usage: judge scan [--cpu-only] | judge setup [--model MODEL] [--cpu-only] --yes | judge remove --yes',
+  },
+  // M125 lane W (D107 §8.1): the wizard Done step's per-class and
+  // per-check rows, formatted by the host. {class} is the timing
+  // class's name; {p95} arrives formatted with its unit.
+  judgeSetup: {
+    doneClassOn: '{class} answers within its deadline (p95 {p95}).',
+    doneClassOver: '{class} misses its deadline (p95 {p95}); those decisions run as today.',
+    doneCheckOn: 'Calibrated.',
+    doneCheckOff: 'Not calibrated yet.',
+  },
+  // M125 lane W (D107 §8.1): the Set Up Local Judge panel, its steps,
+  // the Settings › Judge management buttons, the remove confirm and
+  // the status item. Wizard labels read in Title Case. {error} is a
+  // technical phase/reason code; {backend} is cuda, rocm, metal or cpu;
+  // {bytes} and {p95} arrive formatted with their units.
+  judgeSetupWizard: {
+    title: 'Set Up Local Judge',
+    unavailable: 'Set Up Local Judge is not available in this window.',
+    scanTitle: 'Scan This Machine',
+    scanBody:
+      'The scan reads this machine’s hardware and any existing Ollama. It writes nothing and makes no network call.',
+    scanStart: 'Scan',
+    scanAgain: 'Scan Again',
+    scanning: 'Scanning…',
+    scanFailed: 'The scan failed ({error}).',
+    recommendTitle: 'Recommended Model',
+    fitsNothing: 'Nothing fits this machine.',
+    downloadSize: 'Download: {bytes}',
+    backendName: 'Backend: {backend}',
+    p95: 'Verified-path p95: {p95}',
+    classes: 'Classes: {classes}',
+    reasonsTitle: 'Why this model',
+    advanced: 'Advanced',
+    advancedModel: 'Model',
+    cpuOnly: 'CPU only',
+    hosted: 'Use hosted instead',
+    skip: 'Skip setup',
+    install: 'Install',
+    licenceTitle: 'Licence',
+    licenceBody: '{model} is published under {name}.',
+    licenceLink: 'Read the licence',
+    acceptLicence: 'Accept and Install',
+    installTitle: 'Installing {model}',
+    phaseFetch: 'Fetching',
+    phaseVerify: 'Verifying',
+    phaseInstall: 'Installing',
+    phaseRegister: 'Registering',
+    phasePreload: 'Loading',
+    phaseHealth: 'Checking health',
+    phaseSmoke: 'Smoke checks',
+    progressBytes: '{done} of {total}',
+    installFailed: 'Setup failed ({error}).',
+    tryAgain: 'Try Again',
+    doneTitle: 'Local Judge Ready',
+    classesTitle: 'Timing classes',
+    checksTitle: 'Accuracy checks',
+    smoke: 'Smoke: {correct} of {total} correct',
+    close: 'Close',
+    setUpLater: 'Set Up Later',
+    sectionSetup: 'Set Up Local Judge',
+    sectionRescan: 'Re-scan',
+    sectionChange: 'Change Model',
+    sectionRemove: 'Remove',
+    sectionNotInstalled: 'No local judge installed.',
+    removeConfirmTitle: 'Remove Local Judge',
+    removeConfirm: 'Remove {model} and its runtime at {path}? Only what setup added is deleted.',
+    removeYes: 'Remove',
+    removeDone: 'Removed {model}.',
+    removeNone: 'No local judge installed.',
+    statusText: 'Set Up Local Judge',
+    statusTooltip: 'Scan this machine and install a local judge model',
+  },
+  // M125 lane F1b (D107 §9.4, §9.6): the B1 skip's transcript row. The
+  // allow line is the design's exact words; the count fills {count}.
+  judgeB1: {
+    allowRow: 'Allowed without review: inspect command',
+    excluded: forms({ one: '{count} entry not read', other: '{count} entries not read' }),
+    resolver: 'B1 fast path',
+  },
+  // The Models panel's Judge section (M98 phase 2, lane FP). Amounts are filled
+  // with the display language's money format; an unknown amount is not shown as zero.
+  judgePanel: {
+    source: 'Source',
+    model: 'Model',
+    technique: 'Technique',
+    calibration: 'Calibration',
+    partial: 'Distribution',
+    partialYes: 'Partial',
+    price: 'Price',
+    priceInput: '{input} per million input tokens',
+    priceCached: '{cached} per million cached input tokens',
+    priceOutput: '{output} per million output tokens',
+    reserved: 'Reserved',
+    settled: 'Settled',
+    uncertain: 'Uncertain, still a possible charge',
+    dailyBudget: 'Shared daily budget',
+    spentToday: 'Spent today',
+    notKnown: 'Not known',
+    unpriced: 'No price is known, so a paid call is not sent.',
+    askOnce: 'Review the price',
+    freeLocal: 'Free on this computer',
+    fast: {
+      method: 'Fast method',
+      turns: 'Fast turns',
+      applied: 'Fast turns applied',
+      judgeCalls: 'Judge calls',
+      judgeTokens: 'Judge tokens',
+      saved: 'Fast time saved',
+      stateActed: 'Acted',
+      stateRaised: 'Raised, not applied',
+      stateIdle: 'Not raised',
+      noWindow: '{count} without a window',
+    },
+    techniques: {
+      logprob: 'Log probabilities',
+      top1: 'Approximate, from the top token',
+      stated: 'Stated confidence',
+      systemone: 'System One answer',
+      sampling: 'Several samples',
+      contrastive: 'Question and its opposite',
+      cascade: 'Own model, then the separate judge',
+      embedding: 'Embedding shortcut',
+    },
+    labels: {
+      logprob: 'Calibrated from log probabilities',
+      stated: 'Calibrated from stated confidence',
+      uncalibrated: 'Uncalibrated',
+      top1: 'Approximate, from the top token',
+    },
+  },
   // Problems in the permission settings, each said once in the conversation.
   // {setting}: the setting's name; {index}: the rule's place in it, from 1;
   // {pattern}: the rule's words; {detail}: the error, or the failing example.
@@ -5738,6 +7497,40 @@ export const EN = {
     other:
       'The checks still failed after {count} rounds of fixes in a row, so they will not run again automatically until your next message.',
   }),
+  // M103-G: the always-on physical-action guard.
+  approvalHardwareNote:
+    'Physical device action. Opening a serial port may reset the board. Review the exact command and target; approval applies once and expires after two minutes.',
+
+  hardwareShellNote:
+    'Hardware workspace: review this exact shell command. Approval applies once and expires after two minutes. Use maker tools for device actions. {warning}',
+
+  hardwareProgramWarning: 'This looks like it programs a board.',
+
+  hardwareConnectWarning: 'This looks like it opens a device port; the board may reset.',
+
+  hardwareActuateWarning: 'This looks like it writes to a port or sends a machine command.',
+
+  hardwareIrreversibleWarning: 'This looks like an irreversible fuse, eFuse or lock-bit write.',
+
+  hardwareTargetNote: 'Target binding: {targets}',
+
+  hardwareRefused:
+    'This device operation is refused. Review and run the command yourself in your own terminal.',
+
+  hardwareUnattended:
+    'Shell commands in hardware workspaces and physical device actions are refused in unattended runs.',
+
+  hardwareStopUnconfirmed:
+    'Stop delivery could not be confirmed. Check the machine and use its physical E-stop.',
+
+  hardwarePresenceRequired:
+    'Focus the visible conversation panel before approving a hardware command.',
+
+  hardwareExpired: 'The device approval expired. Nothing was sent.',
+
+  hardwareBypassNotice:
+    'Bypass permissions are unavailable in hardware workspaces. Use Auto or Manual and approve each device action once.',
+
   exportThenRunLabel: 'Then ran:',
   // {command}: the then_run command; {outcome}: why it did not run.
   exportThenRunSkipped: 'then_run `{command}`: {outcome}',
@@ -5836,6 +7629,9 @@ export const EN = {
   signInNotOffered: 'Not offered here.',
   // A sign-in the picker shows disabled: ChatGPT sign-in needs a local window.
   signInRemoteWindow: 'Unavailable in a remote window. Sign in from a local window.',
+  // A sign-in the picker shows disabled: Grok sign-in needs the terminal's device flow there.
+  signInRemoteWindowGrok:
+    'Unavailable in a remote window. Sign in from the terminal on that host: muse-spark-code-acp providers add grok --device.',
   getKey: 'Get a Key',
   enterKey: 'Enter Key…',
   // {provider}: the preset's name.
@@ -5871,12 +7667,17 @@ export const EN = {
   providerCreatedKeyDiscarded:
     'OpenRouter created a key labelled {label}. It was not kept here. Remove it at {url}.',
   providerConnectFailed: 'OpenRouter connection failed. Try connecting again.',
+  huggingfaceOAuthNotRegistered:
+    'Hugging Face sign-in is not open yet: its OAuth app must be registered on huggingface.co first (a publisher step).',
+  huggingfaceConnectFailed: 'Hugging Face connection failed. Try connecting again.',
+  huggingfaceRemoteWindow: 'Hugging Face sign-in needs a local window.',
   providerConnectBusy: 'Another provider change is in progress. Try again when it finishes.',
   providerConnectRecoveredStored:
     'A previous OpenRouter connection already stored its key. It is kept.',
   providerConnectStoredNewKey:
     'The new OpenRouter key is stored. The previous key could not be restored.',
   providerUsageFailed: 'OpenRouter key usage could not be read. Try again.',
+  providerUsageNeedsId: 'A provider id is needed: {command} providers usage <id>.',
   providerPasteCode: 'Paste the authorization code shown by OpenRouter.',
   usageKeyTotal: 'Total Usage',
   usageUnlimited: 'No Limit',
@@ -5901,11 +7702,13 @@ export const EN = {
     cheapestCapable: 'Cheapest Capable',
     largestContext: 'Largest Context',
     newBadge: 'New',
+    deprecated: 'Deprecated',
+    beta: 'Beta',
   },
   // How a model without a dollar price is marked.
   modelToolCallingUnavailable: 'Tool calling has not been verified for this model.',
   paidProviderPrice:
-    'Per million tokens: input {input}, cache read {cached}, cache write {write}, one-hour write {write1h}, output {output}. Per request {request}; per image {image}.',
+    'Per million tokens: input {input}, cache read {cached}, cache write {write}, one-hour write {write1h}, twelve-hour write {write12h}, output {output}. Per request {request}; per image {image}.',
   paidProviderPriceTier:
     'From {threshold} input tokens: input {input}, output {output} per million.',
   modelUnpriced: 'Unpriced',
@@ -5979,6 +7782,17 @@ export const EN = {
   pickerMetaGroup: 'Muse Spark',
   // {input}, {output}: a priced model's per-M-token prices as dollars.
   pickerPricePair: '{input} in · {output} out (per M tokens)',
+  // {date}: the provider's announced shutdown day, in the display language.
+  pickerRetiresOn: 'Retires {date}',
+  // {id}: the configured model id, named where the row is labelled as the
+  // model that serves it (a Gemini id Google reroutes).
+  pickerRerouteServes: 'Serves {id} requests',
+  // {model}: the serving model's name; {date}: the reroute's first day.
+  // Shared by the composer picker and the Models table.
+  modelReroutesOn: 'Routes to {model} on {date}',
+  // The providers reference's lifecycle and storage paragraph (RLF-GEMPRIVACY).
+  referenceProviderLifecycle:
+    'Gemini requests carry store=false, so Google does not store your prompts and responses. The model picker and the Models table mark deprecated and beta models, and the picker names an announced retirement day; a deprecated model stays selectable until its provider refuses it. A Gemini id that Google reroutes is priced and labelled as the model that serves it.',
   // Account & usage's rows per provider.
   usageKeyUsage: 'API Key Usage',
   usageLimit: 'Limit',
@@ -6081,6 +7895,95 @@ export const EN = {
     providersFileUnwritable:
       'The providers file could not be saved ({reason}). Check that its folder is writable, then try again.',
   },
+  acpGrok: {
+    usage:
+      'Usage: muse-spark-code-acp providers add|remove|status grok [--device] [--client-id <id>] [--scopes <scopes>]',
+    actions: {
+      add: 'Continue With Grok',
+      // The device-code flow for SSH and remote hosts (`providers add grok --device`).
+      'add-device': 'Continue With Grok (Device Code)',
+      remove: 'Remove Grok Sign-In',
+      status: 'Check Grok Sign-In',
+    },
+    notice:
+      'A SuperGrok or X Premium subscription is required. Requests use your subscription allowance. Continue in your browser to sign in.',
+    // The device flow's description: the code and address are shown by the terminal.
+    deviceNotice:
+      'A SuperGrok or X Premium subscription is required. Requests use your subscription allowance. Open the shown address and enter the code to sign in.',
+    alreadyAdded: 'Grok is already added. Remove it before signing in again.',
+    states: {
+      'signed-in': 'Grok is signed in.',
+      expired: 'Grok sign-in has expired; it will refresh on use, or remove it and sign in again.',
+      'signed-out': 'Grok is not signed in.',
+    },
+    callback: 'Grok sign-in is complete. Return to your editor or terminal.',
+    failure: 'Grok sign-in could not be completed. Try again or remove it and sign in again.',
+    // {url}: xAI's verification address; {code}: the user code.
+    code: 'To sign in with Grok, open {url} and enter the code {code}. Waiting for xAI; press Ctrl+C to cancel.',
+    // Said when this app's own xAI client id is not configured: no request goes out.
+    clientIdUnset:
+      "Muse Spark Code's xAI sign-in awaits xAI's registration: xAI has not issued this app a client id. Once it has, set it in the Muse Spark: Grok Client Id setting, or pass --client-id to providers add grok.",
+    // Each sign-in, refresh or catalogue failure says its own cause; none is general.
+    discoveryInvalid:
+      "xAI's sign-in configuration at auth.x.ai was not in the documented form. Try again later.",
+    callbackInvalid: "The browser's answer did not match this Grok sign-in. Try again.",
+    callbackTimeout:
+      'No answer from the browser reached this app in time, so the Grok sign-in stopped. Try again.',
+    stateMismatch: "The browser's answer belonged to a different Grok sign-in attempt. Try again.",
+    tokenAnswerInvalid:
+      "xAI's token answer for this Grok sign-in was not in the documented form. Try again.",
+    idTokenInvalid: "xAI's identity token for this Grok sign-in could not be verified. Try again.",
+    scopeRefused:
+      'xAI granted this Grok sign-in less access than requested. Remove Grok, sign in again and allow the requested access.',
+    originMismatch: 'This app refused to send the Grok sign-in anywhere but https://api.x.ai.',
+    deviceExpired: 'The device code expired before it was approved. Sign in again.',
+    deviceDenied: 'The Grok sign-in was denied at xAI.',
+    // {reason}: xAI's own error code for refusing the device flow.
+    deviceRefused: 'xAI refused the Grok device sign-in ({reason}). Try again.',
+    verificationRefused:
+      "xAI's reply named a sign-in address that cannot be opened safely, so it was refused.",
+    // {reason}: xAI's own refresh error code, such as invalid_grant.
+    signInRefused:
+      'xAI no longer accepts this Grok sign-in ({reason}). Remove Grok and sign in again.',
+    expired: 'xAI granted too little time to finish this request. Sign in again.',
+    grantUnreadable:
+      'The Grok sign-in stored on this computer could not be read. Remove Grok and sign in again.',
+    // {reason}: the HTTP status, or Node's own network codes.
+    requestFailed: 'A request to xAI failed ({reason}). Try again.',
+    storeUnavailable:
+      'This computer’s credential store is unavailable. Sign in from an interactive desktop session with an unlocked credential store; on Linux, start Secret Service first.',
+    // {reason}: the operating system's own code for the failure.
+    lockUnavailable: 'The local sign-in lock could not be opened ({reason}). Try again.',
+    // {reason}: xAI's own error code for refusing the authorize request.
+    authorizeRefused:
+      'xAI refused the Grok sign-in request ({reason}). Try again or remove it and sign in again.',
+    // Another window or process kept the sign-in lock past the wait.
+    lockBusy:
+      'Another window or process is signing in to Grok or refreshing the sign-in. Wait for it to finish and try again.',
+    // The person or the editor ended the wait.
+    cancelled: 'The Grok sign-in was cancelled before it finished.',
+    // Said when the editor or terminal could not show the sign-in address.
+    browserUnavailable:
+      'The sign-in address could not be opened in a browser. Open it yourself, or try again from a desktop session.',
+    // {reason}: the operating system's code, or this app's own word, for the local failure.
+    localFailed: 'A local step of the Grok sign-in failed ({reason}). Try again.',
+    // {reason}: why the providers file could not be read: unparseable or invalid.
+    providersFileUnreadable:
+      'The providers file could not be read ({reason}). Fix or remove it, then try again.',
+    // {reason}: why the providers file could not be saved: invalid or io-error.
+    providersFileUnwritable:
+      'The providers file could not be saved ({reason}). Check that its folder is writable, then try again.',
+    // {reason}: the HTTP status and xAI's own error code.
+    catalogueRefused: "xAI refused the Grok subscription's model list ({reason}).",
+    catalogueUnreadable:
+      "xAI's model list for this Grok subscription was not in the documented form.",
+    catalogueEmpty: 'xAI lists no model this Grok subscription can use in this app.',
+    addedModelsUnlisted:
+      "None of the Grok models added here is in the subscription's current model list. Remove Grok and add it again to choose from the current list.",
+    // {model}: the model reference asked for, as written.
+    modelNotAdded:
+      "{model} is not among the Grok models added here. Choose one from the subscription's list.",
+  },
   // D207: each sign-in failure below says its own cause; the general line
   // stays for the callers the merges kept.
   // GitHub sign-in outside VS Code (M123 lane A, PLAN.md D104): the device
@@ -6155,6 +8058,7 @@ export const EN = {
       outputCap: 'Output cap exceeds context window',
       customLimits: 'Custom models require context windows and output caps',
       compat: 'Compatibility overrides apply only to a custom server',
+      upstream: 'Upstream routing applies only to a Hugging Face entry',
     },
     descriptions: {
       openai: 'OpenAI Responses API with GPT models',
@@ -6171,6 +8075,10 @@ export const EN = {
       fireworks: 'Fast open-model inference on Fireworks',
       huggingface: 'The Hugging Face router across many providers',
       zai: 'GLM models on Z.ai pay-as-you-go',
+      moonshot: 'Kimi models on the Moonshot API',
+      ollamaCloud: 'Ollama Cloud models through an API key',
+      minimaxPlan: 'MiniMax models on an M Plan key',
+      alibabaPlan: 'Alibaba models on a Coding Plan key',
       ollama: 'Models on this computer through Ollama',
       lmstudio: 'Models on this computer through LM Studio',
       vllm: 'A vLLM server, here or on your network over HTTPS',
@@ -6187,6 +8095,13 @@ export const EN = {
       zdr: 'No data retention: only endpoints that store no data at all may answer.',
       'no-training': 'No training: only providers that do not train on your data may answer.',
       any: 'Any provider: the cheapest or fastest answer wins, including providers that may keep data.',
+    },
+    // One honest sentence per preset about what the provider keeps, shown
+    // where the key is entered. Gemini's store=false rides every request
+    // (aistudio.google.com/docs/changelog 2026-10-26, read 2026-11-02).
+    privacyNotes: {
+      geminiStore:
+        'Every request from here carries store=false, so Google does not store your prompts and responses, even on a project that stores by default.',
     },
     suggest: {
       recommended:
@@ -6236,6 +8151,10 @@ export const EN = {
   chatCodecThinkingOffUnsupported: 'Thinking cannot be turned off for the selected model.',
   anthropicCodecEmptyTurn: 'Anthropic requires at least one message.',
   anthropicCodecLimitExceeded: 'The Anthropic response exceeded a decoding limit.',
+  anthropicCodecManyImagesDimensions:
+    'Anthropic allows at most {maxPixels} px per image side in requests with more than {maxImages} images ({count} images, largest side {pixels} px).',
+  anthropicCodecRequestTooLarge:
+    'Anthropic allows requests up to {maxSize} (this request is {size}).',
   // M95-M (the Models panel's framework, PLAN.md D74): the table, filter
   // and form labels the panel's shared components read. Lane 0 tabled the
   // M95 flows above; these rows are the panel's own.
@@ -6267,6 +8186,7 @@ export const EN = {
     deployment: 'Deployment',
     loopbackPort: 'Local Port',
     customFormat: 'Wire Format',
+    safetyIdentifier: 'End-user ID (xAI safety)',
   },
   providerDocs: 'Documentation',
   providerDataUse: 'How Your Data Is Used',
@@ -6277,7 +8197,12 @@ export const EN = {
   importUntrusted: 'This file is untrusted: check every address before importing.',
   openRouterOrder: 'Preferred Provider Order',
   openRouterFallback: 'Fall Back to Other Providers',
-  keyMissing: 'No Key Stored',
+  keyMissing: 'No Key Stored in the Editor',
+  // Provider keys live in two separate stores (RLTESTDRIVE item 6): the
+  // editor's secret storage for keys entered here, the agent's own OS
+  // credential store entries for keys entered in the terminal.
+  providerKeysSplitStores:
+    'Keys entered here stay in the editor’s secret storage; the terminal agent keeps its own keys in the OS credential store.',
   testRunning: 'Testing…',
   // {shown}: the filtered rows; {count}: every row.
   modelsShownCount: forms({
@@ -6286,6 +8211,21 @@ export const EN = {
   }),
   pricePerMillion: 'Prices per million tokens.',
   modelsNotScanned: 'Refresh to list this provider’s models.',
+  teamFileHelperMissing:
+    'The verified native worker file helper is unavailable. Reinstall Muse Spark Code; in a source checkout, build the native helpers first.',
+  teamFileNativeFailed: 'The native worker file proof failed; no file contents were written.',
+  // {kind}: the helper exception's type name, fixed vocabulary, never a path.
+  teamFileHelperFailed:
+    'The worker file helper itself failed ({kind}); no file contents were written.',
+  teamFileLinked: 'The file path contains a link or a reinterpreted component.',
+  teamFileOutside: 'The file is outside the admitted working copy.',
+  teamFileRoleDenied: 'The role does not allow writing this path.',
+  teamFileExists: 'The new file path is already occupied.',
+  teamFileChanged: 'The reserved file or its parent changed.',
+  // {path}: the working-copy-relative path that cannot be created.
+  teamFileCannotCreate: 'The file {path} cannot be created inside the working copy.',
+  referenceTeamFiles:
+    'Teams remain unavailable pending integration and certification. Engine and ACP workers can create files through the verified native helper, within their working copy and role write paths.',
   // Native Ollama codec failures (M95).
   ollamaModelRequired: 'Ollama needs a model id.',
   ollamaContextRequired: 'Ollama needs a positive integer num_ctx.',
@@ -6294,6 +8234,9 @@ export const EN = {
   ollamaDuplicateCall: 'Ollama history contains a duplicate tool call id.',
   ollamaResponseIdRequired: 'Ollama needs a unique response id for this request.',
   ollamaMissingFinal: 'Ollama closed the stream without a final answer.',
+  // Azure OpenAI (M95): a 404 on the resource names a deployment that is not there.
+  azureDeploymentInvalid:
+    'Azure OpenAI has no such deployment on this resource. Check the deployment name.',
   ollamaMalformedFrame: 'Malformed Ollama stream frame.',
   ollamaStreamLimit: 'Ollama exceeded the stream size or item limit.',
   ollamaFinishReason: 'Ollama finished with reason "{reason}".',
@@ -6313,6 +8256,9 @@ export const EN = {
   // {model}: the model id; {role}: the role id.
   teamCapabilityUnknown:
     'The capabilities of {model} are unknown; it was not checked for the {role} role.',
+  // A saved team setting the selected model does not take. {setting} and
+  // {value} are the saved technical key and value; {model}: the model id.
+  teamSettingUnsupported: 'The saved team setting {setting} ({value}) is not supported by {model}.',
   // A role or team.json file refused whole. {file}: the file; {detail}: the technical reason.
   teamRoleFileRefused: '{file}: {detail}',
   teamRoleResolutionUnknown:
@@ -6326,6 +8272,47 @@ export const EN = {
   // M96 (PLAN.md D75): the team. Every role, pool, task, ledger and hint
   // string the Roles section, the Agent map and the cards show. Text the
   // model reads is TEAM_MODEL_TEXT in constants.ts and stays English.
+  teamEditor: {
+    transcript: 'Open Transcript',
+    diff: 'Review Diff',
+    editRole: 'Edit in Roles Section',
+    stopAll: 'Stop All Team Tasks',
+    toolSearch: 'Search Tools',
+    workspace: 'Workspace',
+    poolKeys: 'Alt+Up / Alt+Down move this entry in its pool.',
+    purpose: 'Purpose',
+    done: 'Done Criteria',
+    guidance: 'Guidance',
+    roleId: 'Role ID',
+    pools: 'Pools',
+    concurrent: 'Running Limit',
+    caps: 'Caps',
+    task: 'Task',
+    day: 'Day',
+    lifetime: 'Lifetime',
+    addCap: 'Add Cap',
+    reapply: 'Re-apply Level',
+    empty: 'No Team Is Running',
+    save: 'Save Team',
+    saved: 'Team saved.',
+    invalid: 'Review the team’s invalid or missing values before saving.',
+    moveLabel: 'Moved {entry} to position {position}.',
+    noCalls: 'This preview makes no model call and costs nothing.',
+    settings: 'Model Settings',
+    agents: 'Agents',
+  },
+  teamEditorRoles: {
+    research: 'Research',
+    design: 'Design',
+    marketing: 'Marketing',
+    engineering: 'Engineering',
+    qa: 'QA',
+    'code-review': 'Code Review',
+    docs: 'Docs',
+  },
+  referenceTeamPoolKeys: 'Alt+Up / Alt+Down move this entry in its pool.',
+  referenceTeamConfiguration:
+    'Roles and Agents stay hidden until the team worker and configuration bindings are installed.',
   teamRolesTitle: 'Roles',
   teamAgentsTitle: 'Agent Map',
   teamHistoryTitle: 'Team History',
@@ -6341,6 +8328,29 @@ export const EN = {
   teamInPlaceConfirm:
     'A worker in this role writes in your own tree, beside your own edits. Only writers you allow here run this way: never a repository, a project role or a template.',
   teamToolChecklist: 'Tool Set',
+  teamToolGroups: {
+    read: 'Read',
+    codeIntel: 'Code Intel',
+    rename: 'Rename',
+    write: 'Write',
+    shell: 'Shell',
+    readOnlyShell: 'Read-Only Shell',
+    testShell: 'Test Shell',
+    checks: 'Checks',
+    diagnostics: 'Diagnostics',
+    webFetch: 'Web Fetch',
+    webSearch: 'Web Search',
+    images: 'Images',
+    memoryRead: 'Memory Read',
+    skills: 'Skills',
+    report: 'Report',
+  },
+  teamReportShapes: {
+    summary: 'Summary',
+    review: 'Review',
+    qa: 'Q&A',
+  },
+  teamPoolFree: 'Free',
   teamAddEntry: 'Add Entry',
   teamDefaultEntry: 'Default',
   // {model}: what Default resolves to now, for example a model and backend.
@@ -6407,12 +8417,72 @@ export const EN = {
   teamSuggestFallback: 'One entry only: add a fallback ({model}).',
   teamSuggestBudgetCaps: 'Day caps that fit the daily budget left: {amount}.',
   teamSuggestLearned: '{median} from your last {count} {role} tasks.',
+  // Reorder suggestion from recorded outcomes (D103, M120 lane 5). {better}
+  // moves above {worse}: each named with its first-review acceptances and
+  // tasks; {role} is the role id the panel already shows.
+  teamOutcomeReorderReason:
+    '{better}: {betterAccepted} of {betterTasks} {role} tasks accepted on first review; {worse}: {worseAccepted} of {worseTasks}.',
   teamPreviewTitle: 'Preview',
   teamPreviewSample: 'Sample Task',
   // {cost}: the labelled cost of one orchestrator turn.
+  teamTryTally: 'Paid preview: {attempts}; charged {charged}; retained liability {retained}.',
+  teamTryDenied: 'Paid planning preview denied. No charge was made.',
+  teamNeedsSecondModel: 'Agent teams need a second model: set up another model to turn them on.',
+  teamSwitchedOff: 'Agent teams are turned off: set museSpark.team to true to turn them on.',
   teamTryWithOrchestrator: 'Try With the Orchestrator ({cost})',
   teamImportDraft: 'Opened as a draft: entries you lack show as missing.',
   teamEntryMissing: 'Missing: map it to one of your agents or remove it.',
+  // {agent}: the offered agent's label (D250: lead-only in this build).
+  teamWorkerLeadOnly: '{agent} can lead the team, but cannot run as a worker.',
+  // The external orchestrator's who-pays notice (D250). {agent}: its label.
+  teamExternalLeaderNotice:
+    'Led by {agent}, running as itself over ACP. It is paid however that agent is paid: its own plan or key.',
+  // {agent}: its label; {command}: the agent's own sign-in command (D250).
+  teamExternalSignIn:
+    '{agent} is not signed in. Sign in with its own command: run {command} in a terminal, then send your message again.',
+  // D262: Claude's preset bills an Anthropic API key or a Console account only.
+  // {agent}: its label (as above).
+  teamExternalLeaderNoticeClaude:
+    'Led by {agent}, running as itself over ACP, paid only by your own Anthropic API key or Console account: Anthropic does not allow a Claude plan through other apps.',
+  teamExternalSwitchNoticeClaude:
+    'New conversations here will be led by {agent}, running as itself over ACP, paid only by your own Anthropic API key or Console account: Anthropic does not allow a Claude plan through other apps.',
+  // D262: the adapter refused a session or a turn. {agent}: its label;
+  // {command}: the Console sign-in command line.
+  claudeAgentNeedsKey:
+    '{agent} needs an Anthropic API key or an Anthropic Console account, because Anthropic does not allow a Claude plan through other apps. Set ANTHROPIC_API_KEY in the environment the editor starts with, or sign in to a Console account by running {command} in a terminal, then send your message again.',
+  // D262: the adapter found on the PATH is older than the first release that
+  // refuses a Claude plan. {version}: what it reported; {minimum}: that
+  // release; {command}: the update command.
+  claudeAgentTooOld:
+    'Claude Agent was not started: its adapter is version {version}, and only {minimum} or later refuses to bill a Claude plan. Update it by running {command}, then send your message again.',
+  claudeAgentVersionUnknown:
+    'Claude Agent was not started: its adapter did not report its version, and only {minimum} or later refuses to bill a Claude plan. Update it by running {command}, then send your message again.',
+  // D262: {name}: the variable a setting or a profile lists.
+  claudePlanVariableRefused:
+    '{name} carries a Claude plan sign-in, so it is never passed to an agent or a command: Anthropic does not allow a Claude plan through other apps.',
+  // D262: a custom external agent that starts Claude without
+  // --hide-claude-auth. {agent}: its name; {quote}: Anthropic's sentence,
+  // verbatim in English; {url}: the page it is on.
+  externalAgentClaudePlanWarning:
+    '{agent} starts Claude without --hide-claude-auth, so it can use your Claude plan. Anthropic’s terms say: “{quote}” ({url}). Anthropic may restrict or suspend your account without notice. Adding --hide-claude-auth to its arguments makes it bill an API key only.',
+  teamExternalNotInstalled:
+    '{agent} is not installed: the command {command} was not found. Install it, then send your message again.',
+  teamExternalGone:
+    'The agent picked to lead this workspace is no longer configured. Pick another agent in the Roles section, or reset the orchestrator to Default.',
+  // {agent}: its label; {model}: the model the stored pick names (D250).
+  teamExternalModelRefused: '{agent} did not confirm the model {model}. No message was sent.',
+  teamExternalSwitchNotice:
+    'New conversations in this workspace will be led by {agent}, an external agent running as itself over ACP. It is paid however that agent is paid: its own plan or key.',
+  teamExternalMediaUnsupported:
+    'This agent cannot take attached media in a message. Remove the attachment and send again.',
+  // {agent}: its label; what the panel cannot take over from it (D250).
+  teamExternalDoesItself: '{agent} does this itself; the panel cannot do it for it.',
+  // {agent}: its label; the process ended under the session (D250).
+  teamExternalStopped: '{agent} stopped. Send your message again to start it.',
+  // {agent}: its label; the panel's permission mode has no counterpart (D250).
+  teamExternalModeKept: '{agent} does not offer this permission mode and keeps its own.',
+  // {agent}: its label; {effort}: the tier the panel asked for (D250).
+  teamExternalEffortRefused: '{agent} does not offer the reasoning effort {effort}.',
   teamIncludeTranscripts: 'Include Transcripts',
   // The tree's states (D75). Entry states with a time or reason ride in the
   // templates below.
@@ -6436,6 +8506,7 @@ export const EN = {
   teamNotStaffed: 'Not staffed: the pool is empty.',
   teamOnlyOneModel: 'Only one model is ready: the team applies from a new conversation.',
   teamUndoMerge: 'Undo Merge',
+  teamLandingUndone: 'The landing was undone.',
   teamBranchMoved: 'The branch moved during the task.',
   // {file}: the file whose merge conflicts.
   teamMergeConflicted: '{file} has conflicts.',
@@ -6512,6 +8583,13 @@ export const EN = {
   // {low}, {high}: dollars per hour; {tokens}: tokens per hour.
   teamLevelCost: '{low}–{high} per hour, {tokens} tokens',
   teamLevelCostTokens: '{tokens} tokens per hour',
+  teamControlLabels: {
+    thinkingBudget: 'Thinking budget',
+    outputCap: 'Output cap',
+    parallelToolCalls: 'Parallel tool calls',
+    temperature: 'Temperature',
+    topP: 'Top-p',
+  },
   teamSettingCostEffort: 'Higher effort is slower, about twice the tokens per step up',
   teamSettingCostThinking: 'Thinking adds reasoning tokens to every task',
   teamSettingCostServiceTier: 'Priority tiers cost more per token',
@@ -6540,6 +8618,39 @@ export const EN = {
   teamSuggestFallbackDetail: '{role} has one entry; add {model} as its fallback',
   // {role}: the role; {amount}: the suggested day cap.
   teamSuggestBudget: '{role} day cap of {amount}, from the remaining daily budget',
+  // M96d Traffic suggestions: {count} below is the measured count.
+  trafficSuggestAddReviewer: forms({
+    one: '{count} change waits for review with no free reviewer lane; adding {model} to {role} unblocks it',
+    other:
+      '{count} changes wait for review with no free reviewer lane; adding {model} to {role} unblocks them',
+  }),
+  trafficSuggestRaiseIntensity: forms({
+    one: '{count} task is ready but the running caps are full; raising intensity from {from} to {to} starts it',
+    other:
+      '{count} tasks are ready but the running caps are full; raising intensity from {from} to {to} starts more',
+  }),
+  trafficSuggestAddProviderEntry: forms({
+    one: '{entry} was throttled {count} time; adding {model} on {provider} spreads the load',
+    other: '{entry} was throttled {count} times; adding {model} on {provider} spreads the load',
+  }),
+  trafficSuggestDeclareSharedFile: forms({
+    one: '{path} caused {count} conflict out of {total}; declaring it a shared file with regions lets the next change land cleanly',
+    other:
+      '{path} caused {count} conflicts out of {total}; declaring it a shared file with regions lets the next changes land cleanly',
+  }),
+  trafficSuggestAddRunner: forms({
+    one: 'The load guard tripped {count} time; adding a runner (now {runners}) absorbs the load',
+    other: 'The load guard tripped {count} times; adding a runner (now {runners}) absorbs the load',
+  }),
+  trafficSuggestLowerIntensity: forms({
+    one: 'The load guard tripped {count} time; lowering intensity from {from} to {to} eases the machine',
+    other:
+      'The load guard tripped {count} times; lowering intensity from {from} to {to} eases the machine',
+  }),
+  trafficSuggestUserWaiters: forms({
+    one: '{count} task waits for you; answering unblocks it',
+    other: '{count} tasks wait for you; answering unblocks them',
+  }),
   teamPreviewFeatureTests: 'A feature with tests',
   teamPreviewResearchLibrary: 'Research a library',
   teamPreviewReviewBranch: 'Review my branch',
@@ -6983,9 +9094,12 @@ export const EN = {
   legalScanAgain: 'Scan Again',
   // M108: shared by the Models panel, usage page, ACP and runtime.
   accounts: {
+    certificationPending: 'Account switching and pooling await certification.',
     none: 'No Account Selected',
     id: 'Account ID',
     use: 'Use Account',
+    useScope:
+      "The chosen account serves this chat's own requests; background work spreads by headroom.",
     earlier: 'Move Earlier',
     later: 'Move Later',
     keyPrompt: '{provider} · {account} API key (not shown as you type): ',
@@ -6994,6 +9108,7 @@ export const EN = {
     unavailable:
       'Accounts are unavailable until this runtime is connected to the shared account service.',
     unavailableReason: 'Accounts are unavailable ({reason}).',
+    noAccountsEntry: '{provider} has no accounts entry in this runtime.',
     changed: 'Accounts changed while updating. Try again.',
     notReady: 'Accounts are not ready yet. Try again.',
     invalidReply: 'The account service answered with an unexpected reply.',
@@ -7004,7 +9119,7 @@ export const EN = {
     poolUnavailable:
       'Account pooling is unavailable in this runtime: it needs a bound resource owner. Run again without --account-pool.',
     cliUsage:
-      'Accounts: {command} providers accounts list|add|remove|order|thresholds --provider <id> [--account <id>] [--label <label>] [--limit-group <id>] [--thresholds <JSON>] [ordered ids]. Credentials: {command} auth set --provider <id> --account <id> (standard input only).',
+      'Accounts: {command} providers accounts list|add|remove|order|thresholds|place --provider <id> [--account <id>] [--label <label>] [--limit-group <id>] [--thresholds <JSON>] [--device <id>] [ordered ids|account id]. Credentials: {command} auth set --provider <id> --account <id> (standard input only).',
     slashDescription: 'List accounts, view thresholds, or choose an account.',
     title: 'Accounts',
     defaultLabel: 'Default Account',
@@ -7080,6 +9195,8 @@ export const EN = {
     spreadEvent: 'Work Spread',
     stopEvent: 'Work Stopped',
     sourceUndated: 'No source date shown',
+    selectedRemoved:
+      'The chosen account no longer exists. This chat will use the default account on its next request.',
     invalidAccount: 'Check the account id, label, order, limit group and thresholds.',
     removeConfirm:
       'Remove {account}? Its stored credential will be deleted and its sign-in revoked.',
@@ -7097,6 +9214,33 @@ export const EN = {
     usageEvents: 'Account Events',
     usageRateTokens: 'Tokens',
     usageUnavailable: 'No current usage snapshot.',
+    spendReported: 'Reported by {provider}, as of {date}.',
+    spendTokensByModel: '{model}: {input} input, {output} output.',
+    spendDollarsByDay: '{day}: {cost} spent.',
+    spendBalance: 'Balance: {balance}.',
+    spendKeyUsage: 'Spent {today} today, {week} this week, {month} this month.',
+    spendKeyLimit: 'Limit {limit}; {remaining} left.',
+    spendEstimate: 'Our estimate for the same period: {cost}.',
+    spendEstimateTokens: 'Estimated tokens: {input} input, {output} output.',
+    spendMatches: 'The provider figure matches our estimate within rounding.',
+    spendDiffers:
+      'The provider reports {reported} and we estimate {estimated} for the same period, a difference of {difference}. {reasons}',
+    spendReasonShared: 'The same key may also be used by other tools.',
+    spendReasonCatalogue: 'Our prices come from a catalogue dated {date}.',
+    spendReasonPriority: 'Priority Tier use is not in the provider cost figure.',
+    spendRefused: 'The provider refused the spend report request.',
+    spendPlanUnavailable: 'This account’s plan does not offer the report API.',
+    spendUnreadable: 'The provider’s report could not be read ({kind}).',
+    spendUnsupported: 'This provider offers no spend report.',
+    spendAdminMissing: 'No admin report key is stored for {provider}.',
+    spendAdminExplains:
+      'This key can read the whole organisation’s usage and members. It is stored separately and used only for read-only spend reports, never for model requests.',
+    spendAdminPrompt: 'Admin report key for {provider}: ',
+    spendAdminStored: 'Admin report key stored for {provider} in {store}.',
+    spendAdminCleared: 'Admin report key cleared for {provider}.',
+    spendRefreshWait: 'Spend reports refresh at most once a minute; showing the cached report.',
+    severalSettingsRedirect:
+      'Turn on several accounts from the Accounts page, beside the provider, so the vendor-terms confirmation is shown first.',
   },
   // M108 X: machine-local testing options; read after table installation.
   developer: {
@@ -7117,6 +9261,7 @@ export const EN = {
       'Developer options were set up under a different machine identity. Reset them to start over on this machine.',
     invalidRequest: 'Check the Developer options request.',
     expires: 'Developer mode expires {time}.',
+    expired: 'Developer mode expired and its profiles stopped.',
     reset: 'Reset Developer Options',
     profiles: 'Local Profiles',
     profileInfo:
@@ -7128,6 +9273,7 @@ export const EN = {
     helpTerminal: 'Run `developer` to unlock; `developer status` shows this machine’s options.',
     commandUsage:
       'Usage: developer [status|enable|disable|reset|add <provider> <account>|remove <profile>]',
+    versionLine: 'Version {version}',
   },
   // M124 (D106): the connector's Help & Reference rows.
   mcpConnectorTitle: 'MCP connector for other agents',
@@ -7135,6 +9281,50 @@ export const EN = {
     'Serve Muse Spark Code’s tools to other agents (Codex, Claude Code, Gemini CLI) over MCP; every write waits for your approval.',
   // M124 (D106): the MCP connector’s approval page and its `mcp` terminal commands
   // (the runtime region, dist/uiTextRuntime.js: activation never reads them).
+  // M104 lane H: the language server (`lsp`). Not named after a command: the
+  // reference's route names would carry the group into the panel's English.
+  languageServer: {
+    // {command}: the executable's name. Shown by the muse.help command.
+    help: 'Muse Spark Code (Unofficial) Tab, served by {command} lsp. Inline completions ask for a suggestion; run muse.tabInvoke to insert one where your editor shows none; muse.usage shows today’s Tab spend; muse.stop stops every supervised run in this folder.',
+    // {spent}, {budget}: amounts of US dollars.
+    budgetReached:
+      'Today’s Tab spend of {spent} has reached the daily budget of {budget}, so completions pause until tomorrow. To continue today, start the language server with a higher --tab-daily-budget-usd.',
+    unavailable: 'The language server is not available in this installation.',
+  },
+  // M104 lane H: `supervise` and `stop`.
+  supervision: {
+    stopNone: 'No supervised run was started in this folder.',
+    stopped: forms({
+      one: 'Stopped {count} supervised run.',
+      other: 'Stopped {count} supervised runs.',
+    }),
+    stopFailed: forms({
+      one: '{count} supervised run could not be stopped whole.',
+      other: '{count} supervised runs could not be stopped whole.',
+    }),
+    forkStoppedProcesses:
+      'The supervised run was stopped for fork protection: its tree held more than {bound} processes at once.',
+    forkStoppedSpawns:
+      'The supervised run was stopped for fork protection: its tree spawned more than {bound} processes in a burst.',
+    childrenRefused: forms({
+      one: 'The supervised run was refused {count} child process by fork protection; the run continued.',
+      other:
+        'The supervised run was refused {count} child processes by fork protection; the run continued.',
+    }),
+    unavailable: 'Supervision is not available in this installation.',
+    recordsFolderNotPrivate:
+      'Supervision keeps its records in a folder only you can write to, but the agent’s data folder or one above it is writable by others. Remove others’ write access there, then try again.',
+    endpointPathTooLong:
+      'Supervision cannot start: the agent’s data folder path is too long for this system’s control socket. Move that folder to a shorter path, then try again.',
+  },
+  // M104 lane B: the runtime panel (`panel`). Not named after the command:
+  // the reference's route names would carry the group into the panel's English.
+  hostService: {
+    unavailable: 'The runtime panel is not available in this installation.',
+    needsTransport:
+      'panel needs exactly one transport: --stdio speaks MHP on standard input and output; --companion serves the panel to a browser.',
+    notAvailable: 'This is not available through this editor yet.',
+  },
   acpConnector: {
     title: 'Approve connector requests',
     intro:
@@ -7176,9 +9366,55 @@ export const EN = {
     statusWorkspace: '  {id}: {root}{content}',
     statusContent: ' (content)',
     noGrants: 'No connection grants yet.',
+    storageRefused:
+      'The connector folder is not private to your account ({folder}), so nothing was done. Make it private to your account (or delete it and grant again) and try again.',
     unavailable: 'The connector could not start.',
     usage:
-      'muse-spark-code-acp mcp [--connection ID]\nmuse-spark-code-acp mcp grant [--connection ID] --workspace FOLDER… [--scope SCOPE…] [--content] [--user-library]\nmuse-spark-code-acp mcp revoke [--connection ID]\nmuse-spark-code-acp mcp kill | resume | status',
+      'muse-spark-code-acp mcp [--connection ID]\nmuse-spark-code-acp mcp grant [--connection ID] --workspace FOLDER… [--scope SCOPE…] [--content] [--user-library]\nmuse-spark-code-acp mcp revoke [--connection ID]\nmuse-spark-code-acp mcp kill | resume | status\nmuse-spark-code-acp mcp serve-http [--connection ID] (--tls-cert FILE --tls-key FILE | --tunnel) [--port N] [--bind loopback|lan|ADDRESS] [--public-url URL] [--open-registration] [--token-minutes N] [--sign-in-days N]\nmuse-spark-code-acp mcp client add [--connection ID] --redirect-uri URI… [--name NAME] [--scope SCOPE…]\nmuse-spark-code-acp mcp client list [--connection ID]\nmuse-spark-code-acp mcp client remove [--connection ID] --client-id ID',
+  },
+  acpConnectorRemote: {
+    consentTitle: 'Connect another agent to this PC',
+    consentIntro:
+      '{client} asks to connect to Muse Spark Code on this PC. Nothing connects until you allow it here.',
+    consentClientAddress: 'The client’s own address: {address}',
+    consentReturnsTo: 'Your browser goes back to {address} once you decide.',
+    consentLocalWarning:
+      'That address is on the computer running the client. Allow this only if you just started the connection from that computer yourself.',
+    consentScopesHeading: 'It asks for these permissions',
+    consentOwnerCode: 'Owner code, printed in the terminal where the connector runs',
+    consentAllow: 'Allow this connection',
+    consentWrongCode:
+      'That owner code is not right. Read it again in the terminal where the connector runs.',
+    consentNoGrant:
+      'Nothing can be allowed: this connection has no active grant, or the client asks for nothing the grant covers. Create the grant with the mcp grant command first.',
+    consentExpired:
+      'This request has expired or was already answered. Start the connection again from the other agent.',
+    errorTitle: 'The connection did not complete',
+    errorBody: 'The request failed ({error}). Start the connection again from the other agent.',
+    ownerCodeLine: 'Owner code for allowing a new connection: {code}',
+    listening: 'Connector listening at {url} (Ctrl+C stops it)',
+    reachNotice:
+      'This connector can be reached from beyond this PC ({bind}). A client can only sign in with your owner code, and every write still needs your approval on this PC.',
+    needsPublicUrl:
+      'A wider address needs --public-url, the address clients use to reach this PC. Nothing was started.',
+    needsHttps:
+      'Give --tls-cert and --tls-key, or --tunnel with --public-url when your own tunnel supplies the HTTPS. Nothing was started.',
+    tunnelNeedsLoopback:
+      '--tunnel serves plain HTTP behind your tunnel, so it can only listen on this PC’s own loopback address. Nothing was started.',
+    tlsUnreadable: 'The TLS file could not be read: {file}. Nothing was started.',
+    listenFailed: 'The connector could not listen on {bind} port {port}. Nothing was started.',
+    requestFailed: 'A request to the connector failed ({cause}).',
+    stateUnreadable:
+      'The saved sign-in state for this connection could not be read, so nothing was started. Delete its oauth file in the connector folder to start over; every client will need to sign in again.',
+    noClients: 'No clients are registered.',
+    clientRow: '{clientId}: {name} ({kind}) — returns to: {redirects} — permissions: {scopes}',
+    clientKindOwner: 'registered by you',
+    clientKindOpen: 'registered by the client itself',
+    clientConfirm: 'Register client {name} that returns to {redirects}? (y/N)',
+    clientSaved: 'Client registered. Its client_id is {clientId}',
+    clientRemoved: 'Client {clientId} removed; its sign-ins have ended.',
+    clientNotFound: 'No client {clientId} is registered.',
+    clientInvalid: 'The client could not be registered: {reason}',
   },
   // M109: read each key through UI_TEXT.vault at use time.
   vault: {
@@ -7293,6 +9529,15 @@ export const EN = {
     signInYourself: 'Sign In Yourself',
     moveToVault: 'Move to Vault',
     undoMigration: 'Undo Migration',
+    // D241: a retired slot's value restored as current (panel, palette).
+    retiredEntries: 'Retired entries',
+    retiredUndoDone: 'The retired value is current again.',
+    retiredUndoGone: 'This retired entry is already gone. Nothing was restored.',
+    retiredUndoCurrent: 'This entry is still current. There is nothing to undo.',
+    retiredUndoChanged: 'This entry changed since it retired. The current value was kept.',
+    retiredUndoDamaged: 'The retired value is damaged. Nothing was restored.',
+    retiredUndoUnknown: 'This is not a migrated entry. There is nothing to undo.',
+    noRetiredEntries: 'No retired entries.',
     importFile: 'Import File',
     keepFile: 'Keep File',
     deleteFile: 'Delete the File',
@@ -7313,6 +9558,10 @@ export const EN = {
     labelWarning: 'Agents see names and labels. Keep secrets out of them.',
     processWarning:
       'This program and its children will see the credential and can send it elsewhere.',
+    // RLF-M109H: what the environment delivery mode still exposes, said
+    // where the person allows that mode (the approval card).
+    environmentWarning:
+      'The value goes into this program’s environment while it runs. Another program running as you can still read it there, on Linux, macOS and Windows, and an administrator can too. The command starts with core dumps off on macOS and Linux. When the program can read the value from its standard input instead, that keeps it out of the environment.',
     disclosureWarning:
       'Only you will see this value, after confirming your presence. A released value cannot be recalled; rotate it afterwards.',
     taintWarning:
@@ -7332,6 +9581,11 @@ export const EN = {
       'The credential vault is switched off in settings. Turn museSpark.vault.enabled on to use it.',
     noUnattended:
       '{item} needs an unattended grant for {use}. Add one in the vault or run interactively.',
+    // D243: the person vault policy has no ceiling for this workspace and
+    // role (the default), so the use refuses in words, never silently.
+    ceilingNone:
+      'No vault policy allows this use. Set a ceiling for this workspace and role with the vault policy command first.',
+    policyCeilings: 'Vault Policy Ceilings',
     nopasswd:
       'NOPASSWD sudo is available. Any approved command may become root; the vault adds no protection here.',
     fenceOff:
@@ -7385,8 +9639,9 @@ export const EN = {
     resetHeadless:
       'Resetting the vault needs an interactive terminal; headless runs cannot reset it.',
     resetContinue: 'Continue',
+    // D241: retired entries go with the reset; their vault copies are their only copies.
     resetWarning:
-      'Resetting erases this vault for good: every stored secret is gone, and rollback protection restarts with a new anchor when you set the vault up again.',
+      'Resetting erases this vault for good: every stored secret is gone, and rollback protection restarts with a new anchor when you set the vault up again. Retired entries are deleted too: the vault holds their only copies.',
     resetTypeWord: 'Type {word} to reset the vault.',
     resetDone: 'The vault was reset. Set it up again to store secrets.',
     vaultLost:
@@ -7398,6 +9653,7 @@ export const EN = {
       'Only a signature or a one-time code may be requested from another device. Its user must approve each use there.',
     approvalExpired: 'This approval expired. Request the use again.',
     useChanged: 'The use changed after approval. Request approval for the new use.',
+    editConflict: 'The vault changed while the editor was open. Review the latest and try again.',
     osStoreWarning:
       'Protected by your operating system’s credential store. Programs running as you may unlock it too.',
     unknownTierWarning:
@@ -7509,6 +9765,728 @@ export const EN = {
     }),
     itemsCount: forms({ one: '{count} item', other: '{count} items' }),
     grantsCount: forms({ one: '{count} Grant', other: '{count} Grants' }),
+  },
+  // M110os (OS3, OS4, OS5, OS7): the first-boot setup over the LAN, served
+  // by the node until the setup code is accepted. TPM/PIN/SSH/Tang names stay
+  // English in every table: they are product and protocol names.
+  nodeOs: {
+    setupTitle: 'Set up your Muse Node',
+    setupCodeLabel: 'Setup code',
+    setupCodeHint: 'Type the code shown on the machine’s screen. It works once.',
+    setupCodeWrong: 'That code did not match. Check the machine’s screen and try again.',
+    setupCodeUsed: 'That code was already used. Restart the machine to show a new one.',
+    consoleAddress: 'Address',
+    consoleName: 'Name',
+    consoleFingerprint: 'Certificate fingerprint',
+    consoleCode: 'Setup code',
+    netTitle: 'Network',
+    netDhcp: 'Ethernet (automatic)',
+    netWifi: 'Wi-Fi',
+    netSsid: 'Network name',
+    netPassword: 'Wi-Fi password',
+    netSeedNote: 'Network settings from the card were applied, then removed.',
+    netConsoleNote:
+      'A Wi-Fi-only machine shows no setup page until its network is typed at the console.',
+    diskTitle: 'Disk',
+    diskTarget: 'Install disk',
+    diskEncryptTpm: 'Unlock automatically (TPM)',
+    diskEncryptPassphrase: 'Ask for a passphrase at every boot',
+    diskEncryptNone: 'No disk encryption',
+    diskNoEncryptWarning: 'Workspaces are not encrypted at rest. Secrets stay in the sealed store.',
+    diskTpmPin: 'TPM PIN (optional)',
+    recoveryKeyTitle: 'Recovery key',
+    recoveryKeyWarning: 'Write this key down. It is shown once and never again.',
+    diskTangNote:
+      'Without a TPM, a headless machine unlocks from your Tang server or waits for a passphrase.',
+    sshTitle: 'Remote shell (SSH)',
+    sshKeyLabel: 'Public key (optional)',
+    sshKeyInvalid: 'That is not a valid SSH public key.',
+    sshOffNote: 'SSH stays off until a public key is added. Passwords are never allowed.',
+    signinTitle: 'Sign-in and pairing',
+    signinPasskeyNote:
+      'The first passkey and browser pairing are set up here once the sign-in update lands.',
+    orchestratorTitle: 'Orchestrator (optional)',
+    orchestratorWaiting:
+      'Pairing with an orchestrator arrives with a later update. This node works alone until then.',
+    chromeTitle: 'Google Chrome (optional)',
+    chromeTerms: 'Google Chrome installs from Google’s packages under Google’s terms.',
+    chromeAccept: 'Install Google Chrome',
+    chromeFallback: 'Without Chrome, the node uses Chromium.',
+    nvidiaTitle: 'NVIDIA graphics (optional)',
+    nvidiaTerms: 'The NVIDIA driver installs from NVIDIA’s packages under NVIDIA’s terms.',
+    nvidiaAccept: 'Install the NVIDIA driver',
+    nvidiaDatacenter: 'GeForce cards are not licensed for datacenter use.',
+    museCodeTitle: 'Muse Code (optional)',
+    museCodeTerms: 'Muse Code installs from Meta’s installer under Meta’s terms.',
+    museCodeAccept: 'Install Muse Code',
+    museCodeLocation: 'It installs into your home folder. The system image never contains it.',
+    museCodeInstalled: 'Muse Code {version} is installed.',
+    museCodeFailed: 'Muse Code could not be installed: {reason}',
+    skipStep: 'Skip',
+    summaryTitle: 'Review',
+    setupDone: 'Setup is complete. The machine is starting your node.',
+    setupFailed: 'Setup could not finish: {reason}',
+    seedRefused: 'The card’s setup files were not used: {reason}',
+    continueButton: 'Continue',
+  },
+  desktop: {
+    greeterTitle: 'Muse Desktop',
+    password: 'Password',
+    pin: 'PIN',
+    securityKey: 'Security key',
+    fingerprint: 'Fingerprint',
+    orSignInWith: 'Or sign in with',
+    capsLockOn: 'Caps Lock is on',
+    session: 'Session',
+    sessionDesktop: 'Desktop',
+    sessionTerminal: 'Terminal',
+    accessibility: 'Accessibility',
+    recovery: 'Recovery',
+    recoveryHint: "Needs an administrator's password or the recovery key",
+    secureAttentionGreeter: 'Press Ctrl+Alt+Del at any time to reach the real sign-in screen.',
+    secureAttentionLock: 'Press Ctrl+Alt+Del at any time to check this is the real lock screen.',
+    secureAttentionPrompt: 'Not sure this is real? Press Ctrl+Alt+Del.',
+    notificationsCount: forms({
+      one: '{count} notification',
+      other: '{count} notifications',
+    }),
+    agentsRunning: forms({ one: '{count} agent running', other: '{count} agents running' }),
+    worksWithoutSignIn: 'Works without signing in',
+    stopEverything: 'Stop everything',
+    stopEverythingDetail: 'Agents, admin actions and dev servers',
+    lockAdmin: 'Lock admin',
+    lockAdminDetail: 'Agents lose admin access until you unlock it',
+    stopMachine: 'Stop machine',
+    administratorPassword: 'Administrator password',
+    authenticate: 'Authenticate',
+    cancel: 'Cancel',
+    agentAdminRequest: 'Agent admin request',
+    taintAskNote:
+      'This asks even under Always allow: {agent} read a web page before making the request.',
+    writtenToAdminAudit: 'Written to the admin audit',
+    touchKeyToAllow: 'Touch your security key to allow',
+    deny: 'Deny',
+    allowOnce: 'Allow once',
+    wifiPassword: 'Wi-Fi password',
+    connectAutomatically: 'Connect automatically',
+    connect: 'Connect',
+    bluetoothPairing: 'Bluetooth pairing',
+    launcherCalculateLocal: 'Worked out on this machine. Nothing is sent anywhere.',
+    launcherSymbolSearch: 'Find emoji or a symbol',
+    onboardingTitle: 'Set up Muse Desktop',
+    onboardingStep: 'Step {step} of {total}',
+    packsForYourWork: 'Packs for your work',
+    recommendedPacks: forms({ one: 'Recommended · {count}', other: 'Recommended · {count}' }),
+    allPacks: 'All packs · {count}',
+    fromSignedIndex: 'From the Muse pack index, signed',
+    downloadSize: 'Download',
+    onDiskSize: 'On disk',
+    details: 'Details',
+    setUpLater: 'Set up later',
+    back: 'Back',
+    install: 'Install',
+    installingPacks: forms({ one: 'Installing {count} pack', other: 'Installing {count} packs' }),
+    workbenchChat: 'Chat',
+    workbenchEditor: 'Editor',
+    workbenchSidebar: 'Sidebar',
+    workbenchTerminal: 'Terminal',
+    workbenchProblems: 'Problems',
+    workbenchOutput: 'Output',
+    workbenchQuickOpen: 'Search files by name',
+    workbenchNoFileOpen: 'No file is open. Press Ctrl+P to open one.',
+    workbenchNoProblems: 'No problems have been found.',
+    workbenchNoOutput: 'Nothing has written output yet.',
+    workbenchNewTerminal: 'New terminal',
+    workbenchCloseTerminal: 'Close terminal',
+    workbenchTerminalExited: 'Terminal exited with code {code}.',
+    workbenchSave: 'Save',
+    workbenchUnsaved: 'Unsaved changes',
+    workbenchSetupTitle: 'Welcome to Muse Desktop',
+    workbenchSetupDetail: 'Choose a folder to work in. Muse Desktop opens one window per folder.',
+    workbenchOpenFolder: 'Open folder…',
+    workbenchBridgeUnavailable:
+      'The desktop bridge is unavailable. Start Muse Desktop from its application, not from a browser.',
+    workbenchLayoutUnreadable:
+      'The saved layout could not be read, so the default layout is in use.',
+    workbenchFileUnreadable: 'This file could not be read as text.',
+    workbenchStatusWorkspace: 'Workspace: {name}',
+    workbenchStatusTerminals: forms({
+      one: '{count} terminal',
+      other: '{count} terminals',
+    }),
+    workbenchToggleSidebar: 'Toggle sidebar',
+    workbenchToggleRail: 'Toggle rail',
+    workbenchToggleTerminal: 'Toggle terminal panel',
+    workbenchDetachTerminal: 'Detach terminal',
+    workbenchDockTerminal: 'Dock terminal',
+    workbenchCollapseTerminal: 'Collapse into footer',
+    workbenchExpandTerminal: 'Expand terminal panel',
+    placementLabel: 'New windows open on',
+    placementNew: 'A new desktop',
+    placementCurrent: 'The current desktop',
+    placementAsk: 'Ask each time',
+    placementAskQuestion: 'Where should {app} open?',
+    keySwitch: 'Switch to desktop {n}',
+    keySend: 'Send the window to desktop {n}',
+    keyPreview: 'Preview desktop {n}',
+    keyAllDesktops: 'Show all desktops',
+    keyMerge: 'Merge desktop {n} into this desktop',
+    keyMergePicker: 'Choose desktops to merge',
+    keySendNew: 'Send the window to a new desktop',
+    keyPrevious: 'Previous desktop',
+    keyNext: 'Next desktop',
+    keyCycleNext: 'Switch to the next window',
+    keyCyclePrevious: 'Switch to the previous window',
+    keyFocusBar: 'Move focus into the bar',
+    panelTerminals: 'Terminals',
+    panelCollapsedPanels: 'Collapsed panels',
+    panelViews: 'Panel views',
+    panelSplitTerminal: 'Split terminal',
+    panelPin: 'Pin panel',
+    panelHide: 'Hide panel',
+    panelStop: 'Stop',
+    panelReadOnly: 'read-only',
+    panelFind: 'Find in terminal',
+    panelFindPlaceholder: 'Find',
+    panelFindNext: 'Next match',
+    panelFindPrevious: 'Previous match',
+    panelFindClose: 'Close find',
+    panelFindCase: 'Match case',
+    panelFindWord: 'Match whole word',
+    panelFindRegex: 'Use regular expression',
+    panelFindCount: '{current} of {total}',
+    panelFindNoResults: 'No results',
+    panelCloseRunning: 'This terminal may still be running a command. Close it anyway?',
+    panelCloseConfirm: 'Close',
+    panelCancel: 'Cancel',
+    panelRetry: 'Retry',
+    panelProblemLabel: '{severity}: {message} in {path} at line {line}',
+    panelOutputChannel: 'Output channel',
+    panelClearOutput: 'Clear output',
+    panelOutputTruncated: forms({
+      one: '{count} character truncated',
+      other: '{count} characters truncated',
+    }),
+    panelRegion: 'Bottom panel',
+    panelFloating: 'Floating panel',
+    panelOnTop: 'Keep on top',
+    panelSash: 'Pane divider',
+    panelResizeHandle: 'Resize the panel',
+    panelTerminalLoading: 'Loading the terminal…',
+    panelTerminalFailed: 'The terminal failed to load.',
+    panelTerminalCreateFailed: 'The terminal could not be started.',
+    panelTabExited: '{title}, exited with code {code}',
+    panelNoTerminals: 'No terminals are open.',
+    panelSeverity: { error: 'Error', warning: 'Warning', information: 'Information', hint: 'Hint' },
+  },
+
+  // M103 maker surfaces and guard: deferred readers retain the accepted wording.
+
+  referenceMakers:
+    'Review the exact payload behind one SHA-256 digest, then Send once or Reject. Enabling hardware needs the OS account check; Stop never does.',
+
+  // M103 Makers: detection, per-action approval and the shared editor/runtime surfaces.
+  makerDetectBuild: 'Build {target}',
+
+  makerDetectCheck: 'Check {target}',
+
+  makerDetectSimulate: 'Simulate {target}',
+
+  makerDetectPython: 'Check Python syntax',
+
+  makerDetectPresetsTitle: 'Suggested checks for this maker project',
+
+  makerDetectCloud: 'Wokwi uploads firmware to its cloud and requires your own token.',
+
+  makerDetectCircuitPy:
+    'This workspace is on a CIRCUITPY drive. Saving code can restart the board.',
+
+  makerDetectMachineConfig:
+    'Machine configuration detected. Review heater and travel limits before deploying changes.',
+
+  makerDetectBoardRequired: 'Choose a board target before adding an Arduino or Zephyr build check.',
+
+  makerTitle: 'Makers',
+
+  makerStopMachine: 'Stop machine',
+
+  makerMachineKeyPrompt: 'Machine API key (optional; stored only in SecretStorage)',
+
+  makerUnavailable: 'The maker host is unavailable. Check the local extension log.',
+
+  makerCompanionUnavailable:
+    'The maker panel cannot bind its reserved local ports. Close another maker panel and retry; Stop is still available.',
+
+  makerLaunchConnect: 'Open panel',
+
+  makerApprovalTitle: 'Approve hardware action',
+
+  makerSendOnce: 'Send once',
+
+  makerReject: 'Reject',
+
+  makerApprovalExpired: 'This approval expired. Request the action again.',
+
+  makerApprovalTargetChanged: 'The target changed. Review a new approval.',
+
+  makerPresenceReason: '{machine}: {action} (payload {digest})',
+
+  makerPresenceDenied: 'OS authentication was denied. Nothing was sent.',
+
+  makerPresenceUnavailable:
+    'OS authentication is unavailable. macOS and Windows need the native presence helper integration; Linux needs the maker polkit policy and a session agent. Stop remains available.',
+
+  makerPresenceConnect: 'Connect to device',
+
+  makerPresenceProgram: 'Program device',
+
+  makerPresenceActuate: 'Move, heat or power machine',
+
+  makerUnattendedDenied: 'Hardware requires an eligible interactive session and OS authentication.',
+
+  makerStopFailed: 'Stop failed — use the machine’s physical emergency stop now: {machine}.',
+
+  makerStopPhysicalRequired:
+    'Machine {machine} requires its physical emergency stop; software Stop is unavailable.',
+
+  makerTrustRequired: 'Trust this workspace before enabling hardware.',
+
+  makerSerialPythonMissing:
+    'Serial access needs Python 3 (python3) with the pyserial package, and no python3 was found on your PATH outside this workspace. Install Python 3 and run “python3 -m pip install pyserial”, then try again.',
+  makerSerialPythonSetMissing:
+    'The Python you set for serial access (museSpark.serialPythonPath, or serialPythonPath in the agent’s settings.json) is not the full path of a file that exists. Set it to the full path of a Python 3 with the pyserial package, or clear it to use python3 from your PATH.',
+  makerSerialPythonSetInWorkspace:
+    'The Python you set for serial access is inside this workspace, where a project could supply a program to run in its place. Set it to a Python outside the workspace, such as one in a virtual environment in your home folder.',
+
+  makerEnableHardware: 'Enable hardware for this workspace',
+  makerCliUsage:
+    'Maker hardware from the terminal: enable or disable hardware for a workspace, register and list machines, stop a machine, or open the maker panel. Machines add reads --registration and, with --key-stdin, the machine key from standard input. Physical actions ask for your operating-system sign-in and never run unattended.',
+
+  makerDisableHardware: 'Disable hardware for this workspace',
+
+  makerHardwareReason: 'Enter a reason for enabling hardware.',
+
+  makerSoftwareStopWarning:
+    'A software stop does not replace the machine’s physical emergency stop.',
+
+  makerResetWarning: 'Opening this port may reset the board.',
+
+  makerIdentityUnknown: 'Unknown device identity',
+
+  makerTargetLabel: 'Target',
+
+  makerPayloadLabel: 'Exact payload',
+
+  makerAnalysisLabel: 'Analysis',
+
+  makerDevicesTitle: 'Devices and machines',
+
+  makerAddMachine: 'Add machine',
+
+  makerMachineNamePrompt: 'Name for this machine',
+
+  makerMachineIdPrompt: 'Machine ID (letters, numbers and dashes)',
+
+  makerMachineEndpointPrompt: 'Machine address',
+
+  makerMachineAdded: 'Added machine {name}.',
+
+  makerAppKeysApprove: 'Approve {app} in OctoPrint: a browser dialog opened for this request.',
+
+  makerAppKeysDenied: 'The OctoPrint request was denied or timed out.',
+
+  makerAppKeysUnsupported:
+    'This OctoPrint has no application-keys plugin; enable it in OctoPrint and try again.',
+
+  makerRemoveMachine: 'Remove machine',
+
+  makerPlainHttpWarning: 'HTTP sends the machine key over the LAN without encryption.',
+
+  makerLimitsUnavailable: 'No safe limits are available. Only status and Stop work.',
+
+  makerNotHomed: 'Home the machine in its own controls before proposing motion.',
+
+  makerPhysicalStopRequired: 'Use the machine’s physical switch for an immediate stop.',
+
+  makerStartupMotion: 'The machine’s startup commands may cause motion.',
+
+  makerCncActuationDenied: 'CNC, laser and robot motion is unavailable. Read status or use Stop.',
+
+  makerBusy: 'This target is held by {holder}.',
+
+  makerOpenDeviceLog: 'Open device log',
+
+  makerDeviceLogPrivacy: 'The device log stays on this machine until you choose to share it.',
+
+  makerAuditUnrecorded: 'The action completed, but its device log could not be saved.',
+
+  makerSentOutcomeUnknown: 'The machine may have acted. Read its status before sending again.',
+
+  makerPreviewTitle: 'Maker preview',
+
+  makerPreviewWithdrawn: 'Preview changed — approval withdrawn; ask again',
+
+  makerMaximumTemperature: 'Maximum temperature: {temperature}',
+
+  makerMaximumFeed: 'Maximum feed: {feed}',
+
+  makerHardwareEnabled: 'Hardware enabled',
+
+  makerHardwareDisabled: 'Hardware disabled',
+
+  makerStopAll: 'Stop all machines',
+
+  makerStatusLabel: 'Status',
+
+  makerName: 'Name',
+
+  makerMachineId: 'Machine ID',
+
+  makerKind: 'Machine type',
+
+  makerCategory: 'Category',
+
+  makerReadPayload: 'Read payload',
+
+  makerCanonicalLegend: String.raw`Control pictures show control bytes; \xNN shows an escaped byte and \\ a literal backslash.`,
+
+  makerPayloadSearch: 'Search canonical payload',
+
+  makerFindNext: 'Find next',
+
+  makerClearSearch: 'Clear search',
+
+  makerLongSearch: forms({
+    one: 'Showing {shown} of {count} search character. Clear to edit; search uses the whole query.',
+    other:
+      'Showing the first {shown} of {count} search characters. Clear to edit; search uses the whole query.',
+  }),
+
+  makerNextHighlight: 'Next highlight',
+
+  makerHighlightPosition: 'Highlight {current} of {count}',
+
+  makerHighlightLine: 'Line {line}',
+
+  makerAcknowledgeDangers: 'I acknowledge all highlighted dangers.',
+
+  makerConfirmSummaryDigest: 'I confirm the summary and this exact payload digest.',
+
+  makerPayloadEndReached: 'Payload end reached.',
+
+  makerScrollPayloadEnd: 'Scroll the payload to its end before approving.',
+
+  makerSummaryUnknown: 'Not known',
+
+  makerTemperatureSettings: forms({
+    one: 'Temperature setting ({shown}/{count}): {temperatures}. Maximum: {maximum}.',
+    other:
+      'Temperature settings (first {shown} of {count} distinct): {temperatures}. Maximum: {maximum}.',
+  }),
+
+  makerDangerTemperature: 'A temperature exceeds a safe limit, or its limit is unknown.',
+
+  makerDangerTravel: 'Motion exceeds travel limits, or its bounds are unknown.',
+
+  makerDangerSafety: 'A command disables a safety check.',
+
+  makerDangerUnknown: 'A command or its effects could not be fully analysed.',
+
+  makerPayloadSize: 'Outgoing size: {size}; lines: {lines}',
+
+  makerDigestLabel: 'Payload SHA-256',
+
+  makerEntryPoint: 'Entry point',
+
+  makerFirmwareSizeNotice:
+    'This size covers outgoing bytes. A command referring to a firmware file does not reveal that file’s size or entry point.',
+
+  makerFan: 'Maximum fan setting',
+
+  makerEstimatedTime: 'Estimated time',
+
+  makerTravelSummary: 'Travel extents (mm)',
+
+  makerLoadFailed: 'Maker view could not load. Stop remains available.',
+
+  makerRetry: 'Retry',
+
+  makerCategoryPrinter: '3D printer',
+
+  makerCategoryCnc: 'CNC machine',
+
+  makerCategoryLaser: 'Laser machine',
+
+  makerCategoryRobot: 'Robot',
+
+  makerEndpoint: 'Address or port',
+
+  makerLimitsTitle: 'User limits',
+
+  makerTravelMin: 'Minimum {axis} (mm)',
+
+  makerTravelMax: 'Maximum {axis} (mm)',
+
+  makerFeed: 'Feed limit (mm/min)',
+
+  makerExtruder: 'Extruder limit (°C)',
+
+  makerBed: 'Bed limit (°C)',
+
+  makerInvalidInput: 'Check the entries and required limits.',
+
+  makerBaud: 'Baud rate',
+
+  makerDuration: 'Read duration (ms)',
+
+  makerPayloadHex: 'Bytes (hex)',
+
+  makerReadSerial: 'Request serial read',
+
+  makerWriteSerial: 'Request serial write',
+
+  makerEmptyLog: 'No device actions recorded.',
+
+  makerPreviewUnavailable: 'Preview unavailable. Check the artifact and WebGL support.',
+
+  makerRotateLeft: 'Rotate left',
+
+  makerRotateRight: 'Rotate right',
+
+  makerZoomIn: 'Zoom in',
+
+  makerZoomOut: 'Zoom out',
+
+  makerResetView: 'Reset view',
+
+  makerDeviceCount: forms({ one: '{count} device', other: '{count} devices' }),
+
+  // Local editor verification (M103 A).
+  jsonExpectedComma: 'Expected comma',
+
+  jsonInvalidSyntax: 'Invalid JSON syntax',
+
+  jsonInvalidSetting: 'Invalid value for {setting}',
+
+  jsonVerificationUnavailable: 'Editor verification is unavailable.',
+
+  browserDevOriginAllow: 'Allow this dev origin',
+
+  browserDevOriginConsent:
+    'Allow browser checks to reach {origin}? Confirm only a development server you control. Printer and CNC interfaces are always refused. This permission stays on this machine until you remove the origin from your user settings.',
+
+  // Shared with the hardware Muse Code Modes menu; retain in browser fallback.
+  hardwareBindingUnavailable:
+    'This device adapter cannot verify the approved target at process start. Nothing was sent. Use the Model API backend for hardware commands.',
+  // M111 lane ED (D91.14): the shared editor group's words. The find and
+  // replace entries are CodeMirror's panel phrases; `$` in the two
+  // replaced-count strings is CodeMirror's own placeholder, kept as is.
+  editorGroup: {
+    tabs: 'Editors',
+    tabsInGroup: 'Editors, group {group}',
+    closeTab: 'Close {title}',
+    tabUnsaved: '{title}, unsaved changes',
+    tabPreview: '{title}, preview',
+    tabPinned: '{title}, pinned',
+    tabPinnedUnsaved: '{title}, pinned, unsaved changes',
+    pinTab: 'Pin tab',
+    unpinTab: 'Unpin tab',
+    keepTabOpen: 'Keep tab open',
+    closeOtherTabs: 'Close other tabs',
+    closeUnpinnedTabs: 'Close unpinned tabs',
+    splitRight: 'Split editor right',
+    splitDown: 'Split editor down',
+    moreActions: 'More editor actions',
+    breadcrumbs: 'Breadcrumbs',
+    language: 'Language',
+    plainText: 'Plain text',
+    languageFailed:
+      'The {language} language could not load. The file stays editable as plain text.',
+    minimap: 'Minimap',
+    findLabel: 'Find',
+    replaceLabel: 'Replace',
+    replaceOne: 'Replace',
+    replaceAll: 'Replace all',
+    nextMatch: 'Next',
+    previousMatch: 'Previous',
+    selectAllMatches: 'All',
+    closePanel: 'Close',
+    matchCase: 'Match case',
+    byWord: 'Whole word',
+    regexp: 'Regular expression',
+    goToLine: 'Go to line',
+    go: 'Go',
+    currentMatch: 'Current match',
+    onLine: 'on line',
+    replacedMatches: 'Replaced $ matches',
+    replacedMatchOnLine: 'Replaced match on line $',
+    noFileOpen: 'No file is open. Choose a file to start editing.',
+    lineColumn: 'Line {line}, column {column}',
+    previewSize: 'Preview size',
+    devicePhone: 'Phone',
+    deviceTablet: 'Tablet',
+    deviceLaptop: 'Laptop',
+    deviceDesktop: 'Desktop',
+    loading: 'Loading editor',
+  },
+  settingsSystem: {
+    title: 'Settings',
+    navAppearance: 'Appearance',
+    navDisplays: 'Displays',
+    navSound: 'Sound',
+    navNetwork: 'Network',
+    navBluetooth: 'Bluetooth',
+    navCellular: 'Cellular',
+    navPower: 'Power and sleep',
+    navPrinters: 'Printers',
+    navStorage: 'Storage',
+    navDateTime: 'Date and time',
+    navLocale: 'Language and region',
+    loading: 'Loading…',
+    loadFailed: 'These settings could not be loaded (code {code}).',
+    applyFailed: 'The change did not apply (code {code}).',
+    retry: 'Try again',
+    unavailableTitle: 'System service unavailable',
+    unavailableDetail: 'Settings needs the system service, which is not answering.',
+    confirmTitle: 'Apply this change?',
+    confirmApply: 'Apply change',
+    apply: 'Apply',
+    on: 'On',
+    off: 'Off',
+    defaultBadge: 'Default',
+    useAsDefault: 'Use as default',
+    disconnected: 'Disconnected',
+    appearanceTheme: 'Theme',
+    appearanceThemeSystem: 'Follow system',
+    appearanceThemeLight: 'Light',
+    appearanceThemeDark: 'Dark',
+    appearanceThemeHcLight: 'High contrast (light)',
+    appearanceThemeHcDark: 'High contrast (dark)',
+    appearanceThemeNote: 'Follow system uses the system appearance.',
+    appearanceConfirm: 'Change the theme to {theme}?',
+    displaysOutputs: 'Displays',
+    displaysNoOutputs: 'No displays were found.',
+    displaysEnabled: 'Use this display',
+    displaysPrimary: 'Main display',
+    displaysResolution: 'Resolution',
+    displaysResolutionValue: '{width} × {height}',
+    displaysRefresh: 'Refresh rate',
+    displaysRefreshHz: '{rate} Hz',
+    displaysScale: 'Scale',
+    displaysBrightness: 'Brightness',
+    displaysConfirm: 'Change the settings of {name}?',
+    soundOutputs: 'Output',
+    soundInputs: 'Input',
+    soundNoDevices: 'No sound devices were found.',
+    soundVolume: 'Volume',
+    soundMute: 'Mute',
+    soundConfirmVolume: 'Set the volume of {name} to {volume}?',
+    soundConfirmMute: 'Mute {name}?',
+    soundConfirmUnmute: 'Unmute {name}?',
+    soundConfirmDefault: 'Use {name} as the default {direction}?',
+    networkWifi: 'Wi-Fi',
+    networkWired: 'Wired',
+    networkVpn: 'VPN',
+    networkWifiNetworks: 'Networks',
+    networkNoNetworks: 'No networks were found.',
+    networkConnected: 'Connected',
+    networkSecured: 'Secured',
+    networkForget: 'Forget',
+    networkDisconnect: 'Disconnect',
+    networkConnectTo: 'Connect to {ssid}',
+    networkConfirmWifiOn: 'Turn Wi-Fi on?',
+    networkConfirmWifiOff: 'Turn Wi-Fi off?',
+    networkConfirmDisconnect: 'Disconnect from {ssid}?',
+    networkConfirmForget: 'Forget {ssid}?',
+    networkConfirmVpnOn: 'Connect to {name}?',
+    networkConfirmVpnOff: 'Disconnect from {name}?',
+    networkNoVpn: 'No VPN connections are set up.',
+    bluetoothDevices: 'Devices',
+    bluetoothNoDevices: 'No devices were found.',
+    bluetoothPair: 'Pair',
+    bluetoothDisconnect: 'Disconnect',
+    bluetoothRemove: 'Remove',
+    bluetoothPasskeyNote: 'Check that this code matches the one shown on {name}, then confirm.',
+    bluetoothConfirmConnect: 'Connect to {name}?',
+    bluetoothConfirmDisconnect: 'Disconnect from {name}?',
+    bluetoothConfirmRemove: 'Remove {name}?',
+    bluetoothConfirmOn: 'Turn Bluetooth on?',
+    bluetoothConfirmOff: 'Turn Bluetooth off?',
+    bluetoothKindAudio: 'Audio',
+    bluetoothKindInput: 'Input device',
+    bluetoothKindPhone: 'Phone',
+    bluetoothKindComputer: 'Computer',
+    bluetoothKindOther: 'Other',
+    cellularStatus: 'Status',
+    cellularOperator: 'Network',
+    cellularTechnology: 'Technology',
+    cellularSignal: 'Signal',
+    cellularMobileData: 'Mobile data',
+    cellularNoModem: 'This machine has no cellular modem.',
+    cellularConfirmOn: 'Turn mobile data on?',
+    cellularConfirmOff: 'Turn mobile data off?',
+    cellularConfirmConnect: 'Connect mobile data?',
+    cellularConfirmDisconnect: 'Disconnect mobile data?',
+    powerBattery: 'Battery',
+    powerNoBattery: 'This machine has no battery.',
+    powerTimeLeft: 'Time left',
+    powerBatteryCharging: 'Charging',
+    powerBatteryDischarging: 'Discharging',
+    powerBatteryFull: 'Full',
+    powerBatteryEmpty: 'Empty',
+    powerBatteryUnknown: 'Unknown',
+    powerProfile: 'Power mode',
+    powerProfileSaver: 'Power saver',
+    powerProfileBalanced: 'Balanced',
+    powerProfilePerformance: 'Performance',
+    powerDisplayOff: 'Turn the display off after',
+    powerSleep: 'Sleep after',
+    powerTimeoutMinutes: forms({ one: '{count} minute', other: '{count} minutes' }),
+    powerTimeoutNever: 'Never',
+    powerTimersTitle: 'Sleep timers',
+    powerLid: 'When the lid closes',
+    powerLidLock: 'Lock',
+    powerLidNothing: 'Do nothing',
+    powerLidTitle: 'Lid and power button',
+    powerButton: 'When the power button is pressed',
+    powerButtonPrompt: 'Ask what to do',
+    powerButtonShutdown: 'Shut down',
+    powerActionSleep: 'Sleep',
+    powerConfirmProfile: 'Change the power mode to {profile}?',
+    powerConfirmTimeouts: 'Change when the display turns off and the machine sleeps?',
+    powerConfirmActions: 'Change what the lid and power button do?',
+    printersList: 'Printers',
+    printersNoPrinters: 'No printers were found.',
+    printersAdd: 'Add printer',
+    printersUri: 'Printer address',
+    printersConfirmAdd: 'Add the printer at {uri}?',
+    printersConfirmDefault: 'Use {name} as the default printer?',
+    printersConfirmRemove: 'Remove the printer {name}?',
+    printersRemove: 'Remove',
+    printersIdle: 'Idle',
+    printersPrinting: 'Printing',
+    printersOffline: 'Offline',
+    printersError: 'Error',
+    storageVolumes: 'Volumes',
+    storageNoVolumes: 'No volumes were found.',
+    storageUsedOf: '{used} of {total}',
+    storageRemovable: 'Removable',
+    storageEject: 'Eject',
+    storageConfirmEject: 'Eject {name}?',
+    datetimeAutomatic: 'Set automatically',
+    datetimeTimezone: 'Time zone',
+    datetimeCurrent: 'Current time',
+    datetimeSetManually: 'Set the date and time',
+    datetimeDate: 'Date',
+    datetimeTime: 'Time',
+    datetimeConfirmAutoOn: 'Set the time automatically?',
+    datetimeConfirmAutoOff: 'Set the time by hand?',
+    datetimeConfirmTimezone: 'Change the time zone to {zone}?',
+    datetimeConfirmManual: 'Set the date and time to {when}?',
+    localeLanguage: 'Language',
+    localeRegion: 'Region',
+    localeNote: 'Language and region apply when you sign in again.',
+    localeConfirm: 'Change the language and region?',
   },
 }
 

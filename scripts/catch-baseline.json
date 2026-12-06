@@ -3,28 +3,28 @@
   "counts": {
     "acp": {
       "SWALLOW": 0,
-      "GENERIC": 19,
+      "GENERIC": 15,
       "CLEANUP": 8
     },
     "core": {
-      "SWALLOW": 72,
-      "GENERIC": 267,
-      "CLEANUP": 235
+      "SWALLOW": 64,
+      "GENERIC": 239,
+      "CLEANUP": 236
     },
     "host": {
-      "SWALLOW": 19,
-      "GENERIC": 113,
+      "SWALLOW": 18,
+      "GENERIC": 91,
       "CLEANUP": 90
     },
     "root": {
       "SWALLOW": 1,
       "GENERIC": 0,
-      "CLEANUP": 2
+      "CLEANUP": 1
     },
     "runtime": {
-      "SWALLOW": 34,
-      "GENERIC": 203,
-      "CLEANUP": 125
+      "SWALLOW": 26,
+      "GENERIC": 167,
+      "CLEANUP": 130
     },
     "shared": {
       "SWALLOW": 0,
@@ -85,21 +85,6 @@
     },
     {
       "file": "src/acp/agent.ts",
-      "identity": "440978b7ea9021a10fce0cb202456f12119a356909ef9c217110dd0b4272afe8",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/acp/agent.ts",
-      "identity": "c473bf8024c6695b09c5e9b4c525bffc1b29091292c01f6e556e4412af36fa57",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/acp/agent.ts",
-      "identity": "06637dd7070844cd33720e3af981d72a84796b1b98cdb105fe97155cb7f57dc0",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/acp/agent.ts",
       "identity": "8b981973e50a8300cecb27f2d6d4e0c0a677467c16ee54677e792b5046c95e92",
       "class": "CLEANUP"
     },
@@ -115,7 +100,7 @@
     },
     {
       "file": "src/acp/estimate.ts",
-      "identity": "05b544bb9b2dc0acb1d8299a6f6e728461ad69a1bef988c2292d4b27622217e5",
+      "identity": "97060229b48e6b2baa7df5dc6775b7897afd215045811a293fcb6152a2d0c094",
       "class": "GENERIC"
     },
     {
@@ -154,11 +139,6 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/acp/reports.ts",
-      "identity": "be89ffbcde3c45b9ab8010a8f60a072ca1f5eb0082edd4cfd9eeb56052184722",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/acp/uploads.ts",
       "identity": "d752d754b0663a9ca2fd021d1b22877edd4e1ba2919df13a4d1b4a80653c36ae",
       "class": "GENERIC"
@@ -176,11 +156,6 @@
     {
       "file": "src/core/accounts/confirmations.ts",
       "identity": "4f71aa82bf3c31955ba71046b0e78dd054ff3d9060d622a775e6ee05385b8be2",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/accounts/pool.ts",
-      "identity": "336aa5d91bbabd7c31495d4867656bd0adc458620ea66ef56bb0dbf5c7ce11da",
       "class": "CLEANUP"
     },
     {
@@ -237,16 +212,6 @@
       "file": "src/core/backends/modelapi/extensionHooks.ts",
       "identity": "9e51137dfe4ae4e26611a18ca954a35dd52afeef1bfe2fc3eb9a48ff7634fde7",
       "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/backends/modelapi/files.ts",
-      "identity": "0dfd5ef7eab0f0feb69c725aa8a2c56ad83ee70ca0cb825922021ecdb9e4211c",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/files.ts",
-      "identity": "931c5e64f0763946b2c0fd147e55fda783844b4bfd43f0ba3c7dbc83fa509ca1",
-      "class": "GENERIC"
     },
     {
       "file": "src/core/backends/modelapi/files.ts",
@@ -405,22 +370,7 @@
     },
     {
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "640478d14d1c22b09ee842106cd12c8c7a5f48038f192ca065ae1e3ee5891c4b",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "ad267faca8a50582d61962848d22c579cf78b872def16551e560b8e63a61be84",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
       "identity": "82b9ca17b5d5444bee3bb35dff04fb6ac1f82b60496a82c2810e93c93b9004b4",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "1cf9d6fe8a53cbc9913fa4b7bec6ba1dacc7f7cfe4ad558867a2ca69b0ad57ec",
       "class": "GENERIC"
     },
     {
@@ -447,11 +397,6 @@
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
       "identity": "d6763b4221ec2fd61a9c954599ef6bf30f851c4c70f9103b74908419dc6fe86a",
       "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "c5cb218535b1687017c7bb939f4300093359a2ebf27c825e27ef9f3c5cfb438b",
-      "class": "GENERIC"
     },
     {
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
@@ -485,11 +430,6 @@
     },
     {
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "7d7b6221c4c96e15e9918cabbf70b52097102613efe039f959e2d5a169c4eb4b",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
       "identity": "6c12fdcd8e0bcbaf18ccb61c0d28bd4eb1a18cdf1636f52a6da408fc053b1213",
       "class": "GENERIC"
     },
@@ -515,11 +455,6 @@
     },
     {
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "18b7d6d6f910e23a06997c0711b5352dbcd53540e391c5a1b8a1d992f2f087da",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
       "identity": "615cbea78a2d39e53e6a94888aac90f142e45e971377c5cfdbdbe266277991c8",
       "class": "CLEANUP"
     },
@@ -530,17 +465,12 @@
     },
     {
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "44af09bd4a80d9e8210afce28ef4ea0d92ece75717253562eb4c95163a20f969",
+      "identity": "95c1eb414b5c0f26f3f2d77aa15ee33a8c290c1bc7849a40d2406dc46c52b441",
       "class": "GENERIC"
     },
     {
       "file": "src/core/backends/modelapi/ModelApiHost.ts",
       "identity": "fa29de0212c232949cb97315a49abf70afdb2f2ca0055f9e9b3a602ba186a534",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/ModelApiHost.ts",
-      "identity": "9063d0e82477e42e271745fefb13dbdad91fda680398ef5d5043896ca41234ac",
       "class": "GENERIC"
     },
     {
@@ -624,16 +554,6 @@
       "class": "SWALLOW"
     },
     {
-      "file": "src/core/backends/modelapi/providerClient.ts",
-      "identity": "4e4d0d7a049e91ccb27d65daaf39d24093d7d3607cc953fdf93417c490f9829a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/repeatGuard.ts",
-      "identity": "fb554a3d3fb8eedf18f413ead912602183068b78dc32ff5dd3e2844dcc9159da",
-      "class": "CLEANUP"
-    },
-    {
       "file": "src/core/backends/modelapi/reviewerEntry.ts",
       "identity": "cf6538eb0d3e0f3b671385bd6dcfa6bb1338bdabff7ce803c2cc7711324d444e",
       "class": "GENERIC"
@@ -680,16 +600,6 @@
     },
     {
       "file": "src/core/backends/modelapi/tools.ts",
-      "identity": "8f91c20d53f46a974ad10ef253ee1eabbafd7ab2483ac90247d67da466189244",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/tools.ts",
-      "identity": "7555d6fd295eb348e0b2c6f75fc99a9d2ed1ff164698a52078072e0c631ced05",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/backends/modelapi/tools.ts",
       "identity": "a3358be6f5fbe5ba81fb0dc7129c99fcaa6d65764ef0e2dcb511ebf205d8b283",
       "class": "GENERIC"
     },
@@ -720,22 +630,17 @@
     },
     {
       "file": "src/core/backends/modelapi/transport.ts",
-      "identity": "a372d149b37276c90d55a89a451aaf3535e03696304dc5d5aff605d6d42ba20f",
+      "identity": "98d09feb6f4006e17800ed81cd5c77576a4ef25283a10505769579422e2af7de",
       "class": "GENERIC"
     },
     {
       "file": "src/core/backends/musecode/approvalModesEntry.ts",
-      "identity": "7c5a2bff89e5e7c5550ee85e56c443addc62fce767d491b492e43ce143024454",
+      "identity": "905e5a1edcdf9d7d143eea1d69ac6924bbbb835927885a3e0df5468b05feb508",
       "class": "GENERIC"
     },
     {
       "file": "src/core/backends/musecode/approvalModesEntry.ts",
       "identity": "a9fd6d640864051876c776e9199e22678b20b3a6ef6deb16d3259b59c2aa1ffd",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/bestOfN/bestOfNRunner.ts",
-      "identity": "3e42f25d677feb4c9079bb245842d799fde96179628569c00fbce32606ef0aec",
       "class": "GENERIC"
     },
     {
@@ -792,16 +697,6 @@
       "file": "src/core/browser/checkProxy.ts",
       "identity": "b64d2563cd86ae07e7b3c40b7791fd0a50f16aa8a60e767b05f8d363bc8462ca",
       "class": "GENERIC"
-    },
-    {
-      "file": "src/core/browser/checkProxy.ts",
-      "identity": "d2b0380a2b62e05a222e0c20cdeab8292f00cf6835f5c971b3bbf7439702bba4",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/browser/checkProxy.ts",
-      "identity": "bb9d5e3fb0a32f43e2975c84b747bd3902748d05f4ec5c5817424da78a1d00bd",
-      "class": "SWALLOW"
     },
     {
       "file": "src/core/browser/pageCheck.ts",
@@ -1145,11 +1040,6 @@
     },
     {
       "file": "src/core/judge/fast/inspectExec.ts",
-      "identity": "1d0f5951640504bbce3a687df271b04a88829b85fa2b6925098f57a5002c46d4",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/judge/fast/inspectExec.ts",
       "identity": "0338f031d0527e314c7420c043e10a915c5dab4d854eb193b75ffcc3875c1780",
       "class": "GENERIC"
     },
@@ -1161,21 +1051,6 @@
     {
       "file": "src/core/judge/fast/inspectExec.ts",
       "identity": "41e2752639b5534dfa879f71609db8fe1f3fd06ca633096fd4cc7741f5c5d014",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/judge/same/batches.ts",
-      "identity": "ea9c481bd1fb7f2a7fa009ea2e4643a20e972527539ee9dfba51e40cac98f6e7",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/judge/same/scheduler.ts",
-      "identity": "48c5ce7f1c8a524379b8ce659429eafc53088e4f8616d5897ca4c0ed55596a4b",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/judge/use.ts",
-      "identity": "df4bff919899812ecba0ce6bd6e1ef041256b7d54276db5cc91e1017ed36af03",
       "class": "GENERIC"
     },
     {
@@ -1250,7 +1125,7 @@
     },
     {
       "file": "src/core/locks/fileLease.ts",
-      "identity": "40b9b3bce53b24b176985ae352411ec869974b759b1c314e418f4a7d63014167",
+      "identity": "5623ed97fb839594c584e35095c73a286b9c08ad07d5ddf2db254cdad0b2b272",
       "class": "GENERIC"
     },
     {
@@ -1310,7 +1185,7 @@
     },
     {
       "file": "src/core/locks/processOwner.ts",
-      "identity": "6443e8862d74c7379423bc97129281664a10cddc2f095307da71276a9a922fee",
+      "identity": "068269d77e8e9cbc348ccea1b31d2a227b5f4776af83d5e7add19a2936ee1e5d",
       "class": "CLEANUP"
     },
     {
@@ -1389,8 +1264,18 @@
       "class": "GENERIC"
     },
     {
+      "file": "src/core/media/record/latest.ts",
+      "identity": "d68e351e6e2ab52123f30be546499b709be00fad2297219248fbf5a44d6e995a",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/media/record/latest.ts",
+      "identity": "b8b5f8650d20653d724778fe0e845cdd1d2daf2752d42ad04a8f99173f5b9a69",
+      "class": "GENERIC"
+    },
+    {
       "file": "src/core/media/record/linux.ts",
-      "identity": "f2640c3f81ad6c8ca55c1bb2c2dc96f68e30943ecb64ffb6b8b8943214d64da9",
+      "identity": "d255ba495e71adab0a3d848b030bb61250fe84d9757ddb29cf5f65907204a686",
       "class": "GENERIC"
     },
     {
@@ -1400,7 +1285,7 @@
     },
     {
       "file": "src/core/media/record/linux.ts",
-      "identity": "6aaf525ac1457cd464203a25cac372f272d10dbeb499e47e96371540b013f66c",
+      "identity": "94a0eb61e9c40f305d50dea48ea08445674ad6ceda85d57dfd802ad7b7538fc7",
       "class": "GENERIC"
     },
     {
@@ -1425,7 +1310,7 @@
     },
     {
       "file": "src/core/media/record/linux.ts",
-      "identity": "8d034f58d592a16b18428c9f6bc15be617057985ea0e2293574e4c63b485991c",
+      "identity": "f4de4b7af43452645e0d621c777a7a25fa2e00d982c424e5a414d62a084acaf4",
       "class": "CLEANUP"
     },
     {
@@ -1444,33 +1329,13 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/core/media/record/linux.ts",
-      "identity": "d68e351e6e2ab52123f30be546499b709be00fad2297219248fbf5a44d6e995a",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/media/record/linux.ts",
-      "identity": "6ae5633131b9d5cc76e549fedea0b786307371b44eff6c3c9342ce7ca2adc0a5",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/media/record/macos.ts",
-      "identity": "aad2d570de4f070a9ec0418d153af3276cea5b8ead74ed93e39c44d79d830dfd",
-      "class": "SWALLOW"
-    },
-    {
       "file": "src/core/media/record/macos.ts",
       "identity": "f38b0ac9f66599fd839d33d47c038888acc4c4ce3fc452394974a45e71e2909e",
       "class": "SWALLOW"
     },
     {
       "file": "src/core/media/record/macos.ts",
-      "identity": "4d49ad56b8482e8762a4b0865ebe0d8853ed9d5fa757789d022de477c23f9d0d",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/media/record/macos.ts",
-      "identity": "b501fdb488334a158db7e176e7a8df56df15fa26be51b8881479146a2411b271",
+      "identity": "c194161dbb24013322ddaae4d8bb7b837a78ce24fa31ba5808667747dc401cad",
       "class": "GENERIC"
     },
     {
@@ -1490,7 +1355,7 @@
     },
     {
       "file": "src/core/media/record/macos.ts",
-      "identity": "5ff86731462feb721d1fbfc3fa4b09e7559df5fbca1d6be11c407195067a3336",
+      "identity": "4d7545d92c2a3162e0d7806d51d8920dfc1f7bdcb9e801619a56eb4dd8de1519",
       "class": "CLEANUP"
     },
     {
@@ -1530,7 +1395,7 @@
     },
     {
       "file": "src/core/media/record/windows.ts",
-      "identity": "84ee34f52631c09e87d0317dbd3e11dc28501a23d2c473b9b032e3829b999c5f",
+      "identity": "682b8ef745d0658b196c652a9d8acf01da570c799025c9185b0a40d3ae32debf",
       "class": "GENERIC"
     },
     {
@@ -1610,7 +1475,7 @@
     },
     {
       "file": "src/core/orchestration/playbook/outcomes.ts",
-      "identity": "34cc5e71341fbe7007a18c0ced29b56929354c6f16031373922b914460123289",
+      "identity": "c25bb4c6fe58a50bbef0ad9b0e22b82591e347a046333813ba81ed5f47bf10b0",
       "class": "GENERIC"
     },
     {
@@ -1647,11 +1512,6 @@
       "file": "src/core/orchestration/playbookIntegration.ts",
       "identity": "6576e5935d9a2cc0fe1183a21a6bc62029b33f84d0e2e41c417f4533b585ec1f",
       "class": "GENERIC"
-    },
-    {
-      "file": "src/core/paid/paidConsent.ts",
-      "identity": "34d3ad6b4d97f080b16c8640497bb3ac4f12c467dffe1f4ccd6525acdaadc6fa",
-      "class": "CLEANUP"
     },
     {
       "file": "src/core/pathIdentity.ts",
@@ -1695,11 +1555,6 @@
     },
     {
       "file": "src/core/providers/configured.ts",
-      "identity": "4df3a5eff00461cea7083bd8d61b962c5dad6d98599c007ccb2b5b7b75049967",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/providers/configured.ts",
       "identity": "e2abfacbdd1c65a40309eb1a13d6514ab56661f01f2af06ee6011bd8007547d8",
       "class": "GENERIC"
     },
@@ -1720,11 +1575,6 @@
     },
     {
       "file": "src/core/providers/configured.ts",
-      "identity": "7f364c109205b4aecf39d6592cb3318728da49174601f58ebf4bb1e545862da9",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/providers/configured.ts",
       "identity": "14bfcc2f1a4eac402e2c4262338eadaa8985a26734a347ca360a449b75acfa91",
       "class": "GENERIC"
     },
@@ -1737,21 +1587,6 @@
       "file": "src/core/providers/providersFile.ts",
       "identity": "a18a77269a33bcebe34abf0f784c7909addfac43b8b1110fd8af299bf5946527",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/providers/subscriptions/chatgpt.ts",
-      "identity": "8dc2b91469c546face0d6e2ffd81d65b813c1f0e910773a8f537a8da50c57dac",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/providers/subscriptions/chatgpt.ts",
-      "identity": "c81997a0bee51522b46c8dd82e5af61f941cc8d7174b98709112bb6bb55b778a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/providers/subscriptions/chatgpt.ts",
-      "identity": "3caf2ceee86701aeade4df474269650377a60007f6f3be1bb88dc3a636095772",
-      "class": "GENERIC"
     },
     {
       "file": "src/core/providers/subscriptions/chatgpt.ts",
@@ -1779,18 +1614,13 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/core/providers/subscriptions/registry.ts",
-      "identity": "1caa30864940acf94e7fc433d4296bd8ba820d3919b38d9c5cfd79c505a6532a",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/core/questions/registry.ts",
       "identity": "30f988f6494e26a79b0b862316ea02a1d1592ba0150957e5fc8784d6bda220be",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/reporting/checkRuns.ts",
-      "identity": "d63887da0094e2797566c223926514e41fe088e48520c0965ac8137c9deb30d6",
+      "identity": "904db69647974efe484b2e16ad68de7950f1f540387a08ac25c0333b6b43e42d",
       "class": "GENERIC"
     },
     {
@@ -1964,23 +1794,8 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/core/reporting/sources/keybindings.ts",
-      "identity": "11506ba565544ad2031716fdb2d8d99ca9d1aaccbccf5531a4fe6acde5e8bcfa",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/core/reporting/sources/local.ts",
       "identity": "934057e6f039c92f885c48d39e9ef98ede7fca4d2af12f2985a9d27d20b469a9",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/reporting/sources/local.ts",
-      "identity": "c99b116868cd93c12568ee1fedff4d4069383c03c1bab203685a9442ffb0aae0",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/reporting/sources/local.ts",
-      "identity": "0a8574e48de5320c3db87fd566bad925b63f478b85c4a4d8040e4567be0187cd",
       "class": "CLEANUP"
     },
     {
@@ -2044,16 +1859,6 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/core/resources/admission.ts",
-      "identity": "5faff100671d895c5c1d709c4fad955931ae66bd346bc6ee52df7691061ae72a",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/resources/admission.ts",
-      "identity": "84ed730e1bf945f7702887e42afe9820da0d94987b80251da965db57089c0e70",
-      "class": "SWALLOW"
-    },
-    {
       "file": "src/core/resources/commands.ts",
       "identity": "18f5262bab24b2dc4247c9a0cc3ebd790149c71425517cd04aea102313389bf3",
       "class": "GENERIC"
@@ -2062,6 +1867,16 @@
       "file": "src/core/resources/commands.ts",
       "identity": "b2606807da49979388f97c441b605a171b800a01817f29a3a57c2e6d97aa87ec",
       "class": "GENERIC"
+    },
+    {
+      "file": "src/core/resources/commands.ts",
+      "identity": "82f8abd94d586dbd96cad5f76ec50b32c521e5562375d86f21d3da5be80b55cd",
+      "class": "SWALLOW"
+    },
+    {
+      "file": "src/core/resources/commands.ts",
+      "identity": "2037873e705fbf6ae118e5a70fd348a40c5e2c27f354817a5c5d2c43679bc412",
+      "class": "CLEANUP"
     },
     {
       "file": "src/core/resources/createdRegistry.ts",
@@ -2094,39 +1909,14 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/core/resources/events.ts",
-      "identity": "deeabc9abaf6cd4ff6fd48a981401300f3d3c1db4bfff882533829938da765c6",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/core/resources/governor.ts",
       "identity": "382b1f750ae6c83dba8097d7e6460db78e1d6feeb6d8190e520ad88afde58532",
       "class": "GENERIC"
     },
     {
-      "file": "src/core/resources/governor.ts",
-      "identity": "fa9fee15665abf0cf1c134090f9c7aa75c50f697fc5fc2a07eab40a8b685c425",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/resources/launchHost.ts",
-      "identity": "ff610b453a3cc03b72a4ba9aa3eaefe043324ea1b176b742498de79a4475e349",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/resources/launchHost.ts",
-      "identity": "8a6ad18eeab72f85281461523fc85cc06a9e13a46321b21bf6428be7fc4019a3",
-      "class": "SWALLOW"
-    },
-    {
       "file": "src/core/resources/launchHost.ts",
       "identity": "6f7ac960544fa23dbb29a1914a9f146f03770ada0f8169286507db15f825742e",
       "class": "SWALLOW"
-    },
-    {
-      "file": "src/core/resources/launchHost.ts",
-      "identity": "c688656c4df31ec42b88f4ba374ddffc83e9a3b20500613a70f89436d6767629",
-      "class": "GENERIC"
     },
     {
       "file": "src/core/resources/launchHost.ts",
@@ -2165,22 +1955,7 @@
     },
     {
       "file": "src/core/resources/queue.ts",
-      "identity": "8a7a25162489ab49c90b54f17e67c4ba3833c6394a259f28fa855c128ba9dc58",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/resources/relocate.ts",
-      "identity": "d406c48c222b9c2a47e12e50af67aaf441b5977562ac56ca2e3e7e2e7b33bc7a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/resources/relocate.ts",
-      "identity": "2814b0b45f842e596d3c110471ac04cb45b1c1a6d8a64f022b54d63c2d5bd78a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/resources/relocate.ts",
-      "identity": "c794c12846b0c436e96feb8c214da6861034657f5f0b7feebe99a517649c0f77",
+      "identity": "17c532919ad0b177b3fd2a7b9b50589eb18b6debc873c7ccb231ad94e3d50514",
       "class": "GENERIC"
     },
     {
@@ -2245,12 +2020,12 @@
     },
     {
       "file": "src/core/resources/trees/windows.ts",
-      "identity": "903adabdb8fb891b31a886e265b4de24d8c6a62ba2bfcdbe67c96976cc6a7915",
+      "identity": "275d948cfc257b9954a8bce8ad9903a4262418794f4dde74307b47ebb264ed2c",
       "class": "SWALLOW"
     },
     {
       "file": "src/core/resources/trees/windows.ts",
-      "identity": "4fc675a534b04f2d388d08436438502126ec7da314ecda9c050483d48d7fe4e6",
+      "identity": "fe32e037d4f2ff7c831442b6a73536a5c10d12cd0c040e957c3e72ef6b2daf82",
       "class": "GENERIC"
     },
     {
@@ -2270,7 +2045,7 @@
     },
     {
       "file": "src/core/resources/trees/windows.ts",
-      "identity": "796d0dc555f28313d8878e25cc7a3ffb10db8b123bbb0d5ce7edf06b4db2b94e",
+      "identity": "1bf2507864537f8593799107682ccc5554d87d4be6adf81e18a0db4a75c85dfa",
       "class": "GENERIC"
     },
     {
@@ -2310,23 +2085,13 @@
     },
     {
       "file": "src/core/schedules/delivery.ts",
-      "identity": "399b568d8f83d7d1bd3a5553a8a164bca47e6d897f39aad43d1e7c20370834f2",
+      "identity": "a441e6da68c68470f35d76782468dfed64f9c731624eae61944252cea6ffa30e",
       "class": "GENERIC"
     },
     {
       "file": "src/core/schedules/journal.ts",
-      "identity": "772dc9f813a3d636b9abffd44a29e579fa1eb94b179bac12a3ead4d633d0e38e",
+      "identity": "06b68c5397dc14f866309730510b374ebb45b500e8f95d0505b3478dd681b0ba",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/schedules/reportAction.ts",
-      "identity": "e7da2b11d15dd6c7af317fb4830a5927f02a08101036a57c866dac93a5783b13",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/core/schedules/reportAction.ts",
-      "identity": "268c217327954228f51304e0ccb6f9f3cf4e4c48755da69cd4329660300aeb54",
-      "class": "GENERIC"
     },
     {
       "file": "src/core/schedules/scheduler.ts",
@@ -2345,27 +2110,27 @@
     },
     {
       "file": "src/core/schedules/store.ts",
-      "identity": "e69e6ae37afcda5dd7e50fa05c7e872d3739ef1e5405a49e27dd5261f02b7d83",
+      "identity": "1533f59f2352058ed8d02c1b89bc3b83b257d37597a8291d50d441279fb62725",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/schedules/store.ts",
-      "identity": "397831cf7cd3f13d492401ee8afd2ff8c182b259fb951926bf0a9c0a86340b58",
+      "identity": "c2a81f71cb7bb09c157b8bb25a76f419261485fa9b9533ed626371a720641155",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/schedules/store.ts",
-      "identity": "edcfb1f8f90c4798d555c7c251c29ea14ed5b422d5e46789ee784e84c63fa676",
+      "identity": "12ff38fe267681dce76fb5087bd02c96436170cd5c4fcd8e4c55056e1aa676b4",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/schedules/store.ts",
-      "identity": "b25910e561ba0809aaf0b3ee6e02bad54987f57a174e8656b8e4aab42e89da4a",
+      "identity": "29b533c4c52d4881391cdfd44069954e72b1da9b699849cf0f5c39fdf356096a",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/schedules/store.ts",
-      "identity": "6fe1f059e55d4ac13def27b2e0e6ac5e0004c42ca2565def4db30fac51c1802c",
+      "identity": "ff8b9fa412a6ff713cd1b3601496f59b30aff3acf9e3832bc4fa07fc3a470f51",
       "class": "CLEANUP"
     },
     {
@@ -2377,11 +2142,6 @@
       "file": "src/core/sharing/privacy.ts",
       "identity": "8ee3dead4778b945e510e0fe334ae0063443e4599570de7ca192b7dedf4ab1ea",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/tab/tabEngine.ts",
-      "identity": "6eaff5996e203eede81f8c44ca3486759e71c5e249500d19d15191f09f54e6e9",
-      "class": "GENERIC"
     },
     {
       "file": "src/core/tab/tabEngine.ts",
@@ -2406,11 +2166,6 @@
     {
       "file": "src/core/tab/tabHooks.ts",
       "identity": "f3e91cf740cdd067170624562cf92be79d4f2849a593db9ed4897e1fb2bb1d3a",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/tab/tabScheduler.ts",
-      "identity": "e7b940fdcd3e97fa807541fd9f2168525a053531bf1fd59a44d37107b24cc270",
       "class": "CLEANUP"
     },
     {
@@ -2439,19 +2194,34 @@
       "class": "CLEANUP"
     },
     {
+      "file": "src/core/team/teamHost.ts",
+      "identity": "8aeb73f461239f004b9729b528b999a65a451edafda07553cd021dde66ace326",
+      "class": "CLEANUP"
+    },
+    {
       "file": "src/core/team/teamMerge.ts",
       "identity": "8860638ec5e676719fa61994e7bb282a4ddc3d34c8cd3dd6e4821d167c7c1026",
       "class": "CLEANUP"
     },
     {
-      "file": "src/core/team/teamPool.ts",
-      "identity": "4e3e8613fc9e25eb3f791c443425ac2134015e6541720b0e98c2f10cbadf8091",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/core/team/teamTools.ts",
       "identity": "f8156326a6f3aa2dcc28d42d7122bf07db200c71024146a723484096fcbc51b6",
       "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/teamTry.ts",
+      "identity": "2147e32164fcea100db596d5e96348241902a28fdc2e568f71c50922cfcac279",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/core/team/teamTry.ts",
+      "identity": "e00fdab7af26715bcda6395d1749fcf22e5c5e4970c020bcff8cf87d817d4339",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/core/team/workers/acpWorker.ts",
+      "identity": "ac5200f313176abccb31bfe11ae055e0214b0561db5b4819a593074ed0db896d",
+      "class": "GENERIC"
     },
     {
       "file": "src/core/team/workers/acpWorker.ts",
@@ -2484,6 +2254,31 @@
       "class": "CLEANUP"
     },
     {
+      "file": "src/core/team/workers/workerCreateEntry.ts",
+      "identity": "5b29b2d09f37d1132f4d4e4bb3a13b7b3f22bb149e54358ac06cf44d0860f473",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/core/team/workers/workerCreateEntry.ts",
+      "identity": "376360abd8e3ee5f10f6c3caa81c8986ce7d43b78420484d2698608f4392bcac",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerCreateEntry.ts",
+      "identity": "6dae28116e07063d455df07adde0c72e45c469c0f9f50c73070bfedba68e88b4",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/core/team/workers/workerCreateEntry.ts",
+      "identity": "63d178700657e61ba8e622115af9a3bf10716857ccb58701b53849df771fc7b1",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/core/team/workers/workerCreateEntry.ts",
+      "identity": "1f5c3502b855f7accead465100b5ddf2a2ce25aa1f6d9f1f73bb47f4cbe2f543",
+      "class": "GENERIC"
+    },
+    {
       "file": "src/core/team/workers/workerFence.ts",
       "identity": "2e7d1300c986b6b48f7b47bdb32b3520ff42832b1e75bde84ba96c5f670c2bdf",
       "class": "GENERIC"
@@ -2494,48 +2289,68 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/core/usage/journalStore.ts",
-      "identity": "c0fbf71b91079baaa2178f84ab43c1bd9b4d9c2590fe6735147d3e36ceb6030b",
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "1164d07cd3966502f4445a118b8c11586555ebbd43ec37a0b4db65f76b41cd96",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "1c235b106ce5287ec559ab1149de8e2d86e11045e57a6f7097b27049dd88858d",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "cd0190ae87509b361cef2eb2d76d6f1ad83fcefa7f0fd13c8dc7dee82f457f0a",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "9cf957f8c91892be099beb69418eaba5a14a6cfc8155efe3e51522c4ed38d8ea",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "e2b96c23d05f7499678194c26661b6958b64cc8484de0675934f3c45dff3c503",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "c9e82f0dd558a1695ff82090de46ae85dd663d639e41675e2dcf664b504019ae",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "d379147b4657425893bff74dc9af14caca5a1bbc3ac1c7ec70a6b7e4417e7abd",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "820f2d00fc64a48c77ffc81abb50c3e8b5b31581d3a45ded0eb85acea898a0d1",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerOps.ts",
+      "identity": "4ce68fb96f7e348336298c91f7d3c95a009e40b7e02a7d696b6e15b87a6c7b58",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/core/team/workers/workerToolIo.ts",
+      "identity": "c0cb48f118af0382a04ba8e68945711b30987dbf6cec3c596d2a21079d386972",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/usage/journalStore.ts",
-      "identity": "0d55bb0da9e2cf1f1f62d202a5cbf998f01eb05e99052fa1dbaf057bad8ca1db",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/usage/journalStore.ts",
-      "identity": "c6709fc7a47eb4224c6849ae98590fbb43bd792b1fcb4410327d536fc06bfb85",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/usage/journalStore.ts",
-      "identity": "95fa69cfb5121d5d62fb825ae2aba9d835be53ce684454de47211b5b7c32d316",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/usage/recording.ts",
-      "identity": "9ffd18650d232af57d89d508c20749ca018670a99210881211d5a5d17889babc",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/usage/recording.ts",
-      "identity": "d382eba008b7ae12cfd2bc5e363b9de9068d54965890b554c406dc2752ab9698",
+      "identity": "0c3a7af65788ebeed16cecbf480b8a2e34e63b2ee271bdf1479ceb15c82f3a7a",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/usage/resourceJournal.ts",
-      "identity": "81dac4c8a40caae7c02fec4c373a996a1a888a1836cd5a1f988857f51999855d",
+      "identity": "f2f1353e2359a30e08b722dcdde1298f92c9b512b445be2201b62f090e2066fa",
       "class": "CLEANUP"
     },
     {
       "file": "src/core/usage/resourceJournal.ts",
       "identity": "5e1eadaacdee1066fb23daea8b9186f177e6bd0909379eb4315f8695f0dbf300",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/usage/resourceJournal.ts",
-      "identity": "e87c6c57fa866facf3b5a4c30a5d9c57453889985fa25078bc1993b3be0f4bf1",
       "class": "CLEANUP"
     },
     {
@@ -2810,7 +2625,7 @@
     },
     {
       "file": "src/core/vault/broker/state.ts",
-      "identity": "3ffc96df0c281b72cee34c5dccfa07991a9031a01ded106c2676205014fcc72d",
+      "identity": "b38a60447b47bf61383045741f7fdc389bd3a23c3f856e3716d96c6170bf142a",
       "class": "GENERIC"
     },
     {
@@ -2877,11 +2692,6 @@
       "file": "src/core/vault/migrate/importFile.ts",
       "identity": "1f1491824680805cf27cea60d45cc687f7f6fa56ac4597de4fae58760f1c8c25",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/vault/migrate/migrate.ts",
-      "identity": "66b08930ae5a26a80abe834070042ee2b70bdbdf48b6b9c3563652c350ba9667",
-      "class": "SWALLOW"
     },
     {
       "file": "src/core/vault/remote.ts",
@@ -3039,19 +2849,9 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/core/web/webFetch.ts",
-      "identity": "ec9147062570628473882906d02b16880a9502a4e7805ca254adcde4ebc3d3d8",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/extension.ts",
       "identity": "51ca2c9c2124952008114c3ff77943fbc4c51205e9905d766c3b2df179417d72",
       "class": "SWALLOW"
-    },
-    {
-      "file": "src/extension.ts",
-      "identity": "5b8068b2bfee194fb811c7f8d6ff548002ae8ab5a44812ff2f57553662ba5657",
-      "class": "CLEANUP"
     },
     {
       "file": "src/extension.ts",
@@ -3060,12 +2860,7 @@
     },
     {
       "file": "src/host/auth/cliAccount.ts",
-      "identity": "187129f0df8aadc4b15f264cda6a2b05b053a12fb9e3ab2d9df834ca893293bb",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/auth/cliAccount.ts",
-      "identity": "fa913f8b33df00c67d5408bf7dd33e9f4cd33a4a8601aab24129c11eb3495c02",
+      "identity": "26f0f8c21579df815b5629460a381d6e5f1d8dc0512184a38e2d688cddd1b63d",
       "class": "GENERIC"
     },
     {
@@ -3124,11 +2919,6 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/host/backend/jobBuild.ts",
-      "identity": "b255cd723435711591d5d6b48ec03d38503267eee808880431acfecfcbc53390",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/backend/mcpProcess.ts",
       "identity": "19e5fc555f14b9f4509970f409dd766f8f945ef861fa0524e78daa7246e3d297",
       "class": "GENERIC"
@@ -3140,7 +2930,7 @@
     },
     {
       "file": "src/host/backend/mediaJobRun.ts",
-      "identity": "03cd020d230f030b41fbed7ba6b5d0102769cc53494dbbb5c26122765ff9b26f",
+      "identity": "b3498b45d0e32a2834a03affec884abf4ba2ac3a3b551cd7de0fb335cb8f903a",
       "class": "GENERIC"
     },
     {
@@ -3170,7 +2960,7 @@
     },
     {
       "file": "src/host/backend/searchWorker.ts",
-      "identity": "4a6329ae0ca9d7cd32812cb267727cef71e874cccb1c1a669964b88a48970e11",
+      "identity": "14948531c629aa8dc151a3a4e81b9138e4400f53ad3d5fa73fb2d0f45e92c8f4",
       "class": "CLEANUP"
     },
     {
@@ -3195,12 +2985,7 @@
     },
     {
       "file": "src/host/backend/toolIo.ts",
-      "identity": "5fcb3d2abc2dcabecd21f1272932465906249ec281c62a416675e48d2a694fa9",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/backend/toolIo.ts",
-      "identity": "bf668f3bf762d689fa4d593000ea66794c672806cdfafd633163b6cb9600ad1c",
+      "identity": "4b4b79dda54a4359b1bdfa08108f698e18d8e66801322b48d823e740d82aae6d",
       "class": "GENERIC"
     },
     {
@@ -3300,13 +3085,13 @@
     },
     {
       "file": "src/host/conversation/conversationController.ts",
-      "identity": "0950633ad23b6bf0596059084a6fb9c82f3863f95b3ef8d04f55c7402dcdbcca",
-      "class": "GENERIC"
+      "identity": "633aa70fc4342f04f2f7e9d7e8bb79530aa321b31c9410ec3f01ea1625ae8787",
+      "class": "CLEANUP"
     },
     {
       "file": "src/host/conversation/conversationController.ts",
-      "identity": "633aa70fc4342f04f2f7e9d7e8bb79530aa321b31c9410ec3f01ea1625ae8787",
-      "class": "CLEANUP"
+      "identity": "2128ed8027008dcb769ff13d661350a49a50270bf9d3f04fe73cbd2d1565cb6f",
+      "class": "GENERIC"
     },
     {
       "file": "src/host/conversation/conversationController.ts",
@@ -3315,7 +3100,7 @@
     },
     {
       "file": "src/host/conversation/conversationController.ts",
-      "identity": "59d400817fce7373f41f657e6189e04ee4ffe5c6c4ea5624610e6644c431f1f8",
+      "identity": "f2f8189665625d6eb7da76aff0db521b2aabc733a08fa03a72f397fecf07ab3a",
       "class": "GENERIC"
     },
     {
@@ -3335,7 +3120,7 @@
     },
     {
       "file": "src/host/conversation/conversationController.ts",
-      "identity": "8ee184f04b4ad6a0841e8b14bf734e8a52c41279761d9cd382395b860719054a",
+      "identity": "ebb8e247fc44776829ef3921a02cfbca163db91281e9fc2aeeb9b2a8e60053a7",
       "class": "GENERIC"
     },
     {
@@ -3361,21 +3146,6 @@
     {
       "file": "src/host/conversation/conversationController.ts",
       "identity": "78be27ae05988521441d574359e72fdb743e4d9ddd03e4b76a2937c7a316dd02",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/editor/verifyEditor.ts",
-      "identity": "9bfd8b15646fcc9a91c99bcc6ba71c2fa91589e079db5ee65efbcee5958e2608",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/editor/verifyEditor.ts",
-      "identity": "c7ded03efa810ecf1db2406b47bbf80c142fbb9247578f9c54a5b4663c565f14",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/editor/verifyEditor.ts",
-      "identity": "3b4c7c989a3cd36bb39e41525a326dee67d8a451534ded62a69185a21a40121b",
       "class": "CLEANUP"
     },
     {
@@ -3429,11 +3199,6 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/host/git/gitWindow.ts",
-      "identity": "37120fa008e4b88d29ce9bf1b2251ad0283ff313d4ee5bd7298119a6791931b2",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/git/nativeRepository.ts",
       "identity": "39bfa3249d6a7c918fed698d46375fff9d85e51e85eefedb2cac5cce0b7791ef",
       "class": "GENERIC"
@@ -3464,11 +3229,6 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/host/judge/museCodeSameJudge.ts",
-      "identity": "92d3ec0c2b0bc71b3edf1775299d7abf199e518071ec83c2e780578528c8eacd",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/legalFixApplier.ts",
       "identity": "10ebd757f23d526b7e78bbb70ffce0b2af7d37c070d366982dead83586850732",
       "class": "GENERIC"
@@ -3480,7 +3240,7 @@
     },
     {
       "file": "src/host/media/mediaProviders.ts",
-      "identity": "078fae9846fec34194d7d64cac0192852f0a658599c6cfd58d67e57fb3292e7c",
+      "identity": "ce576d274c011e78ffa9c36b2babebc3bf0042b79e72b42e4bc3276d7f593fe0",
       "class": "CLEANUP"
     },
     {
@@ -3510,18 +3270,8 @@
     },
     {
       "file": "src/host/models/accountsHandler.ts",
-      "identity": "84434208fe67bb59bca2921294ee59cafb742de0bf8e326ab0690f8538128406",
+      "identity": "7bd0e2f173964a16f460f4ebbfde932c6dd2066c3c12eacea3d910fdfb8b40a1",
       "class": "GENERIC"
-    },
-    {
-      "file": "src/host/models/modelsPanel.ts",
-      "identity": "ef977d882dc3d1961b7af278d96d4607b5e00deda726e07fb0b4e317313c1e7b",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/models/modelsPanel.ts",
-      "identity": "5f88f02a5d457dfc176293b2e3136d50bd46fa9565e9eccb484e7d6d91cf74f5",
-      "class": "CLEANUP"
     },
     {
       "file": "src/host/networkPosture.ts",
@@ -3559,78 +3309,8 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/host/paid/paidDailyBudget.ts",
-      "identity": "66e0d228b1037f29ed61be7dd1246f06407e29481273df857759aecaa83ef866",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/paid/paidDailyBudget.ts",
-      "identity": "ca4f8191bf9095ab2a9c4a8f51be39d12053f9e6db52ae327d9b23bc8407f6e5",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/paid/paidDailyBudget.ts",
-      "identity": "5ab008e98ac4feb23327499ee73e7be4787fde1904898b5d982957cd474b5386",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/processTree.ts",
       "identity": "5b1c988ed59ddea44fbf0df9ebbf12f487295aa280353b42a77f91d292572e2f",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/prompts/promptEntry.ts",
-      "identity": "188f038cad76aab64ee04a4564d017064bc8b9c9d4d43003196bcbadb17d6e23",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/prompts/promptEntry.ts",
-      "identity": "1fff9bf7a123e4af09776c8a62d2529af90d19587c0a6b84c81d53f356b3d82a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/prompts/promptEntry.ts",
-      "identity": "e8cb2150cdc6b535c347a23eae0df41b1e035f1c2876709617a2aac5991e7b24",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "f6955d02e12d3547b83408de2476f23ab048a923df835313d4a4304931830a5d",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "00f21f64877bf0eeddb88d0ff6d7e758b5d988bf90c0722463a4c3e5ee257e1f",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "9dede8f15ac764ef2ce9fb2e5372785152ad528a3a8c208c9c74bf922a0d6ee0",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "8aab9ff36da0a6e5cc2f2d874e5ceb9257485aa97a41c5e73e91e078682fa71f",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "6f41f2bcf93948356f284630f2042094ca2b1f376a330021139a39e18ccf62d1",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "34b38da4748c26821b2c02611590e55ce5d7f6468fd4ab384a68d5832f10f876",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/providers/chatgptSignIn.ts",
-      "identity": "0f67ca60af04af049118a67beb221dc48bf0e5fe8ce2a6c48988f4a197370031",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/providers/copilotClient.ts",
-      "identity": "c26395cb02c58dd27955d037aff98773d54340267b048bfaeab8e3f3f16dc590",
       "class": "CLEANUP"
     },
     {
@@ -3642,6 +3322,11 @@
       "file": "src/host/providers/credentialRecords.ts",
       "identity": "741c22cdc82d320f5a9e441692478d8921c50a5dbd3af053e0d4b72f83ae3855",
       "class": "SWALLOW"
+    },
+    {
+      "file": "src/host/providers/credentialRecords.ts",
+      "identity": "6179e5d102e9b131daabba4277f8ce4875ceb039185f1d04743ae1909bc3ddde",
+      "class": "CLEANUP"
     },
     {
       "file": "src/host/providers/loopbackFetch.ts",
@@ -3699,16 +3384,6 @@
       "class": "SWALLOW"
     },
     {
-      "file": "src/host/providers/providersHost.ts",
-      "identity": "9d2e0470782e33fe6d437a03dfe9632994e1fa7acfea7365977deee8035c20ad",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/providers/subscriptionFeatures.ts",
-      "identity": "ea054d27c830241e40e2ed21bae2da6c282c5f97ac5127ab1897ce1b6dbec8c5",
-      "class": "SWALLOW"
-    },
-    {
       "file": "src/host/providers/wizardSave.ts",
       "identity": "d90b177db5a05eee84dc97bd39cdd08ec24b0d7b1a7fbc37fbad3dbd1fc03e03",
       "class": "GENERIC"
@@ -3720,7 +3395,7 @@
     },
     {
       "file": "src/host/resources/museResourceLaunch.ts",
-      "identity": "b012fbfb47a25e8f00d69f7d1e6f4c74cac091afc6f9c2194366ad50e0122889",
+      "identity": "aeca9a151e6ee729753c8aaa812534521a2550bb4f20834d8a991efaeb3d072a",
       "class": "CLEANUP"
     },
     {
@@ -3749,23 +3424,8 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/host/runners/sshRunner.ts",
-      "identity": "81604cf1ab27530175ba0223e3792f99a4eedd3d9053057c6d1332798c62cb24",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/runners/sshRunner.ts",
-      "identity": "4cd6bf784e136cb4b1c6d3b3707fe735090629590d693b978fd4755d13dd5cf0",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/runners/sshRunner.ts",
-      "identity": "ecaccd5239f541da558970cd248735a53b3315d4cbbe52d6ac8d5fe7ce053cca",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/schedules/deliveryBinding.ts",
-      "identity": "10a28886ed8d9aca0ef45f0dfac9311554d86c2e6c5c6e321cedf0e375a541cb",
+      "identity": "ae1d5ec51c8d4b9a70651791413d4f04907acb33227251bc65a1ff538b2b4e14",
       "class": "GENERIC"
     },
     {
@@ -3777,21 +3437,6 @@
       "file": "src/host/skills/bundledSkills.ts",
       "identity": "61d2775d79035c24bec1a5cf07c4518b87ceec758635cb83675b17e4a15447ea",
       "class": "SWALLOW"
-    },
-    {
-      "file": "src/host/skills/bundledSkillsInstall.ts",
-      "identity": "383ab6cdd33692d199208f0ddc9f44c67dedd69af58fcfdab16306620f6702b3",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/skills/bundledSkillsInstall.ts",
-      "identity": "d1846a9cdfdeb22408f0e465ed90e67fa5932ed80c84fdb2d44eb40431e7c9a4",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/skills/bundledSkillsInstall.ts",
-      "identity": "6c2025372c3b57954fa24db39f584dc744cb16a504c6d11a48857c92f7c81007",
-      "class": "GENERIC"
     },
     {
       "file": "src/host/support/hostFrames.ts",
@@ -3899,11 +3544,6 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/host/tab/tabBundle.ts",
-      "identity": "57dcae9fd14a336d144a832ac9ff1420945ba4dcc9f03dc1aa9690be0ab7930b",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/tab/tabIgnoreFile.ts",
       "identity": "5d5f136bb55db09cffe9b6623d71b5ae6add76a473cf2b6815bfd69f5428c4e5",
       "class": "GENERIC"
@@ -3914,33 +3554,13 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/host/tab/tabProvider.ts",
-      "identity": "1a7f745e27eabc97f2c55682ff4eb6417c17e49f536cd637168058cd478df271",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/tab/tabProvider.ts",
-      "identity": "48c29e3535dd63f4631ac0c17b792071a1a2545ca5f20357d6cfa0fb0b5c75ee",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/tab/tabProvider.ts",
-      "identity": "a1b1fd9387aa4e91becbd8823b3975ca01af33fa0e093ec8a28153e81ec9c38b",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/tab/tabProvider.ts",
-      "identity": "f9152c2869a9a7063858a6c4f412f32c891aa4e6235f296808510709f3287bca",
-      "class": "CLEANUP"
-    },
-    {
       "file": "src/host/team/acpProcess.ts",
       "identity": "737d5fa98d82e250daf6c5c9b2af5791bcce52295405bda0f27b43c0023e9e84",
       "class": "CLEANUP"
     },
     {
       "file": "src/host/team/acpProcess.ts",
-      "identity": "3dfe002b0a8c78beb639140d7e2cf5da8d5886de4c6a0fc37e183d636f286955",
+      "identity": "02d8eceb9e2c35e70efe921165966e0ec217a21c9977e0d653018842080a7445",
       "class": "CLEANUP"
     },
     {
@@ -4000,17 +3620,17 @@
     },
     {
       "file": "src/host/team/processLifetime.ts",
-      "identity": "00e5fd0125d6909b2da6bd619eb57d801864b89db099873bdb4991bd15f14ce2",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/team/processLifetime.ts",
       "identity": "63c465d4fd72b98ff895b054d463c1892939db2a2ab2721cffdbd2884559d3fb",
       "class": "CLEANUP"
     },
     {
       "file": "src/host/team/processLifetime.ts",
       "identity": "fafcdafb0670993dc3c828b9d1e71e682e53fb56757679cdc6b455d590802bd4",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/team/teamEnginePorts.ts",
+      "identity": "4f3a4cd91fd2c30704517d748f379ff6defb49b4783f354a5e8de6d1ff3ca3a8",
       "class": "CLEANUP"
     },
     {
@@ -4074,26 +3694,6 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/host/vault/migrateCredentials.ts",
-      "identity": "d0330b3bc78efff6045a60b09abe202f7d358f78ce5e6d8501217cc170ac3d73",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/vault/migrateCredentials.ts",
-      "identity": "670dbbc326a80280ef33bd81f7b0fe6592a8f8fe3a4c12fb3e590e8a86c42b9b",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/vault/migrateCredentials.ts",
-      "identity": "2d61180de4d311077eb1c12dc27e70fc11d3a368b361e993c39b5c3e03b2167f",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/host/vault/migrateCredentials.ts",
-      "identity": "9906e80e4fe1e863d17d60dada5a13707e5d42129819899a10ca9cb7cc12b47d",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/host/vault/migrationShell.ts",
       "identity": "3d76f0bd33a1aaaedfac21591841dd9dfeaa42cb00ecd34dca3aa79ef3bfd4ed",
       "class": "CLEANUP"
@@ -4105,23 +3705,18 @@
     },
     {
       "file": "src/host/vault/vaultExecSpawn.ts",
-      "identity": "81bd6ed2050d5e5afb0c02926a30eaeecf54223b9d79b2991aa5e87ab033873d",
+      "identity": "423251feedcee893732b6ec4601cfad043fd7fdf9613e0db75ebbc89a756a923",
       "class": "GENERIC"
     },
     {
       "file": "src/host/vault/vaultExecSpawn.ts",
-      "identity": "efc7f046795198cf3a551ce86e242cfc7153b338b60535b608e0e7e3cf48551e",
+      "identity": "5eebd0ced2dd53f00b9e85f251f4a93c7d0766457b5aca1ed59771c7329661b9",
       "class": "CLEANUP"
     },
     {
       "file": "src/host/vault/vaultExecSpawn.ts",
       "identity": "ed0ae49d52d8f76321c324033d3b9e4fb44f175f53f883ed7198e19dd74d37ca",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/host/vault/vaultPanelEntry.ts",
-      "identity": "9ffa1a923f3c8fffe2301b35e3b551e16c7ad2880ee1acf3620e3a7e30f46b63",
-      "class": "GENERIC"
     },
     {
       "file": "src/host/vault/vaultPanelHost.ts",
@@ -4151,6 +3746,96 @@
     {
       "file": "src/host/voice/voiceProcesses.ts",
       "identity": "7386c8bad320594db68d52c2f690074d387a294d4f148c8690c2d63c40b43b70",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/editor/verifyEditor.ts",
+      "identity": "9bfd8b15646fcc9a91c99bcc6ba71c2fa91589e079db5ee65efbcee5958e2608",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/editor/verifyEditor.ts",
+      "identity": "c7ded03efa810ecf1db2406b47bbf80c142fbb9247578f9c54a5b4663c565f14",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/editor/verifyEditor.ts",
+      "identity": "3b4c7c989a3cd36bb39e41525a326dee67d8a451534ded62a69185a21a40121b",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/git/gitWindow.ts",
+      "identity": "37120fa008e4b88d29ce9bf1b2251ad0283ff313d4ee5bd7298119a6791931b2",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/models/modelsPanel.ts",
+      "identity": "ef977d882dc3d1961b7af278d96d4607b5e00deda726e07fb0b4e317313c1e7b",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/models/modelsPanel.ts",
+      "identity": "5f88f02a5d457dfc176293b2e3136d50bd46fa9565e9eccb484e7d6d91cf74f5",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/paid/paidDailyBudget.ts",
+      "identity": "66e0d228b1037f29ed61be7dd1246f06407e29481273df857759aecaa83ef866",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/paid/paidDailyBudget.ts",
+      "identity": "ca4f8191bf9095ab2a9c4a8f51be39d12053f9e6db52ae327d9b23bc8407f6e5",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/paid/paidDailyBudget.ts",
+      "identity": "5ab008e98ac4feb23327499ee73e7be4787fde1904898b5d982957cd474b5386",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/providers/chatgptSignIn.ts",
+      "identity": "34b38da4748c26821b2c02611590e55ce5d7f6468fd4ab384a68d5832f10f876",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/providers/copilotClient.ts",
+      "identity": "c26395cb02c58dd27955d037aff98773d54340267b048bfaeab8e3f3f16dc590",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/providers/providersHost.ts",
+      "identity": "9d2e0470782e33fe6d437a03dfe9632994e1fa7acfea7365977deee8035c20ad",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/providers/subscriptionFeatures.ts",
+      "identity": "ea054d27c830241e40e2ed21bae2da6c282c5f97ac5127ab1897ce1b6dbec8c5",
+      "class": "SWALLOW"
+    },
+    {
+      "file": "src/host/vscode/tab/tabBundle.ts",
+      "identity": "57dcae9fd14a336d144a832ac9ff1420945ba4dcc9f03dc1aa9690be0ab7930b",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/host/vscode/tab/tabProvider.ts",
+      "identity": "48c29e3535dd63f4631ac0c17b792071a1a2545ca5f20357d6cfa0fb0b5c75ee",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/tab/tabProvider.ts",
+      "identity": "4dc2d4008bac48a23c780d393942cd9764783373d2418dedbf292083fc746e74",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/tab/tabProvider.ts",
+      "identity": "f9152c2869a9a7063858a6c4f412f32c891aa4e6235f296808510709f3287bca",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/host/vscode/vault/vaultPanelEntry.ts",
+      "identity": "963ad12695d697829187945f33f9a6d323ace63ce84880e27244c4403369c201",
       "class": "GENERIC"
     },
     {
@@ -4195,7 +3880,7 @@
     },
     {
       "file": "src/runtime/backends.ts",
-      "identity": "7f17923826f19fae92a03495d75c85b9f000aabfc6f159d059f1d215cbe99f1a",
+      "identity": "c2229f276586852ba7bbe459c7973666fe6f04e160fa265d9cf10527c6e5d1ae",
       "class": "GENERIC"
     },
     {
@@ -4205,32 +3890,7 @@
     },
     {
       "file": "src/runtime/backends.ts",
-      "identity": "5a0efcc81578b00e8f113437b0a1e3b7add8e993d7e3a041aa23c028d01217e2",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/backends.ts",
       "identity": "f9eb56cc1fefe5305c1141f7d36e8e9069cbcf7f03b8849cdab40fe33b5713e8",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/chatGptCallback.ts",
-      "identity": "f6955d02e12d3547b83408de2476f23ab048a923df835313d4a4304931830a5d",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/runtime/chatGptCallback.ts",
-      "identity": "553ed6f4c3c14bb7887501357376035220ffbdb1e0858152c1c5a4bb784c92fd",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/runtime/chatGptCallback.ts",
-      "identity": "86a7be2f6a492e011740ab930c90f3a93ab6196e0a7f96a4a451cc41cb80034d",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/chatGptCallback.ts",
-      "identity": "d9124284e0292f016d02fdaac687eb57d842b733d73860b32ae4818126431cde",
       "class": "GENERIC"
     },
     {
@@ -4241,26 +3901,6 @@
     {
       "file": "src/runtime/chatGptHost.ts",
       "identity": "ccc1d2647bed433bf9c8865ce07ca62f8448a0ed24cdc4a38adcc1e0ee2db8a8",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/chatGptProviderCommands.ts",
-      "identity": "4d0560b48ecea3fb7908e2de7d87a1849d96fd4d7aed009e53022ba966f7b124",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/runtime/chatGptProviderCommands.ts",
-      "identity": "55ddee15cd70ca8c96a5098c2d21118c1bf39d50de2e38a171ab2452e3b4fcb4",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/chatGptProviderCommands.ts",
-      "identity": "28103178ba9797a370463da6196895efe913d2d13856f6f941423ec3423756c5",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/chatGptRefreshLock.ts",
-      "identity": "900de73130640819c3c926860d54554228b653418c600a7a768a352d0b46e217",
       "class": "GENERIC"
     },
     {
@@ -4289,29 +3929,9 @@
       "class": "SWALLOW"
     },
     {
-      "file": "src/runtime/companion/events.ts",
-      "identity": "04f8a585bc851fc437045f8ec9f8d4267ecee2e7a3ad587fd151872fcc9bd985",
-      "class": "SWALLOW"
-    },
-    {
       "file": "src/runtime/companion/nativeAttachments.ts",
       "identity": "08fdc73c1af9289ab9cced6f3139eb9c2441f423493faf2cb04117af3774b6e6",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/runtime/companion/nativeAttachments.ts",
-      "identity": "b20a94cebd27ae1ae0ec8442c5e42ff1d9252b3921f8b7f7e557f336a15977d0",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/companion/server.ts",
-      "identity": "26dbe7c5eea4b00c5109c9602215509feba9a30b1595d974fd809a550221ecc8",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/runtime/companion/server.ts",
-      "identity": "478b597d5e780d45fcb1157303d793c061d84617f28db9be65c405d53d87ab53",
-      "class": "SWALLOW"
     },
     {
       "file": "src/runtime/companion/server.ts",
@@ -4335,7 +3955,7 @@
     },
     {
       "file": "src/runtime/connector/command.ts",
-      "identity": "460022e7fb3d469c5f64cf7c177f4d4d4004bf3a083811f53d683ab32b07f7b6",
+      "identity": "9644480a9d2f3a13abbfcbe76e0fa7dd380a28a25023048e74cb5deb8bcd06eb",
       "class": "CLEANUP"
     },
     {
@@ -4345,17 +3965,17 @@
     },
     {
       "file": "src/runtime/connector/entry.ts",
-      "identity": "567ecfdf2edb14f863509c87229cad474d685a4501af88b1009c71ccdda8866d",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/runtime/connector/entry.ts",
       "identity": "838fc71582d9d8fdc309ead42f9a167b5c1ae7a2b1f86553d5df13161612db9a",
       "class": "GENERIC"
     },
     {
-      "file": "src/runtime/connector/entry.ts",
-      "identity": "3139dc37904ba8f051b417fd6557e55733eb3a3a4dfa3a2e428038cbcec05787",
+      "file": "src/runtime/connector/registryHost.ts",
+      "identity": "567ecfdf2edb14f863509c87229cad474d685a4501af88b1009c71ccdda8866d",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/runtime/connector/registryHost.ts",
+      "identity": "537d62a2100be8923bd0c0818dcab920cc3fa3f906dac4a422b445082bd7078c",
       "class": "GENERIC"
     },
     {
@@ -4464,6 +4084,31 @@
       "class": "CLEANUP"
     },
     {
+      "file": "src/runtime/exec/execTeamEntry.ts",
+      "identity": "bbd1ecb14cb4acb3ae57dc905ec78bf2196c7db88da7e37fbf7925b773768a0f",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/runtime/exec/execTeamRecovery.ts",
+      "identity": "bbec5dd939ec12f4ab22625be7ec8112c8da879f9ebfb8b48d2f403abbc89a38",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/runtime/exec/execTeamRecovery.ts",
+      "identity": "61bd2affdc840cd4262d7a2f613e0de377ab68355c854ef0bfa27907b1df050c",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/runtime/exec/execTeamRecovery.ts",
+      "identity": "b7bd7a6fd286b0641954eb234997e667bb4db44ae519a1a70ac6109870107c4e",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/runtime/exec/execTeamRecovery.ts",
+      "identity": "db0b0b583acad4b54ecfecab7a976f5b161129a0561ebf0f2c0dc7d8a88fe225",
+      "class": "CLEANUP"
+    },
+    {
       "file": "src/runtime/exec/fdWriter.ts",
       "identity": "429405db5abeeedbc2e1ef7f8c562e89ae481c6fcc3149f96b79317cba8dae08",
       "class": "CLEANUP"
@@ -4489,28 +4134,13 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/runtime/exec/runExec.ts",
-      "identity": "84b39e6d3050bba07edf630d5cd6e5891dc15738156dd6b4e75a70b69fce8a66",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/runtime/exec/runExec.ts",
-      "identity": "799e7eec795f07d8681f5329667a11660b574f62e0d264648d73894aa22da91e",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/exec/runExec.ts",
-      "identity": "213f8c5ce4dd5a272f110d7ed9b90740223b7dc06dedf21e5f2c04a34f5f3ab9",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/runtime/exec/runLedger.ts",
       "identity": "c71d5e2f7ee77101335b0682a82e32adbc78fdec8595bf2a1adbbf88266e4d91",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/exec/scanSecrets.ts",
-      "identity": "5cd01dfb67f6ba5a8564e009ed710c2cc9cad07294d2dea43676e67dedaacf80",
+      "identity": "b7386a8c057ffd5415def8dd3c4460d0aebd6c0be5fcc2d29b46d95a415c0adf",
       "class": "GENERIC"
     },
     {
@@ -4530,7 +4160,7 @@
     },
     {
       "file": "src/runtime/github/deviceFlowSource.ts",
-      "identity": "d688ade6727aecbda18fd553ea28d3eb2b02b4d5737d3d0800ca5f37ac0de39e",
+      "identity": "1e36bf7e4958e718c8c8dc9142177bc80125745a3f82fe6895b0fb12aea7bbdd",
       "class": "GENERIC"
     },
     {
@@ -4650,58 +4280,23 @@
     },
     {
       "file": "src/runtime/main.ts",
-      "identity": "a01e39280c7029310dd74ffd78b7ed21eb5e9a8fce278123158375dc227c7d0a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "ad34646e28f7e5602cc186482b0afc3937e814ea6168ee1e2a32d112f2a9455d",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
       "identity": "0e9918280ba97008c4e9d224a2508dc676613040d583a9a248446dde4ed442cf",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/main.ts",
-      "identity": "edf7f72a9557f862bdf35af576b6c0fe6ae512631692ef175f4da6d2abcd08c3",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "412fa9e88534493f4a87fa5d77003f740fea1f73b1dfe88783eec5e30316e09d",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "ce5d608bb048f78a8ab591108d1277d990be12db9caa14604cce2d07b37baca6",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "e83f8d229a89b7ad5d89bdf04774ab0a7482edf130fc657c8540c46ee1dee611",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "7b7f00d58909b36e7393eac11a52600e49b74c9a71cf34d323bd858e53f9c8e9",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "3c703f5087f261257e265a3984346eae2d1ef6acc83250f6d09c450512484b01",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/main.ts",
-      "identity": "637e4f0bee1e081b922ae288271eecf2437aeee4c5bdced3f56573423ded003d",
+      "identity": "1c354cb8f6fa3c818019ed486053ff11141e54ed700f0decc8ad49faf542d9a2",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/namedLock.ts",
       "identity": "24d8e6d9ed38343f99dede9d7a4db472c401cf19fd0f12c07b477a7d3841a173",
       "class": "GENERIC"
+    },
+    {
+      "file": "src/runtime/node/egress/server.ts",
+      "identity": "475695f693f77d98e96bb4d89e23f715e9a28763fcd5a90a73811f9c23601a2e",
+      "class": "CLEANUP"
     },
     {
       "file": "src/runtime/openRouterCommands.ts",
@@ -4740,12 +4335,7 @@
     },
     {
       "file": "src/runtime/openRouterCommands.ts",
-      "identity": "dbb4ee3c2805575d50a3971d5574469df71042f4c8b28664da8d22e7a2e64998",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/openRouterCommands.ts",
-      "identity": "869a6b6bfaf13397397c062b017fae2007fcc5f3d130736e9a9f14cef63054b1",
+      "identity": "defaaef81265d8dce28e4b1e9a4deb8de16cdcdee4989c529bec0594cf72655d",
       "class": "GENERIC"
     },
     {
@@ -4974,24 +4564,9 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/runtime/providers/accountsCommand.ts",
-      "identity": "c2228588ad4e17aca429f741ac3f6d252d0100c967bd8ef450bfcb6a39c1db41",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/providers/accountsCommand.ts",
-      "identity": "834b62aa473486b31bd30773a2992daded9d6e72bcd0af8b622a18a15b572b61",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/runtime/providers/runtimeServices.ts",
       "identity": "60174266217d40edbf639d856dfc8a51efbc7d0e5d07d2c1184699db23dc2524",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/runtime/providersCommands.ts",
-      "identity": "a10b8baa620be5febcac9a2c779d7156a93769016c46b72d0579dd07bd8150be",
-      "class": "GENERIC"
     },
     {
       "file": "src/runtime/providersCommands.ts",
@@ -5025,16 +4600,6 @@
     },
     {
       "file": "src/runtime/providersCommands.ts",
-      "identity": "6524609b803d9ba69f92e206767de99b93bce0f7d6e87cf076503c0e5ea6f67a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/providersCommands.ts",
-      "identity": "fd4b5e337f9bc9f32e44ba645833628ec200feb73ed86fad591a0d3d957a0df5",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/providersCommands.ts",
       "identity": "0843bf98d49c50d603f3226cbeb4d7fe3d4787e4123f6025a74a9842b4d8d0ac",
       "class": "GENERIC"
     },
@@ -5059,21 +4624,6 @@
       "class": "CLEANUP"
     },
     {
-      "file": "src/runtime/reportCommand.ts",
-      "identity": "1bbe6c201386e63bf35542374e77141472b13b7f97250a2d0a34334ee70ef474",
-      "class": "SWALLOW"
-    },
-    {
-      "file": "src/runtime/reportCommand.ts",
-      "identity": "082a5b7df650e02ccc783b4e4acbaf39d7a78ce25cb40128b15733487acd53d4",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reportCommand.ts",
-      "identity": "7a60e416e7930cbdc839e85a345a0288393b0a097bdef733f479fff165f6cede",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/runtime/reporting/network.ts",
       "identity": "f66cfd13b70e68a353d6c94d685c73ebe18ac3fedfe852b4d101135a26b44158",
       "class": "GENERIC"
@@ -5085,17 +4635,17 @@
     },
     {
       "file": "src/runtime/reporting/playbookSchedulesInputs.ts",
-      "identity": "f7d7b63844206d488b9f028a61094bc8b907529f7b19413500740c2cac6c5a02",
+      "identity": "545a6f2e151c4965fec4b96283a82a4c510b77ee3e79c095ec686ac3494fa88f",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/reporting/reportInputs.ts",
-      "identity": "bba7b576bc67a2284e0e549b74405511a255301bb0563ccd51abacc7cf08a699",
+      "identity": "25d15366f80b5cd7c7b9192ee0a5258077d82f929ca84c7d7f9a056193b1e943",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/reporting/reportInputs.ts",
-      "identity": "27a177b89f8920b83a6e5d0759caef1007e119325a02bbb993f1eb2a874f1449",
+      "identity": "067c618786a708db2893c8685861ea1fdcd00242d041f3a7eefdaabfc62124dd",
       "class": "GENERIC"
     },
     {
@@ -5165,16 +4715,6 @@
     },
     {
       "file": "src/runtime/reporting/reportsCommand.ts",
-      "identity": "186e263876f19d36f3a63aec3f0b4b74bd38796f53a20d68a578ef2b7caa2f06",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsCommand.ts",
-      "identity": "f48897626a1c47cc960927d15f7331a72647a20743bfa55b23cbb96a98531fd6",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsCommand.ts",
       "identity": "e33889680931d070cfb4717ff15ee3352e7ed19cdd980ecd82443d1b3d7511b6",
       "class": "GENERIC"
     },
@@ -5182,51 +4722,6 @@
       "file": "src/runtime/reporting/reportsEntry.ts",
       "identity": "8ecf86b1c917f35815ee660afb35b0364a41589c0389c1e1204c4542ca76d4dd",
       "class": "CLEANUP"
-    },
-    {
-      "file": "src/runtime/reporting/reportsEntry.ts",
-      "identity": "16d64d8bac05a3ffe1d903863f8872cfdb44d5012477d8e787a4a9d3f0d8ef84",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsEntry.ts",
-      "identity": "2aa34a2fee9c99fabcae99da41bbd037286b9788bab0ee9d6f8fef9c1659884f",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsEntry.ts",
-      "identity": "32fe053df2ab46ad0848f4a2827e54cd72fea19f7a21f84b6f5070017cf7af21",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsEntry.ts",
-      "identity": "65763e7adef590136426cb706299fb08e572a0f0d0a7a5fe711448c1546dcc04",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsHost.ts",
-      "identity": "bf314a155827ff0d218b472dbc11fc7885509b84a9764937a6556bfbb0ab878e",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsHost.ts",
-      "identity": "31923d20f5447a234add2f5676f0bc3e612450a0daaa3ba946bcf23fac706a29",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsHost.ts",
-      "identity": "b4005097ff057e0b98948a4aeadeb1efa3e7c12683fc85a58cec9fe1c058710e",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsHost.ts",
-      "identity": "2b8747bc192829ac1c2d2134aef03014ed6ad98bb6348954f7a7cb2c675264d1",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/reporting/reportsHost.ts",
-      "identity": "337b95e7f29f86c04521c81ed8b5ccb2021e7af11dc981448c72b1ab36f762f5",
-      "class": "GENERIC"
     },
     {
       "file": "src/runtime/reporting/selections.ts",
@@ -5254,11 +4749,6 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/runtime/resources/entry.ts",
-      "identity": "f39901d0ee6db00c71db8114cc59413fceb3c6faa69aabba577469f94dc80763",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/runtime/resources/history.ts",
       "identity": "8a251a950297260bfb01b893c3edb1821734d0320bd33ef24bb071a8c5c4ad9c",
       "class": "GENERIC"
@@ -5279,24 +4769,9 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/runtime/resources/host.ts",
-      "identity": "5336fd5a49ea0d6b74a1e71d44ca803b24d451b9933d3536724becce4caa5a8a",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/resources/host.ts",
-      "identity": "67bf7329945d2281204dfa94f6baf2173695fec74eab45d24ea8688e989bbf68",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/runtime/runtimeAccountingEntry.ts",
       "identity": "7a1641f45a5f63d480a78f316396136bdca3d27f4933031443a0f7ee6a09fa6b",
       "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/runtimeAccountingEntry.ts",
-      "identity": "96cc380ad05ebd2c6848c20fc5bed7b7080d08c48ae973c2e48a79f5676da54b",
-      "class": "SWALLOW"
     },
     {
       "file": "src/runtime/runtimeConverterPath.ts",
@@ -5305,12 +4780,12 @@
     },
     {
       "file": "src/runtime/schedules/args.ts",
-      "identity": "fa82a3188b63f302eb493fc617cd881f7bb8a0338459db1526fd4a5a23b480c1",
+      "identity": "ff63a0ca1111ad738480a1711f8ea16b2369748db487046bcfb316a4c28a120c",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/schedules/authorityStore.ts",
-      "identity": "638b59f59c2b51744ca39e2ceb81fca6fc987876be90bb2a30558e07d9587e13",
+      "identity": "9b803c59711ba0a0043723cafd3d859e0df38282707e576370139649740b4d1c",
       "class": "GENERIC"
     },
     {
@@ -5330,13 +4805,8 @@
     },
     {
       "file": "src/runtime/schedules/engine.ts",
-      "identity": "1c24efce6f82fad14eb4ea8ec1e534db927bd5a38c2dfde63811dcbbb4a04abc",
+      "identity": "4c7f3f1df71e52ef0b916eea1532f1394f81cd0fa0a92a7c8d5be06f7930fb50",
       "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/schedules/engine.ts",
-      "identity": "1e99e1460120f8fae1e8b2016bc877194cd82df06337c2ba5dff48eab77a5437",
-      "class": "SWALLOW"
     },
     {
       "file": "src/runtime/schedules/nodeScheduleFs.ts",
@@ -5370,7 +4840,7 @@
     },
     {
       "file": "src/runtime/schedules/nodeScheduleFs.ts",
-      "identity": "5d2c619bb3dd53377b8ec7131084e77de9a7a3176b65f4b7b151faa9d0e76858",
+      "identity": "0cdb27da8bdc1348db6400b7e66abae42ac42a9e4ad8923bec8b566e91e70ab2",
       "class": "CLEANUP"
     },
     {
@@ -5409,13 +4879,38 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/runtime/sharing/sharingEntry.ts",
-      "identity": "116c0791ad8b330e0dc1938f16a5471b0b0a32f9c73e92d9a0f0d9867efa37f5",
+      "file": "src/runtime/subscriptionCallback.ts",
+      "identity": "c41d58120ce1bd15816ed34a129e8cccc228f99020c25d8684804cfcb3f7c827",
+      "class": "SWALLOW"
+    },
+    {
+      "file": "src/runtime/subscriptionCallback.ts",
+      "identity": "1975ca03e24a1096b40d9601e2cc7ed177e18f30631ba9b59902268d400ea45a",
+      "class": "SWALLOW"
+    },
+    {
+      "file": "src/runtime/subscriptionCallback.ts",
+      "identity": "322edffa91dd68d3b25158a05bae2e2daecdf549dfee85c977d06602eaecee65",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/runtime/subscriptionProviderCommands.ts",
+      "identity": "a0c8da57f63097a32c584c0d681cb6bca977b737c9d20e2e4265ff52086aafc2",
+      "class": "GENERIC"
+    },
+    {
+      "file": "src/runtime/subscriptionProviderCommands.ts",
+      "identity": "849afc42fe896ebe333121cbae6ccff03df7ccf1724d3ef316e0c0c91230fbd3",
+      "class": "CLEANUP"
+    },
+    {
+      "file": "src/runtime/subscriptionProviderCommands.ts",
+      "identity": "aca1f66842949fd04a51f16f0f97b460c11eef2adb66569a95ecc96ab0d0436c",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/trustedPath.ts",
-      "identity": "9257ba071f2fa4f9fcc9d7c9c98a499f8a57f7ab297d51d6156f0e4cbea55e30",
+      "identity": "2c1e0ab2389975ae4086ecab348b28f4433a7db48784d05fb72e645a107bb7b9",
       "class": "GENERIC"
     },
     {
@@ -5425,7 +4920,7 @@
     },
     {
       "file": "src/runtime/trustedPath.ts",
-      "identity": "beb46a766975f8ed8f305e82e231db98b12dc335edf8dad521e0d692bcf8bef7",
+      "identity": "994152d5f26d9bdc7a4d68cf3aadbc254febc51426c98e4957c4f65386b9faa3",
       "class": "GENERIC"
     },
     {
@@ -5451,11 +4946,6 @@
     {
       "file": "src/runtime/usage/nodeUsageFs.ts",
       "identity": "bee2ca71b0a54ab5d5940398df251513ac4c523f9b416ba4c234cb7462c13be9",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/runtime/usage/traceLogs.ts",
-      "identity": "ab63fe7c570e7bf58a0ae2e6a06dd1bb58d396d1565689d43ac9c3e1e2719fa4",
       "class": "CLEANUP"
     },
     {
@@ -5495,12 +4985,12 @@
     },
     {
       "file": "src/runtime/vault/brokerBindings.ts",
-      "identity": "5a82c0fd2e406963a9492b9ac81000cf63eee2a3edfddc1fc7c068bf228a6389",
+      "identity": "2d05ae45eda1d5a403990be14e9e0f59ae15b3d5956ec12d564c7ab17b6a963b",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/brokerBindings.ts",
-      "identity": "57a29c9dd8c17b9b6612f6e205abb7934cb5119e54290b463c0fd2eef5395c07",
+      "identity": "69489dd80e2cd02cc8b71adb21671111967bad02876f1cda810bfaa4cfaf1110",
       "class": "GENERIC"
     },
     {
@@ -5544,11 +5034,6 @@
       "class": "GENERIC"
     },
     {
-      "file": "src/runtime/vault/execVault.ts",
-      "identity": "ce149bbf1efa7f7d944cb8037c645ac486a201bf71158ad0f4680875c793cacc",
-      "class": "GENERIC"
-    },
-    {
       "file": "src/runtime/vault/fileAnchor.ts",
       "identity": "6d0ddd42d0135279022f2bef8f7a6036ecca8d55a3bebd4e42e1a762e49cf8b7",
       "class": "GENERIC"
@@ -5564,38 +5049,43 @@
       "class": "GENERIC"
     },
     {
+      "file": "src/runtime/vault/headlessSession.ts",
+      "identity": "ce149bbf1efa7f7d944cb8037c645ac486a201bf71158ad0f4680875c793cacc",
+      "class": "GENERIC"
+    },
+    {
       "file": "src/runtime/vault/hostRegistry.ts",
       "identity": "06effc2b91fc76c5943ff96229e08033aab85b2c2ab02a822d322e0cd62bf662",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/keyringAnchor.ts",
-      "identity": "43dbd585a08097ae24c500f04aba2a24ab07af36e67c2b3921f8013b713d7edf",
+      "identity": "26e6f88b7070688981d7213ba75580f51c75f916d5092dd66b99bc74c2ca92cc",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/keyringAnchor.ts",
-      "identity": "a60de9140039e084239044532bf0e9609f6ee6dc12a58c20e407697a94c3a07a",
+      "identity": "ea2ba08d2de9c88b3c9552583dd7e59e7de6e0c091f65621be32b716ada9e2ab",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/keyringAnchor.ts",
-      "identity": "25696480056a20500509137d1030373685174681c26653a4b8914667eb354e79",
+      "identity": "b1cc4bc65937d9cce30d1e0f76edc9e9e24030ca22a21c2781c66c82da121843",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/keyringAnchor.ts",
-      "identity": "0fad7d157e13fc56d6baf3d4d09a02472dff6c78ce44d4f026760a6dfbb68321",
+      "identity": "e771bcf63b8177df07d1be59a6b9b0ae2e167ec5736b98553580749381485b3b",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/posixClientPlatform.ts",
-      "identity": "c48b01eeac8ef266eebbd7166b09fe0bc52d4e9d437f5f65c57932d83a463be5",
+      "identity": "821395d03ee457b2f6678c8fcf15cda07d3d2d2e835448ea46059015ec9b8668",
       "class": "GENERIC"
     },
     {
       "file": "src/runtime/vault/posixNative.ts",
-      "identity": "39d44bf2f55bb2b4df8cd5906932c8c61554ecac775ee0aa6d615f1380c8fc12",
+      "identity": "30663c2cebb3f1fc18596004ac7c715e022386023ff93b1d7128b453c7e6e629",
       "class": "GENERIC"
     },
     {
@@ -5660,7 +5150,7 @@
     },
     {
       "file": "src/runtime/vault/slots/osStoreVaultSlot.ts",
-      "identity": "e3271437572306644123263cd9a5685452facd11a5b631d72380c939060c94f3",
+      "identity": "99c9efb1b16833c36433a80fcd39fdad7f1ab3a1c09e2c4b998a06bc0e39a16a",
       "class": "GENERIC"
     },
     {
@@ -5740,7 +5230,7 @@
     },
     {
       "file": "src/runtime/vault/vaultCommand.ts",
-      "identity": "818a1c136ec5522cf06bdb0550206ab689703bd51bf31b1f9195ab480ec9b629",
+      "identity": "09064dad30c11dbf4ef951d32e168efdc5142b36e3eee94b3952288691476cd2",
       "class": "CLEANUP"
     },
     {
@@ -5785,7 +5275,7 @@
     },
     {
       "file": "src/runtime/vault/vaultCommand.ts",
-      "identity": "49d6fc876b20ab9443106a9b5e686634b9845ba20dc91e5f6ced008ecfb81691",
+      "identity": "e4db3b7b841913429286dd8875cd3f67be371c6ea12ccb75878f72d09c6c0ae4",
       "class": "GENERIC"
     },
     {
@@ -5825,7 +5315,7 @@
     },
     {
       "file": "src/runtime/vault/vaultRuntimeEntry.ts",
-      "identity": "7fb8d379cee61371dd0ce5d62b60539a067a67e9fb571b48f5d6ef4d485a931b",
+      "identity": "1dfb526912e7fce32c2cb2a4e183b147f0536f6c1bf8e21a694cb7c2b4dbfff5",
       "class": "CLEANUP"
     },
     {
@@ -6060,7 +5550,7 @@
     },
     {
       "file": "src/webview/media/CompanionMedia.tsx",
-      "identity": "dbc54c2fcf29a76b42eff51050ab2bf6395550630582db41ab13777cac1f925a",
+      "identity": "07d908f6ebf2a793985b0be0f38109752eb9f6df24acf5c01411b15eddfba2f4",
       "class": "GENERIC"
     },
     {

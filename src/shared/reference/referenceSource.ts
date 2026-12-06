@@ -6,7 +6,12 @@ export {
   referenceDescription,
   REFERENCE_IN_PROGRESS_FEATURES,
 } from '../featureCatalog'
-export { COMMAND_IDS, SCHEDULE_EDITOR_DELIVERY_CERTIFICATION } from '../constants'
+export {
+  COMMAND_IDS,
+  SCHEDULE_EDITOR_DELIVERY_CERTIFICATION,
+  ACCOUNT_REQUEST_CERTIFICATION,
+} from '../constants'
+import { ACCOUNT_REQUEST_CERTIFICATION } from '../constants'
 export { buildPalette } from '../paletteRegistry'
 export { slashCommandsOf } from './slashReference'
 export { cliCommands } from '../cliCommands'
@@ -37,7 +42,6 @@ export {
   EXEC_DEFAULT_MODE,
   EXEC_DEFAULT_OUTPUT,
   EXEC_MIN_OUTPUT_TOKENS,
-  MODEL_API_MAX_OUTPUT_TOKENS,
   ACP_BACKENDS,
   ACP_DEFAULT_BACKEND,
   ACP_CONFIG_IDS,
@@ -74,21 +78,38 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
   ['argument-preview', ['vscode:modelApi', 'acp:modelApi']],
   ...['service-status'].map((id): [string, readonly string[]] => [id, ['vscode:modelApi']]),
   // Lane RETRYLIMITS: the person's retry limit is a VS Code setting; the
-  // documented per-provider bounds apply on every surface.
-  ['retry-limits', ['vscode:modelApi']],
+  // documented per-provider bounds apply on every surface. D228: the
+  // retry limits span both backends (the CLI flag carries them headless).
+  ['retry-limits', ['vscode:museCode', 'vscode:modelApi']],
   ['native-deletion', ['vscode:museCode']],
+  // C-M106-3: the note-only feedback dialog and the served effort tiers,
+  // bound in the VS Code window (Muse Code backend).
+  ['native-feedback', ['vscode:museCode']],
+  ['effort', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   ['voice', ['vscode:museCode', 'vscode:modelApi']],
   ['output-schema', ['acp:modelApi']],
   ['fast-tier', ['vscode:modelApi', 'acp:modelApi']],
   // CM80CI: the four non-GitHub CI templates run headless Model API turns.
   ['ci-other-systems', ['acp:modelApi']],
+  ['headless-teams', ['acp:modelApi']],
   ['providers', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   ['usage', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
+  // PROVSPEND: the terminal report, the editor's recorded key-usage figures
+  // and the ACP usage summary read the same shared spend shape.
+  ['provider-spend', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   ['legal', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   ['legal-explanation', ['vscode:museCode', 'vscode:modelApi']],
   ['team-workers', []],
+  ['team-configuration', ['vscode:modelApi', 'vscode:museCode']],
+  // D261: a refused team task moves down its role; teams run in the editor
+  // (and headless exec --team), never in an ACP session.
+  ['refusal-fallback', ['vscode:modelApi', 'vscode:museCode']],
+  // M110t TA: admitted nowhere yet; the read-only model tool runs, but no
+  // surface claims it until the questionnaire/packs UX lands to link to.
+  ['toolchains', []],
   ['auto-compaction', ['vscode:modelApi', 'acp:modelApi']],
   ['compaction', ['vscode:modelApi', 'acp:modelApi']],
+  ['pinned-constraints', ['vscode:modelApi', 'acp:modelApi']],
   ['custom-agents', ['vscode:modelApi']],
   ['mcp-elicitation', ['vscode:modelApi']],
   ...[
@@ -112,7 +133,6 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
   ),
   ...[
     'attachments',
-    'effort',
     'conversation-actions',
     'code-output',
     'code-intelligence',
@@ -124,6 +144,8 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
     'account',
     'permissions',
     'history',
+    'bookmarks',
+    'prompt-sequences',
     'context',
     'skills',
     'imports',
@@ -132,6 +154,7 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
     'hooks',
     'git',
     'tasks',
+    'devices',
     'exports',
     'review',
     'plans',
@@ -139,6 +162,7 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
     'handoff',
     'browser',
     'tab',
+    'editor-chat',
   ].map((id): [string, readonly string[]] => [id, ['vscode:museCode', 'vscode:modelApi']]),
   ...['acp'].map((id): [string, readonly string[]] => [id, ['acp:museCode', 'acp:modelApi']]),
   ...['prompt-library', 'chat-sharing', 'resources', 'agent-outcomes', 'windows-paths'].map(
@@ -152,17 +176,24 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
   // D203: /playback runs on every surface on the Model API backend, answering
   // from memory only; on Muse Code it is refused, which has no zero-tool turn.
   ['playback', ['vscode:modelApi', 'acp:modelApi']],
+  // M103: per-action hardware approval and ungated Stop in the panel and ACP.
+  ['makers', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   ['reports', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   // M99: ACP answers /whatsnew locally with the same release notes.
   ['support', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
   // M124: the MCP connector is a runtime command, the same for every editor.
   ['mcp-connector', ['acp:museCode', 'acp:modelApi']],
-  // M116: CLI/ACP journal commands work; the VS Code panel has no mount.
-  ['orchestrator-playbook', ['acp:museCode', 'acp:modelApi']],
-  // M108 (CM108ACC): the terminal and ACP on the Model API backend list
-  // accounts, show the current one and its thresholds, and hold per-account
-  // keys; the editor's page, swapping and pooling are not bound.
-  ['accounts', ['acp:modelApi']],
+  // M116: the CLI, ACP and the VS Code composer answer /playbook from the
+  // journal; the panel's Agent map opens its status, record and settings.
+  ['orchestrator-playbook', ['vscode:museCode', 'vscode:modelApi', 'acp:museCode', 'acp:modelApi']],
+  // M108: several accounts per provider; the editor's page, swapping and
+  // pooling ride the certification switch (false until C-M108-2 closes).
+  [
+    'accounts',
+    ACCOUNT_REQUEST_CERTIFICATION.isComplete
+      ? ['vscode:modelApi', 'acp:modelApi']
+      : ['acp:modelApi'],
+  ],
   // MSM109: the broker-backed panel and commands stay dormant while M109 is
   // in progress: no published surface until the lead's complete receipts.
   ['vault', []],
@@ -176,6 +207,12 @@ const capabilityPairs: readonly (readonly [string, readonly string[]])[] = [
   ...['search'].map((id): [string, readonly string[]] => [id, ['vscode:modelApi', 'acp:modelApi']]),
   // TOOLCAP: the per-result bound on the Model API backend, every surface.
   ...['tool-result-bound'].map((id): [string, readonly string[]] => [
+    id,
+    ['vscode:modelApi', 'acp:modelApi'],
+  ]),
+  // C-M95-SUB: the subscription credential on the Model API backend, in VS
+  // Code and ACP alike.
+  ...['muse-code-subscription'].map((id): [string, readonly string[]] => [
     id,
     ['vscode:modelApi', 'acp:modelApi'],
   ]),
@@ -202,6 +239,7 @@ export const REFERENCE_ACTION_FEATURES = {
   openTeamRoles: 'team-workers',
   resetTeamEntry: 'team-workers',
   stopAllTeamTasks: 'team-workers',
+  moveTeamTask: 'team-workers',
   requestLegalExplanation: 'legal-explanation',
   exportLegalReport: 'legal',
   sharingAction: 'prompt-library',
@@ -233,16 +271,23 @@ export const REFERENCE_ACTION_FEATURES = {
   updateBundledSkills: 'skills',
   declineBundledSkills: 'skills',
   showWhatsNew: 'chat',
+  // M104 portable presentation pages: the walkthrough opens with the chat; roles are the team's.
+  showWalkthrough: 'chat',
+  showRoles: 'team-workers',
 
   readReference: 'support',
   openReferenceSetting: 'support',
   runReferenceCommand: 'support',
+  developerRequest: 'accounts',
   ready: 'chat',
   inputFocusChanged: 'chat',
   surfaceFocused: 'chat',
   webviewError: 'chat',
   sendMessage: 'chat',
   withdrawQueued: 'chat',
+  retryTurn: 'chat',
+  continueTurn: 'chat',
+  resumeLater: 'chat',
   runManualHook: 'hooks',
   cancelTurn: 'chat',
   signIn: 'account',
@@ -255,9 +300,12 @@ export const REFERENCE_ACTION_FEATURES = {
   setEffort: 'chat',
   setThinking: 'chat',
   setFast: 'chat',
+  previewFeedback: 'native-feedback',
+  submitFeedback: 'native-feedback',
   setPermissionMode: 'chat',
   clearConversation: 'conversation-actions',
   compact: 'chat',
+  unpinConstraint: 'pinned-constraints',
   requestHandoff: 'chat',
   confirmHandoff: 'chat',
   cancelHandoff: 'chat',
@@ -267,6 +315,8 @@ export const REFERENCE_ACTION_FEATURES = {
   scheduleCancel: 'schedules',
   scheduleRun: 'schedules',
   schedulesRequest: 'schedules',
+  playbook: 'orchestrator-playbook',
+  openPlaybook: 'orchestrator-playbook',
   openSchedules: 'schedules',
   exportConversation: 'conversation-actions',
   importSession: 'conversation-actions',
@@ -315,8 +365,11 @@ export const REFERENCE_ACTION_FEATURES = {
   openBestOfNAttempt: 'best-of-n',
   cancelBestOfN: 'best-of-n',
   readChildSession: 'conversation-actions',
+  recapSession: 'conversation-actions',
+  requestSessionLists: 'conversation-actions',
   subagentControl: 'native-agents',
   subagentMessage: 'native-agents',
+  workflowControl: 'native-agents',
   resumeSession: 'conversation-actions',
   setSessionArchived: 'conversation-actions',
   deleteSession: 'conversation-actions',
@@ -327,6 +380,7 @@ export const REFERENCE_ACTION_FEATURES = {
   showPlans: 'plans',
   renameSession: 'conversation-actions',
   readUsage: 'chat',
+  usageForResume: 'chat',
   deleteUploadedFile: 'uploads',
   deleteAllUploadedFiles: 'uploads',
   dictation: 'chat',
@@ -339,6 +393,12 @@ export const REFERENCE_ACTION_FEATURES = {
   updateReport: 'chat',
   exportReport: 'chat',
   reportWebviewError: 'chat',
+  bookmarkSet: 'bookmarks',
+  requestSequences: 'prompt-sequences',
+  sequenceSave: 'prompt-sequences',
+  sequenceDelete: 'prompt-sequences',
+  sequenceStart: 'prompt-sequences',
+  sequenceStop: 'prompt-sequences',
 }
 export { HOST_ACTIONS } from '../protocol'
 export {
@@ -404,6 +464,7 @@ export const REFERENCE_TOOL_FEATURES: Readonly<Record<string, string>> = {
   add_memory: 'memory',
   edit_memory: 'memory',
   recall_output: 'code-output',
+  tool_search: 'mcp',
   web_fetch: 'web-fetch',
   browser_check: 'browser',
   subagent_spawn: 'subagents',
@@ -414,6 +475,7 @@ export const REFERENCE_TOOL_FEATURES: Readonly<Record<string, string>> = {
   subagent_cancel: 'subagents',
   run_checks: 'verify',
   verify_edits: 'verify',
+  toolchains: 'toolchains',
 }
 
 export { LINUX_RECORDERS } from '../constants'

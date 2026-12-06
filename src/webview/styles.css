@@ -10,6 +10,12 @@
 @import url('tokens.css');
 @import url('../../design/tokens/generated/host-roles.css');
 
+/* M110-U1: the node workspace's outer padding (workspace.css falls back to
+   the same 12px when this is absent). */
+:root {
+  --ms-node-workspace-padding: 12px;
+}
+
 html,
 body {
   height: 100%;
@@ -158,6 +164,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--ms-gap);
   padding: var(--ms-gap) calc(var(--ms-gap) * 1.5);
   border-bottom: 1px solid var(--ms-border);
 }
@@ -508,6 +515,54 @@ body {
 
 .activity-kind {
   font-family: var(--ms-font-code);
+}
+
+/* A compaction's pinned constraints (RLF-PINNED): each with its Unpin. */
+.pinned-constraints {
+  display: block;
+}
+
+.pinned-constraints ul {
+  margin: 0;
+  padding-inline-start: var(--ms-space-4);
+}
+
+.pinned-constraints li {
+  display: flex;
+  gap: var(--ms-gap);
+  align-items: baseline;
+}
+
+.pinned-unpin {
+  min-width: var(--ms-space-24);
+  min-height: var(--ms-space-24);
+  padding: 1px calc(var(--ms-space-12) / 2);
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-xs);
+  color: var(--ms-muted);
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pinned-unpin:hover {
+  color: var(--ms-text);
+}
+
+/* --- sequence run row (M88): above the composer while a run goes --- */
+.sequence-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+.sequence-run p {
+  margin: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 
 /* --- composer --- */
@@ -2755,11 +2810,17 @@ body {
   font-weight: var(--ms-weight-normal);
 }
 
-.history-archive {
+.history-archive,
+.history-bookmark {
   flex-shrink: 0;
   min-width: var(--ms-space-24);
   height: var(--ms-space-24);
   opacity: 0%;
+}
+
+/* A bookmarked row keeps its filled star visible; the outline star wakes on hover. */
+.history-row .history-bookmark[data-bookmarked='true'] {
+  opacity: 100%;
 }
 
 .header-title-button:hover {
@@ -2768,14 +2829,18 @@ body {
 
 .header-title-button:focus-visible,
 .header-title-input:focus-visible,
-.history-archive:focus-visible {
+.history-archive:focus-visible,
+.history-bookmark:focus-visible {
   outline: var(--ms-focus-width) solid var(--ms-text);
   outline-offset: var(--ms-focus-offset);
 }
 
 .history-row:hover .history-archive,
 .history-row:focus-within .history-archive,
-.history-row.palette-item-active .history-archive {
+.history-row.palette-item-active .history-archive,
+.history-row:hover .history-bookmark,
+.history-row:focus-within .history-bookmark,
+.history-row.palette-item-active .history-bookmark {
   opacity: 100%;
 }
 
@@ -2877,6 +2942,44 @@ export row. Long lines wrap so the dialog holds a 320 px panel. */
 
 .report-status {
   margin: var(--ms-space-8) 0 var(--ms-space-4);
+}
+
+/* The feedback dialog (C-M106-3R3): the classified note in the question
+   card and secret prompt's shape. Block labels with full-width controls
+   hold a 320 px panel; the counter sits under the note. */
+.feedback-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-8);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.feedback-label {
+  display: block;
+  margin-bottom: calc(var(--ms-space-12) / 2);
+}
+
+.feedback-input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.feedback-note {
+  resize: vertical;
+}
+
+.feedback-counter {
+  display: block;
+  margin-top: calc(var(--ms-space-12) / 2);
+  color: var(--ms-muted);
+  font-size: var(--ms-font-small);
+  text-align: right;
+}
+
+.feedback-actions {
+  margin-top: var(--ms-space-8);
 }
 
 /* The Agent map's owner controls and note box (M18). */
@@ -3094,6 +3197,12 @@ li:focus-within > .row-actions .row-actions-button,
 }
 
 .usage-title {
+  font-weight: var(--ms-weight-bold);
+}
+
+/* --- Session-lists dialog (M127) --- */
+
+.sessionlists-title {
   font-weight: var(--ms-weight-bold);
 }
 
@@ -3372,8 +3481,14 @@ li:focus-within > .row-actions .row-actions-button,
 
 .modal-title {
   margin: 0;
+  min-width: 0;
   font-size: var(--ms-font-size);
   font-weight: var(--ms-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.modal-header > button {
+  flex-shrink: 0;
 }
 
 .usage-toggle {
@@ -4499,12 +4614,12 @@ li:focus-within > .row-actions .row-actions-button,
 }
 
 :is(.menu-item-active, .palette-item-active)
-  :is(.menu-item-detail, .menu-item-icon, .palette-item-detail, .palette-value) {
+  :is(.menu-item-detail, .menu-item-icon, .palette-item-detail, .palette-value, .icon-button) {
   color: inherit;
 }
 
 :is(.menu-item, .palette-item):active
-  :is(.menu-item-detail, .menu-item-icon, .palette-item-detail, .palette-value) {
+  :is(.menu-item-detail, .menu-item-icon, .palette-item-detail, .palette-value, .icon-button) {
   color: inherit;
 }
 
@@ -4913,6 +5028,15 @@ li:focus-within > .row-actions .row-actions-button,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Independent Stop shell precedes storage, lazy maker CSS and host replay. */
+.maker-static-stop {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 30;
+  max-width: calc(100% - 16px);
 }
 
 /* M116-U: shared playbook surface, notes and strike badges. */

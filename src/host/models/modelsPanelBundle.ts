@@ -12,7 +12,7 @@ import { failureForLog } from '../../core/backends/musecode/logText'
 import { UI_TEXT } from '../../shared/constants'
 import { lazyBundleLoader } from '../lazyBundle'
 import type { Logger } from '../logger'
-import type * as ModelsPanelEntry from './modelsPanelEntry'
+import type * as ModelsPanelEntry from '../vscode/models/modelsPanelEntry'
 import { CredentialStore, type SecretStore } from '../auth/credentialStore'
 import type { ProviderEntry } from '../providers/providerPorts'
 
@@ -37,6 +37,11 @@ export function providerCredentials(
   secrets: SecretStore,
   log: Logger,
   readProviders: () => Promise<readonly ProviderEntry[]>,
+  /**
+  C-M95-SUB: the opted-in CLI subscription, for backend availability
+  only. Absent where the host has no subscription opt-in.
+  */
+  hasSubscriptionCredential?: () => Promise<boolean>,
 ): CredentialStore {
   return new CredentialStore(
     secrets,
@@ -45,6 +50,7 @@ export function providerCredentials(
     },
     undefined,
     async () => await readConfiguredProviders(readProviders, log),
+    hasSubscriptionCredential,
   )
 }
 

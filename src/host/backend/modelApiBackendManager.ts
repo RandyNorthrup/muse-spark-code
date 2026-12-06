@@ -1,6 +1,17 @@
+import {
+  payerCredentialSchema,
+  type PayerCredential,
+  type ConversationOwner,
+  type BillingRoute,
+} from '../../core/backends/modelapi/billingRoute'
+import { failureForLog } from '../../core/backends/musecode/logText'
+import { ACCOUNT_REQUEST_CERTIFICATION } from '../../shared/constants'
+import type { HardwareStop } from '../../core/maker/guard/hardwareCommands'
+import { createHardwareContexts } from '../../core/maker/hardwareContext'
+import type { HardwareContext } from '../../core/maker/guard/httpCommands'
 import { Usd, type UsdAmount } from '../../shared/usd'
 import type { CreateResponseBody, StreamEvent } from '../../core/backends/modelapi/schemas'
-import type { UsageRecording } from '../../core/usage/recording'
+import type { UsageRecording, UsageScopeReader } from '../../core/usage/recording'
 import type { UsageBudgetRead } from '../../core/usage/usageService'
 // Owns the Model API host for this extension host (M7): one in-process
 // `ModelApiHost` over the real `fetch`, the stored key and the workspace's
@@ -40,14 +51,17 @@ import type { PermissionSettings } from '../../core/permissionSettings'
 import type { WebFetcher } from '../../core/web/webFetch'
 import type { BrowserCheckHost } from '../../core/browser/browserTool'
 import type { SubagentUsage } from '../../shared/paid'
+import type { TeamHostSeams } from '../../core/team/teamHostService'
 import { BestOfNError } from '../../core/bestOfN/bestOfNError'
+import { restampTeamQuota, teamQuotaStash } from '../../core/usage/quotaStamp'
 import { WorkspaceEdits, type WorkspaceEditRecorder } from '../../core/verify/workspaceEdits'
 import type { AgentSession } from '../../core/agent/agentBackend'
-import { isCredentialStoreDown } from '../auth/credentialStore'
 import type { EditedFile } from '../../core/verify/diagnosticsReport'
 import { unstartedShell } from '../../core/shellResult'
 import {
   MODEL_API_BASE_URL,
+  MODEL_API_MAX_OUTPUT_TOKENS,
+  TEAM_TRY_MAX_OUTPUT_TOKENS,
   MODEL_TEXT,
   type PromptCacheRetention,
   type PaidFeature,
@@ -66,18 +80,38 @@ import {
 } from './modelApiBundle'
 
 export interface ModelApiBackendManagerDeps extends ModelApiPaidHooks {
+  /** M96 lane X: the window's team host seams; the window's host only, never an attempt's. */
+  readonly team?: TeamHostSeams | undefined
+  readonly hardwareContext?: (workspaceRoot: string | undefined) => HardwareContext
+  readonly runHardwareStop?: (stop: HardwareStop) => Promise<void>
   readonly paidAuthority?: ModelApiClientDeps['paidAuthority']
   readonly reservePaidRequest?: ModelApiClientDeps['reservePaidRequest']
   readonly judge?: ModelApiHostDeps['judge']
+  /** RLF-M109H: the run's vault taint sink; only the headless exec path supplies it. */
+  readonly noteVaultTaint?: ModelApiHostDeps['noteVaultTaint']
+  readonly createAccountRequests?: ModelApiBundleDeps['createAccountRequests']
   readonly createProviderClient?: ModelApiBundleDeps['createProviderClient']
   readonly getProviderAccountId?: () => Promise<string | undefined>
+  /**
+  The provider a run actually uses (an exec provider run). The ready
+  line names it; without it the line names the Meta backend.
+  */
+  readonly readyProvider?: { readonly id: string; readonly origin: string } | undefined
   readonly log: Logger
   readonly getApiKey: () => Promise<string | undefined>
+  /**
+  C-M95-SUB: the stored pay-as-you-go key for paid extras. While the
+  subscription pays for chat, billed images authenticate as this key.
+  */
+  readonly getPaidApiKey?: (() => Promise<string | undefined>) | undefined
   readonly getAccountId?: (() => Promise<string | undefined>) | undefined
   readonly createProviders?: (() => Promise<ModelResolver>) | undefined
   readonly hasMetaCredential?: (() => boolean) | undefined
   /** The gate's Meta-key probe says the credential store itself is dead. */
   readonly isCredentialStoreDown?: (() => boolean) | undefined
+  /** The immutable Meta credential/pricing decision for each request. */
+  readonly subscriptionAccountId?: ConversationOwner | undefined
+  readonly getBillingRoute?: ((isPaid?: boolean) => Promise<BillingRoute | undefined>) | undefined
   readonly workspaceRoot: string | undefined
   readonly io: ToolIo
   /** Existing file-listing adapter rooted in each actual attempt worktree. */
@@ -100,7 +134,9 @@ export interface ModelApiBackendManagerDeps extends ModelApiPaidHooks {
   readonly bundledSkills?: BundledSkillsSource | undefined
   /** The managed personal agent root (M76). */
   readonly personalAgentsRoot: string | undefined
+  readonly hostKind?: ModelApiHostDeps['hostKind']
   readonly isWorkspaceTrusted: () => boolean
+  readonly isUnattended?: ModelApiHostDeps['isUnattended']
   /** `museSpark.confidentialWorkspace`: contributor-tier agent models are blocked. */
   readonly isConfidentialWorkspace: () => boolean
   /** One explicit yes before a contributor-tier agent model is used (M76). */
@@ -180,6 +216,7 @@ export interface ModelApiBackendManagerDeps extends ModelApiPaidHooks {
   /** The extension's own IDE tools, offered in process (M50). */
   readonly legalScan?: LegalScanRunner | undefined
   readonly ideTools?: readonly McpTool[] | undefined
+  readonly getIdeTools?: (() => readonly McpTool[]) | undefined
   /** The window's web fetch, run in this bundle for the backend's `web_fetch` (M69). */
   readonly webFetch?: WebFetcher | undefined
   /** The window's browser check, run in its own bundle for `browser_check` (M81). */
@@ -190,14 +227,23 @@ export interface ModelApiBackendManagerDeps extends ModelApiPaidHooks {
   readonly isRepoMapInPrompt?: (() => boolean) | undefined
   /** `museSpark.modelApiAutoCompaction`, read at each in-turn decision (M101 C2). */
   readonly isAutoCompactionOn?: (() => boolean) | undefined
+  /** User compaction threshold/tail overrides (0 = provider-recommended default, no cap). */
+  readonly compactionOverrides?:
+    (() => { readonly thresholdTokens?: number; readonly tailTokens?: number }) | undefined
   readonly autoCompactionEvaluated?: (() => boolean) | undefined
   readonly paidUseFence?: (feature: PaidFeature, sessionId: string) => () => boolean
   /** `museSpark.modelApiObservationPacking`, read when a conversation starts or resumes (M73). */
   readonly isObservationPackingOn?: (() => boolean) | undefined
+  /** `museSpark.judge.fastPathOff`, read at each fast-judge decision (M125 lane M, D107). */
+  readonly isFastPathOff?: (() => boolean) | undefined
   /** `museSpark.modelApiMaxToolOutputBytes`, read on every bound (TOOLCAP). */
   readonly maxToolOutputBytes?: (() => number | undefined) | undefined
+  /** `museSpark.modelApiMcpDeferTokens`, read once per user turn (4-H4). */
+  readonly mcpDeferThresholdTokens?: (() => number | undefined) | undefined
   /** `museSpark.modelApiShellKeepsDirectory`, read per shell call (M91 lane S). */
   readonly isShellKeepsDirectoryOn?: (() => boolean) | undefined
+  /** `museSpark.modelApiMcpAlwaysLoad`, read once per user turn. */
+  readonly mcpAlwaysLoadServers?: (() => readonly string[] | undefined) | undefined
   /** Muse Code's memory, shared with the Memory view (M49, PLAN.md D41). */
   readonly memory: MemoryStore | undefined
   /** The command rules and permission profiles (M78, PLAN.md D49), read at each call. */
@@ -240,12 +286,19 @@ export interface ModelApiBackendManagerDeps extends ModelApiPaidHooks {
   /** A turn starts: its checkpoint admission, and its own recorded writes (M86). */
   readonly beforeTurnRuns?: ModelApiHostDeps['beforeTurnRuns']
   readonly afterTurnRuns?: ModelApiHostDeps['afterTurnRuns']
+  /** The window's playbook, for a conversation's new child work (M116, D96.16). */
+  readonly playbook?: ModelApiHostDeps['playbook']
 }
 
 const MANAGER_DISPOSED = 'The Model API backend was stopped while it was starting'
 
 /** What differs between the window's host and a best-of-N attempt's host. */
 interface HostVariant {
+  readonly outputCap?: number | undefined
+  readonly ownsPaidBudget?: boolean | undefined
+  readonly toolAllowlist?: readonly string[] | undefined
+
+  readonly getIdeTools?: (() => readonly McpTool[]) | undefined
   readonly verify: ModelApiBackendManagerDeps['verify']
   readonly workspaceEdits: WorkspaceEdits
   readonly sessionWorkspaceRoot: string | undefined
@@ -257,6 +310,7 @@ interface HostVariant {
   readonly io: ToolIo
   readonly budgetScope?: OwnedSessionBudgetScope | undefined
   readonly admitResponseAttempt?: ResponseAttemptGuard | undefined
+  readonly usageRecording?: UsageRecording | undefined
   readonly noteResponseUsage?: ((modelId: string, usage: SubagentUsage) => void) | undefined
   readonly usageKind?: ModelApiHostDeps['usageKind']
   readonly workspaceRoot: string
@@ -274,8 +328,25 @@ interface HostVariant {
   /** The window's checkpoint turn marks (M72); an attempt works in a worktree, not the workspace. */
   readonly beforeTurnRuns: ModelApiBackendManagerDeps['beforeTurnRuns']
   readonly afterTurnRuns: ModelApiBackendManagerDeps['afterTurnRuns']
+  /** The window's playbook (M116); an attempt's children are not the conversation's. */
+  readonly playbook: ModelApiBackendManagerDeps['playbook']
   readonly createMcpServers: ModelApiBundleDeps['createMcpServers']
+  readonly team?: TeamHostSeams | undefined
   readonly readyMessage: string
+}
+
+/**
+The backend ready line: it names the provider a run actually uses (its
+entry id and origin host), or the Meta backend where no provider run is
+known. An origin that is not a URL reads as it came, never throwing.
+*/
+export function modelApiReadyMessage(
+  provider: { readonly id: string; readonly origin: string } | undefined,
+): string {
+  if (provider === undefined)
+    return 'Model API backend ready (api.meta.ai/v1, stateless reasoning replay)'
+  const host = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/i.exec(provider.origin)?.[1] ?? provider.origin
+  return `Model API backend ready (${provider.id} via ${host}, stateless reasoning replay)`
 }
 
 /** Runs every edit's completion after a failed begin, before its error travels on. */
@@ -285,25 +356,12 @@ function cancelExternalEdits(completions: readonly (() => void)[]): void {
   }
 }
 
-/**
-The key, with a dead credential store reading as no key: account
-identity falls back to the subscription account (unknown, not failed)
-instead of failing on the store.
-*/
-async function readApiKey(
-  getApiKey: ModelApiBackendManagerDeps['getApiKey'],
-): Promise<string | undefined> {
-  try {
-    return await getApiKey()
-  } catch (error: unknown) {
-    if (!isCredentialStoreDown(error)) throw error
-    return undefined
-  }
-}
-
 export class ModelApiBackendManager {
   /** Runtime/activation injects the same journal into every owned host. */
   public static usageRecording: UsageRecording | undefined
+  /** Where surviving hosts read their current owner after a credential change. */
+  public static usageScope: UsageScopeReader | undefined
+  private readonly hardware = createHardwareContexts()
   private host: ModelApiHost | undefined
   /**
   The host being built (PLAN.md D25): every caller waits for the stored
@@ -377,11 +435,16 @@ export class ModelApiBackendManager {
       ...(this.deps.createProviderClient !== undefined && {
         createProviderClient: this.deps.createProviderClient,
       }),
+      ...(ACCOUNT_REQUEST_CERTIFICATION.isComplete &&
+        this.deps.createAccountRequests !== undefined && {
+          createAccountRequests: this.deps.createAccountRequests,
+        }),
       client: {
         ...(this.deps.paidAuthority !== undefined && { paidAuthority: this.deps.paidAuthority }),
-        ...(this.deps.reservePaidRequest !== undefined && {
-          reservePaidRequest: this.deps.reservePaidRequest,
-        }),
+        ...(!variant.ownsPaidBudget &&
+          this.deps.reservePaidRequest !== undefined && {
+            reservePaidRequest: this.deps.reservePaidRequest,
+          }),
         pacingOwner: this.deps.pacingOwner ?? this,
         ...(this.deps.isRetryableFailure !== undefined && {
           isRetryableFailure: this.deps.isRetryableFailure,
@@ -405,6 +468,10 @@ export class ModelApiBackendManager {
         ...(this.deps.streamIdleMs !== undefined && { streamIdleMs: this.deps.streamIdleMs }),
         baseUrl: MODEL_API_BASE_URL,
         apiKey: this.deps.getApiKey,
+        ...(this.deps.getPaidApiKey !== undefined && { paidApiKey: this.deps.getPaidApiKey }),
+        ...(this.deps.getBillingRoute !== undefined && {
+          getBillingRoute: this.deps.getBillingRoute,
+        }),
         sleep: this.deps.sleep,
         now: this.deps.now,
         random: this.deps.random,
@@ -412,8 +479,15 @@ export class ModelApiBackendManager {
         ...(this.deps.networkAdvice !== undefined && { networkAdvice: this.deps.networkAdvice }),
       },
       host: {
+        toolAllowlist: variant.toolAllowlist,
         judge: this.deps.judge,
+        ...(this.deps.noteVaultTaint !== undefined && {
+          noteVaultTaint: this.deps.noteVaultTaint,
+        }),
         workspaceRoot: variant.workspaceRoot,
+        hardwareContext: () =>
+          this.deps.hardwareContext?.(variant.workspaceRoot) ??
+          this.hardware(variant.workspaceRoot).current(),
         platform: process.platform,
         io: variant.io,
         contextIo: this.deps.contextIo,
@@ -428,7 +502,10 @@ export class ModelApiBackendManager {
         personalSkillsRoot: this.deps.personalSkillsRoot,
         bundledSkills: this.deps.bundledSkills,
         personalAgentsRoot: this.deps.personalAgentsRoot,
+        hostKind: this.deps.hostKind,
         isWorkspaceTrusted: this.deps.isWorkspaceTrusted,
+        isUnattended: () =>
+          this.deps.isUnattended?.() === true || variant.workspaceRoot !== this.deps.workspaceRoot,
         isConfidentialWorkspace: this.deps.isConfidentialWorkspace,
         confirmContributorModel: this.deps.confirmContributorModel,
         store: variant.store,
@@ -455,20 +532,59 @@ export class ModelApiBackendManager {
         ...(this.deps.mediaPrivateRoot !== undefined && {
           mediaPrivateRoot: this.deps.mediaPrivateRoot,
         }),
+        subscriptionAccountId: this.deps.subscriptionAccountId,
         getAccountId: async () => {
           if (this.deps.getAccountId !== undefined) return await this.deps.getAccountId()
-          const key = await readApiKey(this.deps.getApiKey)
-          return key === undefined
-            ? await this.deps.getProviderAccountId?.()
-            : createHash('sha256').update(key).digest('hex')
+          if (this.deps.getBillingRoute !== undefined) {
+            try {
+              const route = await this.deps.getBillingRoute()
+              if (route !== undefined) return route.accountId
+            } catch (error: unknown) {
+              this.deps.log.warn(
+                `Billing route read failed (${failureForLog(error)}); trying the provider account`,
+              )
+              const fallback = await this.deps.getProviderAccountId?.()
+              if (fallback !== undefined) return fallback
+              throw error
+            }
+            return await this.deps.getProviderAccountId?.()
+          }
+          let key: string | undefined
+          let refusal: Error | undefined
+          try {
+            key = await this.deps.getApiKey()
+          } catch (error: unknown) {
+            // A refused subscription key reads as no key here, so an
+            // unrelated provider's own account can still make the host
+            // ready; the turn path surfaces the refusal itself.
+            this.deps.log.warn(`API key read failed (${failureForLog(error)}); reading as no key`)
+            refusal = error instanceof Error ? error : new Error(String(error))
+            key = undefined
+          }
+          if (key === undefined) {
+            const fallback = await this.deps.getProviderAccountId?.()
+            if (fallback !== undefined) return fallback
+            // No provider account behind it: Meta-only use keeps the
+            // refusal (with its fix) instead of a bare missing key.
+            if (refusal !== undefined) throw refusal
+            return
+          }
+          return createHash('sha256').update(key).digest('hex')
         },
         admitResponseAttempt: variant.admitResponseAttempt,
         noteResponseUsage: variant.noteResponseUsage,
-        usageRecording: this.deps.usageRecording ?? ModelApiBackendManager.usageRecording,
+        usageRecording:
+          variant.usageRecording ??
+          this.deps.usageRecording ??
+          ModelApiBackendManager.usageRecording,
+        usageScope: this.deps.usageScope ?? ModelApiBackendManager.usageScope,
         hasExternalPaidRecording: this.deps.hasExternalPaidRecording,
         usageKind: variant.usageKind,
         hasMetaCredential: this.deps.hasMetaCredential,
         isCredentialStoreDown: this.deps.isCredentialStoreDown,
+        ...(this.deps.getBillingRoute !== undefined && {
+          getBillingRoute: this.deps.getBillingRoute,
+        }),
         ...(variant.budgetScope !== undefined && { budgetScope: variant.budgetScope }),
         describeEnvironment: variant.describeEnvironment,
         isPaidFeatureOn: variant.isPaidFeatureOn,
@@ -498,8 +614,15 @@ export class ModelApiBackendManager {
         ...(this.deps.argumentPreviewCapabilities !== undefined && {
           argumentPreviewCapabilities: this.deps.argumentPreviewCapabilities,
         }),
-        ...(this.deps.modelOutputMaxTokens !== undefined && {
-          modelOutputMaxTokens: this.deps.modelOutputMaxTokens,
+        ...((variant.outputCap !== undefined ||
+          variant.ownsPaidBudget === true ||
+          this.deps.modelOutputMaxTokens !== undefined) && {
+          modelOutputMaxTokens: (modelId, resolved) =>
+            variant.outputCap ??
+            (variant.ownsPaidBudget
+              ? TEAM_TRY_MAX_OUTPUT_TOKENS
+              : (this.deps.modelOutputMaxTokens?.(modelId, resolved) ??
+                MODEL_API_MAX_OUTPUT_TOKENS)),
         }),
         ...(this.deps.sideCallFormats !== undefined && {
           sideCallFormats: this.deps.sideCallFormats,
@@ -516,16 +639,23 @@ export class ModelApiBackendManager {
 
         legalScan: variant.legalScan,
         ideTools: variant.ideTools,
+        // Attempt variants deliberately have no IDE tools; never hand hardware to a worker.
+        getIdeTools: variant.getIdeTools,
         webFetch: variant.webFetch,
         browserCheck: variant.browserCheck,
         codeIntel: variant.codeIntel,
         isRepoMapInPrompt: variant.isRepoMapInPrompt,
         observationPacking: this.deps.isObservationPackingOn,
+        fastPathOff: this.deps.isFastPathOff,
         maxToolOutputBytes: this.deps.maxToolOutputBytes,
+        mcpDeferThresholdTokens: this.deps.mcpDeferThresholdTokens,
+        mcpAlwaysLoadServers: this.deps.mcpAlwaysLoadServers,
         autoCompaction: this.deps.isAutoCompactionOn,
+        compactionOverrides: this.deps.compactionOverrides,
         autoCompactionEvaluated: this.deps.autoCompactionEvaluated,
         shellKeepsDirectory: this.deps.isShellKeepsDirectoryOn,
         allowsPaidUse: variant.allowsPaidUse,
+        allowsAccountPaidUse: this.deps.allowsPaidUse,
         isPaidUseRemembered: variant.isPaidUseRemembered,
         noteSubagentUsage: this.deps.noteSubagentUsage,
         isHooksEnabled: variant.isHooksEnabled,
@@ -535,6 +665,7 @@ export class ModelApiBackendManager {
         memory: variant.memory,
         beforeTurnRuns: variant.beforeTurnRuns,
         afterTurnRuns: variant.afterTurnRuns,
+        playbook: variant.playbook,
         noteReviewerUsage: this.deps.noteReviewerUsage,
         noteHookModelUsage: this.deps.noteHookModelUsage,
         hookModelDailyBudget: this.deps.hookModelDailyBudget,
@@ -542,6 +673,12 @@ export class ModelApiBackendManager {
         verify: variant.verify,
         workspaceEdits: variant.workspaceEdits,
         sessionWorkspaceRoot: variant.sessionWorkspaceRoot,
+        ...(variant.team !== undefined && {
+          teamDecisionSource: variant.team.teamDecisionSource,
+          teamRosterData: variant.team.teamRosterData,
+          teamRunner: variant.team.teamRunner,
+          isTeamInPlaceActive: variant.team.isTeamInPlaceActive,
+        }),
       },
       autoCompaction: this.deps,
       hookSettingsPath: this.deps.hookSettingsPath,
@@ -573,6 +710,7 @@ export class ModelApiBackendManager {
       isPaidFeatureOn: this.deps.isPaidFeatureOn,
       legalScan: this.deps.legalScan,
       ideTools: this.deps.ideTools,
+      getIdeTools: this.deps.getIdeTools,
       allowsPaidUse: this.deps.allowsPaidUse,
       isPaidUseRemembered: this.deps.isPaidUseRemembered,
       isHooksEnabled: this.deps.isHooksEnabled,
@@ -580,12 +718,132 @@ export class ModelApiBackendManager {
       memory: this.deps.memory,
       beforeTurnRuns: this.deps.beforeTurnRuns,
       afterTurnRuns: this.deps.afterTurnRuns,
+      playbook: this.deps.playbook,
       createMcpServers:
         createMcpServers === undefined
           ? undefined
           : (newPool) => createMcpServers(workspaceRoot, newPool),
-      readyMessage: 'Model API backend ready (api.meta.ai/v1, stateless reasoning replay)',
+      team: this.deps.team,
+      readyMessage: modelApiReadyMessage(this.deps.readyProvider),
     })
+  }
+
+  private async worktreeHost(
+    worktreeRoot: string,
+    admitRequest: ResponseAttemptGuard,
+    noteUsage: ((modelId: string, usage: SubagentUsage) => void) | undefined,
+    budgetScope: OwnedSessionBudgetScope | undefined,
+    kind: {
+      readonly outputCap?: number | undefined
+      readonly isIndependentPreview?: boolean
+      /** Re-stamp this host's rows with the credential the attempt used (P2-4, teams only). */
+      readonly restampQuota?: boolean | undefined
+      readonly toolAllowlist?: readonly string[] | undefined
+      readonly usageKind: 'bestOfN' | 'worker'
+      readonly paidFeature: 'bestOfN' | 'teamWorkers'
+      readonly budgetUnavailable: () => string
+      readonly shellRefusal: string
+      readonly readyMessage: string
+      /** A team worker's file calls go through its task's root grant and role (RVCM963 1). */
+      readonly fenceIo?: (io: ToolIo) => ToolIo
+    },
+  ): Promise<ModelApiHost> {
+    // A finite cap requires the parent's owned journal; a temporary host
+    // cannot create another allowance or save its transcript under the parent ID.
+    if (
+      budgetScope === undefined &&
+      !kind.isIndependentPreview &&
+      Usd.from(this.deps.sessionBudgetUsd()).compare(Usd.from(0)) !== 0
+    ) {
+      throw new Error(kind.budgetUnavailable())
+    }
+    const generation = this.generation
+    const attemptVerify = this.deps.createAttemptVerify?.(worktreeRoot)
+    // The credential the attempts use, carried from final admission (P2-4):
+    // the recorder wrapper below re-stamps a bring-your-own model's rows
+    // with it, never re-read after the response. One session per host, so
+    // one stash per host is exact.
+    const quota = teamQuotaStash()
+    const attemptRecording = this.deps.usageRecording ?? ModelApiBackendManager.usageRecording
+    const verify =
+      attemptVerify === undefined ? undefined : { ...attemptVerify, checkCommands: () => [] }
+    try {
+      return await this.createHost({
+        outputCap: kind.outputCap,
+        ownsPaidBudget: kind.isIndependentPreview,
+        toolAllowlist: kind.toolAllowlist,
+        verify,
+        workspaceEdits: new WorkspaceEdits(),
+        sessionWorkspaceRoot: undefined,
+        budgetScope,
+        permissionSettings: this.deps.permissionSettings,
+        webFetch: undefined,
+        browserCheck: undefined,
+        codeIntel: undefined,
+        isRepoMapInPrompt: undefined,
+        io: (kind.fenceIo ?? ((io: ToolIo) => io))({
+          ...this.deps.io,
+          listFiles: (signal) => this.deps.listAttemptFiles(worktreeRoot, signal),
+          runShell: () => Promise.resolve(unstartedShell(kind.shellRefusal)),
+        }),
+        usageKind: kind.usageKind,
+        noteResponseUsage: (modelId, usage) => {
+          if (generation === this.generation) noteUsage?.(modelId, usage)
+        },
+        usageRecording:
+          kind.restampQuota === true ? restampTeamQuota(attemptRecording, quota) : attemptRecording,
+        admitResponseAttempt: Object.assign(
+          (keyDigest: string | undefined) => {
+            quota.noteAttempt(keyDigest)
+            if (
+              generation !== this.generation ||
+              (budgetScope === undefined &&
+                !kind.isIndependentPreview &&
+                Usd.from(this.deps.sessionBudgetUsd()).compare(Usd.from(0)) !== 0) ||
+              budgetScope?.isStillAllowed(
+                keyDigest === undefined ? undefined : payerCredentialSchema.parse(keyDigest),
+              ) === false
+            ) {
+              throw new Error(kind.budgetUnavailable())
+            }
+            admitRequest(keyDigest)
+          },
+          {
+            paidFeature: kind.paidFeature,
+            ...(admitRequest.paidRequest !== undefined && {
+              paidRequest: admitRequest.paidRequest,
+            }),
+            ...(admitRequest.prepare !== undefined && { prepare: admitRequest.prepare }),
+            ...(admitRequest.reserveUsage !== undefined && {
+              reserveUsage: admitRequest.reserveUsage,
+            }),
+            onRequestStarted: () => {
+              admitRequest.onRequestStarted?.()
+            },
+          },
+        ),
+        workspaceRoot: worktreeRoot,
+        store: undefined,
+        scheduleStore: undefined,
+        describeEnvironment: () => this.deps.describeAttemptEnvironment(worktreeRoot),
+        isPaidFeatureOn: () => false,
+        legalScan: undefined,
+        ideTools: undefined,
+        allowsPaidUse: () => Promise.resolve(false),
+        isPaidUseRemembered: () => false,
+        isHooksEnabled: () => false,
+        hookHttpAllowedHosts: undefined,
+        memory: undefined,
+        beforeTurnRuns: undefined,
+        afterTurnRuns: undefined,
+        playbook: undefined,
+        createMcpServers: undefined,
+        readyMessage: kind.readyMessage,
+      })
+    } catch (error: unknown) {
+      verify?.dispose?.()
+      throw error
+    }
   }
 
   public judgeConnection(sessionId: string, turnId: string) {
@@ -634,78 +892,52 @@ export class ModelApiBackendManager {
     noteUsage?: (modelId: string, usage: SubagentUsage) => void,
     budgetScope?: OwnedSessionBudgetScope,
   ): Promise<ModelApiHost> {
-    // A limit is the parent conversation's, checked and charged through its
-    // scope (D208); a temporary host never gets an allowance of its own.
-    if (
-      budgetScope === undefined &&
-      Usd.from(this.deps.sessionBudgetUsd()).compare(Usd.from(0)) !== 0
-    ) {
-      throw new Error(UI_TEXT.bestOfNBudgetUnavailable)
-    }
-    const generation = this.generation
-    const attemptVerify = this.deps.createAttemptVerify?.(worktreeRoot)
-    const verify =
-      attemptVerify === undefined ? undefined : { ...attemptVerify, checkCommands: () => [] }
-    try {
-      return await this.createHost({
-        verify,
-        workspaceEdits: new WorkspaceEdits(),
-        sessionWorkspaceRoot: undefined,
-        budgetScope,
-        permissionSettings: this.deps.permissionSettings,
-        webFetch: undefined,
-        browserCheck: undefined,
-        codeIntel: undefined,
-        isRepoMapInPrompt: undefined,
-        io: {
-          ...this.deps.io,
-          listFiles: (signal) => this.deps.listAttemptFiles(worktreeRoot, signal),
-          runShell: () => Promise.resolve(unstartedShell(MODEL_TEXT.shellBestOfNAttempt)),
-        },
-        usageKind: 'bestOfN',
-        noteResponseUsage: (modelId, usage) => {
-          if (generation === this.generation) noteUsage?.(modelId, usage)
-        },
-        admitResponseAttempt: Object.assign(
-          (keyDigest: string | undefined) => {
-            if (
-              generation !== this.generation ||
-              (budgetScope === undefined &&
-                Usd.from(this.deps.sessionBudgetUsd()).compare(Usd.from(0)) !== 0) ||
-              budgetScope?.isStillAllowed(keyDigest) === false
-            ) {
-              throw new Error(UI_TEXT.bestOfNBudgetUnavailable)
-            }
-            admitRequest(keyDigest)
-          },
-          {
-            paidFeature: 'bestOfN' as const,
-            onRequestStarted: () => {
-              admitRequest.onRequestStarted?.()
-            },
-          },
-        ),
-        workspaceRoot: worktreeRoot,
-        store: undefined,
-        scheduleStore: undefined,
-        describeEnvironment: () => this.deps.describeAttemptEnvironment(worktreeRoot),
-        isPaidFeatureOn: () => false,
-        legalScan: undefined,
-        ideTools: undefined,
-        allowsPaidUse: () => Promise.resolve(false),
-        isPaidUseRemembered: () => false,
-        isHooksEnabled: () => false,
-        hookHttpAllowedHosts: undefined,
-        memory: undefined,
-        beforeTurnRuns: undefined,
-        afterTurnRuns: undefined,
-        createMcpServers: undefined,
-        readyMessage: 'Model API attempt host ready in its worktree',
-      })
-    } catch (error: unknown) {
-      verify?.dispose?.()
-      throw error
-    }
+    return await this.worktreeHost(worktreeRoot, admitRequest, noteUsage, budgetScope, {
+      usageKind: 'bestOfN',
+      paidFeature: 'bestOfN',
+      budgetUnavailable: () => UI_TEXT.bestOfNBudgetUnavailable,
+      shellRefusal: MODEL_TEXT.shellBestOfNAttempt,
+      readyMessage: 'Model API attempt host ready in its worktree',
+    })
+  }
+
+  /**
+  A team worker's host (M96 lane W, C-M96-3): the same confinement as a
+  best-of-N attempt (files only, rooted in the task's own copy), billed and
+  recorded as the paid feature `teamWorkers`.
+  */
+  public async buildTeamWorkerHost(
+    worktreeRoot: string,
+    admitRequest: ResponseAttemptGuard,
+    noteUsage: (modelId: string, usage: SubagentUsage) => void,
+    budgetScope: OwnedSessionBudgetScope | undefined,
+    fenceIo: (io: ToolIo) => ToolIo,
+    outputCap?: number,
+  ): Promise<ModelApiHost> {
+    return await this.worktreeHost(worktreeRoot, admitRequest, noteUsage, budgetScope, {
+      usageKind: 'worker',
+      paidFeature: 'teamWorkers',
+      budgetUnavailable: () => UI_TEXT.teamBudgetUnavailable,
+      shellRefusal: MODEL_TEXT.shellTeamWorker,
+      readyMessage: 'Model API team worker host ready in its working copy',
+      fenceIo,
+      outputCap,
+      restampQuota: true,
+    })
+  }
+
+  /** One paid planning turn, without tools or any worker dispatch. */
+  public async buildTeamTryHost(root: string, guard: ResponseAttemptGuard): Promise<ModelApiHost> {
+    return await this.worktreeHost(root, guard, undefined, undefined, {
+      isIndependentPreview: true,
+      toolAllowlist: [],
+      usageKind: 'worker',
+      paidFeature: 'teamWorkers',
+      budgetUnavailable: () => UI_TEXT.teamBudgetUnavailable,
+      shellRefusal: MODEL_TEXT.shellTeamWorker,
+      readyMessage: 'Model API team planning preview ready',
+      restampQuota: true,
+    })
   }
 
   public async bestOfNBudgetScope(
@@ -725,11 +957,21 @@ export class ModelApiBackendManager {
     return this.host?.readUsageBudgets() ?? Promise.resolve([])
   }
 
-  public async accountId(): Promise<string | undefined> {
-    const key = await readApiKey(this.deps.getApiKey)
-    return key === undefined
-      ? await this.deps.getProviderAccountId?.()
-      : createHash('sha256').update(key).digest('hex')
+  public async accountId(): Promise<PayerCredential | undefined> {
+    let key: string | undefined
+    try {
+      key = await (this.deps.getPaidApiKey ?? this.deps.getApiKey)()
+    } catch (error: unknown) {
+      // A refused subscription key reads as no key here; the turn path
+      // surfaces the refusal itself, and paid scopes stay unavailable.
+      this.deps.log.warn(`Paid key read failed (${failureForLog(error)}); paid scopes stay off`)
+      const provider = await this.deps.getProviderAccountId?.()
+      return provider === undefined ? undefined : payerCredentialSchema.parse(provider)
+    }
+    const provider = key === undefined ? await this.deps.getProviderAccountId?.() : undefined
+    if (key !== undefined)
+      return payerCredentialSchema.parse(createHash('sha256').update(key).digest('hex'))
+    return provider === undefined ? undefined : payerCredentialSchema.parse(provider)
   }
 
   /** The host, created on first use with the stored sessions read. Rejects without a workspace. */
@@ -749,6 +991,11 @@ export class ModelApiBackendManager {
   /** The MCP servers as the running host has them; undefined before it is built (M50). */
   public mcpSnapshot(): McpPoolSnapshot | undefined {
     return this.host?.mcpSnapshot()
+  }
+
+  /** Accepts one server's held-back tool text on the running host (SEC-MCP-PIN). */
+  public async acceptMcpTools(server: string): Promise<boolean> {
+    return (await this.host?.acceptMcpTools(server)) ?? false
   }
 
   /** A skill file changed: the running host re-reads its catalogue. */

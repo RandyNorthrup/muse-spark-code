@@ -1,7 +1,7 @@
-// Bound playbook and schedules report inputs (M113 lane C-M113-4,
+// Bound playbook, schedules and issues report inputs (M113 lane C-M113-4,
 // PLAN.md D93.4). Every engine construction (VS Code, ACP, CLI) builds
-// these from the same durable sources: M116's playbook journal and M115's
-// schedule store with its fire record. Ships in
+// these from the same durable sources: M116's playbook journal, M115's
+// schedule store with its fire record, and M115w's watchdog records. Ships in
 // dist/playbookSchedulesInputs.js, beside the session/usage inputs chunk:
 // the journal replay and the schedule store machinery would overflow that
 // chunk's 100 KiB budget, and no budget is raised to fit them. The hosts
@@ -10,11 +10,21 @@
 import {
   FilePlaybookJournal,
   PlaybookHistoryLostError,
+  validatedRecords,
 } from '../../core/orchestration/playbook/journal'
-import { SCHEDULE_FS_RETRY_ATTEMPTS } from '../../shared/constants'
-import type { ScheduleFsPort } from '../../core/schedules/journal'
+import { PLAYBOOK_PANEL_TEAM, SCHEDULE_FS_RETRY_ATTEMPTS } from '../../shared/constants'
+import {
+  comparePlaybookReportItems,
+  playbookOrderReportNote,
+  type PlaybookRecord,
+  replayPlaybookSettings,
+} from '../../shared/playbook'
+import { UI_TEXT } from '../../shared/l10n/text'
+import type { PlaybookReportOrderer } from '../../core/reporting/collect/playbookOrder'
 import { createScheduleStore } from '../../core/schedules/store'
-import { LocalSourceError } from '../../core/reporting/sources/local'
+import { readWatchdogRepositories } from '../../core/watchdog/storeRead'
+import { isParseFailure, LocalSourceError } from '../../core/reporting/sources/local'
+import type { IssuesReportReader } from '../../core/reporting/sources/issues'
 import type { PlaybookReportReader } from '../../core/reporting/sources/playbook'
 import type { SchedulesReportReader } from '../../core/reporting/sources/schedules'
 import type { SourceReadContext } from '../../core/reporting/sources/types'
@@ -29,8 +39,10 @@ with no journal yet reads empty, never an error.
 export function createPlaybookReportReader(input: {
   readonly agentDataFolder: string
   readonly workspaceRoot: string
-}): PlaybookReportReader {
+}): PlaybookReportReader & PlaybookReportOrderer {
   return {
+    // D220: the reader orders the rows of the same journal it reads.
+    ...createPlaybookReportOrder(input),
     read: (context: SourceReadContext) => {
       let records: readonly unknown[]
       try {
@@ -42,6 +54,57 @@ export function createPlaybookReportReader(input: {
       }
       return Promise.resolve({ records, observedAt: context.asOf })
     },
+  }
+}
+
+/**
+`validatedRecords`, but a validation failure — which quotes record
+content — answers unavailability instead of throwing it outward. Any
+other failure (a defect above the records) is rethrown as it is.
+*/
+function validRecordsOrUnavailable(
+  raw: readonly unknown[],
+): { ok: true; records: PlaybookRecord[] } | { ok: false } {
+  try {
+    return { ok: true, records: validatedRecords(raw) }
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === '$ZodError') return { ok: false }
+    throw error
+  }
+}
+
+/**
+D220: the report ordering over the same journal the reader reads, for the
+person's panel team. Every call replays the journal fresh (like the policy's
+refresh), gates on the replayed loudFailures switch, and sorts through the
+one shared ordering; nothing is stored, so reads never contend. A lost
+journal throws lost; anything else unreadable throws unavailable.
+*/
+export function createPlaybookReportOrder(input: {
+  readonly agentDataFolder: string
+  readonly workspaceRoot: string
+}): PlaybookReportOrderer {
+  const journal = new FilePlaybookJournal(input.agentDataFolder, input.workspaceRoot)
+  const readRecords = () => {
+    // The journal's own failures travel as they are (lost stays lost).
+    const raw = journal.read()
+    const parsed = validRecordsOrUnavailable(raw)
+    if (!parsed.ok) throw new Error(UI_TEXT.playbookUnavailable)
+    return parsed.records
+  }
+  return {
+    orderReport: (items) => {
+      const records = readRecords()
+      const settings = replayPlaybookSettings(records, PLAYBOOK_PANEL_TEAM)
+      const ordered = [...items]
+      if (settings.rules.loudFailures.enabled)
+        ordered.sort((a, b) => comparePlaybookReportItems(a, b))
+      return {
+        items: structuredClone(ordered),
+        note: playbookOrderReportNote(settings, Date.now()),
+      }
+    },
+    getRecord: () => structuredClone(readRecords()),
   }
 }
 
@@ -104,16 +167,13 @@ export function createSchedulesReportReader(input: {
       // of ours ends the wait for a held lease (D121/D208): the read takes
       // the lease once its holder releases it or the lease expires.
       const { signal } = context
-      const raw = createNodeScheduleFs(input.storeRoot)
-      const fs: ScheduleFsPort = {
-        read: (file) => raw.read(file),
-        names: (directory) => raw.names(directory),
-        publish: (file, content, guard) => raw.publish(file, content, guard),
-        replace: (file, content, guard) => raw.replace(file, content, guard),
-        remove: (file, canRetryTransient) => raw.remove(file, canRetryTransient),
-        lock: (key, work) => raw.lock(key, work, { signal }),
-      }
-      const store = createScheduleStore(fs)
+      const fs = createNodeScheduleFs(input.storeRoot)
+      const store = createScheduleStore(fs, { signal })
+      // Safety limit (D121 clarification, RLF-SAFELIMITS): the snapshot
+      // loop re-reads until a list/fires/list triple agrees, another
+      // writer's churn settling, the person's cancel stopping the read, or
+      // the attempts running out — then the source reports busy instead of
+      // spinning on churn that never settles.
       for (let attempt = 0; attempt < SCHEDULE_FS_RETRY_ATTEMPTS; attempt += 1) {
         signal.throwIfAborted()
         try {
@@ -128,12 +188,41 @@ export function createSchedulesReportReader(input: {
           if (revisions(schedules) !== revisions(confirmed)) continue
           return { schedules: [...confirmed], fires: [...fires], observedAt: context.asOf }
         } catch (error) {
+          // The stop is not a source failure: a cancelled read ends the
+          // report instead of failing or retrying it.
+          signal.throwIfAborted()
           const failure = scheduleFailure(error)
           if (failure === 'retry') continue
           throw new LocalSourceError(failure)
         }
       }
       throw new LocalSourceError('busy')
+    },
+  }
+}
+
+/**
+The reporting `issues` source from M115w's watchdog records: the same
+files the watchdog writes, read-only. No watched repository reads empty,
+never an error; damaged JSON or a record the schema refuses is `invalid`,
+and a real I/O failure is `failed`.
+*/
+export function createIssuesReportReader(input: {
+  readonly agentDataFolder: string
+}): IssuesReportReader {
+  return {
+    read: async (context: SourceReadContext) => {
+      try {
+        const repositories = await readWatchdogRepositories(
+          createNodeScheduleFs(input.agentDataFolder),
+        )
+        return { repositories, observedAt: context.asOf }
+      } catch (error: unknown) {
+        // Damaged JSON or a record the schema refuses is invalid data. A
+        // read failure surfaces as it is: the source records it as failed.
+        if (!isParseFailure(error)) throw error
+        throw new LocalSourceError('invalid')
+      }
     },
   }
 }

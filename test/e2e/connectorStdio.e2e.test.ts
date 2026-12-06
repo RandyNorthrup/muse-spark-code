@@ -7,16 +7,32 @@ import { mkdtempSync, realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { CONNECTOR_SCHEMA_VERSION, PROMPT_USER_FOLDER, UI_TEXT } from '../../src/shared/constants'
+import {
+  CONNECTOR_FOLDER,
+  CONNECTOR_SCHEMA_VERSION,
+  PROMPT_USER_FOLDER,
+  UI_TEXT,
+} from '../../src/shared/constants'
+import type { ConnectorGrant } from '../../src/shared/connector'
+import { ConnectorStore } from '../../src/runtime/connector/store'
+import { connectorStorageGuard } from '../../src/runtime/connector/storageGuard'
 import { serialisePromptFile } from '../../src/shared/prompts'
+import { lockWindowsStorageDir } from '../unit/helpers/temporaryFolders'
 
 const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'm124-connector-e2e-')))
 const agent = path.join(directory, 'dist', 'acp.js')
 const data = path.join(directory, 'data')
 const CANARY = 'sk-proj-canary0123456789abcdefghijklmnop'
+// What the official MCP SDK hands a server it starts, as a real client's launch
+// does, then this run's own home. It carries no PSModuleAnalysisCachePath, as a
+// client's launch does not: the storage guard's scripts name no cmdlet, so an
+// agent's start pays no module search (two starts took 48,147 ms on the hosted
+// runner when they did: docs/certification/cc-winfix2.md).
 const env = {
+  ...getDefaultEnvironment(),
   SystemRoot: process.env['SystemRoot'],
   LANG: 'en_US.UTF-8',
   LC_ALL: '',
@@ -35,6 +51,15 @@ function dataFolder(): string {
 }
 
 beforeAll(async () => {
+  // The staged data folder must pass the storage guard's ancestor check
+  // however permissive the shared temporary folder is (it carries foreign
+  // grants on some rigs): lock the stage down first, so everything the
+  // agent creates below it inherits a private ACL.
+  if (process.platform === 'win32') {
+    const systemRoot = process.env['SystemRoot'] ?? process.env['windir']
+    if (systemRoot === undefined) throw new Error('no system root')
+    await lockWindowsStorageDir(directory, systemRoot)
+  }
   await mkdir(path.dirname(agent), { recursive: true })
   const common = {
     bundle: true,
@@ -50,11 +75,30 @@ beforeAll(async () => {
     entryPoints: [path.resolve('src/runtime/connector/entry.ts')],
     outfile: path.join(directory, 'dist', 'connector.js'),
   })
+  // The connector's storage guard (RVM124 finding 15), loaded by `mcp` beside it.
+  await build({
+    ...common,
+    entryPoints: [path.resolve('src/runtime/connector/storageGuard.ts')],
+    outfile: path.join(directory, 'dist', 'connectorStoreGuard.js'),
+  })
   // The real M113 engine behind muse_report (RVM124 P2-11).
   await build({
     ...common,
     entryPoints: [path.resolve('src/runtime/reporting/reportsEntry.ts')],
     outfile: path.join(directory, 'dist', 'reporting.js'),
+  })
+  // The engine's inputs ride two chunks of their own (the runtime loads them
+  // beside reporting.js). Unstaged, the first milestone or playbook report
+  // fails in the registry's owner and is refused as unavailable.
+  await build({
+    ...common,
+    entryPoints: [path.resolve('src/runtime/reporting/reportInputsEntry.ts')],
+    outfile: path.join(directory, 'dist', 'reportInputs.js'),
+  })
+  await build({
+    ...common,
+    entryPoints: [path.resolve('src/runtime/reporting/playbookSchedulesInputsEntry.ts')],
+    outfile: path.join(directory, 'dist', 'playbookSchedulesInputs.js'),
   })
   await writeFile(path.join(directory, 'package.json'), JSON.stringify({ version: '0.0.0-test' }))
   await cp(path.resolve('l10n'), path.join(directory, 'l10n'), { recursive: true })
@@ -113,23 +157,24 @@ function structured(reply: Record<string, unknown> | undefined) {
   return (reply?.['result'] as { structuredContent: Record<string, unknown> }).structuredContent
 }
 
-async function grant(scopes: readonly string[], connection = 'default'): Promise<void> {
-  const folder = path.join(dataFolder(), 'connector', 'grants')
-  await mkdir(folder, { recursive: true })
-  await writeFile(
-    path.join(folder, `${connection}.json`),
-    json({
-      schemaVersion: CONNECTOR_SCHEMA_VERSION,
-      connectionId: connection,
-      generation: 1,
-      createdAt: '2026-10-09T00:00:00.000Z',
-      revoked: false,
-      scopes,
-      userLibrary: true,
-      paidCapMicrousd: 0,
-      workspaces: [{ id: 'ws-test', root: directory, label: 'repo', content: true }],
-    }),
+// Grants are written as production writes them: through the store with its
+// storage guard (RVM124 finding 15), so the agent's startup check accepts them.
+async function grant(scopes: ConnectorGrant['scopes'], connection = 'default'): Promise<void> {
+  const store = new ConnectorStore(
+    dataFolder(),
+    connectorStorageGuard(path.join(dataFolder(), CONNECTOR_FOLDER)),
   )
+  await store.saveGrant({
+    schemaVersion: CONNECTOR_SCHEMA_VERSION,
+    connectionId: connection,
+    generation: 1,
+    createdAt: '2026-10-09T00:00:00.000Z',
+    revoked: false,
+    scopes,
+    userLibrary: true,
+    paidCapMicrousd: 0,
+    workspaces: [{ id: 'ws-test', root: directory, label: 'repo', content: true }],
+  })
 }
 
 describe('M124 connector over real stdio', () => {

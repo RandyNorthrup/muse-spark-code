@@ -6,6 +6,8 @@ import {
   type JudgeReadyOutcome,
 } from './entries'
 import type { JudgeQuestion } from './judge'
+import type { JudgeFastTurn } from '../../shared/judgeFastTurn'
+import type { JudgePanelSnapshot } from '../../shared/judgePanelSchema'
 
 export interface JudgeUseJob {
   readonly entryKey: JudgeEntryHandle
@@ -18,6 +20,10 @@ export interface JudgeFence {
   read(): JudgeReadyOutcome | undefined
   card(onCaution: () => void): void
   discard(): void
+  // Whether the run settled `failed` or never settled: a late result is
+  // dropped, and the person is told instead of shown a card with no
+  // advisory. True even after read or discard.
+  dropped(): boolean
 }
 
 export interface JudgeAdvisory {
@@ -25,6 +31,14 @@ export interface JudgeAdvisory {
   discardTurn(sessionId: string, turnId: string): void
   discardSession(sessionId: string): void
   readonly isSideSession?: ((sessionId: string) => boolean) | undefined
+  /**
+  D107 (M125 lane U): one turn's fast-decision record for the window's
+  rolls. Only the window port implements it; the caution judge never
+  observes fast turns.
+  */
+  readonly observeFastTurn?: ((event: JudgeFastTurn) => void) | undefined
+  /** D107 (M125 lane U): the window's panel snapshot with its fast rows. */
+  readonly readPanelSnapshot?: (() => JudgePanelSnapshot | undefined) | undefined
 }
 
 export interface JudgeUseDeps {
@@ -54,6 +68,7 @@ interface LiveFence {
   readonly action: JudgeEntryParts
   readonly stop: AbortController
   outcome: JudgeReadyOutcome | undefined
+  failed: boolean
   onCaution: (() => void) | undefined
 }
 
@@ -84,7 +99,11 @@ export class JudgeUse implements JudgeAdvisory {
       return false
     }
     live.outcome = outcome === 'failed' ? undefined : outcome
-    if (outcome === 'caution') live.onCaution?.()
+    if (outcome === 'failed') {
+      live.failed = true
+    } else if (outcome === 'caution') {
+      live.onCaution?.()
+    }
     // A card callback may synchronously answer; S must not cache that discarded entry.
     return this.live.get(handle) === live
   })
@@ -104,7 +123,15 @@ export class JudgeUse implements JudgeAdvisory {
   }
 
   private fence(handle: JudgeEntryHandle): JudgeFence {
+    // The live entry this fence was made for: it survives read and discard,
+    // so dropped() still answers afterwards.
+    const owned = this.live.get(handle)
     return {
+      dropped: () => {
+        // No usable outcome at the fence: settled `failed`, or still
+        // pending — a late result is dropped, never attached afterwards.
+        return owned === undefined || owned.failed || owned.outcome === undefined
+      },
       read: () => {
         const live = this.live.get(handle)
         const outcome =
@@ -151,6 +178,7 @@ export class JudgeUse implements JudgeAdvisory {
       action,
       stop: new AbortController(),
       outcome: undefined,
+      failed: false,
       onCaution: undefined,
     }
     this.live.set(handle, live)

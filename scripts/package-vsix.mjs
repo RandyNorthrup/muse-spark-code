@@ -19,7 +19,6 @@ import {
   repositoryUrl,
   selectWhatsNewReleases,
 } from './lib/whatsNewContent.mjs'
-import { pathToFileURL } from 'node:url'
 import { listFiles, pack } from '@vscode/vsce/out/package.js'
 import { assertNoVsixFonts } from './notices-fonts.mjs'
 import { assertPackagedBundles } from './check-packaged-bundles.mjs'
@@ -31,6 +30,7 @@ import {
   vsixArtifactName,
   isVsixTargetFile,
 } from './lib/vsixTargets.mjs'
+import { isEntryPoint } from './lib/entryPoint.mjs'
 
 const RECENT_RELEASES = 2
 const HISTORY = 'https://github.com/RandyNorthrup/muse-spark-code/blob/main/CHANGELOG.md'
@@ -144,8 +144,13 @@ export async function stageVsix(root, stage, target) {
   for (const license of ['whisper-LICENSE.txt', 'model-LICENSE.txt'])
     if (!normalized.has(`native/dictation-linux/${license}`))
       throw new Error(`Required Linux dictation licence excluded from VSIX: ${license}`)
+  if (!files.includes('dist/devices.js')) throw new Error('Lazy Devices runtime excluded from VSIX')
+  if (!files.includes('dist/verifyEditor.js'))
+    throw new Error('Editor verification bundle excluded from VSIX')
   if (!files.includes('dist/validation.js'))
     throw new Error('Shared validation runtime excluded from VSIX')
+  for (const file of ['dist/hardwareGuard.js', 'dist/hardwareShell.js'])
+    if (!files.includes(file)) throw new Error(`Lazy hardware runtime excluded from VSIX: ${file}`)
   rmSync(stage, { recursive: true, force: true })
   mkdirSync(stage, { recursive: true })
   const tables = []
@@ -183,15 +188,19 @@ export async function stageVsix(root, stage, target) {
   // The ACP agent's voice companion lives in the same build tree but was
   // never allowlisted into the VSIX (the agent's npm package ships it
   // loose): it is excluded from the archive instead of joining it.
-  // The stage never holds sourcemaps or the agent-only companion (VSCE
-  // never allowlisted them), so the source-root pack excludes exactly
-  // those: the archive holds the servable set, byte for byte.
+  // The same goes for the portable graph (M104 lane D, `dist/webview/portable/`):
+  // VS Code never serves it, the ACP package ships it.
+  // The stage never holds sourcemaps, the agent-only companion or the portable
+  // graph (VSCE never allowlisted them), so the source-root pack excludes
+  // exactly those: the archive holds the servable set, byte for byte.
   const webviewSource = path.join(root, 'dist', 'webview')
   packSolidTextArchive(webviewSource, path.join(stage, 'dist', 'webview.json.br'), {
     exclude: new Set([
       'voiceCompanion.js',
       'voiceCompanion.css',
       ...listTextMembers(webviewSource).filter((file) => file.endsWith('.map')),
+      // The native plugins carry the portable bundle; the VSIX does not (PLAN.md M104).
+      ...listTextMembers(webviewSource).filter((file) => file.startsWith('portable/')),
     ]),
   })
   const webviewMembers = new Set(
@@ -284,9 +293,6 @@ async function main() {
   }
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-) {
+if (isEntryPoint(import.meta.url)) {
   await main()
 }

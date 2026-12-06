@@ -29,6 +29,18 @@ export interface LazyBundleRow {
 }
 
 export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
+  {
+    file: 'accountPaid.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/acp/paid.ts', symbol: 'AcpPaidUse.loadAccountService', side: ['acp'] },
+      {
+        importer: 'src/host/vscode/paid/paidHost.ts',
+        symbol: 'createPaidFeatures',
+        side: ['vscode'],
+      },
+    ],
+  },
   { file: 'acp.js', side: 'acp', requestedBy: [] },
   {
     file: 'acpPlaybook.js',
@@ -45,6 +57,18 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
+    file: 'acpTeam.js',
+    side: 'acp',
+    requestedBy: [{ importer: 'src/runtime/main.ts', symbol: 'serve', side: ['acp'] }],
+  },
+  {
+    file: 'acpWatchdog.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'WATCHDOG_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  {
     file: 'agentImport.js',
     side: 'vscode',
     requestedBy: [
@@ -57,17 +81,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     requestedBy: [
       {
         importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.admitScheduled',
-        side: ['acp', 'vscode'],
-      },
-      {
-        importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.restoreScheduleMode',
-        side: ['acp', 'vscode'],
-      },
-      {
-        importer: 'src/core/backends/musecode/MuseCodeHost.ts',
-        symbol: 'MuseSession.setApprovalMode',
+        symbol: 'loadApprovalModes',
         side: ['acp', 'vscode'],
       },
     ],
@@ -124,12 +138,12 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'checkpointStore.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
       {
         importer: 'src/shared/constants.ts',
         symbol: 'CHECKPOINT_STORE_BUNDLE_FILE',
-        side: ['vscode'],
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -142,13 +156,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'commands.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
-      { importer: 'src/host/cliFeatures.ts', symbol: 'createCliFeatures', side: ['vscode'] },
-      { importer: 'src/host/memoryFeatures.ts', symbol: 'createMemoryFeatures', side: ['vscode'] },
-      { importer: 'src/host/planFeatures.ts', symbol: 'createPlanFiles', side: ['vscode'] },
+      { importer: 'src/host/planFeatures.ts', symbol: 'createPlanFiles', side: ['acp', 'vscode'] },
+      { importer: 'src/host/vscode/cliFeatures.ts', symbol: 'createCliFeatures', side: ['vscode'] },
       {
-        importer: 'src/host/worktreeFeatures.ts',
+        importer: 'src/host/vscode/memoryFeatures.ts',
+        symbol: 'createMemoryFeatures',
+        side: ['vscode'],
+      },
+      {
+        importer: 'src/host/vscode/worktreeFeatures.ts',
         symbol: 'createWorktreeFeatures',
         side: ['vscode'],
       },
@@ -159,26 +177,27 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     side: 'both',
     requestedBy: [
       {
-        importer: 'src/host/providers/subscriptionFeatures.ts',
+        importer: 'src/host/vscode/providers/subscriptionFeatures.ts',
         symbol: 'configured',
         side: ['vscode'],
       },
       { importer: 'src/runtime/backends.ts', symbol: 'modelApiManager', side: ['acp'] },
+      { importer: 'src/runtime/exec/providerList.ts', symbol: 'getProviderJson', side: ['acp'] },
+      { importer: 'src/runtime/exec/runExec.ts', symbol: 'providerModelRefusal', side: ['acp'] },
+      { importer: 'src/runtime/exec/runExec.ts', symbol: 'runExec', side: ['acp'] },
+      { importer: 'src/runtime/main.ts', symbol: 'openRouterApi', side: ['acp'] },
+      { importer: 'src/runtime/providersCommands.ts', symbol: 'probeWithTransport', side: ['acp'] },
+      { importer: 'src/runtime/providersSpend.ts', symbol: 'spendFetcherFor', side: ['acp'] },
       {
-        importer: 'src/runtime/chatGptProviderCommands.ts',
+        importer: 'src/runtime/subscriptionProviderCommands.ts',
         symbol: 'accountId',
         side: ['acp', 'vscode'],
       },
       {
-        importer: 'src/runtime/chatGptProviderCommands.ts',
+        importer: 'src/runtime/subscriptionProviderCommands.ts',
         symbol: 'runtimeSubscriptionClient',
         side: ['acp', 'vscode'],
       },
-      { importer: 'src/runtime/exec/runExec.ts', symbol: 'providerModelRefusal', side: ['acp'] },
-      { importer: 'src/runtime/exec/runExec.ts', symbol: 'runWithProvider', side: ['acp'] },
-      { importer: 'src/runtime/main.ts', symbol: 'openRouterApi', side: ['acp'] },
-      { importer: 'src/runtime/providersCommands.ts', symbol: 'probeWithTransport', side: ['acp'] },
-      { importer: 'src/runtime/providersCommands.ts', symbol: 'readProviderJson', side: ['acp'] },
     ],
   },
   {
@@ -189,10 +208,36 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
-    file: 'conversation.js',
-    side: 'vscode',
+    file: 'connectorRemote.js',
+    side: 'acp',
     requestedBy: [
-      { importer: 'src/shared/constants.ts', symbol: 'CONVERSATION_BUNDLE_FILE', side: ['vscode'] },
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'CONNECTOR_REMOTE_BUNDLE_FILE',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'connectorStoreGuard.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'CONNECTOR_STORE_GUARD_BUNDLE_FILE',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'conversation.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'CONVERSATION_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
+      },
     ],
   },
   {
@@ -208,12 +253,12 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'conversationTransfer.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
       {
         importer: 'src/host/conversation/conversationController.ts',
         symbol: 'ConversationController.transferBundle',
-        side: ['vscode'],
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -234,13 +279,76 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
+    file: 'devices.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'DEVICE_MODEL_TEXT_READERS',
+        side: ['acp', 'vscode'],
+      },
+      { importer: 'src/shared/constants.ts', symbol: 'DEVICES_BUNDLE_FILE', side: ['vscode'] },
+    ],
+  },
+  {
     file: 'dictation.js',
     side: 'vscode',
     requestedBy: [
       { importer: 'src/shared/constants.ts', symbol: 'DICTATION_BUNDLE_FILE', side: ['vscode'] },
     ],
   },
+  {
+    file: 'editorChat.js',
+    side: 'vscode',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'EDITOR_CHAT_BUNDLE_FILE', side: ['vscode'] },
+    ],
+  },
+  {
+    file: 'estimateActions.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/estimator/estimatorEntry.ts',
+        symbol: 'loaded',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
   { file: 'estimateContracts.js', side: 'both', requestedBy: [] },
+  {
+    file: 'estimateFleet.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'ESTIMATE_FLEET_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'estimateHistory.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'ESTIMATE_HISTORY_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'estimatePrices.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'ESTIMATE_PRICES_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
   {
     file: 'estimator.js',
     side: 'both',
@@ -258,6 +366,22 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     requestedBy: [{ importer: 'src/runtime/main.ts', symbol: 'main', side: ['acp'] }],
   },
   { file: 'execGuard.js', side: 'both', requestedBy: [] },
+  {
+    file: 'execLedgerLease.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/runtime/exec/execTeamRecovery.ts',
+        symbol: 'withLedgerLease',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'execTeam.js',
+    side: 'acp',
+    requestedBy: [{ importer: 'src/runtime/exec/runExec.ts', symbol: 'runExec', side: ['acp'] }],
+  },
   { file: 'extension.js', side: 'vscode', requestedBy: [] },
   {
     file: 'extensionHooks.js',
@@ -268,6 +392,14 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
         symbol: 'EXTENSION_HOOKS_BUNDLE_FILE',
         side: ['acp', 'vscode'],
       },
+    ],
+  },
+  {
+    file: 'externalOrchestrator.js',
+    side: 'vscode',
+    requestedBy: [
+      { importer: 'src/extension.ts', symbol: 'controllerFor', side: ['vscode'] },
+      { importer: 'src/extension.ts', symbol: 'ensureModelsFeatures', side: ['vscode'] },
     ],
   },
   {
@@ -313,6 +445,8 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
     ],
   },
+  { file: 'hardwareGuard.js', side: 'both', requestedBy: [] },
+  { file: 'hardwareShell.js', side: 'both', requestedBy: [] },
   { file: 'headless.js', side: 'acp', requestedBy: [] },
   {
     file: 'hookRuntime.js',
@@ -320,7 +454,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     requestedBy: [
       {
         importer: 'src/core/backends/modelapi/mcp/connection.ts',
-        symbol: 'McpConnection.answerElicitation',
+        symbol: 'McpConnection.resolveElicitation',
         side: ['acp', 'vscode'],
       },
       {
@@ -351,6 +485,96 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
+    file: 'judgeHook.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/judge/judgeEntry.ts',
+        symbol: 'createJudgeFeatures',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'judgeLint.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/judge/judgeEntry.ts',
+        symbol: 'createJudgeFeatures',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'judgeLocal.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/judge/judgeEntry.ts',
+        symbol: 'createJudgeFeatures',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'judgeP2.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/runtime/main.ts', symbol: 'main', side: ['acp'] },
+      { importer: 'src/shared/constants.ts', symbol: 'JUDGE_P2_BUNDLE_FILE', side: ['vscode'] },
+    ],
+  },
+  {
+    file: 'judgeServe.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/judge/judgeEntry.ts',
+        symbol: 'createJudgeFeatures',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'judgeSetup.js',
+    side: 'acp',
+    requestedBy: [{ importer: 'src/runtime/main.ts', symbol: 'main', side: ['acp'] }],
+  },
+  {
+    file: 'judgeSetupDriver.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'JUDGE_SETUP_DRIVER_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'judgeSources.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/judge/judgeEntry.ts',
+        symbol: 'createJudgeFeatures',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'judgeUses.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/judge/judgeEntry.ts',
+        symbol: 'createJudgeFeatures',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
     file: 'legalFix.js',
     side: 'both',
     requestedBy: [
@@ -373,6 +597,52 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
     ],
   },
+  {
+    file: 'lsp.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'LSP_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'maker.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'MAKER_BUNDLE_FILE', side: ['acp', 'vscode'] },
+    ],
+  },
+  { file: 'makerContracts.js', side: 'both', requestedBy: [] },
+  {
+    file: 'makerEngine.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/host/vscode/maker/makerAssembly.ts',
+        symbol: 'createMakerAssembly',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'makerHost.js',
+    side: 'vscode',
+    requestedBy: [
+      { importer: 'src/host/vscode/maker/makerLoader.ts', symbol: 'assembly', side: ['vscode'] },
+      { importer: 'src/shared/constants.ts', symbol: 'MAKER_HOST_BUNDLE_FILE', side: ['vscode'] },
+    ],
+  },
+  {
+    file: 'makerPreviewHost.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/host/vscode/maker/makerAssembly.ts',
+        symbol: 'needPreview',
+        side: ['vscode'],
+      },
+    ],
+  },
+  { file: 'mcpHeaders.js', side: 'both', requestedBy: [] },
   { file: 'mcpPool.js', side: 'both', requestedBy: [] },
   {
     file: 'mcpVault.js',
@@ -386,10 +656,16 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       { importer: 'src/extension.ts', symbol: 'activateWindow', side: ['vscode'] },
       { importer: 'src/host/backend/toolIo.ts', symbol: 'createToolIo', side: ['acp', 'vscode'] },
       {
+        importer: 'src/host/media/recordingInspect.ts',
+        symbol: 'inspectRecordingFile',
+        side: ['vscode'],
+      },
+      {
         importer: 'src/host/media/recordingLatest.ts',
         symbol: 'createLatestPort',
         side: ['acp', 'vscode'],
       },
+      { importer: 'src/runtime/panel/panelMedia.ts', symbol: 'createPanelMedia', side: ['acp'] },
     ],
   },
   {
@@ -408,6 +684,28 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
     ],
   },
+  {
+    file: 'modelApiAcp.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/backend/modelApiEntry.ts',
+        symbol: 'createModelApiHost',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'modelApiB1.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/backends/modelapi/ModelApiHost.ts',
+        symbol: 'ModelApiSession.b1Hold',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
   { file: 'modelApiBoundaries.js', side: 'both', requestedBy: [] },
   {
     file: 'modelApiCodeIntel.js',
@@ -416,6 +714,28 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       {
         importer: 'src/core/backends/modelapi/ModelApiHost.ts',
         symbol: 'ModelApiSession.codeIntelligence',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'modelApiFast.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/backends/modelapi/ModelApiHost.ts',
+        symbol: 'ModelApiSession.ensureFast',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'modelApiFileRange.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/backends/modelapi/tools.ts',
+        symbol: 'loadFileRangeTools',
         side: ['acp', 'vscode'],
       },
     ],
@@ -457,6 +777,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
     ],
   },
+  { file: 'modelApiInstructions.js', side: 'both', requestedBy: [] },
   {
     file: 'modelApiMcp.js',
     side: 'both',
@@ -479,6 +800,18 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
     ],
   },
+  { file: 'modelApiShell.js', side: 'both', requestedBy: [] },
+  {
+    file: 'modelApiToolRun.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/backends/modelapi/ModelApiHost.ts',
+        symbol: 'ModelApiSession.toolRun',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
   {
     file: 'modelApiTools.js',
     side: 'both',
@@ -486,6 +819,11 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       {
         importer: 'src/core/backends/modelapi/ModelApiHost.ts',
         symbol: 'ModelApiSession.toolAssist',
+        side: ['acp', 'vscode'],
+      },
+      {
+        importer: 'src/core/backends/modelapi/tools.ts',
+        symbol: 'loadSearchCalls',
         side: ['acp', 'vscode'],
       },
     ],
@@ -502,6 +840,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       {
         importer: 'src/core/backends/modelapi/ModelApiHost.ts',
         symbol: 'ModelApiSession.verifyFunctions',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'modelEfforts.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/backend/museCodeBackendManager.ts',
+        symbol: 'MuseCodeBackendManager.spawn',
         side: ['acp', 'vscode'],
       },
     ],
@@ -548,11 +897,46 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'nativeGit.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
-      { importer: 'src/shared/constants.ts', symbol: 'NATIVE_GIT_BUNDLE_FILE', side: ['vscode'] },
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'NATIVE_GIT_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
+      },
     ],
   },
+  {
+    file: 'node.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'NODE_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'nodeAuth.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'NODE_AUTH_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'nodeCrashHook.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'O11Y_CRASH_HOOK_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  { file: 'nodeDiagnostics.js', side: 'acp', requestedBy: [] },
+  {
+    file: 'nodeServe.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'NODE_SERVE_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  { file: 'nodeSetup.js', side: 'acp', requestedBy: [] },
+  { file: 'packsVerify.js', side: 'acp', requestedBy: [] },
   {
     file: 'pageWorker.js',
     side: 'both',
@@ -570,12 +954,12 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'planMarkdown.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
       {
         importer: 'src/shared/constants.ts',
         symbol: 'PLAN_MARKDOWN_BUNDLE_FILE',
-        side: ['vscode'],
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -591,11 +975,22 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
+    file: 'playbook.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'PLAYBOOK_WINDOW_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
     file: 'playbookSchedulesInputs.js',
     side: 'both',
     requestedBy: [
       {
-        importer: 'src/host/reporting/reportPanelEntry.ts',
+        importer: 'src/host/vscode/reporting/reportPanelEntry.ts',
         symbol: 'createReportingWindow',
         side: ['vscode'],
       },
@@ -652,6 +1047,14 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   { file: 'providerCatalog.js', side: 'both', requestedBy: [] },
+  {
+    file: 'providerList.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/runtime/exec/runExec.ts', symbol: 'providerModelRefusal', side: ['acp'] },
+      { importer: 'src/runtime/exec/runExec.ts', symbol: 'runWithProvider', side: ['acp'] },
+    ],
+  },
   { file: 'providerPolicy.js', side: 'both', requestedBy: [] },
   {
     file: 'providers.js',
@@ -669,10 +1072,18 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
         side: ['acp', 'vscode'],
       },
       { importer: 'src/host/schedules/paidBinding.ts', symbol: 'quote', side: ['acp', 'vscode'] },
+      {
+        importer: 'src/host/vscode/providers/providersHost.ts',
+        symbol: 'createProvidersHost',
+        side: ['vscode'],
+      },
       { importer: 'src/runtime/authCommands.ts', symbol: 'authSetProvider', side: ['acp'] },
       { importer: 'src/runtime/authCommands.ts', symbol: 'providerLabel', side: ['acp'] },
+      { importer: 'src/runtime/exec/execTeamEntry.ts', symbol: 'createExecTeam', side: ['acp'] },
       { importer: 'src/runtime/exec/runExec.ts', symbol: 'providerModelRefusal', side: ['acp'] },
       { importer: 'src/runtime/exec/runExec.ts', symbol: 'runExec', side: ['acp'] },
+      { importer: 'src/runtime/providersSpend.ts', symbol: 'providersUsage', side: ['acp'] },
+      { importer: 'src/runtime/providersSpend.ts', symbol: 'spendStoredKey', side: ['acp'] },
     ],
   },
   {
@@ -712,13 +1123,25 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'report.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
       { importer: 'src/extension.ts', symbol: 'activateWindow', side: ['vscode'] },
       {
         importer: 'src/host/conversation/conversationController.ts',
         symbol: 'ConversationController.reportProblemHandler',
-        side: ['vscode'],
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'reportFallback.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/extension.ts', symbol: 'runReportFallbackNow', side: ['vscode'] },
+      {
+        importer: 'src/host/conversation/conversationController.ts',
+        symbol: 'ConversationController.runReportFallback',
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -728,7 +1151,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     requestedBy: [
       { importer: 'src/extension.ts', symbol: 'reportChecksFor', side: ['vscode'] },
       {
-        importer: 'src/host/reporting/reportPanelEntry.ts',
+        importer: 'src/host/vscode/reporting/reportPanelEntry.ts',
         symbol: 'createReportingWindow',
         side: ['vscode'],
       },
@@ -757,7 +1180,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     side: 'both',
     requestedBy: [
       {
-        importer: 'src/host/reporting/reportPanelEntry.ts',
+        importer: 'src/host/vscode/reporting/reportPanelEntry.ts',
         symbol: 'createReportingWindow',
         side: ['vscode'],
       },
@@ -779,10 +1202,27 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
         symbol: 'conversionBindings',
         side: ['acp', 'vscode'],
       },
+      {
+        importer: 'src/runtime/estimator/ports.ts',
+        symbol: 'runtimeEstimatorPorts',
+        side: ['acp'],
+      },
       { importer: 'src/runtime/resources/load.ts', symbol: 'lazyRuntimeResources', side: ['acp'] },
       {
         importer: 'src/runtime/vault/vaultBrokerEntry.ts',
         symbol: 'main',
+        side: ['acp', 'vscode'],
+      },
+      { importer: 'src/runtime/vault/vaultExecEntry.ts', symbol: 'main', side: ['acp', 'vscode'] },
+    ],
+  },
+  {
+    file: 'resourceGovernorWindows.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/resources/resourceGovernorEntry.ts',
+        symbol: 'bindTree',
         side: ['acp', 'vscode'],
       },
     ],
@@ -799,7 +1239,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
       {
         importer: 'src/core/resources/launcher.ts',
+        symbol: 'execResourceFileBytes',
+        side: ['acp', 'vscode'],
+      },
+      {
+        importer: 'src/core/resources/launcher.ts',
         symbol: 'handoffResourceFile',
+        side: ['acp', 'vscode'],
+      },
+      {
+        importer: 'src/core/resources/launcher.ts',
+        symbol: 'spawnResourceFile',
         side: ['acp', 'vscode'],
       },
       {
@@ -816,9 +1266,13 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'review.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
-      { importer: 'src/shared/constants.ts', symbol: 'REVIEW_BUNDLE_FILE', side: ['vscode'] },
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'REVIEW_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
+      },
     ],
   },
   {
@@ -865,12 +1319,12 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'runtimeAccounts.js',
-    side: 'acp',
+    side: 'both',
     requestedBy: [
       {
         importer: 'src/shared/constants.ts',
         symbol: 'RUNTIME_ACCOUNTS_BUNDLE_FILE',
-        side: ['acp'],
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -879,9 +1333,29 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     side: 'acp',
     requestedBy: [
       { importer: 'src/runtime/exec/runExec.ts', symbol: 'runExec', side: ['acp'] },
+      { importer: 'src/runtime/exec/runExec.ts', symbol: 'runWithProvider', side: ['acp'] },
       { importer: 'src/runtime/main.ts', symbol: 'main', side: ['acp'] },
       { importer: 'src/runtime/main.ts', symbol: 'runtimeFor', side: ['acp'] },
       { importer: 'src/runtime/main.ts', symbol: 'serve', side: ['acp'] },
+      {
+        importer: 'src/runtime/panelSchedulesEntry.ts',
+        symbol: 'loadPanelSchedulesBinding',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'runtimeMaker.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'RUNTIME_MAKER_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'runtimeMakerPanel.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/runtime/maker/panelLoader.ts', symbol: 'loadMakerPanel', side: ['acp'] },
     ],
   },
   {
@@ -890,6 +1364,68 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     requestedBy: [
       { importer: 'src/runtime/backends.ts', symbol: 'createRuntimeBackend', side: ['acp'] },
       { importer: 'src/runtime/exec/execFetch.ts', symbol: 'transport', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'runtimePanel.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'RUNTIME_PANEL_BUNDLE_FILE', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'runtimePanelCompanion.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'RUNTIME_PANEL_COMPANION_BUNDLE_FILE',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'runtimePanelMedia.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'RUNTIME_PANEL_MEDIA_BUNDLE_FILE',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'runtimePanelPorts.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'RUNTIME_PANEL_PORTS_BUNDLE_FILE',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'runtimePanelSchedules.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'RUNTIME_PANEL_SCHEDULES_BUNDLE_FILE',
+        side: ['acp'],
+      },
+    ],
+  },
+  {
+    file: 'runtimePanelSession.js',
+    side: 'acp',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'RUNTIME_PANEL_SESSION_BUNDLE_FILE',
+        side: ['acp'],
+      },
     ],
   },
   {
@@ -957,17 +1493,22 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
       { importer: 'src/runtime/main.ts', symbol: 'main', side: ['acp'] },
       { importer: 'src/runtime/main.ts', symbol: 'serve', side: ['acp'] },
+      {
+        importer: 'src/runtime/panelSchedulesEntry.ts',
+        symbol: 'loadPanelSchedulesBinding',
+        side: ['acp'],
+      },
     ],
   },
   {
     file: 'scheduleSurfaces.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
       { importer: 'src/extension.ts', symbol: 'loadScheduleSurfaces', side: ['vscode'] },
       {
         importer: 'src/host/conversation/conversationController.ts',
         symbol: 'ConversationController.scheduleSurfaces',
-        side: ['vscode'],
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -975,6 +1516,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     file: 'screenRecord.js',
     side: 'vscode',
     requestedBy: [{ importer: 'src/extension.ts', symbol: 'activateWindow', side: ['vscode'] }],
+  },
+  {
+    file: 'screenRecordDrivers.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/host/media/recordingDriverLoader.ts',
+        symbol: 'createRecordingDriver',
+        side: ['vscode'],
+      },
+    ],
   },
   {
     file: 'searchWorker.js',
@@ -989,12 +1541,12 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   {
     file: 'sessionBoard.js',
-    side: 'vscode',
+    side: 'both',
     requestedBy: [
       {
         importer: 'src/host/conversation/conversationController.ts',
         symbol: 'ConversationController.sessionBoard',
-        side: ['vscode'],
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -1008,19 +1560,35 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
   },
   { file: 'structuredSchema.js', side: 'both', requestedBy: [] },
   {
+    file: 'subscriptionCommands.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/runtime/backends.ts', symbol: 'chatGptClient', side: ['acp'] },
+      { importer: 'src/runtime/backends.ts', symbol: 'subscriptionClient', side: ['acp'] },
+      { importer: 'src/runtime/main.ts', symbol: 'chatGptDeps', side: ['acp'] },
+      { importer: 'src/runtime/main.ts', symbol: 'grokDeps', side: ['acp'] },
+    ],
+  },
+  {
     file: 'subscriptions.js',
     side: 'both',
     requestedBy: [
-      { importer: 'src/runtime/backends.ts', symbol: 'chatGptFactory', side: ['acp'] },
-      { importer: 'src/runtime/backends.ts', symbol: 'subscriptionClient', side: ['acp'] },
-      { importer: 'src/runtime/main.ts', symbol: 'chatGptDeps', side: ['acp'] },
+      { importer: 'src/runtime/authCommands.ts', symbol: 'authStatusAll', side: ['acp'] },
+      { importer: 'src/runtime/authCommands.ts', symbol: 'authStatusProvider', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'supervise.js',
+    side: 'acp',
+    requestedBy: [
+      { importer: 'src/shared/constants.ts', symbol: 'SUPERVISE_BUNDLE_FILE', side: ['acp'] },
     ],
   },
   {
     file: 'tab.js',
     side: 'vscode',
     requestedBy: [
-      { importer: 'src/host/tab/tabBundle.ts', symbol: 'TAB_BUNDLE_FILE', side: ['vscode'] },
+      { importer: 'src/host/vscode/tab/tabBundle.ts', symbol: 'TAB_BUNDLE_FILE', side: ['vscode'] },
     ],
   },
   {
@@ -1042,7 +1610,124 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
         symbol: 'paidUseQuestion',
         side: ['acp', 'vscode'],
       },
+      {
+        importer: 'src/host/conversation/conversationController.ts',
+        symbol: 'ConversationController.openSession',
+        side: ['acp', 'vscode'],
+      },
+      {
+        importer: 'src/host/team/teamProcessWorkers.ts',
+        symbol: 'governedSlots',
+        side: ['acp', 'vscode'],
+      },
       { importer: 'src/host/teamViewBundle.ts', symbol: 'schemas', side: ['acp', 'vscode'] },
+    ],
+  },
+  { file: 'teamAutofill.js', side: 'vscode', requestedBy: [] },
+  {
+    file: 'teamCreate.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/team/workers/workerFence.ts',
+        symbol: 'withWorkerFile',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamEngine.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/team/teamHostEntry.ts',
+        symbol: 'createTeamHost',
+        side: ['acp', 'vscode'],
+      },
+      { importer: 'src/runtime/exec/execTeamEntry.ts', symbol: 'createExecTeam', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'teamFileIo.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/team/teamEnginePorts.ts',
+        symbol: 'runWorkerTask',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamHost.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/acp/acpTeamEntry.ts', symbol: 'WorkspaceTeam.constructor', side: ['acp'] },
+      { importer: 'src/extension.ts', symbol: 'activateWindow', side: ['vscode'] },
+      { importer: 'src/runtime/exec/execTeamEntry.ts', symbol: 'createExecTeam', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'teamHttpBridge.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'TEAM_HTTP_BRIDGE_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamLanding.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/team/teamEnginePorts.ts',
+        symbol: 'landingFor',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamMcp.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/acp/acpTeamEntry.ts', symbol: 'WorkspaceTeam.constructor', side: ['acp'] },
+      { importer: 'src/extension.ts', symbol: 'activateWindow', side: ['vscode'] },
+    ],
+  },
+  {
+    file: 'teamMerge.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/core/team/teamHost.ts', symbol: 'beginMerge', side: ['acp', 'vscode'] },
+      {
+        importer: 'src/core/team/teamHost.ts',
+        symbol: 'createTeamHostService',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamPanel.js',
+    side: 'vscode',
+    requestedBy: [
+      { importer: 'src/extension.ts', symbol: 'controllerFor', side: ['vscode'] },
+      { importer: 'src/extension.ts', symbol: 'ensureModelsFeatures', side: ['vscode'] },
+      { importer: 'src/extension.ts', symbol: 'teamCapabilitiesForModel', side: ['vscode'] },
+      {
+        importer: 'src/host/vscode/models/modelsPanelEntry.ts',
+        symbol: 'createTeamPanelHost',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamProcess.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/host/team/teamHostEntry.ts', symbol: 'start', side: ['acp', 'vscode'] },
     ],
   },
   {
@@ -1067,10 +1752,59 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       },
     ],
   },
+  {
+    file: 'teamTraffic.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/runners/teamRunnersEntry.ts',
+        symbol: 'createTeamRunnersRuntime',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'teamWindow.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/host/team/teamHostEntry.ts',
+        symbol: 'createTeamHost',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  { file: 'teamWorkerFence.js', side: 'both', requestedBy: [] },
+  {
+    file: 'teamWorkerOps.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/core/team/workers/workerCreateEntry.ts',
+        symbol: 'createWorkerFile',
+        side: ['acp', 'vscode'],
+      },
+      {
+        importer: 'src/host/team/teamEnginePorts.ts',
+        symbol: 'defaultTeamGit',
+        side: ['acp', 'vscode'],
+      },
+      { importer: 'src/runtime/exec/execTeamEntry.ts', symbol: 'createExecTeam', side: ['acp'] },
+    ],
+  },
+  {
+    file: 'toolRange.js',
+    side: 'both',
+    requestedBy: [
+      { importer: 'src/host/backend/toolIo.ts', symbol: 'fileRangeIo', side: ['acp', 'vscode'] },
+    ],
+  },
   { file: 'uiText.js', side: 'both', requestedBy: [] },
+  { file: 'uiTextDesktop.js', side: 'both', requestedBy: [] },
   { file: 'uiTextHooks.js', side: 'both', requestedBy: [] },
   { file: 'uiTextMedia.js', side: 'both', requestedBy: [] },
   { file: 'uiTextRuntime.js', side: 'both', requestedBy: [] },
+  { file: 'uiTextSettings.js', side: 'both', requestedBy: [] },
   { file: 'uiTextSurfaces.js', side: 'both', requestedBy: [] },
   {
     file: 'usageCompanion.js',
@@ -1079,6 +1813,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       {
         importer: 'src/runtime/usage/usageAdapter.ts',
         symbol: 'lazyUsageAdapter',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'usageExport.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/runtime/usage/usageServiceEntry.ts',
+        symbol: 'service',
         side: ['acp', 'vscode'],
       },
     ],
@@ -1113,6 +1858,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   { file: 'validation.js', side: 'both', requestedBy: [] },
+  { file: 'validationSchema.js', side: 'both', requestedBy: [] },
   {
     file: 'vault.js',
     side: 'vscode',
@@ -1160,6 +1906,28 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
+    file: 'vaultExec.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'VAULT_EXEC_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
+    file: 'vaultExecHost.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'VAULT_EXEC_HOST_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
+  {
     file: 'vaultMigration.js',
     side: 'vscode',
     requestedBy: [
@@ -1167,6 +1935,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
         importer: 'src/shared/constants.ts',
         symbol: 'VAULT_MIGRATION_BUNDLE_FILE',
         side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'vaultPolicy.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'VAULT_POLICY_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
       },
     ],
   },
@@ -1183,8 +1962,30 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       { importer: 'src/shared/constants.ts', symbol: 'VAULT_RUNTIME_BUNDLE_FILE', side: ['acp'] },
     ],
   },
+  {
+    file: 'vaultRuntimeMigration.js',
+    side: 'both',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'VAULT_RUNTIME_MIGRATION_BUNDLE_FILE',
+        side: ['acp', 'vscode'],
+      },
+    ],
+  },
   { file: 'vaultStore.js', side: 'both', requestedBy: [] },
   { file: 'vaultWindows.js', side: 'both', requestedBy: [] },
+  {
+    file: 'verifyEditor.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'VERIFY_EDITOR_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
   {
     file: 'voice.js',
     side: 'vscode',
@@ -1223,11 +2024,34 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       { importer: 'src/shared/constants.ts', symbol: 'WEB_FETCH_BUNDLE_FILE', side: ['vscode'] },
     ],
   },
+  { file: 'webview/developerOptions.js', side: 'vscode', requestedBy: [] },
+  {
+    file: 'webview/judgeSetup.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'JUDGE_SETUP_WEBVIEW_SCRIPT_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
   {
     file: 'webview/main.js',
     side: 'vscode',
     requestedBy: [
       { importer: 'src/shared/constants.ts', symbol: 'WEBVIEW_SCRIPT_FILE', side: ['vscode'] },
+    ],
+  },
+  {
+    file: 'webview/makerPreview.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'MAKER_PREVIEW_SCRIPT_FILE',
+        side: ['vscode'],
+      },
     ],
   },
   {
@@ -1248,7 +2072,7 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     side: 'vscode',
     requestedBy: [
       {
-        importer: 'src/host/reporting/reportPanel.ts',
+        importer: 'src/host/vscode/reporting/reportPanel.ts',
         symbol: 'ReportPanel.show',
         side: ['vscode'],
       },
@@ -1260,7 +2084,11 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     file: 'webview/usage.js',
     side: 'both',
     requestedBy: [
-      { importer: 'src/host/usage/usagePanel.ts', symbol: 'UsagePanel.open', side: ['vscode'] },
+      {
+        importer: 'src/host/vscode/usage/usagePanel.ts',
+        symbol: 'UsagePanel.open',
+        side: ['vscode'],
+      },
       {
         importer: 'src/runtime/usage/usageCompanionEntry.ts',
         symbol: 'openUsageCompanion',
@@ -1284,4 +2112,5 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   { file: 'wire.js', side: 'both', requestedBy: [] },
+  { file: 'wireLegalFix.js', side: 'both', requestedBy: [] },
 ]

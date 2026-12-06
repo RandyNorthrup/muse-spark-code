@@ -1,10 +1,8 @@
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
-import { setTimeout as delay } from 'node:timers/promises'
-import { configureResources } from '../../core/resources/admission'
-import { runtimeWindowsJob } from '../resources/jobs'
+import { configureBrokerResources } from './brokerResources'
+export { configureBrokerResources } from './brokerResources'
 import type * as ResourceGovernor from '../../core/resources/resourceGovernorEntry'
-import { uiLocale } from '../../shared/l10n/text'
 import { createRequire } from 'node:module'
 // Lazy Node bundles keep their own language state; the installed runtime calls this before use.
 export { setUiText } from '../../shared/l10n/text'
@@ -25,8 +23,9 @@ import { VaultLockEpoch } from '../../core/vault/broker/epoch'
 import { UnixVaultPrivateFiles, type VaultPrivateFilesPort } from '../../core/vault/broker/files'
 import { UnixVaultPeerVerifier, type VaultPeerVerifier } from '../../core/vault/broker/peer'
 import { type VaultBrokerDeps, type VaultSecuredListenerPort } from '../../core/vault/broker/ports'
-import { NodeVaultFiles } from '../../core/vault/store'
+import { NodeVaultFiles, VaultStore } from '../../core/vault/store'
 import { KeyringVaultAnchor } from './keyringAnchor'
+import { VAULT_ANCHOR_ACCOUNT, vaultAnchorAccount } from './vaultStoreScope'
 import { type KeyringEntryFactory } from '../keyStore'
 import { LinuxVaultSlots } from './slots/linuxVaultSlots'
 import { MacVaultSlots } from './slots/macVaultSlots'
@@ -121,9 +120,7 @@ export interface VaultBrokerBindings {
   readonly onAuditFailure: VaultBrokerDeps['onAuditFailure']
   readonly identify: VaultChannelDeps['identify']
   readonly ceiling: VaultChannelDeps['ceiling']
-  readonly lifetime: VaultChannelDeps['lifetime']
-  readonly perform: VaultChannelDeps['perform']
-  readonly taint: VaultChannelDeps['taint']
+  readonly oneTimeCode: VaultChannelDeps['oneTimeCode']
   readonly scrub: VaultChannelDeps['scrub']
   /** The user's home: the management side imports only files discovered there. */
   readonly home: string
@@ -147,7 +144,7 @@ Secure Enclave on macOS, Secret Service plus the TPM2 sealed object on
 Linux. The same selection serves every editor on the machine.
 */
 export function defaultBrokerSlots(
-  context: Pick<VaultBrokerContext, 'installRoot'> & {
+  context: Pick<VaultBrokerContext, 'dataDir' | 'installRoot'> & {
     readonly windowsHelper?: z.infer<typeof windowsHelperSchema> | undefined
   },
   presenceRecords: () => Promise<readonly VaultSlotRecord[]>,
@@ -172,11 +169,12 @@ export function defaultBrokerSlots(
     }
     case 'darwin': {
       return new MacVaultSlots(macVaultTransport(macVaultSlotExecutable(context.installRoot)), {
+        dataDir: context.dataDir,
         presenceRecords,
       })
     }
     case 'linux': {
-      return new LinuxVaultSlots()
+      return new LinuxVaultSlots({ dataDir: context.dataDir })
     }
     default: {
       throw new Error(UI_TEXT.vault.noAccess)
@@ -226,7 +224,16 @@ export async function buildBrokerChannel(
     readonly listener: VaultSecuredListenerPort
   },
 ) {
-  const anchor = bindings.anchor ?? new KeyringVaultAnchor(parts.keyring)
+  const anchor =
+    bindings.anchor ??
+    new KeyringVaultAnchor(parts.keyring, {
+      account: vaultAnchorAccount(context.dataDir),
+      legacyAccount: VAULT_ANCHOR_ACCOUNT,
+    })
+  // The startup peek binds this root's files' vault id for the pre-scoping
+  // anchor's adoption; the adoption itself resolves on the first anchor
+  // read, so an unavailable store still starts the broker.
+  anchor.adoptLegacyScope?.(await VaultStore.peekVaultId(parts.files))
   const repository = new VaultStoreRepository(parts.files, anchor)
   // Presence proofs resolve this vault's own presence-tier records: the
   // supplier is bound after unlock exists, and fails closed before that.
@@ -308,9 +315,7 @@ export async function buildBrokerChannel(
     brokerId: location.lock.brokerId,
     identify: bindings.identify,
     ceiling: bindings.ceiling,
-    lifetime: bindings.lifetime,
-    perform: bindings.perform,
-    taint: bindings.taint,
+    oneTimeCode: bindings.oneTimeCode,
     scrub: bindings.scrub,
   })
 }
@@ -498,62 +503,12 @@ export async function runVaultBrokerEntry(
   }
 }
 
-function resourceFailure(): void {
-  process.stderr.write('vault-resource-refused\n')
-}
-
 /** A serve that failed to start stops best-effort; the startup failure is the one that throws. */
 async function stopFailedServe(serve: { stop(): Promise<void> }): Promise<void> {
   try {
     await serve.stop()
   } catch {
     /* Startup already failed; the stop is best-effort. */
-  }
-}
-
-/**
-The governor behind every broker admission. The installed entry and the
-session fixture children run this same wiring over their own generated
-paths, so a fixture broker admits exactly the way the product does. The
-loader differs only by packaging (the installed dist sibling versus a
-fixture bundle's static import); the validated export is the same typed
-build boundary either way.
-*/
-export async function configureBrokerResources(
-  context: Pick<VaultBrokerContext, 'dataDir' | 'runDirectory' | 'installRoot'>,
-  loadGovernor: () => Promise<Pick<typeof ResourceGovernor, 'createResources'>>,
-): Promise<() => void> {
-  // Same-build governor factory; validate its export before use (PLAN §8).
-  const module = await loadGovernor()
-  if (typeof module.createResources !== 'function') throw new TypeError(UI_TEXT.vault.brokerBlocked)
-  const resources = await module.createResources(
-    {
-      machineDir: path.dirname(context.dataDir),
-      sleep: async (ms) => {
-        await delay(ms)
-      },
-      onError: resourceFailure,
-    },
-    UI_TEXT,
-    uiLocale(),
-  )
-  const disposeAdmission = configureResources({
-    // The broker owns a separate creation registry; live editor registries must not overwrite it.
-    registryFile: path.join(context.runDirectory, 'resource-created', 'registry.json'),
-    inspect: () => ({}),
-    onError: resourceFailure,
-    admission: async (request, signal) => {
-      await resources.status(signal)
-      signal?.throwIfAborted()
-      return await resources.admit(request, undefined, signal)
-    },
-    // Windows records each governed child through the job helpers, as the
-    // runtime does: without them the guarded pipe helper never launches.
-    windowsJob: runtimeWindowsJob(path.dirname(context.dataDir), context.installRoot),
-  })
-  return () => {
-    disposeAdmission()
-    resources.dispose()
   }
 }
 

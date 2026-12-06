@@ -5,13 +5,14 @@ import {
   RESUME_SKILL_SELECTORS,
   SKILL_IMPORT_SOURCES,
   SLASH_COMMAND_NAMES,
+  type EffortLevel,
+  type PaidFeature,
   type SkillImportSource,
   UI_TEXT,
 } from './constants'
-import { effortLabel, effortLevelsFor } from './effort'
+import { effortLabel, isEffortLevel, servedEffortLevels, type ServedEffortRow } from './effort'
 import { fill } from './l10n/text'
 import { paidFeatureName, usablePaidFeatures } from './paidBoundary'
-import type { PaidFeature } from './constants'
 import type { BackendKind, SkillOption } from './protocol'
 import type { PaletteContext, PaletteGroup, PaletteItem, UsageTotals } from './palette'
 import { backendLabel, contextWindowLabel, formatTokenWindow } from './paletteFormatting'
@@ -308,10 +309,12 @@ function skillItems(skills: readonly SkillOption[] | undefined): readonly Palett
   return skills
     .filter(
       (skill) =>
-        skill.selector !== SLASH_COMMAND_NAMES.help &&
-        skill.selector !== SLASH_COMMAND_NAMES.estimate &&
-        skill.selector !== SLASH_COMMAND_NAMES.playback &&
-        skill.selector !== 'schedule',
+        ![
+          SLASH_COMMAND_NAMES.help,
+          SLASH_COMMAND_NAMES.estimate,
+          SLASH_COMMAND_NAMES.playback,
+          'schedule',
+        ].includes(skill.selector),
     )
     .map((skill) => ({
       id: `skill:${skill.selector}`,
@@ -325,10 +328,47 @@ function skillItems(skills: readonly SkillOption[] | undefined): readonly Palett
     }))
 }
 
+/**
+Why the effort row cannot offer what it names (RVCM1063D #6): a served
+tier outside the extension's vocabulary keeps its catalogue name on the
+mouse-only dots, so the row itself carries the refusal where a screen
+reader reaches it. Undefined when every named tier selects.
+*/
+function effortRefusalDetail(
+  effortModel: ServedEffortRow | undefined,
+  effortLevels: readonly EffortLevel[],
+): string | undefined {
+  const variants = effortModel?.variants
+  if (variants !== undefined && variants !== 'unknown') {
+    const refused = variants
+      .filter((tier) => !isEffortLevel(tier))
+      .map((tier) =>
+        fill(UI_TEXT.effortTierUnsupported, {
+          tier:
+            effortModel?.reasoningEffortVariants?.find((variant) => variant.tier === tier)
+              ?.description ?? tier,
+        }),
+      )
+    if (refused.length > 0) return refused.join(' ')
+  }
+  return effortLevels.length === 0 ? UI_TEXT.execEffortUnavailable : undefined
+}
+
 export function buildPalette(
   context: PaletteContext,
   priceOf?: (feature: PaidFeature) => string | undefined,
 ): readonly PaletteGroup[] {
+  const effortModel = context.models.find(
+    (model) => model.modelId === context.currentModel?.modelId,
+  )
+  // The "/" list's effort row offers what the served catalogue admits,
+  // through the one shared function (RVCM1063D cause 1).
+  const effortLevels = servedEffortLevels(
+    context.models,
+    context.currentModel?.modelId,
+    context.backend ?? 'museCode',
+  )
+  const effortDetail = effortRefusalDetail(effortModel, effortLevels)
   const groups: readonly PaletteGroup[] = [
     {
       id: 'context',
@@ -372,6 +412,14 @@ export function buildPalette(
               },
             ] satisfies readonly PaletteItem[])
           : []),
+        // Prompt sequences (M88, lane A): the controller answers, so no binding gates it.
+        {
+          id: 'sequenceLibrary',
+          label: UI_TEXT.sequenceLibrary,
+          tip: UI_TEXT.paletteTips.sequences,
+          slashName: SLASH_COMMAND_NAMES.sequences,
+          action: { type: 'openSequences' },
+        },
         // Saved plans (M79): the same on both backends.
         {
           id: 'plans',
@@ -465,18 +513,22 @@ export function buildPalette(
         {
           id: 'effort',
           label: `${UI_TEXT.effortItem} (${effortLabel(context.effort)})`,
+          // A refused tier's reason rides the row itself, where a screen
+          // reader reaches it; the dots stay mouse-only (RVCM1063D #6).
+          ...(effortDetail !== undefined && { detail: effortDetail }),
           widget: {
             kind: 'slider',
-            levels:
-              context.models.find((model) => model.modelId === context.currentModel?.modelId)
-                ?.effortLevels ?? effortLevelsFor(context.currentModel?.modelId),
+            levels: effortLevels,
             current: context.effort,
+            // The served catalogue rides the row (C-M106-3R3): its tiers
+            // render the dots with the catalogue's names.
+            catalogue: context.models.find(
+              (model) => model.modelId === context.currentModel?.modelId,
+            ),
           },
           action: { type: 'setEffort', effort: context.effort },
           isSlider: true,
-          isDisabled:
-            context.models.find((model) => model.modelId === context.currentModel?.modelId)
-              ?.effortLevels?.length === 0,
+          isDisabled: effortLevels.length === 0,
         },
         {
           id: 'thinking',

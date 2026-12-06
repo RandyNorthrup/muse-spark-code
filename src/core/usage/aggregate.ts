@@ -88,6 +88,7 @@ const TOKEN_KEYS = [
   'cacheWrite',
   'cacheWrite5m',
   'cacheWrite1h',
+  'cacheWrite12h',
   'output',
   'reasoning',
 ] as const
@@ -209,14 +210,26 @@ function add(target: Accumulator, row: UsageAggregateRow): void {
   for (const key of UNIT_KEYS)
     if (value.units[key] !== undefined)
       total.units[key] = (total.units[key] ?? 0) + value.units[key]
-  for (const key of ['durationMs', 'firstTokenMs', 'packedAvoided'] as const)
+  for (const key of [
+    'durationMs',
+    'firstTokenMs',
+    'packedAvoided',
+    'definitionTokens',
+    'rulesTokens',
+  ] as const)
     if (value[key] !== undefined) total[key] = (total[key] ?? 0) + value[key]
   total.retries += value.retries
   total.rateLimited += value.rateLimited
   for (const cost of value.costs) {
-    let existing = total.costs.find((entry) => entry.certainty === cost.certainty)
+    // Plan rows split by provider: a Meta plan row ("Muse Code plan") never
+    // merges into another plan row's shared "Plan". Every other certainty
+    // merges as before, with no provider set.
+    let existing = total.costs.find(
+      (entry) => entry.certainty === cost.certainty && entry.provider === cost.provider,
+    )
     if (existing === undefined) {
       existing = { certainty: cost.certainty, records: 0 }
+      if (cost.provider !== undefined) existing.provider = cost.provider
       total.costs.push(existing)
     }
     existing.records += cost.records
@@ -287,13 +300,13 @@ function recordRow(record: UsageRecord): UsageAggregateRow {
     histogram,
     measurements: {
       cache:
-        record.tokens.input !== undefined && record.tokens.cached !== undefined
-          ? { records: 1, input: record.tokens.input, cached: record.tokens.cached }
-          : { records: 0, input: 0, cached: 0 },
+        record.tokens.input === undefined || record.tokens.cached === undefined
+          ? { records: 0, input: 0, cached: 0 }
+          : { records: 1, input: record.tokens.input, cached: record.tokens.cached },
       speed:
-        record.tokens.output !== undefined && record.durationMs !== undefined
-          ? { records: 1, output: record.tokens.output, durationMs: record.durationMs }
-          : { records: 0, output: 0, durationMs: 0 },
+        record.tokens.output === undefined || record.durationMs === undefined
+          ? { records: 0, output: 0, durationMs: 0 }
+          : { records: 1, output: record.tokens.output, durationMs: record.durationMs },
       latency:
         record.durationMs === undefined
           ? { records: 0, durationMs: 0 }
@@ -315,11 +328,18 @@ function recordRow(record: UsageRecord): UsageAggregateRow {
           ...(record.cost.apiEquivalentUsd !== undefined && {
             apiEquivalentUsd: record.cost.apiEquivalentUsd,
           }),
+          // Only plan rows name their provider (C-M95-SUB's "Muse Code
+          // plan"); every other row merges provider-blind as before.
+          ...(record.cost.certainty === 'plan' && { provider: record.provider }),
         },
       ],
       ...(record.durationMs !== undefined && { durationMs: record.durationMs }),
       ...(record.firstTokenMs !== undefined && { firstTokenMs: record.firstTokenMs }),
       ...(record.packedAvoided !== undefined && { packedAvoided: record.packedAvoided }),
+      ...(record.definitionTokens !== undefined && {
+        definitionTokens: record.definitionTokens,
+      }),
+      ...(record.rulesTokens !== undefined && { rulesTokens: record.rulesTokens }),
       retries: record.retries ?? 0,
       rateLimited: record.rateLimited === true ? 1 : 0,
     },

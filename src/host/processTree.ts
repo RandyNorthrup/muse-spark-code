@@ -11,11 +11,13 @@
 // left suspended for good), and a launcher that exits leaves its own child
 // with no link to the shell at all. So each command joins a job object of
 // its own (`shellJob.ts`), which every process it starts belongs to from
-// its creation, and a kill terminates the job whole. Where no job could be
-// made, the fallback is taskkill and then a sweep of the process table for
-// the shell's orphans, one generation per round, each checked against its
-// creation time just before it is killed, so a process that took a dead
-// one's id is never hit.
+// its creation, and a kill terminates the job whole (the job helper's
+// `terminate`, run as a program of its own). Where no job could be made, the
+// fallback is taskkill and then a sweep of the process table for the shell's
+// orphans, one generation per round, each checked against its creation time
+// just before it is killed, so a process that took a dead one's id is never
+// hit. The sweep reads the table through Windows PowerShell: it serves the
+// case where the job helper may be missing, so it cannot depend on it.
 
 import {
   execFile,
@@ -26,7 +28,7 @@ import {
 import type { ResourceLease } from '../core/resources/launch'
 import path from 'node:path'
 import { type GuardedChildEnv } from '../core/executables'
-import { noWorkspaceChildEnvironment, windowsPowerShell } from '../core/execGuard'
+import { noWorkspaceChildEnvironment, windowsJobHost, windowsPowerShell } from '../core/execGuard'
 import { parseProcessTable, type ProcessRow } from '../core/resources/trees/processTable'
 import { stopResourceTree } from '../core/resources/admission'
 import { withoutCredentials } from '../core/credentialEnvironment'
@@ -38,15 +40,14 @@ import {
   ORPHAN_SWEEP_ROUNDS,
   POSIX_TREE_EXIT_POLL_MS,
   POSIX_TREE_EXIT_WAIT_MS,
-  SHELL_JOB_TYPE_NAME,
   TREE_EXIT_WAIT_MS,
   WINDOWS_POWERSHELL_COMMAND_ARGS,
-  WINDOWS_TASKKILL_RELATIVE_PATH,
 } from '../shared/constants'
+import { WINDOWS_TASKKILL_RELATIVE_PATH } from '../shared/browserCheckConstants'
 
 const SIGKILL = 'SIGKILL'
-const TERMINATED = 'terminated'
-const ABSENT = 'absent'
+// The job helper's `terminate` answer: whether the named job was there to end.
+const TERMINATED = 'true'
 // A killed process's exit code, as `taskkill /F` gives it.
 const KILLED_EXIT_CODE = 1
 
@@ -58,12 +59,15 @@ one), so a raw `process.env` does not type-check here. `timeoutMs` is the
 caller's own deadline; without one the program runs until it exits (no
 deadline of ours: Windows PowerShell's first start on a slow machine can
 take longer than any bound, and killing it failed the work it served).
+`cwd` is the working folder, this process's when absent (the job helper is
+given its own, `windowsJobHost`).
 */
 export type RunProgram = (
   file: string,
   args: readonly string[],
   env: GuardedChildEnv,
   timeoutMs?: number,
+  cwd?: string,
 ) => Promise<string>
 
 export interface ProcessTreeDeps {
@@ -98,7 +102,7 @@ export function treeSpawnOptions(platform: NodeJS.Platform): { readonly detached
   return { detached: platform !== 'win32' }
 }
 
-export const runProgram: RunProgram = (file, args, env, timeoutMs) =>
+export const runProgram: RunProgram = (file, args, env, timeoutMs, cwd) =>
   new Promise((resolve, reject) => {
     execFile(
       file,
@@ -106,6 +110,7 @@ export const runProgram: RunProgram = (file, args, env, timeoutMs) =>
       {
         windowsHide: true,
         ...(timeoutMs !== undefined && { timeout: timeoutMs }),
+        ...(cwd !== undefined && { cwd }),
         env: withoutCredentials(env),
       },
       (error, stdout) => {
@@ -182,13 +187,30 @@ function orphansIn(
   })
 }
 
+const logSweepStoppedBeforeFirstRound = (pid: number, log: (message: string) => void): void => {
+  log(
+    `the sweep of exited ${String(pid)}'s children stopped before its first round; a child started during the kill may still run`,
+  )
+}
+
 async function sweepOrphans(
   shellPid: number,
   diedAt: number,
   startedAt: number,
   systemRoot: string,
   deps: ProcessTreeDeps,
+  signal?: AbortSignal,
 ): Promise<void> {
+  // Safety limit (D121 clarification, RLF-SAFELIMITS): the sweep reaps
+  // until no orphan remains, no kill confirms, the stop fires, or the
+  // rounds run out. A fired stop ends the sweep instead of spending
+  // another round behind it — pool close aborts before it awaits the
+  // kills, so a shutdown sweep always sees a fired stop and stops; the
+  // tree kill itself still ran.
+  if (signal?.aborted) {
+    logSweepStoppedBeforeFirstRound(shellPid, deps.log)
+    return
+  }
   const run = deps.run ?? runProgram
   const powershell = windowsPowerShell(systemRoot)
   const script = (body: string) =>
@@ -233,6 +255,15 @@ async function sweepOrphans(
       )
       ancestors.set(orphan.pid, now)
     }
+    if (signal?.aborted) {
+      // No silent survivors: a stopped sweep names its rounds so the
+      // operator knows a child may still run.
+      const rounds = round + 1
+      deps.log(
+        `the sweep of exited ${String(shellPid)}'s children stopped after ${String(rounds)} ${rounds === 1 ? 'round' : 'rounds'}; a child started during the kill may still run`,
+      )
+      return
+    }
   }
   deps.log(
     `children of ${String(shellPid)} kept appearing for ${String(ORPHAN_SWEEP_ROUNDS)} rounds after its tree kill`,
@@ -252,12 +283,19 @@ export async function sweepExitedTree(
   diedAt: number,
   deps: ProcessTreeDeps,
   resource?: ResourceLease,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (resource !== undefined) {
     await stopResourceTree(resource)
     return
   }
   if (pid === undefined) {
+    return
+  }
+  // A fired stop ends the sweep instead of spending a signal behind it;
+  // the words name the exited root whose children may still run.
+  if (signal?.aborted) {
+    logSweepStoppedBeforeFirstRound(pid, deps.log)
     return
   }
   if (deps.platform !== 'win32') {
@@ -282,7 +320,7 @@ export async function sweepExitedTree(
     deps.log(`the children of exited ${String(pid)} could not be swept: SystemRoot is not set`)
     return
   }
-  await sweepOrphans(pid, diedAt, startedAt, deps.systemRoot, deps)
+  await sweepOrphans(pid, diedAt, startedAt, deps.systemRoot, deps, signal)
 }
 
 /**
@@ -295,26 +333,33 @@ export function loadJobAssembly(assemblyPath: string): string {
   return `[void][Reflection.Assembly]::LoadFrom(${powerShellQuoted(assemblyPath)})`
 }
 
-/** Terminates the command's job: false (logged) when that could not be done. */
+/**
+Terminates the command's job through the job helper run as a program of its
+own (its `terminate` command: no PowerShell start): false (logged) when that
+could not be done.
+*/
 async function didTerminateJob(
   job: ShellJob,
   pid: number,
   systemRoot: string,
   deps: ProcessTreeDeps,
 ): Promise<boolean> {
-  const powershell = windowsPowerShell(systemRoot)
-  const script = `${loadJobAssembly(job.assemblyPath)}; if ([${SHELL_JOB_TYPE_NAME}]::Terminate(${powerShellQuoted(job.name)}, ${String(KILLED_EXIT_CODE)})) { '${TERMINATED}' } else { '${ABSENT}' }`
   try {
+    const host = windowsJobHost(job.assemblyPath, systemRoot)
     const output = await (deps.run ?? runProgram)(
-      powershell.file,
-      [...WINDOWS_POWERSHELL_COMMAND_ARGS, script],
-      powershell.env,
+      host.file,
+      ['terminate', job.name, String(KILLED_EXIT_CODE)],
+      host.env,
+      undefined,
+      host.cwd,
     )
     const answer = output.trim()
     if (answer === TERMINATED) {
       return true
     }
-    deps.log(`the job of ${String(pid)} was not there (${answer}); ending its tree with taskkill`)
+    deps.log(
+      `the job of ${String(pid)} was not there (the helper answered ${answer}); ending its tree with taskkill`,
+    )
   } catch (error: unknown) {
     deps.log(
       `the job of ${String(pid)} could not be terminated (${describeStoreError(error)}); ending its tree with taskkill`,
@@ -390,6 +435,7 @@ export async function killTree(
   startedAt: number,
   job?: ShellJob,
   resource?: ResourceLease,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (resource !== undefined) {
     await stopResourceTree(resource)
@@ -440,13 +486,30 @@ export async function killTree(
     deps.log(`${String(pid)} was still running ${String(TREE_EXIT_WAIT_MS)} ms after its tree kill`)
     return
   }
-  await sweepOrphans(pid, diedAt, startedAt, systemRoot, deps)
+  await sweepOrphans(pid, diedAt, startedAt, systemRoot, deps, signal)
 }
 
-// The journal reducer is synchronous. A separate trusted supervisor keeps
-// enumerating while its caller is in spawnSync, before timeout reparents any
-// detached descendants. This is the POSIX fallback to a governed cgroup/job.
-const POSIX_TREE_SUPERVISOR = String.raw`
+/**
+POSIX synchronous caller, asynchronous tree supervision. The supplied
+environment is always the guarded child environment for the effect's
+working directory (only `workspaceChildEnvironment` can produce one), and
+`cwd` is required; no shell parses the effect. Only the caller's own
+`timeout` (positive, as spawnSync reads one) ends the effect early; without
+one it runs to its end.
+*/
+export function runTreeSync(
+  command: string,
+  args: readonly string[],
+  options: Omit<SpawnSyncOptions, 'env' | 'cwd'> & {
+    readonly env: GuardedChildEnv
+    readonly cwd: string
+  },
+): SpawnSyncReturns<Buffer> {
+  // The journal reducer is synchronous. A separate trusted supervisor keeps
+  // enumerating while its caller is in spawnSync, before timeout reparents any
+  // detached descendants. This is the POSIX fallback to a governed cgroup/job.
+  // Function-local so bundles that never call this shake the script out with it.
+  const POSIX_TREE_SUPERVISOR = String.raw`
 const { spawn, execFileSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const spec = JSON.parse(readFileSync(0, 'utf8'));
@@ -561,23 +624,6 @@ if (Number.isFinite(spec.timeout) && spec.timeout > 0) deadline = setTimeout(() 
   endTree();
 }, spec.timeout);
 `
-
-/**
-POSIX synchronous caller, asynchronous tree supervision. The supplied
-environment is always the guarded child environment for the effect's
-working directory (only `workspaceChildEnvironment` can produce one), and
-`cwd` is required; no shell parses the effect. Only the caller's own
-`timeout` (positive, as spawnSync reads one) ends the effect early; without
-one it runs to its end.
-*/
-export function runTreeSync(
-  command: string,
-  args: readonly string[],
-  options: Omit<SpawnSyncOptions, 'env' | 'cwd'> & {
-    readonly env: GuardedChildEnv
-    readonly cwd: string
-  },
-): SpawnSyncReturns<Buffer> {
   const { timeout: callerTimeout, ...spawnOptions } = options
   const timeout = callerTimeout !== undefined && callerTimeout > 0 ? callerTimeout : undefined
   const maxBuffer = options.maxBuffer ?? GIT_OUTPUT_MAX_BYTES

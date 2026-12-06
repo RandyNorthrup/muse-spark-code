@@ -1,4 +1,4 @@
-import type { UsdAmount } from '../shared/usdSchema'
+import { compareUsdAmounts, nonnegativeUsdSchema, type UsdAmount } from '../shared/usdSchema'
 // The agent's command line (PLAN.md D62): serve ACP on stdio, or one of the
 // sign-in commands the editors' terminal sign-ins run (D61). Pure: the
 // arguments in, what to do out, with the reason when they make no sense.
@@ -17,10 +17,20 @@ import {
   type AcpBackendKind,
   type AcpPaidFeature,
   CHATGPT_NEW_ACCOUNT_FLAG,
+  GROK_CLIENT_ID_FLAG,
+  GROK_DEVICE_FLAG,
+  GROK_SCOPES_FLAG,
   MILLISECONDS_PER_SECOND,
+  PROVIDER_SPEND_DAYS_DEFAULT,
+  PROVIDER_SPEND_DAYS_MAX,
   SETTING_DEFAULTS,
   SHELL_SANDBOX_MODES,
   type ShellSandboxMode,
+  TAB_DAILY_BUDGET_MIN_USD,
+  TAB_MODELS,
+  TAB_NO_BUDGET_USD,
+  TAB_TRIGGER_MODES,
+  type TabTrigger,
   TIMER_MAX_DELAY_MS,
   UI_TEXT,
   REPORT_KINDS,
@@ -43,6 +53,7 @@ import { resourceFlagOverrides } from './resources/args'
 import type { ResourceSettings } from '../shared/resources'
 import type { ResourceCommandAction } from './resources/port'
 import { parseLegalArgs, type LegalOptions } from './legal/legalArgs'
+import { parseJudgeArgs, type JudgeCliCommand } from './judge/args'
 import type { UsageQuery } from '../shared/usagePage'
 import type { UsageSection } from './usage/usageAdapter'
 
@@ -56,6 +67,7 @@ export type UsageCommand =
       readonly out?: string
     }
 import type { ChatGptProviderAction } from './chatGptProviderCommands'
+import type { GrokProviderAction } from './grokProviderCommands'
 import type { GitHubAuthAction } from './authCommands'
 import { questionDeferSeconds } from '../shared/questionDeadline'
 import { parsePlaybookCommand } from './playbook/command'
@@ -79,8 +91,12 @@ import {
 } from './providers/accountArgs'
 import { parseVaultCommand, vaultUsage, type VaultCommandOptions } from './vault/vaultCommand'
 
+import { parseMakerCommand, type MakerCommand } from './maker/commandArgs'
+
 export interface ServeOptions {
   readonly initialModelId?: string
+  /** M103: physical tools require this flag and the workspace grant. */
+  readonly hardware?: boolean
   readonly usageHistory?: boolean
   readonly companionVoice?: boolean
   /** Which account pays; chosen here, never guessed (D62). */
@@ -94,15 +110,66 @@ export interface ServeOptions {
   readonly allowsContributorModels: boolean
   /** The paid features whose flags were given (M63c); each use asks first (M58). Model API only. */
   readonly paidFeatures: readonly AcpPaidFeature[]
+  /**
+  C-M95-SUB: drive the Model API backend from the Muse Code
+  subscription instead of a stored key. Model API only.
+  */
+  readonly subscription?: boolean | undefined
   /** The finest log detail on stderr. */
   readonly isVerbose: boolean
   /** Interactive ACP questions; no forms still defer at once. */
   readonly questionsDeferAfterSeconds?: number
   readonly autoCompaction?: boolean | undefined
   readonly scheduledPrompts?: boolean
+  /**
+  `--no-user-mcp-servers`: the agent serves only while the person's own Muse
+  settings turn no MCP server on (a team worker never inherits them).
+  */
+  readonly noUserMcpServers?: boolean
   readonly maxBudgetUsd?: UsdAmount
+  /** M96b (RLF-ACPTEAM): `--team` offers the stored team in ACP sessions. */
+  readonly team?: boolean
   /** TOOLCAP: the run's per-tool-result byte guard, if raised for one run. */
   readonly maxToolOutputBytes?: number | undefined
+  /** 4-H4: the run's MCP defer threshold in definition tokens; 0 never defers. */
+  readonly mcpDeferTokens?: number | undefined
+  /** The run's MCP servers whose tools stay declared while the rest defer. */
+  readonly mcpAlwaysLoad?: readonly string[] | undefined
+}
+
+/**
+`panel` (M104 lanes B and C, PLAN.md D84): the runtime's side of a Muse
+panel over MHP, bound to one workspace, on stdio or in a browser window.
+*/
+export interface PanelOptions {
+  /** The workspace root; the folder the runtime starts in unless named. */
+  readonly workspace: string
+  /** `--verbose`: every detail on stderr, the host's log. */
+  readonly isVerbose: boolean
+  /** `--stdio` for an editor's host, `--companion` for a loopback browser window. */
+  readonly transport: 'stdio' | 'companion'
+}
+
+/**
+`lsp` (M104 lane H, PLAN.md D84): Tab served to an LSP editor. Paid use
+waits for `--tab` and, in every request, D48's question; Tab reads files
+only with `--trust-workspace`.
+*/
+export interface LspOptions {
+  /** The workspace root; the folder the server starts in unless named. */
+  readonly workspace: string
+  /** `--tab`: the paid feature on. Without it the credential store is never read. */
+  readonly isTabOn: boolean
+  /** `--trust-workspace`: Tab reads files, the workspace's hooks run, Always is kept. */
+  readonly isTrusted: boolean
+  readonly tabModel: string
+  /** 0 is no daily budget (D208). */
+  readonly tabBudgetUsd: UsdAmount
+  /** 0 is the model's record maximum (D121). */
+  readonly tabMaxOutputTokens: number
+  readonly tabTrigger: TabTrigger
+  /** `--verbose`: every detail on stderr, the editor's language-server log. */
+  readonly isVerbose: boolean
 }
 
 /** What `report` prints: the scrubbed draft as text, or its exact bytes in a file. */
@@ -151,11 +218,23 @@ export interface ProvidersAddOptions {
 }
 
 export type RuntimeCommand =
+  | MakerCommand
   | { readonly command: 'dictate'; readonly paid: boolean; readonly trustWorkspace: boolean }
   | { readonly command: 'usage'; readonly options: UsageCommand }
   | { readonly command: 'schedule'; readonly options: ScheduleCommandOptions }
   | { readonly command: 'vault'; readonly options: VaultCommandOptions }
+  | {
+      readonly command: 'judge'
+      readonly action: JudgeCliCommand['action']
+      readonly options: JudgeCliCommand['options']
+      readonly surfaceArgs: JudgeCliCommand['surfaceArgs']
+    }
+  | { readonly command: 'node'; readonly argv: readonly string[] }
   | { readonly command: 'setup'; readonly options: ServeOptions; readonly maintenance: boolean }
+  | { readonly command: 'lsp'; readonly options: LspOptions }
+  | { readonly command: 'supervise'; readonly args: readonly string[] }
+  | { readonly command: 'stop' }
+  | { readonly command: 'panel'; readonly options: PanelOptions }
   | {
       readonly command: 'exec'
       readonly options: ExecAttachmentOptions
@@ -167,6 +246,7 @@ export type RuntimeCommand =
       readonly json: boolean
     }
   | { readonly command: 'chatGptProvider'; readonly action: ChatGptProviderAction }
+  | { readonly command: 'grokProvider'; readonly action: GrokProviderAction }
   | {
       readonly command: 'scan-secrets'
       readonly file: string
@@ -182,6 +262,7 @@ export type RuntimeCommand =
   | { readonly command: 'reports'; readonly args: readonly string[] }
   | { readonly command: 'fontsInstall'; readonly sourceDirectory: string | undefined }
   | { readonly command: 'playbook'; readonly argv: readonly string[] }
+  | { readonly command: 'watchdog'; readonly argv: readonly string[] }
   | { readonly command: 'mcp'; readonly argv: readonly string[] }
   | { readonly command: 'estimate'; readonly argv: readonly string[] }
   | { readonly command: 'serve'; readonly options: ServeOptions }
@@ -189,19 +270,29 @@ export type RuntimeCommand =
   | {
       readonly command: 'authStatus' | 'authClear'
       readonly provider?: string | undefined
+      readonly admin?: boolean | undefined
     }
   | { readonly command: 'authGitHub'; readonly action: GitHubAuthAction }
   | { readonly command: 'providersList' }
   | { readonly command: 'providersAdd'; readonly options: ProvidersAddOptions }
   | { readonly command: 'providersModels'; readonly options: ProvidersModelsOptions }
   | { readonly command: 'providersTest'; readonly provider: string }
+  | { readonly command: 'providersRefresh'; readonly provider: string }
   | { readonly command: 'providersRemove'; readonly provider: string }
+  | { readonly command: 'providersHeaders'; readonly options: ProvidersHeadersOptions }
   | { readonly command: 'openRouterConnect' }
-  | { readonly command: 'providerKeyUsage'; readonly provider: string }
+  | { readonly command: 'providersUsageTargets' }
+  | {
+      readonly command: 'providersUsage'
+      readonly provider: string
+      readonly days: number
+      readonly json: boolean
+    }
   | {
       readonly command: 'authSet'
       readonly provider?: string | undefined
       readonly target?: AccountTarget
+      readonly admin?: boolean | undefined
     }
   | { readonly command: 'accounts'; readonly options: AccountsCommand }
   | { readonly command: 'developer'; readonly args: readonly string[] }
@@ -247,6 +338,50 @@ export function parseChatGptProviderAction(
   }
 }
 /**
+Exact Grok grammar: only `add` takes flags (`--device`, `--client-id <id>`,
+`--scopes <scopes>`), each at most once, values never empty. A client id is
+a public identifier, not a secret, so it travels on the command line.
+*/
+export function parseGrokProviderAction(argv: readonly string[]): GrokProviderAction | undefined {
+  const [command, action, provider, ...rest] = argv
+  if (command !== 'providers' || provider !== 'grok') return
+  if (action === 'remove' || action === 'status') {
+    return rest.length === 0 ? { action, isDeviceFlow: false } : undefined
+  }
+  if (action !== 'add') return
+  let isDeviceFlow = false
+  let clientId: string | undefined
+  let scopes: string | undefined
+  for (let index = 0; index < rest.length; index++) {
+    const word = rest[index] ?? ''
+    if (word === GROK_DEVICE_FLAG) {
+      if (isDeviceFlow) return
+      isDeviceFlow = true
+      continue
+    }
+    if (word === GROK_CLIENT_ID_FLAG || word === GROK_SCOPES_FLAG) {
+      const value = rest[index + 1] ?? ''
+      if (value === '' || value.startsWith('-')) return
+      if (word === GROK_CLIENT_ID_FLAG) {
+        if (clientId !== undefined) return
+        clientId = value
+      } else {
+        if (scopes !== undefined) return
+        scopes = value
+      }
+      index++
+      continue
+    }
+    return
+  }
+  return {
+    action: 'add',
+    isDeviceFlow,
+    ...(clientId !== undefined && { clientId }),
+    ...(scopes !== undefined && { scopes }),
+  }
+}
+/**
 Flags `serve` and `login` never take (M95: `auth … --provider` and
 `providers …`). Each names a key of the strict parser's values, so
 indexing with one typechecks without a cast.
@@ -262,7 +397,12 @@ const PROVIDER_AUTH_OPTIONS = [
   'key-stdin',
   'context-window',
 ] as const
-const NON_SERVE_OPTIONS = ['provider', ...PROVIDER_AUTH_OPTIONS] as const
+const NON_SERVE_OPTIONS = ['provider', ...PROVIDER_AUTH_OPTIONS, 'days', 'admin', 'output'] as const
+/**
+Flags the auth route refuses beside its own targeting: the providers-add
+flags and the spend report's own flags. `--admin` passes through.
+*/
+const AUTH_FORBIDDEN_OPTIONS = [...PROVIDER_AUTH_OPTIONS, 'days', 'output'] as const
 
 /** The strict parser's values, for the provider subcommands below. */
 type StrictValues = ReturnType<typeof parseCommandLineStrictly>['values']
@@ -285,7 +425,7 @@ export function authSetProviderId(
       : undefined
   }
   const provider = command.provider
-  return provider !== undefined && provider !== 'meta' ? provider : undefined
+  return provider === undefined || provider === 'meta' ? undefined : provider
 }
 
 /** `auth set|status|clear`: the key's three commands (D61). */
@@ -451,6 +591,24 @@ function hoistLeadingCommand(argv: readonly string[]): readonly string[] {
     : argv
 }
 
+/** The maker parser's own refusals: its fixed sentences and parseArgs' coded throws. */
+function isMakerArgumentFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (('code' in error &&
+      typeof error.code === 'string' &&
+      ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE'].includes(
+        error.code,
+      )) ||
+      [
+        UI_TEXT.makerTitle,
+        UI_TEXT.makerDevicesTitle,
+        UI_TEXT.makerAddMachine,
+        UI_TEXT.makerPhysicalStopRequired,
+      ].includes(error.message))
+  )
+}
+
 /** D5: the parser library's unknown-option sentence never reaches the person. */
 function parserUnknownOption(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : String(error)
@@ -471,6 +629,29 @@ export function parseCommandLine<T>(
   const argv = hoistLeadingCommand(args)
   const divider = argv.indexOf('--')
   const flags = divider === -1 ? argv : argv.slice(0, divider)
+  // Reserve judge before help routing, as legal-scan and usage are before
+  // prompt parsing: an action's --help is malformed judge argv (exit 2),
+  // and only the bare form answers help (parseJudgeArgs).
+  if (argv[0] === 'judge') return parseJudgeArgs(argv)
+  // The node command answers its own --help through its dispatcher (A3).
+  if (argv[0] === 'node') return { command: 'node', argv: argv.slice(1) }
+  // M104 lane H: each answers its own --help with its help topic; the
+  // supervised command's words are its own, its --help included.
+  if (argv[0] === 'supervise') return parseSupervise(argv.slice(1))
+  if (argv[0] === 'lsp') return parseLsp(argv.slice(1))
+  if (argv[0] === 'stop') return parseStop(argv.slice(1))
+  if (argv[0] === 'panel') return parsePanel(argv.slice(1))
+  // A maker command's --help is answered by the help routing below, never
+  // by the strict maker parser (which refuses the flag as unknown).
+  if (!flags.includes('--help') && !flags.includes('-h')) {
+    try {
+      const maker = parseMakerCommand(argv)
+      if (maker !== undefined) return maker
+    } catch (error: unknown) {
+      if (!isMakerArgumentFailure(error)) throw error
+      return { command: 'invalid', reason: UI_TEXT.makerDevicesTitle, exitCode: 2 }
+    }
+  }
   if (flags.includes('--help') || flags.includes('-h')) {
     if (argv[0] === 'vault') return { command: 'vaultHelp' }
     // Bare `report --help` is the report command's own help, not the help
@@ -494,6 +675,8 @@ export function parseCommandLine<T>(
       route = flags.filter((word) => !word.startsWith('-')).join(' ')
     else if (argv[0] === 'providers' && argv[2] === 'chatgpt')
       route = `chatGptProvider ${argv[1] ?? 'add'}`
+    else if (argv[0] === 'providers' && argv[2] === 'grok')
+      route = `grokProvider ${argv[1] ?? 'add'}`
     else if (argv[0] === 'exec' && argv[1] === 'legal-scan') route = 'legal'
     else if (argv[0] === 'report' && argv[1] !== undefined) {
       // P2-1: `problem` aliases bare report, so both reach the problem
@@ -509,7 +692,7 @@ export function parseCommandLine<T>(
         }
         words.push(word)
       }
-      const rest = words[1] === 'problem' ? words.slice(2) : words.slice(1)
+      const rest = words.slice(words[1] === 'problem' ? 2 : 1)
       route = rest.length === 0 ? 'report' : `reports ${rest.join(' ')}`
     } else if (argv[0] === 'usage' && argv[1] === 'resources') route = 'resources'
     else if (argv[0] === 'providers')
@@ -595,11 +778,18 @@ export function parseCommandLine<T>(
   // command instead of the subscription provider actions below (Codex on
   // PR #227).
   if (argv[0] === 'providers' && argv[1] === 'models') return parseProvidersModels(argv.slice(2))
+  if (argv[0] === 'providers' && argv[1] === 'headers') return parseProvidersHeaders(argv.slice(2))
   if (argv[0] === 'providers' && (argv[2] === 'chatgpt' || argv[2] === 'copilot')) {
     const action = parseChatGptProviderAction(argv)
     return action === undefined
       ? { command: 'invalid', reason: UI_TEXT.acpChatGpt.usage, exitCode: 2 }
       : { command: 'chatGptProvider', action }
+  }
+  if (argv[0] === 'providers' && argv[2] === 'grok') {
+    const action = parseGrokProviderAction(argv)
+    return action === undefined
+      ? { command: 'invalid', reason: UI_TEXT.acpGrok.usage, exitCode: 2 }
+      : { command: 'grokProvider', action }
   }
   if (argv[0] === 'help') {
     if (argv.length === 1) return { command: 'help' }
@@ -658,6 +848,10 @@ export function parseCommandLine<T>(
     return argv.length === 2 && (argv[1] === '--help' || argv[1] === '-h')
       ? { command: 'helpTopic', topic: 'playbook' }
       : { command: 'playbook', argv: argv.slice(1) }
+  if (argv[0] === 'watchdog')
+    return argv.length === 2 && (argv[1] === '--help' || argv[1] === '-h')
+      ? { command: 'helpTopic', topic: 'watchdog' }
+      : { command: 'watchdog', argv: argv.slice(1) }
   // M124: the connector parses its own words in its lazy bundle.
   if (argv[0] === 'mcp') return { command: 'mcp', argv: argv.slice(1) }
   let parsed: ReturnType<typeof parseCommandLineStrictly>
@@ -746,12 +940,19 @@ export function parseCommandLine<T>(
       exitCode: 2,
     }
   }
+  if (backend !== 'modelApi' && values.subscription === true) {
+    return {
+      command: 'invalid',
+      reason: fill(UI_TEXT.acpSubscriptionNeedsModelApi, { argument: '--subscription' }),
+    }
+  }
   const budget =
     values['max-budget-usd'] === undefined ? undefined : scheduleBudgetUsd(values['max-budget-usd'])
   if (budget === undefined && values['max-budget-usd'] !== undefined)
     return { command: 'invalid', reason: UI_TEXT.scheduleV2.runtime.usage, exitCode: 2 }
   const options: ServeOptions = {
     ...(values.model?.[0] !== undefined && { initialModelId: values.model[0] }),
+    ...(values.hardware === true && { hardware: true }),
     ...(values['usage-history'] !== undefined && {
       usageHistory: values['usage-history'] === 'on',
     }),
@@ -769,13 +970,19 @@ export function parseCommandLine<T>(
     ...(values['scheduled-prompts'] !== undefined && {
       scheduledPrompts: values['scheduled-prompts'],
     }),
+    ...(values['no-user-mcp-servers'] === true && { noUserMcpServers: true }),
+    ...(values.subscription === true && { subscription: true }),
     ...(budget !== undefined && { maxBudgetUsd: budget }),
+    ...(values.team === true && { team: true }),
   }
   const [first, second, ...rest] = positionals
   // A refused flag is named, never folded into the positionals.
   const refusedServeFlag = NON_SERVE_OPTIONS.find((name) => values[name] !== undefined)
   if (values.account !== undefined && (first !== 'auth' || second !== 'set' || rest.length > 0))
     return invalid('--account')
+  // `--team` is the serve route's alone (M96b): login, setup, auth and
+  // providers refuse it by name instead of silently ignoring it.
+  if (first !== undefined && values.team === true) return invalid('--team')
   if (first === 'setup' && second === undefined) {
     if (values.provider !== undefined) return invalid('--provider')
     return options.trustWorkspace
@@ -801,7 +1008,9 @@ export function parseCommandLine<T>(
   // Auth positionals are never echoed: a mistyped token may be the key itself.
   if (rest.length > 0)
     return { command: 'invalid', reason: UI_TEXT.accounts.credentialHelp, exitCode: 2 }
-  const refusedAuthFlag = PROVIDER_AUTH_OPTIONS.find((name) => values[name] !== undefined)
+  // The auth route takes its own targeting plus `--admin` (PROVSPEND); the
+  // providers-add flags and the spend report's own flags stay out.
+  const refusedAuthFlag = AUTH_FORBIDDEN_OPTIONS.find((name) => values[name] !== undefined)
   if (refusedAuthFlag !== undefined) {
     return invalid(`--${refusedAuthFlag}`)
   }
@@ -811,6 +1020,14 @@ export function parseCommandLine<T>(
   }
   const provider = values.provider
   const hasTarget = values.account !== undefined
+  // PROVSPEND: the admin report key is per provider, never per account.
+  const isAdmin = values.admin === true
+  if (isAdmin && (provider === undefined || !isProviderId(provider))) {
+    return { command: 'invalid', reason: UI_TEXT.accounts.credentialHelp }
+  }
+  if (isAdmin && hasTarget) {
+    return { command: 'invalid', reason: UI_TEXT.accounts.credentialHelp }
+  }
   if (auth === 'authSet' && hasTarget) {
     const targetProvider = accountIdSchema.safeParse(provider ?? 'meta')
     const targetAccount = accountIdSchema.safeParse(values.account ?? ACCOUNT_DEFAULT_ID)
@@ -825,8 +1042,64 @@ export function parseCommandLine<T>(
       exitCode: 2,
     }
   }
+  if (provider === undefined) return { command: auth }
+  return isAdmin ? { command: auth, provider, admin: true } : { command: auth, provider }
+}
 
-  return provider === undefined ? { command: auth } : { command: auth, provider }
+/**
+`providers usage <id> [--days n] [--output json]` (PROVSPEND): what the
+provider itself reports was spent. Only its own flags ride along.
+*/
+/**
+The `<id>` of `providers test|remove|usage`: the id, or the invalid
+command unless exactly one known provider id rides along.
+*/
+function providersIdOrInvalid(rest: readonly string[], usage: string): string | RuntimeCommand {
+  const [provider] = rest
+  if (provider === undefined || rest.length !== 1) {
+    return invalid(usage)
+  }
+  if (!isProviderId(provider)) {
+    return {
+      command: 'invalid',
+      reason: fill(UI_TEXT.providerUnknown, { provider }),
+      exitCode: 2,
+    }
+  }
+  return provider
+}
+
+function parseProvidersUsage(values: StrictValues, rest: readonly string[]): RuntimeCommand {
+  // Bare `providers usage` names the missing id and the ids to choose
+  // from (RLTESTDRIVE2 14); the handler lists the configured ids, which
+  // this parser cannot see.
+  if (rest.length === 0 && Object.keys(values).length === 0)
+    return { command: 'providersUsageTargets' }
+  const provider = providersIdOrInvalid(rest, 'providers usage')
+  if (typeof provider !== 'string') return provider
+  if (
+    values.preset !== undefined ||
+    values.as !== undefined ||
+    values.address !== undefined ||
+    values.format !== undefined ||
+    values.model !== undefined ||
+    values.privacy !== undefined ||
+    values['private-ok'] !== undefined ||
+    values['key-stdin'] !== undefined ||
+    values.admin === true
+  ) {
+    return invalid('providers usage')
+  }
+  let days = PROVIDER_SPEND_DAYS_DEFAULT
+  if (values.days !== undefined) {
+    const parsed = /^\d+$/.test(values.days) ? Number(values.days) : NaN
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > PROVIDER_SPEND_DAYS_MAX)
+      return invalid('providers usage')
+    days = parsed
+  }
+  return values.output === undefined || values.output === 'json'
+    ? { command: 'providersUsage', provider, days, json: values.output === 'json' }
+    : invalid('providers usage')
 }
 
 /** `auth github login|logout|status` (M123): exactly one word, no flag, no value. */
@@ -849,34 +1122,30 @@ function parseProviders(
         ? { command: 'openRouterConnect' }
         : invalid('providers connect openrouter')
     }
-    case 'usage': {
-      const [provider] = rest
-      return provider !== undefined &&
-        rest.length === 1 &&
-        isProviderId(provider) &&
-        Object.keys(values).length === 0
-        ? { command: 'providerKeyUsage', provider }
-        : invalid('providers usage <id>')
-    }
     case 'list': {
       return rest.length === 0
         ? { command: 'providersList' }
         : { ...invalid('providers list'), exitCode: 2 }
     }
     case 'test':
+    case 'refresh':
     case 'remove': {
-      const [provider] = rest
-      if (provider === undefined || rest.length !== 1) {
-        return invalid(`providers ${verb}`)
-      }
-      if (!isProviderId(provider)) {
-        return {
-          command: 'invalid',
-          reason: fill(UI_TEXT.providerUnknown, { provider }),
-          exitCode: 2,
+      const provider = providersIdOrInvalid(rest, `providers ${verb}`)
+      if (typeof provider !== 'string') return provider
+      switch (verb) {
+        case 'test': {
+          return { command: 'providersTest', provider }
+        }
+        case 'refresh': {
+          return { command: 'providersRefresh', provider }
+        }
+        default: {
+          return { command: 'providersRemove', provider }
         }
       }
-      return { command: verb === 'test' ? 'providersTest' : 'providersRemove', provider }
+    }
+    case 'usage': {
+      return parseProvidersUsage(values, rest)
     }
     case 'add': {
       return parseProvidersAdd(values, rest)
@@ -887,6 +1156,52 @@ function parseProviders(
     default: {
       return { ...invalid(`providers ${verb ?? ''}`.trim()), exitCode: 2 }
     }
+  }
+}
+
+/** `providers headers` (M95c part 6): the provider, and at most one name to set or unset. */
+export interface ProvidersHeadersOptions {
+  readonly provider: string
+  readonly set?: string | undefined
+  readonly unset?: string | undefined
+}
+
+/**
+`providers headers <id> [set|unset <name>]`: positional only, so a value
+can never ride the command line; `set` reads it from standard input.
+*/
+function parseProvidersHeaders(argv: readonly string[]): RuntimeCommand {
+  const usage: RuntimeCommand = {
+    command: 'invalid',
+    reason: fill(UI_TEXT.providerHeaders.usage, { command: ACP_AGENT_NAME }),
+    exitCode: 2,
+  }
+  try {
+    const strict = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      strict: true,
+      options: CLI_OPTION_REGISTRY.providersHeaders.options,
+    })
+    if (strict.values.help === true) return { command: 'helpTopic', topic: 'providers' }
+    const [provider, action, name, ...extra] = strict.positionals
+    if (provider === undefined || provider === '' || extra.length > 0) return usage
+    if (action === undefined) return { command: 'providersHeaders', options: { provider } }
+    // A name is printed back by later lists, so it never carries a
+    // control character; the header rules themselves are the command's.
+    if (name === undefined || name === '' || hasControlCharacter(name)) return usage
+    if (action === 'set') return { command: 'providersHeaders', options: { provider, set: name } }
+    return action === 'unset'
+      ? { command: 'providersHeaders', options: { provider, unset: name } }
+      : usage
+  } catch (error: unknown) {
+    // Only the strict parser's own refusals (an unknown option, a value
+    // where none goes) are usage errors; anything else is thrown on.
+    if (!(error instanceof TypeError && 'code' in error)) throw error
+    const topic = helpTopicNamed('providers')
+    return topic === undefined
+      ? refused(error.message)
+      : invalidStrictOption(topic.name, topicShownOptionNames(topic), error)
   }
 }
 
@@ -1116,7 +1431,7 @@ function parseUsage(argv: readonly string[]): RuntimeCommand {
       })
       .safeParse({
         range:
-          values.range ?? (values.from !== undefined || values.to !== undefined ? 'custom' : '30d'),
+          values.range ?? (values.from === undefined && values.to === undefined ? '30d' : 'custom'),
         groupBy: values.by ?? (action === 'models' ? 'model' : 'provider'),
         metric: 'cost',
         ...(values.from !== undefined && { from: values.from }),
@@ -1145,6 +1460,7 @@ function parseUsage(argv: readonly string[]): RuntimeCommand {
       return fail('--from --to')
     // Narrow the validated subcommand without a cast, keeping invalid actions out.
     if (
+      // eslint-disable-next-line unicorn/prefer-includes-over-repeated-comparisons -- the !== chain narrows string to the usage-action union for options below; includes() does not narrow (the rule doc's own exception) (PLAN §8, RLF-UNICORN79).
       action !== 'summary' &&
       action !== 'daily' &&
       action !== 'models' &&
@@ -1165,10 +1481,13 @@ function parseUsage(argv: readonly string[]): RuntimeCommand {
   } catch (error: unknown) {
     // Only the option parser fails here (unknown option, invalid value);
     // anything else is not this parse's answer to give.
-    if (error instanceof Error && 'code' in error) {
-      if (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return usageRefusal('usage', error)
-      if (error.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') return usageRefusal('usage', error)
-    }
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ||
+        error.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE')
+    )
+      return usageRefusal('usage', error)
     throw error
   }
 }
@@ -1304,17 +1623,20 @@ function parseResources(argv: readonly string[]): RuntimeCommand {
     if (values.help === true) return { command: 'helpTopic', topic: 'resources' }
     const action = positionals[0] ?? 'status'
     return positionals.length > 1 ||
+      // eslint-disable-next-line unicorn/prefer-includes-over-repeated-comparisons -- the !== chain narrows string to ResourceCommandAction for the command below; includes() does not narrow (the rule doc's own exception) (PLAN §8, RLF-UNICORN79).
       (action !== 'status' && action !== 'history' && action !== 'resume')
       ? invalid(`resources ${positionals.join(' ')}`)
       : { command: 'resources', action, json: values.json === true }
   } catch (error: unknown) {
     // Only the option parser fails here (unknown option, invalid value);
     // anything else is not this parse's answer to give.
-    if (error instanceof Error && 'code' in error) {
-      if (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return usageRefusal('resources', error)
-      if (error.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE')
-        return usageRefusal('resources', error)
-    }
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ||
+        error.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE')
+    )
+      return usageRefusal('resources', error)
     throw error
   }
 }
@@ -1353,6 +1675,7 @@ function parseReport(argv: readonly string[], canUseNamed = true): RuntimeComman
       if (error instanceof Error && 'code' in error) {
         if (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION')
           return { command: 'reports', args: argv }
+        // eslint-disable-next-line unicorn/prefer-combined-guards -- separate guards keep this catch NARROW for check:catches; the combined guard classifies GENERIC (PLAN §8, RLF-UNICORN79).
         if (error.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE')
           return { command: 'reports', args: argv }
       }
@@ -1385,6 +1708,7 @@ function parseReport(argv: readonly string[], canUseNamed = true): RuntimeComman
     if (error instanceof Error && 'code' in error) {
       if (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION')
         return { command: 'invalid', reason: reportUsage(), exitCode: 2 }
+      // eslint-disable-next-line unicorn/prefer-combined-guards -- separate guards keep this catch NARROW for check:catches; the combined guard classifies GENERIC (PLAN §8, RLF-UNICORN79).
       if (error.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE')
         return { command: 'invalid', reason: reportUsage(), exitCode: 2 }
     }
@@ -1442,4 +1766,136 @@ function parseFonts(argv: readonly string[]): RuntimeCommand {
       return fill(UI_TEXT.acpFontsUsage, { command: ACP_AGENT_NAME })
     },
   }
+}
+
+/** A strict-parser throw for a topic: the topic's own options named, exit 2. */
+function invalidTopicOption(name: string, error: unknown): RuntimeCommand {
+  const topic = helpTopicNamed(name)
+  return topic === undefined
+    ? { ...invalid(name), exitCode: 2 }
+    : invalidStrictOption(topic.name, topicShownOptionNames(topic), error)
+}
+
+/**
+`lsp` (M104 lane H): every flag checked here, none read from the serve
+grammar, so no paid feature turns on by a shared flag. The Tab model is
+one of Meta's two (a contributor model only with
+`--allow-contributor-models`); a budget is 0 (none) or at least the dust
+floor; an output cap is a whole count, 0 for the model's maximum.
+*/
+function parseLsp(argv: readonly string[]): RuntimeCommand {
+  let values: ReturnType<typeof parseLspArgs>['values']
+  try {
+    ;({ values } = parseLspArgs(argv))
+  } catch (error: unknown) {
+    return invalidTopicOption('lsp', error)
+  }
+  if (values.help === true) return { command: 'helpTopic', topic: 'lsp' }
+  const tabModel = values['tab-model'] ?? SETTING_DEFAULTS.tabModel
+  if (!isOneOf(TAB_MODELS, tabModel)) return refused(valueInvalidReason('lsp', '--tab-model'))
+  if (tabModel !== SETTING_DEFAULTS.tabModel && values['allow-contributor-models'] !== true)
+    return invalid('--allow-contributor-models')
+  const budget = nonnegativeUsdSchema.safeParse(
+    values['tab-daily-budget-usd'] ?? String(SETTING_DEFAULTS.tabDailyBudgetUsd),
+  )
+  if (
+    !budget.success ||
+    (compareUsdAmounts(budget.data, nonnegativeUsdSchema.parse(String(TAB_NO_BUDGET_USD))) !== 0 &&
+      compareUsdAmounts(budget.data, nonnegativeUsdSchema.parse(String(TAB_DAILY_BUDGET_MIN_USD))) <
+        0)
+  )
+    return refused(valueInvalidReason('lsp', '--tab-daily-budget-usd'))
+  const rawCap = values['tab-max-output-tokens'] ?? String(SETTING_DEFAULTS.tabMaxOutputTokens)
+  const cap = /^\d+$/u.test(rawCap) ? Number(rawCap) : NaN
+  if (!Number.isSafeInteger(cap))
+    return refused(valueInvalidReason('lsp', '--tab-max-output-tokens'))
+  const tabTrigger = values['tab-trigger'] ?? SETTING_DEFAULTS.tabTrigger
+  if (!isOneOf(TAB_TRIGGER_MODES, tabTrigger))
+    return refused(valueInvalidReason('lsp', '--tab-trigger'))
+  return {
+    command: 'lsp',
+    options: {
+      workspace: values.workspace ?? '.',
+      isTabOn: values.tab === true,
+      isTrusted: values['trust-workspace'] === true,
+      tabModel,
+      tabBudgetUsd: budget.data,
+      tabMaxOutputTokens: cap,
+      tabTrigger,
+      isVerbose: values.verbose === true,
+    },
+  }
+}
+
+function parseLspArgs(argv: readonly string[]) {
+  return parseArgs({
+    args: [...argv],
+    allowPositionals: false,
+    strict: true,
+    options: CLI_OPTION_REGISTRY.lsp.options,
+  })
+}
+
+/**
+`supervise <command>` (M104 lane H): everything after the word is the
+supervised command's own, parsed by the child as typed. A supervisor never
+supervises another supervisor or a stop.
+*/
+function parseSupervise(argv: readonly string[]): RuntimeCommand {
+  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h'))
+    return { command: 'helpTopic', topic: 'supervise' }
+  return argv[0] === 'supervise' || argv[0] === 'stop'
+    ? invalid(argv[0])
+    : { command: 'supervise', args: argv }
+}
+
+/** `stop` (M104 lane H): no option but help; the folder it runs in names the runs. */
+function parseStop(argv: readonly string[]): RuntimeCommand {
+  try {
+    const { values } = parseArgs({
+      args: [...argv],
+      allowPositionals: false,
+      strict: true,
+      options: CLI_OPTION_REGISTRY.stop.options,
+    })
+    return values.help === true ? { command: 'helpTopic', topic: 'stop' } : { command: 'stop' }
+  } catch (error: unknown) {
+    return invalidTopicOption('stop', error)
+  }
+}
+
+/**
+`panel` (M104 lanes B and C): exactly one transport, `--stdio` for an
+editor's host on standard I/O or `--companion` for a loopback browser
+window.
+*/
+function parsePanel(argv: readonly string[]): RuntimeCommand {
+  let values: ReturnType<typeof parsePanelArgs>['values']
+  try {
+    ;({ values } = parsePanelArgs(argv))
+  } catch (error: unknown) {
+    return invalidTopicOption('panel', error)
+  }
+  if (values.help === true) return { command: 'helpTopic', topic: 'panel' }
+  let transport: 'stdio' | 'companion' | undefined
+  if (values.stdio === true && values.companion !== true) transport = 'stdio'
+  else if (values.companion === true && values.stdio !== true) transport = 'companion'
+  if (transport === undefined) return refused(UI_TEXT.hostService.needsTransport)
+  return {
+    command: 'panel',
+    options: {
+      workspace: values.workspace ?? '.',
+      isVerbose: values.verbose === true,
+      transport,
+    },
+  }
+}
+
+function parsePanelArgs(argv: readonly string[]) {
+  return parseArgs({
+    args: [...argv],
+    allowPositionals: false,
+    strict: true,
+    options: CLI_OPTION_REGISTRY.panel.options,
+  })
 }

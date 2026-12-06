@@ -189,6 +189,11 @@ const userEntrySchema = z.object({
   recordedItemId: z.optional(z.string()),
   /** Sent from this panel in Plan mode (M79): the reply it gets may be a plan. */
   isPlanTurn: z.optional(z.boolean()),
+  /**
+  Sent on its schedule (M88, D67 item 15): the live transcript marks
+  the card, so a timed send never reads as sent by hand.
+  */
+  scheduled: z.optional(z.boolean()),
 })
 
 const assistantEntrySchema = z.object({
@@ -367,6 +372,13 @@ const workflowEntrySchema = z.object({
   children: z.readonly(z.array(workflowChildSchema)),
   /** The reconciled message the run ends with (`workflowOutcome` reads it). */
   message: z.optional(z.string()),
+  /**
+  The run stays paused through this panel (RLF-M47): set by the host's
+  `workflowPaused` after an accepted pause, cleared on resume and once
+  the run settles. The wire carries no paused state, so the card reads
+  this to offer Resume instead of Pause.
+  */
+  pausedByUser: z.optional(z.boolean()),
 })
 
 const itemEntrySchema = z.object({
@@ -376,6 +388,8 @@ const itemEntrySchema = z.object({
   itemKind: z.string(),
   status: z.string(),
   text: z.optional(z.string()),
+  /** A compaction's pinned constraints, verbatim (RLF-PINNED). */
+  pinnedConstraints: z.optional(z.array(z.string())),
 })
 
 /**
@@ -421,6 +435,14 @@ const teamReportEntrySchema = z.object({
   ...teamReportFields,
 })
 
+const errorResumeOfferSchema = z.object({
+  kind: z.enum(['rateLimit', 'quota', 'usage', 'budget']),
+  turnId: z.string(),
+  defaultAtMs: z.optional(z.number()),
+  liftsAtMs: z.optional(z.number()),
+})
+export type ErrorResumeOffer = z.infer<typeof errorResumeOfferSchema>
+
 const errorEntrySchema = z.object({
   kind: z.literal('error'),
   id: z.string(),
@@ -432,6 +454,18 @@ const errorEntrySchema = z.object({
   */
   reportRef: z.optional(reportEventRefSchema),
   errorKind: z.optional(z.string()),
+  /**
+  The failed turn to resubmit (RLF-ACPTURNS): set only when the backend
+  judged it retryable. The row offers Retry only while it is present.
+  */
+  retryTurnId: z.optional(z.string()),
+  /**
+  The failed turn's resume offer (M88, D67 item 16): set when the turn
+  ended at a limit the row can answer. `defaultAtMs` opens Resume later
+  at that minute; `liftsAtMs` alone says when the limit lifts instead;
+  `budget` offers the budget setting and Continue, never a timer.
+  */
+  resume: z.optional(errorResumeOfferSchema),
 })
 
 export type NoticeLevel = (typeof NOTICE_LEVELS)[number]
@@ -458,6 +492,12 @@ const noticeEntrySchema = z.object({
   repeats are this one row. Optional, so a snapshot saved before it reads.
   */
   repeatCount: z.optional(z.number()),
+  /**
+  A retry wait's turn (D228): this notice is the "Retrying in Ns" row for
+  that turn, replaced in place by each further attempt and cleared when
+  the turn speaks or ends. Present, the row offers Stop.
+  */
+  retryingTurnId: z.optional(z.string()),
 })
 
 export const transcriptEntrySchema = z.discriminatedUnion('kind', [

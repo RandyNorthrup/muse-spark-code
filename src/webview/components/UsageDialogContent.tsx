@@ -49,7 +49,7 @@ import type { TeamUsageSummary } from '../../shared/teamView'
 import type { ContextSummary, UsageReport, UsageSummary, UiState } from '../state/uiState'
 
 import type { SignInMethod, WebviewToHostMessage, ModelOption } from '../../shared/protocol'
-
+import type { JudgePanelSnapshot } from '../../shared/judgePanel'
 const AccountSection = lazy(async () => {
   const module = await import('./UsageProviderSections')
   return { default: module.AccountSection }
@@ -103,6 +103,8 @@ export interface UsageDialogProps {
   readonly modelPricing: ModelPricing | undefined
   /** The paid features that are on and this window's tally (M33, PLAN.md D30). */
   readonly paid: PaidState
+  /** Judge rows for this window. Absent until the host sends `judgeUsage`. */
+  readonly judgeUsage?: JudgePanelSnapshot | undefined
   readonly auth: UiState['auth']
   readonly onInstallMuseCode: () => void
   readonly onSetupSignIn: (method: SignInMethod) => void
@@ -133,8 +135,6 @@ interface UploadedFilesView {
     readonly sessions: readonly string[]
   }[]
 }
-
-type InsightWindow = 'day' | 'week'
 
 function percentLabel(usedPercent: number): string {
   return fill(UI_TEXT.usagePercentUsed, { percent: formatPercent(usedPercent) })
@@ -278,9 +278,9 @@ function TokensSection({
   const cost = costUsd ?? (pricing === 'local' ? Usd.from(0).toAmount() : undefined)
   const contextValue = contextValueOf(context)
   const savings =
-    usage !== undefined && cost !== undefined && modelId !== undefined && costUsd !== undefined
-      ? cacheSavings(usage, cost, modelId)
-      : undefined
+    usage === undefined || cost === undefined || modelId === undefined || costUsd === undefined
+      ? undefined
+      : cacheSavings(usage, cost, modelId)
   return (
     <>
       <dl className="usage-facts">
@@ -344,11 +344,27 @@ function InsightLine({ share, template }: { readonly share: number; readonly tem
   )
 }
 
+/**
+The no-insights sentence: the "no trace logs" words are reachable only
+through `empty` (the listing succeeded and found no file), never from a
+read error, which carries `unavailable` instead.
+*/
+function ChatInsightsNotice({ report }: { readonly report: UsageReport }) {
+  if (report.backend === 'modelApi')
+    return <p className={ROW_META_CLASS}>{UI_TEXT.usageInsightUnavailable}</p>
+  if (report.insightsState === 'empty')
+    return <p className={ROW_META_CLASS}>{UI_TEXT.usageInsightNoLogs}</p>
+  return report.insightsState === 'unavailable' ? (
+    <p className={ROW_META_CLASS}>{UI_TEXT.usageInsightsUnavailableNote}</p>
+  ) : null
+}
+
 function InsightsSection({
   insights,
 }: {
   readonly insights: { readonly day: UsageInsights; readonly week: UsageInsights }
 }) {
+  type InsightWindow = 'day' | 'week'
   const [window, setWindow] = useState<InsightWindow>('day')
   const chosen = insights[window]
   return (
@@ -418,6 +434,7 @@ export function UsageDialogContent({
   onInstallMuseCode,
   onSetupSignIn,
   onForgetPaidUse,
+  judgeUsage,
   now,
   onOpenExternal,
   onOpenUsagePage,
@@ -521,11 +538,18 @@ export function UsageDialogContent({
             <PlanUsageSection rows={report.plans} models={models} onOpenExternal={onOpenExternal} />
           </Suspense>
         ) : null}
-        {paidFeatures.length > 0 ? (
+        {judgeUsage !== undefined || paidFeatures.length > 0 ? (
           <>
-            <h3 className="usage-heading">{UI_TEXT.usagePaidHeading}</h3>
+            <h3 className="usage-heading">
+              {paidFeatures.length > 0 ? UI_TEXT.usagePaidHeading : UI_TEXT.paidJudgeName}
+            </h3>
             <Suspense fallback={<p role="status">{UI_TEXT.usageLoading}</p>}>
-              <PaidSection paid={paid} features={paidFeatures} onForgetPaidUse={onForgetPaidUse} />
+              <PaidSection
+                paid={paid}
+                features={paidFeatures}
+                onForgetPaidUse={onForgetPaidUse}
+                judgeUsage={judgeUsage}
+              />
             </Suspense>
           </>
         ) : null}
@@ -539,13 +563,14 @@ export function UsageDialogContent({
         )}
         <h3 className="usage-heading">{UI_TEXT.usageContributing}</h3>
         {report.insights === undefined ? (
-          <p className={ROW_META_CLASS}>
-            {report.backend === 'modelApi'
-              ? UI_TEXT.usageInsightUnavailable
-              : UI_TEXT.usageInsightNoLogs}
-          </p>
+          <ChatInsightsNotice report={report} />
         ) : (
-          <InsightsSection insights={report.insights} />
+          <>
+            <InsightsSection insights={report.insights} />
+            {report.insightsState === 'behind' ? (
+              <p className={ROW_META_CLASS}>{UI_TEXT.usageInsightsBehindNote}</p>
+            ) : null}
+          </>
         )}
         <button
           type="button"
@@ -766,6 +791,7 @@ export function UsageSurface({
       modelPricing={state.models.find((model) => model.modelId === state.model?.modelId)?.pricing}
       models={state.models}
       paid={state.paid}
+      judgeUsage={state.judgeUsage}
       onInstallMuseCode={() => {
         postMessage({ type: 'installMuseCode' })
       }}

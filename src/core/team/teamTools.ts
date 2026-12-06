@@ -2,6 +2,7 @@ import {
   TEAM_MODEL_TEXT,
   TEAM_BOOTSTRAP_MODEL_TEXT,
   TEAM_COLLECT_WAIT_MAX_SECONDS,
+  TEAM_COLLECT_WAIT_MAX_SECONDS_ENGINE,
   TEAM_BRIEF_MAX_CHARS,
   TEAM_REASON_CODES,
   TEAM_IDENTIFIER_MAX_CHARS,
@@ -115,6 +116,10 @@ const TASK_SCHEMA = {
       maxLength: TEAM_IDENTIFIER_MAX_CHARS,
       description: TEAM_MODEL_TEXT.toolAFinishedTaskIdToReopen,
     },
+    // The scheduler's per-task fields, offered wherever the delegate tool is:
+    // a worker the model places without them cannot be ordered, sized,
+    // fenced or depended on by the scheduler that must run it.
+    ...teamToolSchemas.teamSchedulerFieldsSchema.properties,
   },
   required: ['role', 'brief', 'reason'],
 } as const
@@ -257,7 +262,20 @@ export const TEAM_TOOL_DEFINITIONS: readonly {
 }[] = TEAM_TOOL_NAMES.map((name) => ({
   name,
   description: TEAM_TOOL_SCHEMAS[name].description,
-  properties: TEAM_TOOL_SCHEMAS[name].properties,
+  // The Model API runs `collect` in the extension host: it declares its own bound.
+  properties:
+    name === 'collect'
+      ? {
+          ...TEAM_TOOL_SCHEMAS.collect.properties,
+          wait_seconds: {
+            type: 'integer',
+            minimum: 0,
+            description: fill(TEAM_MODEL_TEXT.toolSecondsToWaitForReportsAt, {
+              value1: String(TEAM_COLLECT_WAIT_MAX_SECONDS_ENGINE),
+            }),
+          },
+        }
+      : TEAM_TOOL_SCHEMAS[name].properties,
   required: TEAM_TOOL_SCHEMAS[name].required,
 }))
 
@@ -302,6 +320,12 @@ export const delegateArgs = z.object({
   tasks: z
     .array(
       z.object({
+        key: teamSchedulerFieldsSchema.shape.key,
+        depends_on: teamSchedulerFieldsSchema.shape.depends_on,
+        priority: z.optional(teamSchedulerFieldsSchema.shape.priority),
+        size: z.optional(teamSchedulerFieldsSchema.shape.size),
+        writes: teamSchedulerFieldsSchema.shape.writes,
+        overlap: z.optional(teamSchedulerFieldsSchema.shape.overlap),
         role: identifierSchema,
         brief: z.string().check(z.maxLength(TEAM_BRIEF_MAX_CHARS), z.trim(), z.minLength(1)),
         reason: reasonSchema,
@@ -338,10 +362,11 @@ export const collectArgs = z.object({
 `wait_seconds` within the backend's bound: a larger wait is clamped, never
 refused, so `collect` waits no longer than its bound (M96 acceptance 13).
 */
-export function clampCollectWait(waitSeconds: number | undefined): number | undefined {
-  return waitSeconds === undefined
-    ? undefined
-    : Math.min(waitSeconds, TEAM_COLLECT_WAIT_MAX_SECONDS)
+export function clampCollectWait(
+  waitSeconds: number | undefined,
+  max: number = TEAM_COLLECT_WAIT_MAX_SECONDS,
+): number | undefined {
+  return waitSeconds === undefined ? undefined : Math.min(waitSeconds, max)
 }
 
 export const cancelArgs = z.object({

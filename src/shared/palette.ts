@@ -11,6 +11,7 @@ import {
   type PermissionMode,
 } from './constants'
 import type { BackendKind, ModelOption, SkillOption } from './protocol'
+import type { CatalogueTiers } from './effort'
 import type { ReviewRequest } from './reviewCommand'
 
 export type PaletteWidget =
@@ -21,6 +22,8 @@ export type PaletteWidget =
       /** The tiers the current model serves, lowest first. */
       readonly levels: readonly EffortLevel[]
       readonly current: EffortLevel
+      /** The served catalogue's tiers, as the dots render them (C-M106-3). */
+      readonly catalogue?: CatalogueTiers | undefined
     }
 
 export type PaletteAction =
@@ -85,6 +88,8 @@ export type PaletteAction =
   /** M118-P-REACT-BRIDGE: supplied only after the host binds these actions. */
   | { readonly type: 'shareChat' }
   | { readonly type: 'promptCommand'; readonly command: 'library' | 'use' | 'share' }
+  /** "Prompt Sequences…" (M88, lane A): the sequence library dialog. */
+  | { readonly type: 'openSequences' }
   | { readonly type: 'openLog' }
   /** "Report an Issue…" (M93, PLAN.md D72): the scrubbed report's preview, never a bare link. */
   | { readonly type: 'openReport' }

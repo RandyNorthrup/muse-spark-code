@@ -1,3 +1,5 @@
+import type { CoreLogger } from '../../core/logging'
+import { causeForLog } from '../../core/backends/musecode/logText'
 import {
   RESOURCE_SERVICE_PRESSURE_PERCENT,
   RESOURCE_TRANSPORT_FAILURE_PERCENT,
@@ -80,7 +82,10 @@ export function resourceStatusText(raw: ResourceStatus): string {
     )
   for (const row of status.queued)
     lines.push(`${UI_TEXT.resourceWaiting}: ${row.kind} (${row.class}): ${formatNumber(row.count)}`)
+  // A bound route with no approved target: the runner-route sentence appears
+  // only once the wiring binds a route, never before.
   if (status.relocation === 'noRoute') lines.push(UI_TEXT.resourceRelocationNoRoute)
+  else if (status.relocation === 'noTarget') lines.push(UI_TEXT.resourceRelocationNoTarget)
   if (status.overrideUntilMs !== null)
     lines.push(
       fill(UI_TEXT.resourceOverrideNotice, { time: formatDateTime(status.overrideUntilMs) }),
@@ -173,4 +178,92 @@ export function resourceNoticeText(event: ResourceEvent, status: ResourceStatus)
           )
   }
   return [fill(UI_TEXT.resourcePauseNotice, { metric, reading, threshold }), ...details].join('\n')
+}
+
+// Technical reading identifiers name the failed port, without a native message or path.
+const RESOURCE_READINGS = [
+  'resources.settings',
+  'resources.resume',
+  'resources.sample',
+  'resources.history',
+  'resources.status',
+  'resources.admission',
+] as const
+export type ResourceReading = (typeof RESOURCE_READINGS)[number]
+
+/**
+Stable cross-bundle brand (R2): the resources bundle ships separately
+from the ACP agent, so each bundle carries its own class object and
+`instanceof` cannot recognise the other's failures. Matching is on this
+brand plus a reading from the fixed vocabulary, never on identity.
+*/
+export const RESOURCE_READING_CODE = 'resource_reading'
+
+export class ResourceReadingError extends Error {
+  public readonly code: typeof RESOURCE_READING_CODE = RESOURCE_READING_CODE
+  public constructor(
+    public readonly reading: ResourceReading,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(UI_TEXT.resourceUnavailable, options)
+    this.name = 'ResourceReadingError'
+  }
+}
+
+/** A resource-reading failure from any bundle that built it. */
+export function isResourceReadingError(error: unknown): error is ResourceReadingError {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === RESOURCE_READING_CODE &&
+    'reading' in error &&
+    typeof error.reading === 'string' &&
+    (RESOURCE_READINGS as readonly string[]).includes(error.reading)
+  )
+}
+
+/** The named reading when branded, else the generic status reading. */
+export function resourceReadingOf(error: unknown): ResourceReading {
+  return isResourceReadingError(error) ? error.reading : 'resources.status'
+}
+
+/** A reading name from the fixed vocabulary, for rebuilding outbound data. */
+export function isResourceReadingName(value: unknown): value is ResourceReading {
+  return typeof value === 'string' && (RESOURCE_READINGS as readonly string[]).includes(value)
+}
+
+export async function readResource<T>(
+  reading: ResourceReading,
+  work: () => T | Promise<T>,
+): Promise<T> {
+  try {
+    return await work()
+  } catch (error: unknown) {
+    // The fixed reading identity crosses the resource/log boundary; the
+    // original fault rides along as `cause` for the in-process record.
+    throw new ResourceReadingError(reading, { cause: error })
+  }
+}
+
+/** The connected process reports each unavailable reading once, in its installed language. */
+export function resourceFailureReporter(log: Pick<CoreLogger, 'warn'>): (error: unknown) => void {
+  const reported = new Set<ResourceReading>()
+  return (error) => {
+    const reading = resourceReadingOf(error)
+    if (reported.has(reading)) return
+    reported.add(reading)
+    // The fault behind our branded wrapper, else the failure itself, named
+    // by its kind and code, never its text (RLF-HARVEST H8: the 0.19.0
+    // reporter dropped the error entirely and said the bare sentence). A
+    // fault whose kind is the sentence itself stays the plain line instead
+    // of repeating it as its own cause.
+    const fault = isResourceReadingError(error) && error.cause !== undefined ? error.cause : error
+    const cause = causeForLog(fault)
+    log.warn(
+      cause === UI_TEXT.resourceUnavailable
+        ? `${reading}: ${UI_TEXT.resourceUnavailable}`
+        : `${reading}: ${fill(UI_TEXT.resourceUnavailableWhy, { cause })}`,
+    )
+  }
 }

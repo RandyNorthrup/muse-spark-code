@@ -4,8 +4,10 @@ import * as assert from 'node:assert/strict'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import * as vscode from 'vscode'
-import { loadGitApi, repositoryAt } from '../../src/host/git/gitExtension'
+import { loadGitApi, repositoryAt } from '../../src/host/vscode/git/gitExtension'
 import { processGitRunner } from '../../src/host/git'
+import { readSettings } from '../../src/host/settings'
+import type { Logger } from '../../src/host/logger'
 import { planMarkdownLoader } from '../../src/host/planMarkdownBundle'
 import {
   CHAT_PANEL_VIEW_TYPE,
@@ -13,70 +15,67 @@ import {
   COMMAND_IDS,
   EXTENSION_QUALIFIED_ID,
   PLAN_MARKDOWN_BUNDLE_FILE,
+  SETTING_DEFAULTS,
   SETTINGS_SECTION,
+  VSCODE_COMMANDS,
+  WALKTHROUGH_QUALIFIED_ID,
 } from '../../src/shared/constants'
 import { removeFolder } from '../unit/helpers/temporaryFolders'
+import { isArduinoHost } from './helpers/arduinoHost'
+import {
+  activeTextEditorFsPath,
+  TAB_POLL_INTERVAL_MS,
+  TAB_WAIT_TIMEOUT_MS,
+  waitForDocument,
+  waitForTab,
+} from './tabs'
 
-const TAB_WAIT_TIMEOUT_MS = 5000
 // test/fixtures/workspace/.vscode/settings.json sets this window-scoped key
 // and two machine-scoped ones (PLAN.md D15).
 const FIXTURE_OVERRIDE = 'hideOnboarding'
 const RULES_HEADER = 'Muse Code reads this file as project rules when it runs in this directory.'
-const TAB_POLL_INTERVAL_MS = 50
 // The measured panel-focus steal landed 0.4 to 0.8 s late; the watch outlasts it.
 const FOCUS_WATCH_MS = 3000
 
-// Tab groups update asynchronously after a webview panel is created, so a
-// direct read right after executeCommand races the UI.
-function describeTab(tab: vscode.Tab): string {
-  // A label alone cannot name the F74 thief: every chat panel is labelled
-  // 'Untitled', same as an untitled document. The kind tells them apart.
-  const { input, label } = tab
-  if (input instanceof vscode.TabInputWebview) {
-    const kind = `webview:${input.viewType}`
-    return `${label}(${kind})`
-  }
-  if (input instanceof vscode.TabInputText) {
-    const kind = `text:${input.uri.fsPath}`
-    return `${label}(${kind})`
-  }
-  return `${label}(other)`
-}
-
-async function waitForTab(isMatch: (tab: vscode.Tab) => boolean): Promise<vscode.Tab> {
-  const deadline = Date.now() + TAB_WAIT_TIMEOUT_MS
-  while (Date.now() < deadline) {
-    const tab = vscode.window.tabGroups.all
-      .flatMap((group) => group.tabs)
-      .find((candidate) => isMatch(candidate))
-    if (tab !== undefined) {
-      return tab
-    }
-    await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
-  }
-  const open = vscode.window.tabGroups.all.flatMap((group) =>
-    group.tabs.map((tab) => describeTab(tab)),
-  )
-  throw new Error(
-    `no matching tab appeared within ${String(TAB_WAIT_TIMEOUT_MS)} ms; open: ${open.join(', ')}; active editor: ${activeTextEditorFsPath() ?? 'none'}`,
-  )
-}
-
-// Read fresh on every poll: an earlier assert's narrowing of the editor
-// chain does not survive the awaits between polls, so the read lives in its
-// own function where the optional chain is genuinely needed.
-function activeTextEditorFsPath(): string | undefined {
-  return vscode.window.activeTextEditor?.document.uri.fsPath
-}
-
-// The active tab's file, when the active tab is a text file: same fresh-read
-// reason as above, for the tab group instead of the editor.
+// The active tab's file, when the active tab is a text file: the same
+// fresh-read reason as `activeTextEditorFsPath` (./tabs), for the tab group
+// instead of the editor.
 function activeTextTabFsPath(): string | undefined {
   const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab
   return activeTab?.input instanceof vscode.TabInputText ? activeTab.input.uri.fsPath : undefined
 }
 
+async function closeRulesDocument(target: vscode.Uri, requiresVisible: boolean): Promise<void> {
+  const tabs = vscode.window.tabGroups.all
+    .flatMap((group) => group.tabs)
+    .filter(
+      (tab) =>
+        tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === target.toString(),
+    )
+  if (tabs.length > 0) {
+    await vscode.window.tabGroups.close(tabs, true)
+    return
+  }
+  const editor = vscode.window.visibleTextEditors.find(
+    (shown) => shown.document.uri.toString() === target.toString(),
+  )
+  if (editor === undefined) {
+    assert.equal(requiresVisible, false, 'the owned AGENTS.md editor is still visible')
+    return
+  }
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Missing tab identities require the same exact-editor close API as the M103A2 production adapter; never close a focused chat panel.
+  editor.hide()
+  const deadline = Date.now() + TAB_WAIT_TIMEOUT_MS
+  while (vscode.window.visibleTextEditors.includes(editor) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
+  }
+  assert.equal(vscode.window.visibleTextEditors.includes(editor), false)
+}
+
 suite('activation', () => {
+  let chatPanel: vscode.WebviewPanel | undefined
+  let isChatDisposed = false
+
   test('the extension is installed and activates', async () => {
     const extension = vscode.extensions.getExtension(EXTENSION_QUALIFIED_ID)
     assert.ok(extension, `extension ${EXTENSION_QUALIFIED_ID} not found`)
@@ -92,8 +91,29 @@ suite('activation', () => {
     assert.ok(commands.includes(`${CHAT_VIEW_ID}.focus`), 'chat view focus command missing')
   })
 
+  test('exposes every setting with its documented default', () => {
+    const configuration = vscode.workspace.getConfiguration(SETTINGS_SECTION)
+    // The fixture workspace overrides one window-scoped setting (next test).
+    const defaults = Object.entries(SETTING_DEFAULTS).filter(([key]) => key !== FIXTURE_OVERRIDE)
+    for (const [key, value] of defaults) {
+      assert.deepEqual(configuration.inspect(key)?.defaultValue, value, `default for ${key}`)
+    }
+  })
+
   test('opens an Untitled chat panel in a new tab', async () => {
-    await vscode.commands.executeCommand(COMMAND_IDS.openInNewTab)
+    chatPanel = await vscode.commands.executeCommand<vscode.WebviewPanel>(COMMAND_IDS.openInNewTab)
+    assert.ok(chatPanel, 'the command returned the created panel')
+    chatPanel.onDidDispose(() => {
+      isChatDisposed = true
+    })
+    if (isArduinoHost()) {
+      // This host omits webviews from tabGroups. Its panel lifecycle is the
+      // native API that can prove creation, visibility and in-place reuse.
+      assert.equal(chatPanel.viewType, CHAT_PANEL_VIEW_TYPE)
+      assert.equal(chatPanel.title, 'Untitled')
+      assert.equal(chatPanel.visible, true)
+      return
+    }
     const tab = await waitForTab(
       (candidate) =>
         candidate.input instanceof vscode.TabInputWebview &&
@@ -113,8 +133,18 @@ suite('activation', () => {
 
   test('a workspace cannot set the machine-scoped settings but sets the others (D15)', () => {
     const configuration = vscode.workspace.getConfiguration(SETTINGS_SECTION)
-    assert.equal(configuration.get('allowDangerouslySkipPermissions'), false)
-    assert.equal(configuration.get('museBinaryPath'), '')
+    const log: Logger = {
+      trace: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    }
+    const settings = readSettings(configuration, log)
+    assert.equal(settings.allowDangerouslySkipPermissions, false)
+    assert.equal(
+      settings.museBinaryPath,
+      configuration.inspect('museBinaryPath')?.globalValue ?? '',
+    )
     assert.equal(configuration.inspect(FIXTURE_OVERRIDE)?.workspaceValue, true)
     assert.equal(configuration.get(FIXTURE_OVERRIDE), true)
   })
@@ -128,13 +158,8 @@ suite('activation', () => {
       const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(target))
       assert.ok(text.startsWith('# AGENTS.md'), text.slice(0, 40))
       assert.ok(text.includes(RULES_HEADER), 'header line missing')
-      // Current VS Code resolves showTextDocument before publishing the editor snapshot.
-      await waitForTab(
-        (tab) =>
-          tab.input instanceof vscode.TabInputText &&
-          tab.input.uri.fsPath === target.fsPath &&
-          vscode.window.activeTextEditor?.document.uri.fsPath === target.fsPath,
-      )
+      // Observe the actual editor snapshot, including hosts without tab-group text entries.
+      await waitForDocument(target)
       assert.equal(vscode.window.activeTextEditor?.document.uri.fsPath, target.fsPath)
       // A chat panel finishing loading behind the new file must not take the
       // keyboard back: the measured steal landed 0.4 to 0.8 s after
@@ -147,15 +172,17 @@ suite('activation', () => {
           target.fsPath,
           'the chat panel took the keyboard from the file just opened',
         )
-        assert.equal(
-          activeTextTabFsPath(),
-          target.fsPath,
-          'the chat panel took the active tab from the file just opened',
-        )
+        if (!isArduinoHost()) {
+          assert.equal(
+            activeTextTabFsPath(),
+            target.fsPath,
+            'the chat panel took the active tab from the file just opened',
+          )
+        }
         await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
       }
     } finally {
-      await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      await closeRulesDocument(target, true)
       await vscode.workspace.fs.delete(target)
     }
   })
@@ -167,12 +194,34 @@ suite('activation', () => {
     const isChatTab = (tab: vscode.Tab | undefined) =>
       tab?.input instanceof vscode.TabInputWebview &&
       tab.input.viewType.includes(CHAT_PANEL_VIEW_TYPE)
+    let isTargetCreated = false
     try {
       // This case owns its panel, so an earlier case's cleanup cannot leave
       // Focus Input with no surface and no tab to bring forward.
-      await vscode.commands.executeCommand(COMMAND_IDS.openInNewTab)
+      const panel = await vscode.commands.executeCommand<vscode.WebviewPanel>(
+        COMMAND_IDS.openInNewTab,
+      )
+      if (isArduinoHost()) {
+        assert.ok(panel, 'the command returned the created panel')
+        chatPanel = panel
+        isChatDisposed = false
+        panel.onDidDispose(() => {
+          isChatDisposed = true
+        })
+        await vscode.commands.executeCommand(COMMAND_IDS.createRulesFile)
+        isTargetCreated = true
+        await waitForDocument(target)
+        await vscode.commands.executeCommand(COMMAND_IDS.focusInput)
+        const deadline = Date.now() + TAB_WAIT_TIMEOUT_MS
+        while (Date.now() < deadline && !panel.active) {
+          await new Promise((resolve) => setTimeout(resolve, TAB_POLL_INTERVAL_MS))
+        }
+        assert.equal(panel.active, true, 'Focus Input did not bring the chat panel forward')
+        return
+      }
       await waitForTab(isChatTab)
       await vscode.commands.executeCommand(COMMAND_IDS.createRulesFile)
+      isTargetCreated = true
       await waitForTab(
         (tab) =>
           tab.input instanceof vscode.TabInputText &&
@@ -214,16 +263,8 @@ suite('activation', () => {
     } finally {
       // Close the file tab wherever it is; the chat panels stay for the
       // later cases that count them.
-      const textTab = vscode.window.tabGroups.all
-        .flatMap((group) => group.tabs)
-        .find(
-          (tab) =>
-            tab.input instanceof vscode.TabInputText && tab.input.uri.fsPath === target.fsPath,
-        )
-      if (textTab !== undefined) {
-        await vscode.window.tabGroups.close(textTab)
-      }
-      await vscode.workspace.fs.delete(target)
+      await closeRulesDocument(target, false)
+      if (isTargetCreated) await vscode.workspace.fs.delete(target)
     }
   })
 
@@ -232,6 +273,15 @@ suite('activation', () => {
       vscode.window.tabGroups.all
         .flatMap((group) => group.tabs)
         .filter((tab) => tab.input instanceof vscode.TabInputWebview).length
+    if (isArduinoHost()) {
+      assert.ok(chatPanel, 'a chat panel from the earlier test is open')
+      assert.equal(isChatDisposed, false)
+      await vscode.commands.executeCommand(COMMAND_IDS.newConversation)
+      assert.equal(isChatDisposed, false)
+      assert.equal(chatPanel.visible, true)
+      assert.equal(chatPanel.title, 'Untitled')
+      return
+    }
     const before = webviewTabs()
     assert.ok(before > 0, 'a chat panel from the earlier test is open')
     await vscode.commands.executeCommand(COMMAND_IDS.newConversation)
@@ -248,7 +298,26 @@ suite('activation', () => {
   })
 
   test('opens the walkthrough (D15)', async () => {
-    await vscode.commands.executeCommand(COMMAND_IDS.openWalkthrough)
+    const panel = await vscode.commands.executeCommand<vscode.WebviewPanel | undefined>(
+      COMMAND_IDS.openWalkthrough,
+    )
+    if (isArduinoHost()) {
+      // Theia can omit fallback webview panels from tabGroups; verify the returned panel directly.
+      if (panel !== undefined) {
+        assert.equal(panel.viewType, WALKTHROUGH_QUALIFIED_ID)
+        assert.ok(panel.title.includes('Muse Spark'), panel.title)
+        assert.equal(panel.visible, true)
+        assert.ok(panel.webview.html.includes('AGENTS.md'))
+        panel.dispose()
+        return
+      }
+      const commands = await vscode.commands.getCommands(true)
+      assert.ok(
+        commands.includes(VSCODE_COMMANDS.openWalkthrough),
+        'openWalkthrough returned no fallback panel even though native command is absent',
+      )
+      return
+    }
     // The walkthrough opens in VS Code's Welcome editor.
     await waitForTab(
       (candidate) => candidate.label === 'Welcome' || candidate.label.includes('Muse Spark'),
@@ -262,6 +331,11 @@ suite('activation', () => {
 // three-argument push that makes a branch on a local bare remote.
 suite('VS Code git extension API (M71)', () => {
   test('commits and pushes through the members the extension calls', async () => {
+    if (isArduinoHost() && vscode.extensions.getExtension('vscode.git') === undefined) {
+      // Arduino IDE ships no built-in vscode.git plugin; prove the explicit refusal.
+      await assert.rejects(() => loadGitApi(), /built-in Git extension is not available/i)
+      return
+    }
     // Inside the workspace, as the extension's repository always is: VS Code
     // 1.99 to at least 1.104 open no repository through the API outside the
     // workspace folders unless `git.openRepositoryInParentFolders` is "always".

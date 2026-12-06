@@ -1,17 +1,21 @@
+import type { AcpTeamPort } from '../acp/teamPort'
+import type { TeamHostSeams } from '../core/team/teamHostService'
 import type { SourceReadContext } from '../core/reporting/sources/types'
 import { legalScanLoader } from '../host/ide/legalScanBundle'
 import { failureForLog } from '../core/backends/musecode/logText'
-import { abortableSleep } from '../core/backends/modelapi/transport'
+import { isErrno } from '../core/fs/errno'
+import { abortableSleep } from '../core/timeouts'
 // `muse-spark-code-acp` (PLAN.md D62): the Muse Spark agent for editors that
 // speak the Agent Client Protocol, and the sign-in commands their terminal
 // sign-ins run (D61). stdout carries the protocol; everything the user or
 // the log reads goes to stderr, except the sign-in commands' own output.
 // Exercised through the built `dist/acp.js` by the stdio e2e test.
 
+import { redactSecrets } from '../shared/redact'
 import { spawnResourceProcess, handoffResourceFile } from '../core/resources/launcher'
 import { isResourcePaused } from '../core/resources/launch'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { open, writeFile, realpath, lstat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { createInterface as createPromisedInterface } from 'node:readline/promises'
@@ -19,7 +23,6 @@ import { homedir, hostname, tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { Writable } from 'node:stream'
-import { setTimeout as nodeSleep } from 'node:timers/promises'
 import type { SignInMethod } from '../acp/agent'
 import { runtimeQuestionsLoader } from './questions/questionRegistryBundle'
 import { voiceCompanionLoader } from './companion/voiceLoader'
@@ -34,6 +37,7 @@ import {
   PLAN_SNAPSHOT_BUNDLE_FILE,
   RUNTIME_QUESTIONS_BUNDLE_FILE,
   PLAYBOOK_BUNDLE_FILE,
+  WATCHDOG_BUNDLE_FILE,
   RUNTIME_ACCOUNTS_BUNDLE_FILE,
   ACP_AUTH_METHODS,
   EXEC_EXIT,
@@ -45,6 +49,7 @@ import {
   SEARCH_WORKER_FILE,
   SECRET_KEYS,
   EXEC_STOP_GRACE_MS,
+  EXTENSION_NAME,
   USAGE_ERROR_LOCALE_MS,
   LEGAL_EXIT,
   LEGAL_SCAN_BUNDLE_FILE,
@@ -56,21 +61,48 @@ import {
   BOUNDED_FILE_READ_CHUNK_BYTES,
   SCHEDULE_STORE_SUBFOLDER,
   CONNECTOR_BUNDLE_FILE,
+  LSP_BUNDLE_FILE,
+  RUNTIME_PANEL_BUNDLE_FILE,
+  RUNTIME_PANEL_COMPANION_BUNDLE_FILE,
+  MODEL_API_BASE_URL,
+  MODEL_API_BUNDLE_FILE,
+  SUPERVISE_BUNDLE_FILE,
+  CONNECTOR_REMOTE_BUNDLE_FILE,
+  COMPANION_PAGE_OPEN_TIMEOUT_MS,
+  CONNECTOR_FOLDER,
+  CONNECTOR_STORE_GUARD_BUNDLE_FILE,
+  NODE_BUNDLE_FILE,
+  REPORT_ISSUE_NEW_URL,
+  VAULT_POLICY_BUNDLE_FILE,
 } from '../shared/constants'
-import type { SecretStore } from '../host/auth/credentialStore'
+import {
+  cliEvidenceRoot,
+  filePhase2EvidenceStore,
+  type Phase2EvidenceStore,
+} from '../core/judge/evidencePaths'
+import {
+  createSingleFlightSecretStore,
+  type SecretStore,
+  type SingleFlightSecretStore,
+} from '../host/auth/credentialStore'
 import { fill, uiLocale, UI_TEXT as referenceTable } from '../shared/l10n/text'
+import { Usd } from '../shared/usd'
 import { setUiText as setProviderPolicyText } from '../host/backend/providerPolicyEntry'
 import { authClear, type AuthCommandDeps, authSet, login } from './authCommands'
 import { authGitHub } from './authCommands'
 import {
   authSetProviderId,
   isHeadlessCommand,
+  type LspOptions,
   parseCommandLine,
   type RuntimeCommand,
   type ServeOptions,
 } from './cliArgs'
 import { parseSharingArgs, type SharingCommand } from './sharing/args'
-import { deviceFlowSource } from './github/deviceFlowSource'
+import { terminalGitHubDeviceFlow } from './github/terminalDeviceFlow'
+import { wireWordForLog } from '../core/logging'
+import type { WatchdogCommand, WatchdogSurfacePort } from './watchdog/command'
+import { watchdogLoader } from './watchdog/watchdogBundle'
 import { runtimeSharingLoader } from './sharing/sharingBundle'
 import { defaultServeOptions, sharingPorts, type SharingPortsDeps } from './sharing/sharingPorts'
 import { acpSharingCommands } from '../acp/sharing'
@@ -86,12 +118,26 @@ import {
 } from './estimator/ports'
 import { lazyEstimator } from '../host/estimator/estimatorBundle'
 import { isProcessAlive } from '../host/checkpoints/windowPresence'
+import type { PanelCheckpoints } from './features/checkpoints'
 import type { ReportJournal } from '../host/support/reportJournal'
 import { reportEventsOf } from '../core/support/journalEvents'
-import { agentDataFolder, workspaceKey, workspaceSessionsFolder } from './dataFolder'
+import {
+  agentDataFolder,
+  nodeDataFolder,
+  paidGrantsFile,
+  workspaceKey,
+  workspaceSessionsFolder,
+} from './dataFolder'
 import { fontsBundle } from './fonts/bundle'
 import { playbookLoader } from './playbook/playbookBundle'
-import { runReportCommand } from './reportCommand'
+import { nodeModule } from './node/bundle'
+import { spawnCheckLine } from './playbook/spawnCheck'
+import { createSubagentAdmission } from './playbook/admission'
+import { createReadingHolder } from '../core/orchestration/playbook/readingHolder'
+import type { ResourceStatus } from '../shared/resources'
+import { runReportCommand, type RunReportDeps } from './reportCommand'
+import { issueLinkForDraft } from '../core/support/problemReport'
+import { isMissingPath } from '../host/canonicalPath'
 import { readSecretLine } from './hiddenInput'
 import {
   credentialStoreName,
@@ -102,37 +148,53 @@ import {
   type KeyringEntry,
 } from './keyStore'
 import type { ChatGptProviderAction } from './chatGptProviderCommands'
+import type { GrokProviderAction } from './grokProviderCommands'
 import type { ProvidersDeps } from './providersCommands'
+import type { SpendEstimate } from '../core/providers/providerSpend'
 import { takeCredentials } from './credentialVariables'
 import { keepGitCredentialRoutes } from './gitUserEnvironment'
 import { displayLanguage } from './locale'
 import { envProxyWarning } from './proxyWarning'
 import type { Logger } from '../host/logger'
 import { type LogLevel, stderrLogger } from './stderrLog'
+import { watchClientLeaving } from './serveLifetime'
 import { webReadable } from './webStreams'
 import { createLifecycle } from './exec/execLimits'
 import { createFdWriter } from './exec/fdWriter'
-import { crashTextForLog, createExecLogger, redactWhole } from './exec/execOutput'
+import { createExecLogger, redactWhole } from './exec/execOutput'
 import { runSecretScan } from './exec/scanSecrets'
 import { loadLegalScanner } from './legal/legalScanner'
 import { runLegalCommand } from './legal/runLegal'
 
-import { lazyUsageAdapter, usageCompanionUrl, type UsageAdapter } from './usage/usageAdapter'
+import { lazyUsageAdapter, type UsageAdapter } from './usage/usageAdapter'
+import { companionLaunchUrl } from './companion/launchUrl'
 
 import {
   createUsageRecording,
+  currentOwnedLimitSnapshots,
   isUsageWriterBundle,
   type UsageRecording,
 } from '../core/usage/recording'
 import type { UsageBudgetRead } from '../core/usage/usageService'
+import { USAGE_CLI_CLIENT_ID } from '../shared/usageJournal'
+import { epochNow } from '../shared/epochMs'
 import { requireFile } from '../host/lazyBundle'
+import { isSetupAction } from './judge/args'
+import { judgeFeaturesLoader, setupFeaturesLoader } from './judge/judgeBundle'
+import { cliJudgeBinding } from './judge/cliBinding'
 import { extensionHooksBundle } from '../host/extensionHooksBundle'
+import type { ExtensionHookRunner, ExtensionHookRunnerDeps } from '../host/extensionHooksEntry'
+import { modelApiClientLoader } from '../host/backend/modelApiBundle'
 import { fileContextIo } from '../host/backend/contextIo'
 import { createToolIo } from '../host/backend/toolIo'
 import { museSettingsPath } from '../host/backend/museSettings'
+import { readTextIfPresent } from '../host/fsAtomic'
+import { userMcpServersRefusal } from './userMcpServers'
 import { walkFiles } from './fileWalk'
 import { shellJobAssembly } from '../host/backend/shellJob'
 import { jobSourceReader } from '../host/backend/jobSource'
+import type { AcpMakerRuntime } from '../acp/makerTools'
+import { runtimeMakerBundle } from './makerBundle'
 import { reportsLoader } from './reporting/reportsLoader'
 import { reportInputsLoader } from './reporting/reportInputsLoader'
 import { runtimeReportsPlanMaxBytes } from './runtimeReportsPlan'
@@ -140,12 +202,24 @@ import { playbookSchedulesInputsLoader } from './reporting/playbookSchedulesInpu
 import type { createRuntimeReports } from './reporting/reportsEntry'
 import { runtimeSchedulesBinding, type RuntimeSchedulesBinding } from './schedules/binding'
 import { connectorLoader } from './connector/connectorBundle'
+import { lspLoader } from './lsp/lspBundle'
+import { panelCompanionLoader, panelLoader } from './panel/panelBundle'
+import type { PanelRuntimeDeps } from './panel/panelEntry'
+import { superviseLoader } from './supervise/superviseBundle'
+import { watchSupervisor } from './supervise/supervisorWatch'
+import { connectorRemoteLoader } from './connector/remoteBundle'
+import { storageGuardLoader } from './connector/storageGuardBundle'
 import type { ScheduleWakeAuthorization } from './schedules/registration'
 import { runtimeScheduleSessionFactory } from './schedules/sessionFactory'
 import { settleScheduleCommand } from './schedules/settle'
 
-import { lazyRuntimeResources } from './resources/load'
-import type { ResourceSettings } from '../shared/resources'
+import {
+  ResourceUnavailableError,
+  lazyRuntimeResources,
+  type ProcessResources,
+} from './resources/load'
+import { resourceFailureReporter } from './resources/text'
+import { createAcpAccounting } from './acpAccounting'
 import { execAccountSelection } from './exec/execAccounts'
 import { ACCOUNT_DEFAULT_ID } from '../shared/constants'
 import { runtimeAccountsLoader, type RuntimeAccountsBundle } from './providers/accountsBundle'
@@ -155,7 +229,12 @@ import type {
 } from './providers/runtimeServices'
 import { AcpVault } from '../acp/vault'
 import { runtimeVaultLoader } from './vault/vaultRuntime'
-import { runVaultCommand, vaultUsage } from './vault/vaultCommand'
+import { createRequire } from 'node:module'
+import { vaultBrokerDataDir } from './vault/vaultStoreScope'
+import { createMigrationShell } from '../host/vault/migrationShell'
+import { providersFilePath } from './providerPaths'
+import { runVaultCommand, vaultUsage, type VaultCommandDeps } from './vault/vaultCommand'
+import type * as VaultPolicyModule from './vault/vaultPolicyEntry'
 import { chooseVaultDecision, readVaultLine, readVaultMaterial } from './vault/vaultInput'
 
 const EXIT_FAILED = 1
@@ -183,13 +262,59 @@ async function openVaultCommands() {
   const binding = await loadVault()
   return await binding.commands()
 }
+
+/**
+D243: `vault policy` reads and replaces the person's policy file
+through its own lazy chunk (dist/vaultPolicy.js), the same one the
+broker reads at registration. The same-build sibling contract is
+validated before use (PLAN §8); no broker connection is needed.
+*/
+function vaultPolicyDeps(): VaultCommandDeps['policy'] {
+  let loaded: typeof VaultPolicyModule | undefined
+  const load = (): typeof VaultPolicyModule => {
+    if (loaded === undefined) {
+      const candidate = createRequire(__filename)(
+        path.join(distDir, VAULT_POLICY_BUNDLE_FILE),
+      ) as typeof VaultPolicyModule
+      if (
+        typeof candidate.readVaultPolicy !== 'function' ||
+        typeof candidate.writeVaultPolicy !== 'function' ||
+        typeof candidate.setUiText !== 'function'
+      )
+        throw new TypeError(UI_TEXT.vault.brokerBlocked)
+      candidate.setUiText(UI_TEXT, uiLocale())
+      loaded = candidate
+    }
+    return loaded
+  }
+  return {
+    read: async () =>
+      await load().readVaultPolicy(
+        vaultBrokerDataDir(
+          agentDataFolder({ platform: process.platform, env: process.env, homeDir: homedir() }),
+        ),
+      ),
+    write: async (policy) => {
+      await load().writeVaultPolicy(
+        vaultBrokerDataDir(
+          agentDataFolder({ platform: process.platform, env: process.env, homeDir: homedir() }),
+        ),
+        policy,
+      )
+    },
+  }
+}
 const acpVault = new AcpVault(openVaultCommands)
-const loadVault = runtimeVaultLoader({
-  dataDir: agentDataFolder({ platform: process.platform, env: process.env, homeDir: homedir() }),
-  distDir,
-  processId: process.pid,
-  acp: acpVault,
-})
+// The vault binding's loader is constructed below, once this process's
+// secret stores and its migration shell exist (the binding carries both).
+
+function loadDisplayLanguage(log: Logger) {
+  return loadUiTable({
+    language: displayLanguage(process.env, new Intl.DateTimeFormat().resolvedOptions().locale),
+    readExtensionFile: (segments) => readUiTableFile(packageRoot, segments),
+    log,
+  })
+}
 
 /** Standalone headless commands own their process, including wedged late setup. */
 function exitHeadless(code: number, shouldForce = false): never {
@@ -205,6 +330,19 @@ function exitHeadless(code: number, shouldForce = false): never {
 
 function writeLine(stream: NodeJS.WriteStream, line: string): void {
   stream.write(`${line}\n`)
+}
+
+/** A reports run that threw answers its scrubbed reason on stderr and the failure exit. */
+function reportsFailure(error: unknown): number {
+  const reason =
+    error instanceof Error && error.message !== '' ? redactSecrets(error.message) : undefined
+  writeLine(
+    process.stderr,
+    reason === undefined
+      ? UI_TEXT.reportUi.generationFailed
+      : fill(UI_TEXT.reportUi.generationReason, { reason }),
+  )
+  return EXIT_FAILED
 }
 
 // Lane PR225FIX2: a Stop clears the wait's own timer, so an abandoned
@@ -280,7 +418,7 @@ async function loadSecrets(): Promise<SecretStore> {
     throw new StoreUnavailableError({ cause: error })
   }
 }
-const secrets: SecretStore = {
+const delegatingSecrets: SecretStore = {
   async get(name) {
     const store = await loadSecrets()
     return await store.get(name)
@@ -292,6 +430,64 @@ const secrets: SecretStore = {
   async delete(name) {
     const store = await loadSecrets()
     await store.delete(name)
+  },
+}
+/**
+This process's one owner of secret reads (the reconciled keystore
+wrapper): every runtime credential path below shares it, so each entry
+is read from the OS store once per process until a provider rejection
+or a write forgets it. `delegatingSecrets` stays the raw store for the
+vault migration's verifying re-reads.
+*/
+const ownedSecrets: SingleFlightSecretStore = createSingleFlightSecretStore(delegatingSecrets)
+/**
+The key-store migration's shell (RLF-M109): every runtime credential
+path below shares this store instead of the owned store directly.
+Reads always pass through, so a vault-less process behaves exactly as
+before; writes mirror into the vault and retired slots read from it
+once the vault binding binds the migration after an unlock.
+*/
+const migrationShell = createMigrationShell(ownedSecrets)
+const secrets: SingleFlightSecretStore = migrationShell.store
+
+/** The installed release's minor ordinal, as the window computes it for the migration. */
+function migrationMinorRelease(): number {
+  // A damaged manifest ordinal refuses the migration (the engine records
+  // it as storage failure and the keys keep working in the OS store).
+  const minor = Number(packageVersion().split('.', 2)[1])
+  if (!Number.isSafeInteger(minor) || minor < 0) throw new Error('Invalid installed version')
+  return minor
+}
+
+const loadVault = runtimeVaultLoader({
+  dataDir: agentDataFolder({ platform: process.platform, env: process.env, homeDir: homedir() }),
+  distDir,
+  processId: process.pid,
+  acp: acpVault,
+  // The binding's own log: migration runs behind unlock edges in any
+  // command, so it reports on stderr at serving level like the agent.
+  log: stderrLogger((line) => {
+    writeLine(process.stderr, line)
+  }, 'info'),
+  migration: {
+    shell: migrationShell,
+    openEntry: openKeyringEntry,
+    rawSecrets: delegatingSecrets,
+    providersFile: providersFilePath({
+      platform: process.platform,
+      homeDir: homedir(),
+      xdgConfigHome: process.env['XDG_CONFIG_HOME'],
+    }),
+    minorRelease: migrationMinorRelease,
+  },
+})
+const makerSecrets = {
+  get: async (name: string) => await secrets.get(name),
+  store: async (name: string, value: string) => {
+    await secrets.store(name, value)
+  },
+  delete: async (name: string) => {
+    await secrets.delete(name)
   },
 }
 
@@ -361,6 +557,95 @@ async function reportJournal(log: Logger): Promise<ReportJournal> {
   })
 }
 
+/**
+One local source a standalone report reads: a path that is not there reads as
+nothing, and so does any other failure, which the log keeps by its class (a
+message can quote a path). The report never fails for one unreadable file.
+*/
+function readLocalSource<T>(log: Logger, read: () => T, absent: T): T {
+  try {
+    return read()
+  } catch (error: unknown) {
+    if (!isMissingPath(error)) {
+      log.warn(`a report source could not be read (${failureForLog(error)})`)
+    }
+    return absent
+  }
+}
+
+/**
+The local facts and journal reads every standalone report builds from
+(lane REPORTFLOW R2): the terminal's `report` and the ACP agent's
+`/report problem` share them, so the two never drift apart.
+*/
+function localReportReads(deps: {
+  log: Logger
+  homeDir: string
+  nowMs: number
+  wasEnvironmentApiKeyPresent: boolean
+}): Pick<
+  RunReportDeps,
+  | 'version'
+  | 'nodeVersion'
+  | 'platform'
+  | 'pathEntries'
+  | 'homeDir'
+  | 'localAppData'
+  | 'xdgConfigHome'
+  | 'museBinaryPath'
+  | 'fileExists'
+  | 'readTextFile'
+  | 'listDirectory'
+  | 'hasEnvironmentApiKey'
+  | 'readStoredKeyPresence'
+  | 'nowMs'
+  | 'readJournal'
+> {
+  const { log, homeDir, nowMs, wasEnvironmentApiKeyPresent } = deps
+  return {
+    version: packageVersion(),
+    nodeVersion: process.version,
+    platform: process.platform,
+    pathEntries: (process.env['PATH'] ?? '').split(path.delimiter),
+    homeDir,
+    localAppData: process.platform === 'win32' ? process.env['LOCALAPPDATA'] : undefined,
+    xdgConfigHome: process.env['XDG_CONFIG_HOME'],
+    museBinaryPath: '',
+    fileExists: (file) => existsSync(file),
+    readTextFile: (file): string | undefined =>
+      readLocalSource(log, () => readFileSync(file, 'utf8'), undefined),
+    listDirectory: (directory) => readLocalSource(log, () => readdirSync(directory), []),
+    // The agent took its credential variables out of its environment at
+    // start (rule 8): presence is read from what it took.
+    hasEnvironmentApiKey: wasEnvironmentApiKeyPresent,
+    readStoredKeyPresence: async () => {
+      try {
+        const stored = await secrets.get(SECRET_KEYS.modelApiKey)
+        return stored !== undefined && stored !== ''
+      } catch (error: unknown) {
+        // A store that cannot be read reads no (documented in docs/acp.md);
+        // the log keeps its class.
+        log.warn(`the key store could not be read for a report (${failureForLog(error)})`)
+        return false
+      }
+    },
+    nowMs,
+    // Reading prunes expired records but sets and consumes no marker.
+    readJournal: async () => {
+      const journal = await reportJournal(log)
+      const merged = await journal.readMerged()
+      const isAvailable = journal.isAvailable
+      return {
+        entries: reportEventsOf(merged.entries, nowMs),
+        recordingUnavailable: !isAvailable,
+        // The capture side owns the real reason code; until it provides one,
+        // unavailable reads unknown (lane REPORTFLOW R2).
+        ...(!isAvailable && { unavailableReason: 'unknown' }),
+      }
+    },
+  }
+}
+
 function authDeps(): AuthCommandDeps {
   return {
     secrets,
@@ -390,9 +675,9 @@ function authDeps(): AuthCommandDeps {
   }
 }
 
-async function chatGptDeps() {
-  const bundle = await import('./chatGptProviderCommands')
-  const commands = bundle.runtimeChatGptCommandDeps({
+/** The terminal's shared subscription-command base: store, fetch, file and printing. */
+function terminalSubscriptionBase() {
+  return {
     uiText: UI_TEXT,
     locale: uiLocale(),
     secrets,
@@ -402,21 +687,55 @@ async function chatGptDeps() {
       PROVIDERS_CONFIG_DIR_NAME,
       PROVIDERS_FILE_NAME,
     ),
-    callbackText: () => UI_TEXT.acpChatGpt.callback,
-    openBrowser: (url) => {
+    openBrowser: (url: string) => {
       writeLine(process.stdout, url)
       return Promise.resolve()
     },
-    print: (line) => {
+    print: (line: string) => {
       writeLine(process.stdout, line)
     },
-    printError: (line) => {
+    printError: (line: string) => {
       writeLine(process.stderr, line)
+    },
+  }
+}
+
+async function chatGptDeps() {
+  const bundle = await import('./chatGptProviderCommands')
+  const commands = bundle.runtimeChatGptCommandDeps({
+    ...terminalSubscriptionBase(),
+    callbackText: () => UI_TEXT.acpChatGpt.callback,
+  })
+  return {
+    signIns: bundle.chatGptAuthenticationMethods(() =>
+      Promise.resolve(commands.binding.createHost({ clientId: undefined, scopes: undefined })),
+    ),
+    run: (action: ChatGptProviderAction) => bundle.runChatGptProviderCommand(action, commands),
+  }
+}
+
+async function grokDeps() {
+  const bundle = await import('./grokProviderCommands')
+  const commands = bundle.runtimeGrokCommandDeps({
+    ...terminalSubscriptionBase(),
+    callbackText: () => UI_TEXT.acpGrok.callback,
+    presentDeviceCode: (prompt) => {
+      writeLine(
+        process.stdout,
+        fill(UI_TEXT.acpGrok.code, { url: prompt.verificationUri, code: prompt.userCode }),
+      )
+      return Promise.resolve()
     },
   })
   return {
-    signIns: bundle.chatGptAuthenticationMethods(() => commands.createHost()),
-    run: (action: ChatGptProviderAction) => bundle.runChatGptProviderCommand(action, commands),
+    // The agent lists the same commands the terminal runs; verification
+    // only reads the stored grant, so no client configuration is needed.
+    signIns: bundle.grokAuthenticationMethods(
+      () =>
+        Promise.resolve(commands.binding.createHost({ clientId: undefined, scopes: undefined })),
+      {},
+    ),
+    run: (action: GrokProviderAction) => bundle.runGrokProviderCommand(action, commands),
   }
 }
 
@@ -486,10 +805,18 @@ async function runtimeFor(
   options: ServeOptions,
   log: Logger,
   questions?: { remove(sessionId: string): Promise<void> },
+  accounts?: RuntimeAccountServices,
+  unsavedFiles?: () => readonly string[],
+  maker?: AcpMakerRuntime,
+  teamFor?: (cwd: string) => TeamHostSeams | undefined,
+  checkpoints?: PanelCheckpoints,
 ) {
   const engine = await import('./runtimeEngineEntry')
   engine.setUiText(UI_TEXT, uiLocale())
   return engine.createRuntimeBackend({
+    ...(teamFor !== undefined && { teamFor }),
+    hostKind: questions === undefined ? 'cli' : 'acp',
+    ...(maker !== undefined && { makerTools: (cwd: string) => maker.toolsFor(cwd) }),
     options,
     version: packageVersion(),
     distDir,
@@ -502,15 +829,39 @@ async function runtimeFor(
     sleep,
     log,
     ...(questions !== undefined && { questions }),
+    ...(unsavedFiles !== undefined && { unsavedFiles }),
+    ...(checkpoints !== undefined && {
+      checkpoints: (workspaceRoot: string) =>
+        engine.createRuntimeCheckpoints(
+          {
+            workspaceRoot,
+            dataRoot: agentDataFolder({
+              platform: process.platform,
+              env: process.env,
+              homeDir: homedir(),
+            }),
+            distDir,
+            platform: process.platform,
+            env: process.env,
+            log,
+            ...checkpoints,
+          },
+          UI_TEXT,
+          uiLocale(),
+        ),
+    }),
+    ...(accounts !== undefined && {
+      accountRequests: (client) => accounts.requests(client),
+      accountBilling: accounts.billing,
+    }),
   })
 }
 
-/** `isRecordingHistory` (usage-history consent) is for the long-lived ACP agent only. */
-function resourcesFor(
-  log: Logger,
-  overrides?: Partial<ResourceSettings>,
-  isRecordingHistory?: () => boolean,
-) {
+/**
+The process's one governor (H–C1), made once by `run()`. The ACP agent adds
+its usage-history consent and headless its run flags through `configure`.
+*/
+function resourcesFor(log: Logger): ProcessResources {
   return lazyRuntimeResources({
     distDir,
     machineDir: agentDataFolder({
@@ -520,17 +871,13 @@ function resourcesFor(
     }),
     sleep,
     log,
-    onError: () => {
-      log.warn(UI_TEXT.resourceUnavailable)
-    },
+    onError: resourceFailureReporter(log),
     // A damaged usage-history choice on stderr once, with what is damaged,
     // what the product does, and what to do (the noter announces once per
     // distinct damage).
     onDamagedChoice: (text) => {
       log.error(text)
     },
-    ...(overrides !== undefined && { overrides }),
-    ...(isRecordingHistory !== undefined && { isRecordingHistory }),
   })
 }
 
@@ -591,6 +938,14 @@ function runtimeReports(
           snapshotBundlePath: path.join(distDir, PLAN_SNAPSHOT_BUNDLE_FILE),
           log,
           root: cwd,
+          // The report runtime has no account registry: the same agent data
+          // folder feeds the governor's thresholds while the fleet names the
+          // runtime no-reader seam for account limits.
+          machineDir: agentDataFolder({
+            platform: process.platform,
+            env: process.env,
+            homeDir: homedir(),
+          }),
         }),
     })
     reportEstimators.set(cwd, estimator)
@@ -611,6 +966,13 @@ function runtimeReports(
           env: process.env,
           homeDir: homedir(),
         })
+        // The playbook journal's reader, which also orders that journal's rows.
+        const playbookReader = () =>
+          playbookSchedules().createPlaybookReportReader(
+            { agentDataFolder: dataFolder, workspaceRoot: cwd },
+            l10n.table,
+            l10n.locale,
+          )
         let journalReader:
           ReturnType<ReturnType<typeof inputs>['createReportJournalReader']> | undefined
         const readJournal = (context: SourceReadContext) => {
@@ -731,16 +1093,10 @@ function runtimeReports(
             // live under the same agent data folder as the usage journal.
             // The schedules key matches the delivery engine's own workspace
             // key (schedulesBridge keyFor), not the report storage key.
-            playbook: {
-              read: (context) =>
-                playbookSchedules()
-                  .createPlaybookReportReader(
-                    { agentDataFolder: dataFolder, workspaceRoot: cwd },
-                    l10n.table,
-                    l10n.locale,
-                  )
-                  .read(context),
-            },
+            playbook: { read: (context) => playbookReader().read(context) },
+            // D220: the reader orders the playbook, milestone and fleet rows
+            // of the journal it reads, loaded only when one of them orders.
+            playbookOrder: playbookReader,
             schedules: {
               read: (context) =>
                 playbookSchedules()
@@ -757,6 +1113,18 @@ function runtimeReports(
             // M113 C-M113-4: the estimate report kind runs the headless
             // estimator for the report's workspace root. Only estimate
             // reports load it; networked reads stay off headless (D65).
+            // M115w WU: the issues kind reads the watchdog's records, which
+            // live under the same agent data folder.
+            issues: {
+              read: (context) =>
+                playbookSchedules()
+                  .createIssuesReportReader(
+                    { agentDataFolder: dataFolder },
+                    l10n.table,
+                    l10n.locale,
+                  )
+                  .read(context),
+            },
             estimate: {
               read: (request, context) =>
                 inputs()
@@ -820,13 +1188,17 @@ function runtimeReports(
   }
 }
 
-/** Explicit trusted Setup runs neither an account probe nor a model request. */
-async function setupHooks(
-  options: ServeOptions,
-  isMaintenance: boolean,
+/**
+The workspace's extension hook runner (M91): Setup's, and the language
+server's Tab hooks (M104 lane H). Hooks run only while the workspace is
+trusted; where a hook's own words go is the caller's.
+*/
+async function workspaceHookRunner(
+  workspaceRoot: string,
+  isTrusted: boolean,
   log: Logger,
-): Promise<number> {
-  const workspaceRoot = process.cwd()
+  output: Pick<ExtensionHookRunnerDeps, 'notice' | 'showOutput'>,
+): Promise<ExtensionHookRunner> {
   const systemRoot = process.env['SystemRoot']
   const io = createToolIo({
     platform: process.platform,
@@ -860,7 +1232,7 @@ async function setupHooks(
     path.join(distDir, EXTENSION_HOOKS_BUNDLE_FILE),
     log,
   ).loadBundle()
-  const runner = bundle.createExtensionHookRunner(
+  return bundle.createExtensionHookRunner(
     {
       io: fileContextIo,
       runHook,
@@ -871,15 +1243,10 @@ async function setupHooks(
         homeDir: homedir(),
         xdgConfigHome: process.env['XDG_CONFIG_HOME'],
       }),
-      isWorkspaceTrusted: () => options.trustWorkspace,
-      isHooksEnabled: () => options.trustWorkspace,
+      isWorkspaceTrusted: () => isTrusted,
+      isHooksEnabled: () => isTrusted,
       now: () => Date.now(),
-      notice: (_level, text) => {
-        writeLine(process.stderr, text)
-      },
-      showOutput: (_title, text) => {
-        writeLine(process.stdout, text)
-      },
+      ...output,
       warn: (message) => {
         log.warn(message)
       },
@@ -887,6 +1254,107 @@ async function setupHooks(
     UI_TEXT,
     uiLocale(),
   )
+}
+
+/** What `supervise`, `stop` and `muse.stop` share: this folder, the data folder, the table. */
+async function superviseInput(log: Logger) {
+  return {
+    dataFolder: agentDataFolder({
+      platform: process.platform,
+      env: process.env,
+      homeDir: homedir(),
+    }),
+    cwd: await realpath(process.cwd()),
+    env: process.env,
+    table: UI_TEXT,
+    locale: uiLocale(),
+    log,
+  }
+}
+
+/**
+`lsp` (M104 lane H): dist/lsp.js serves one editor. The credential store is
+read, and the key client loaded, only through the two ports below, which
+the server calls only with `--tab`; the hook runner loads on the first
+request a hook may guard, and a failed load is tried again next time.
+*/
+async function runLanguageServer(options: LspOptions, log: Logger): Promise<number> {
+  const dataInput = { platform: process.platform, env: process.env, homeDir: homedir() }
+  const workspace = await realpath(options.workspace)
+  let hookRunner: Promise<ExtensionHookRunner> | undefined
+  const loadHookRunner = async (): Promise<ExtensionHookRunner> => {
+    const loading = (hookRunner ??= workspaceHookRunner(workspace, options.isTrusted, log, {
+      // The protocol owns stdout: a hook's own words go to the log.
+      notice: (_level, text) => {
+        log.info(text)
+      },
+      showOutput: (_title, text) => {
+        log.info(text)
+      },
+    }))
+    try {
+      return await loading
+    } catch (error: unknown) {
+      // A failed load refuses this request's reads; the next request loads again.
+      if (hookRunner === loading) hookRunner = undefined
+      throw error
+    }
+  }
+  return await lspLoader(path.join(distDir, LSP_BUNDLE_FILE), log)().runLsp(options, {
+    stdin: process.stdin,
+    stdout: process.stdout,
+    table: UI_TEXT,
+    locale: uiLocale(),
+    log,
+    dataFolder: agentDataFolder(dataInput),
+    grantsFile: paidGrantsFile(dataInput),
+    isKeyStored: async () => {
+      try {
+        return (await secrets.get(SECRET_KEYS.modelApiKey)) !== undefined
+      } catch (error: unknown) {
+        log.warn(
+          `The credential store could not be read, so Tab reads no key: ${failureForLog(error)}`,
+        )
+        return false
+      }
+    },
+    keyClient: modelApiClientLoader({
+      bundlePath: path.join(distDir, MODEL_API_BUNDLE_FILE),
+      log,
+      client: {
+        fetch: globalThis.fetch.bind(globalThis),
+        baseUrl: MODEL_API_BASE_URL,
+        apiKey: async () => await secrets.get(SECRET_KEYS.modelApiKey),
+        now: () => Date.now(),
+        random: () => Math.random(),
+        log,
+        networkAdvice: 'agent',
+      },
+    }),
+    hookRunner: loadHookRunner,
+    runGit: processGitRunner(),
+    stopWorkspace: async () => {
+      await superviseLoader(path.join(distDir, SUPERVISE_BUNDLE_FILE), log)().stopWorkspace(
+        await superviseInput(log),
+      )
+    },
+  })
+}
+
+/** Explicit trusted Setup runs neither an account probe nor a model request. */
+async function setupHooks(
+  options: ServeOptions,
+  isMaintenance: boolean,
+  log: Logger,
+): Promise<number> {
+  const runner = await workspaceHookRunner(process.cwd(), options.trustWorkspace, log, {
+    notice: (_level, text) => {
+      writeLine(process.stderr, text)
+    },
+    showOutput: (_title, text) => {
+      writeLine(process.stdout, text)
+    },
+  })
   const result = await runner.runSetup(isMaintenance ? 'maintenance' : 'init')
   if (result.failedReason !== undefined) {
     writeLine(process.stderr, fill(UI_TEXT.setupHooksFailed, { reason: result.failedReason }))
@@ -926,6 +1394,7 @@ function usageFor(
   recording?: UsageRecording,
   runtime?: Pick<Awaited<ReturnType<typeof runtimeFor>>, 'readUsageBudgets'>,
   isHistoryEnabled = true,
+  generation?: () => string,
 ): UsageAdapter {
   return lazyUsageAdapter({
     dataFolder: agentDataFolder({
@@ -948,15 +1417,25 @@ function usageFor(
         recording === undefined
           ? () => Promise.resolve([])
           : (runtime?.readUsageBudgets ?? (() => Promise.resolve([]))),
-      readLiveLimits: () => Promise.resolve(recording?.limits?.() ?? []),
+      // Account & usage reads only owned observations of the live owner:
+      // a retired generation's rows never show as the current limit.
+      readLiveLimits: () =>
+        Promise.resolve(
+          recording === undefined
+            ? []
+            : currentOwnedLimitSnapshots(
+                recording.ownedLimits?.() ?? [],
+                { accountId: ACCOUNT_DEFAULT_ID, generation: generation?.() ?? 'unknown' },
+                { at: Date.now(), newId: () => randomUUID(), client: USAGE_CLI_CLIENT_ID },
+              ),
+        ),
       providerConsoles: () => [],
       currentCredentialId: currentProviderCredentialId,
     },
   })
 }
 
-async function openUsageBrowser(input: string): Promise<void> {
-  const url = usageCompanionUrl(input)
+async function openOsBrowser(url: string, timeoutMs: number): Promise<void> {
   let executable = 'xdg-open'
   if (process.platform === 'darwin') executable = 'open'
   else if (process.platform === 'win32') executable = 'rundll32.exe'
@@ -970,12 +1449,21 @@ async function openUsageBrowser(input: string): Promise<void> {
       env: process.env,
       workspaceRoot: process.cwd(),
       ...(process.platform === 'linux' && { until: 'spawn' as const }),
+      timeoutMs,
     })
   } catch (error: unknown) {
     if (isResourcePaused(error)) throw error
     // Opener output goes to the null device; only fixed words are reported.
     throw new Error(UI_TEXT.actionFailed, { cause: error })
   }
+}
+
+async function openUsageBrowser(input: string): Promise<void> {
+  await openOsBrowser(companionLaunchUrl(input), COMPANION_PAGE_OPEN_TIMEOUT_MS)
+}
+
+async function openPanelBrowser(input: string): Promise<void> {
+  await openOsBrowser(companionLaunchUrl(input), COMPANION_PAGE_OPEN_TIMEOUT_MS)
 }
 
 function runtimeRecording(
@@ -985,7 +1473,7 @@ function runtimeRecording(
 ): UsageRecording {
   return createUsageRecording({
     client,
-    now: Date.now,
+    now: epochNow,
     newId: randomUUID,
     isEnabled,
     log,
@@ -999,7 +1487,7 @@ function runtimeRecording(
           homeDir: homedir(),
         }),
         writerId: randomUUID(),
-        now: Date.now,
+        now: epochNow,
         isEnabled,
         onWriteError,
         onInvalidSettings: () => {
@@ -1016,16 +1504,57 @@ async function serve(
   options: ServeOptions,
   log: Logger,
   loadAccounts: () => RuntimeAccountServices,
+  processResources: ProcessResources,
 ): Promise<number> {
   let clientName = 'ACP'
+  // A signal is the client leaving (RLF-SHUTDOWN): from here on it ends the
+  // input as the client's own close does, so the backend is always ended first.
+  const leaving = watchClientLeaving(log)
   const recording = runtimeRecording(
     log,
     () => clientName,
     () => options.usageHistory ?? true,
   )
+  const maker =
+    options.hardware === true
+      ? runtimeMakerBundle(distDir).runtimeMakerAcp(
+          {
+            dataDirectory: agentDataFolder({
+              platform: process.platform,
+              env: process.env,
+              homeDir: homedir(),
+            }),
+            distDirectory: distDir,
+            workspace: process.cwd(),
+            platform: process.platform,
+            env: process.env,
+            secrets: makerSecrets,
+            readSecret: () => Promise.resolve(undefined),
+            print: (_line) => {
+              /* ACP stdout is protocol-only. */
+            },
+            done: new AbortController().signal,
+            table: UI_TEXT,
+            locale: uiLocale(),
+          },
+          options.trustWorkspace,
+        )
+      : undefined
   const engine = await import('./runtimeEngineEntry')
   engine.setUiText(UI_TEXT, uiLocale())
-  const restoreRecording = engine.installUsageRecording(recording)
+  let limitGeneration = randomUUID()
+  const limitScope = (): { accountId: string; generation: string } => ({
+    accountId: ACCOUNT_DEFAULT_ID,
+    generation: limitGeneration,
+  })
+  let restoreRecording = engine.installUsageRecording(
+    recording.scopeLimits?.({
+      accountId: ACCOUNT_DEFAULT_ID,
+      generation: limitGeneration,
+      backend: options.backend,
+    }) ?? recording,
+    limitScope,
+  )
   try {
     const directory = path.join(
       agentDataFolder({ platform: process.platform, env: process.env, homeDir: homedir() }),
@@ -1036,12 +1565,58 @@ async function serve(
       log,
     )
     const loadPlaybook = playbookLoader(path.join(distDir, PLAYBOOK_BUNDLE_FILE), log)
+    const loadWatchdog = watchdogLoader(path.join(distDir, WATCHDOG_BUNDLE_FILE), log)
     const registries: { flush(): Promise<void>; dispose(): void }[] = []
-    const runtime = await runtimeFor(options, log, {
-      remove: (id) => loadQuestions().removeRuntimeQuestions(directory, id, UI_TEXT, uiLocale()),
-    })
+    const accountServices = options.backend === 'modelApi' ? loadAccounts() : undefined
+    // RLF-ACPTEAM (M96b): the team in this agent's sessions, only under
+    // `--team` (dist/acpTeam.js on this first use). Its worker starter
+    // and paid gate read the runtime this serve is about to build, the
+    // same late binding headless teams use.
+    const teamRuntime: { current?: Awaited<ReturnType<typeof runtimeFor>> } = {}
+    let teamPort: AcpTeamPort | undefined
+    if (options.team === true) {
+      const teamEntry = await import('../acp/acpTeamEntry')
+      teamEntry.setUiText(UI_TEXT, uiLocale())
+      teamPort = teamEntry.createAcpTeam(
+        {
+          dataFolder: agentDataFolder({
+            platform: process.platform,
+            env: process.env,
+            homeDir: homedir(),
+          }),
+          platform: process.platform,
+          log,
+          backendKind: options.backend,
+          isTrusted: () => options.trustWorkspace,
+          listWorkerModels: async (cwd) => {
+            if (teamRuntime.current === undefined) throw new Error(UI_TEXT.teamBudgetUnavailable)
+            return await teamRuntime.current.listTeamWorkerModels(cwd)
+          },
+          startWorker: async (cwd, input) => {
+            if (teamRuntime.current === undefined) throw new Error(UI_TEXT.teamBudgetUnavailable)
+            return await teamRuntime.current.startTeamWorker(cwd, input)
+          },
+          paid: () => teamRuntime.current?.paid,
+        },
+        UI_TEXT,
+        uiLocale(),
+      )
+    }
+    const runtime = await runtimeFor(
+      options,
+      log,
+      {
+        remove: (id) => loadQuestions().removeRuntimeQuestions(directory, id, UI_TEXT, uiLocale()),
+      },
+      accountServices,
+      undefined,
+      maker,
+      teamPort === undefined ? undefined : (folder) => teamPort.seamsFor(folder),
+    )
+    teamRuntime.current = runtime
     const isUsageHistoryOn = options.usageHistory ?? true
-    const resources = resourcesFor(log, undefined, () => isUsageHistoryOn)
+    // H–C1: the process's one governor records the agent's samples and launches.
+    const resources = processResources.configure({ isRecordingHistory: () => isUsageHistoryOn })
     const scheduleSessions = runtimeScheduleSessionFactory({
       current: runtime,
       create: (backend) => runtimeFor({ ...options, backend }, log),
@@ -1074,7 +1649,7 @@ async function serve(
       scheduleEngine,
     )
     let loadedSchedules: Awaited<ReturnType<typeof loadSchedules>> | undefined
-    const usage = usageFor(log, recording, runtime, isUsageHistoryOn)
+    const usage = usageFor(log, recording, runtime, isUsageHistoryOn, () => limitGeneration)
     const journal = await reportJournal(log)
     await journal.startup()
     // A proxy the Model API backend's requests will not use is said at once (Q66).
@@ -1091,6 +1666,7 @@ async function serve(
     // "Allow always" lapses for a paid feature started without its flag (M58).
     await runtime.forgetUnflaggedGrants()
     const providerCommands = await chatGptDeps()
+    const grokCommands = await grokDeps()
     const openRouterCommands = await import('./openRouterCommands')
     const openRouterSignIns = openRouterCommands.openRouterAuthenticationMethods(
       await providersDeps(),
@@ -1115,6 +1691,37 @@ async function serve(
     }
     const dictationLifetime = new AbortController()
     const agent = engine.createAcpAgent({
+      // The Model API backend loads none of the person's MCP servers; Muse Code reads them.
+      ...(options.noUserMcpServers === true &&
+        options.backend === 'museCode' && {
+          userMcpServersRefusal: () =>
+            userMcpServersRefusal(() =>
+              readTextIfPresent(
+                museSettingsPath({
+                  platform: process.platform,
+                  homeDir: homedir(),
+                  xdgConfigHome: process.env['XDG_CONFIG_HOME'],
+                }),
+              ),
+            ),
+        }),
+      ...(teamPort !== undefined && { team: teamPort }),
+      accounting: createAcpAccounting({
+        recording,
+        runtime,
+        // Both backends journal: the Muse Code session writers record
+        // token counts with plan pricing, and the snapshot counts plan
+        // requests instead of settling dollars for them (RLF-MACLIVE F2).
+        // Only disabled history refuses the read.
+        isEnabled: () => isUsageHistoryOn,
+        dataFolder: agentDataFolder({
+          platform: process.platform,
+          env: process.env,
+          homeDir: homedir(),
+        }),
+        now: Date.now,
+        sleep,
+      }),
       schedules: {
         isAvailable: OPTIONAL_RUNTIME_AVAILABILITY.schedules,
         async holdWorkspace(cwd, session) {
@@ -1145,7 +1752,64 @@ async function serve(
           UI_TEXT,
           uiLocale(),
         ),
+      // `/agents continue|retry` through the playbook's child-work
+      // admission (M116, D221): the process governor's latest reading,
+      // refreshed on every resume. Unknown reads as unknown, never as paused.
+      subagentAdmission: createSubagentAdmission({
+        holder: createReadingHolder<ResourceStatus>(),
+        readResourceStatus: () => resources.status(),
+      }),
+      watchdogFor: (_cwd: string, _sessionId: string, isGitHubCalled: boolean) =>
+        loadWatchdog().createWatchdogSurface(
+          {
+            log,
+            dataFolder: agentDataFolder({
+              platform: process.platform,
+              env: process.env,
+              homeDir: homedir(),
+            }),
+            userAgent: `muse-spark-code/${packageVersion()}`,
+            secrets: isGitHubCalled ? secrets : undefined,
+          },
+          UI_TEXT,
+          uiLocale(),
+        ),
       reports: { format: 'md', execute: (args, context) => reports().acp.execute(args, context) },
+      // `/report problem` in every editor (lane REPORTFLOW R2, P3-8): the
+      // same scrubbed draft the dialog previews and the terminal prints,
+      // answered in the reply with the copy text and the issue link. No
+      // backend, model call or network; the journal read prunes expired
+      // records but sets and consumes no marker.
+      problemReport: {
+        execute: async (description) => {
+          const homeDir = homedir()
+          const nowMs = Date.now()
+          let draftText = ''
+          let issueUrl = REPORT_ISSUE_NEW_URL
+          let failure: string | undefined
+          const code = await runReportCommand({
+            options: { description, includeFacts: true, includeEvents: true, out: undefined },
+            onSealedDraft: (draft) => {
+              const link = issueLinkForDraft(draft.title, draft.text)
+              issueUrl = link.kind === 'open' ? link.url : REPORT_ISSUE_NEW_URL
+            },
+            ...localReportReads({ log, homeDir, nowMs, wasEnvironmentApiKeyPresent }),
+            writeStdout: (text) => {
+              draftText = text
+            },
+            writeOutFile: () => Promise.reject(new Error(UI_TEXT.reportUi.generationFailed)),
+            printError: (line) => {
+              failure = line
+            },
+            logError: (line) => {
+              log.error(line)
+            },
+          })
+          return code === EXEC_EXIT.ok
+            ? `${draftText}\n\n${issueUrl}`
+            : (failure ?? UI_TEXT.reportUi.generationFailed)
+        },
+      },
       // The account picker serves Model API sessions (list, current,
       // thresholds). Switching stays refused (no adoption transaction).
       ...(accounts !== undefined && { accounts }),
@@ -1176,15 +1840,37 @@ async function serve(
       onClientName: (name) => {
         clientName = name
       },
-      backend: runtime.backend,
+      backend: {
+        ...runtime.backend,
+        readiness: async (isRecheck) => {
+          if (isRecheck) {
+            // The generation retires: surviving backend managers and hosts
+            // read the live owner per observation, so nothing keeps
+            // publishing under the retired generation.
+            restoreRecording()
+            limitGeneration = randomUUID()
+            restoreRecording = engine.installUsageRecording(
+              recording.scopeLimits?.({
+                accountId: ACCOUNT_DEFAULT_ID,
+                generation: limitGeneration,
+                backend: options.backend,
+              }) ?? recording,
+              limitScope,
+            )
+          }
+          return await runtime.backend.readiness(isRecheck)
+        },
+      },
       // Lane V seam 5: `/attach`, resource links and embedded media, bound
       // to the same registry the Model API sessions resolve.
       ...(runtime.media !== undefined && { media: runtime.media }),
       // M105 lane F: /uploads over the runtime's account ledger.
       ...(runtime.uploads !== undefined && { uploads: runtime.uploads }),
+      isHardwareWorkspace: runtime.isHardwareWorkspace,
+      ...(maker !== undefined && { makerTools: maker }),
       version: packageVersion(),
       options: {
-        canBypass: options.canBypass,
+        canBypass: maker === undefined && options.canBypass,
         allowsContributorModels: options.allowsContributorModels,
         initialMode: SETTING_DEFAULTS.initialPermissionMode,
         ...(options.initialModelId !== undefined && { initialModelId: options.initialModelId }),
@@ -1197,7 +1883,15 @@ async function serve(
         }),
       },
       signIn: signInMethod(options),
-      providerSignIns: [...providerCommands.signIns, ...openRouterSignIns],
+      providerSignIns: [...providerCommands.signIns, ...grokCommands.signIns, ...openRouterSignIns],
+      // `logout` on the Model API backend removes the stored key, the same
+      // entry `auth clear` deletes. The Muse Code CLI's sign-in is the
+      // user's to end, so that backend offers no credential removal.
+      ...(options.backend === 'modelApi' && {
+        signOut: async (): Promise<void> => {
+          await secrets.delete(SECRET_KEYS.modelApiKey)
+        },
+      }),
       defaultCwd: process.cwd(),
       sharing: {
         commands: acpSharingCommands,
@@ -1207,6 +1901,7 @@ async function serve(
             .execute(text, context),
       },
       paid: runtime.paid,
+      maker: runtime.maker,
       // The vault's asker: broker approvals route back as
       // session/request_permission, and /vault commands work in sessions.
       vault: acpVault,
@@ -1218,9 +1913,40 @@ async function serve(
             bundle.runPlaybookCommand(command, port, UI_TEXT, uiLocale()),
         }
       },
+      watchdogBundle: () => {
+        const bundle = loadWatchdog()
+        return {
+          parseWatchdogCommand: (argv: readonly string[]) => bundle.parseWatchdogCommand(argv),
+          requiresWatchdogGitHub: (command: WatchdogCommand) =>
+            bundle.requiresWatchdogGitHub(command),
+          runWatchdogCommand: (command: WatchdogCommand, port: WatchdogSurfacePort | undefined) =>
+            bundle.runWatchdogCommand(command, port, UI_TEXT, uiLocale()),
+        }
+      },
       estimate: createRuntimeEstimate({
         bundlePath: path.join(distDir, ESTIMATOR_BUNDLE_FILE),
         log,
+        // The ACP agent's own fleet owners (M117 C-M117-3R3): the same agent
+        // data folder the running governor reads resources.json from, and
+        // the runtime's account registry (identity only, read lazily).
+        machineDir: agentDataFolder({
+          platform: process.platform,
+          env: process.env,
+          homeDir: homedir(),
+        }),
+        currentOwner: () => ({ accountId: ACCOUNT_DEFAULT_ID, generation: limitGeneration }),
+        readOwnedLimits: () =>
+          (recording.ownedLimits?.() ?? []).filter(
+            (row) => row.snapshot.backend === options.backend,
+          ),
+        accounts: {
+          list: async (provider: string) => {
+            const owner = loadAccounts()
+            return (await owner.metadata.read(provider)) === undefined
+              ? []
+              : await owner.store.list(provider)
+          },
+        },
       }),
       questions: (input) => {
         const registry = loadQuestions().createRuntimeQuestionRegistry(
@@ -1260,7 +1986,7 @@ async function serve(
       boundedAcpStream(
         engine.ndJsonStream,
         Writable.toWeb(process.stdout),
-        webReadable(process.stdin),
+        webReadable(process.stdin, leaving.signal),
       ),
     )
     log.info(`${ACP_AGENT_NAME} ${packageVersion()} serving ACP on stdio (${options.backend})`)
@@ -1287,9 +2013,13 @@ async function serve(
               resources.dispose()
             } finally {
               try {
-                await runtime.close()
+                await teamPort?.dispose()
               } finally {
-                await journal.shutdown()
+                try {
+                  await runtime.close()
+                } finally {
+                  await journal.shutdown()
+                }
               }
             }
           }
@@ -1298,7 +2028,9 @@ async function serve(
     }
     return 0
   } finally {
+    leaving.dispose()
     await recording.flush()
+    await maker?.close()
     restoreRecording()
   }
 }
@@ -1343,13 +2075,15 @@ function runtimeDictation(
 }
 
 function logLevel(command: RuntimeCommand | SharingCommand): LogLevel {
+  if (command.command === 'lsp' || command.command === 'panel')
+    return command.options.isVerbose ? 'trace' : 'warn'
   if (command.command !== 'serve') {
     return 'warn'
   }
   return command.options.isVerbose ? 'trace' : 'info'
 }
 
-async function main(): Promise<number> {
+async function main(processResources: ProcessResources): Promise<number> {
   // Parse first, on the bundled English table: a stalled package
   // filesystem must not hang argument parsing past exec --timeout or the
   // fixed scan/legal deadlines. Parser refusals read English until the
@@ -1357,15 +2091,25 @@ async function main(): Promise<number> {
   // headless lifecycle further down (unbounded for the interactive
   // commands after it), and scan-secrets does no localization work at all
   // (Codex on PR #213).
+  if (process.argv[2] === 'share' || process.argv[2] === 'prompts')
+    await loadUiTable({
+      language: displayLanguage(process.env, new Intl.DateTimeFormat().resolvedOptions().locale),
+      readExtensionFile: (segments) => readUiTableFile(packageRoot, segments),
+      log: stderrLogger((line) => {
+        writeLine(process.stderr, line)
+      }, 'warn'),
+    })
   const command = parseCommandLine(process.argv.slice(2), parseSharingArgs)
-  const servicesInput: RuntimeAccountServicesInput = {
-    dataDir: agentDataFolder({
-      platform: process.platform,
-      env: process.env,
-      homeDir: homedir(),
-    }),
-    openEntry: openKeyringEntry,
-  }
+  const accountsDataDir = agentDataFolder({
+    platform: process.platform,
+    env: process.env,
+    homeDir: homedir(),
+  })
+  const servicesInput = (log: Logger): RuntimeAccountServicesInput => ({
+    dataDir: accountsDataDir,
+    secrets,
+    log,
+  })
   let cachedBundle: RuntimeAccountsBundle | undefined
   const loadAccountsBundle = (log: Logger): RuntimeAccountsBundle => {
     cachedBundle ??= runtimeAccountsLoader({
@@ -1379,9 +2123,154 @@ async function main(): Promise<number> {
     cachedAccounts ??= loadAccountsBundle(log).createRuntimeAccountServicesForLocale(
       UI_TEXT,
       uiLocale(),
-      servicesInput,
+      servicesInput(log),
     )
     return cachedAccounts
+  }
+  if (command.command === 'judge') {
+    const controller = new AbortController()
+    const stop = () => {
+      controller.abort()
+    }
+    const stdout = createFdWriter(process.stdout.fd, stop)
+    const stderr = createFdWriter(process.stderr.fd, stop)
+    const log = stderrLogger((line) => {
+      stderr.write(`${redactWhole(line, [])}\n`)
+    }, 'warn')
+    const loadJudge = judgeFeaturesLoader({
+      bundlePath: path.join(distDir, 'judgeP2.js'),
+      log,
+    })
+    process.on('SIGINT', stop)
+    process.on('SIGTERM', stop)
+    if (isSetupAction(command.action)) {
+      // M125 lane W: the local-only text steps, outside the priced
+      // pipeline (no binding, no admission, no request deadline). The
+      // abort signal still cancels; anything unexpected keeps the
+      // judge command's fixed words and codes.
+      const loadSetup = setupFeaturesLoader({
+        bundlePath: path.join(distDir, 'judgeSetup.js'),
+        log,
+      })
+      try {
+        await loadDisplayLanguage(log)
+        const setup = loadSetup()
+        const io = { stdin: process.stdin, stdout, stderr }
+        const setupPorts = setup.productionSetupPorts()
+        const setupPaths = {
+          storageRoot: agentDataFolder({
+            platform: process.platform,
+            env: process.env,
+            homeDir: homedir(),
+          }),
+          tableFile: path.join(distDir, 'judgeModels.json'),
+        }
+        let code: number
+        if (command.action === 'scan') {
+          code = await setup.runJudgeScan(io, command.surfaceArgs, setupPorts, setupPaths)
+        } else if (command.action === 'setup') {
+          code = await setup.runJudgeSetup(
+            io,
+            command.surfaceArgs,
+            setupPorts,
+            setupPaths,
+            controller.signal,
+          )
+        } else {
+          code = await setup.runJudgeRemove(io, command.surfaceArgs, setupPorts, setupPaths)
+        }
+        const flushed = await Promise.all([
+          stdout.flush(EXEC_FORCE_WRITE_MS),
+          stderr.flush(EXEC_FORCE_WRITE_MS),
+        ])
+        exitHeadless(
+          flushed.every(Boolean) && !stdout.isClosed && !stderr.isClosed ? code : EXEC_EXIT.failed,
+          stdout.queuedBytes > 0 || stderr.queuedBytes > 0,
+        )
+      } catch (error: unknown) {
+        // Fixed words to the person: no paths, payloads or argv echo.
+        // The record keeps the redacted kind.
+        log.warn(`Judge setup step failed (${failureForLog(error)})`)
+        stderr.write(
+          `${controller.signal.aborted ? UI_TEXT.execTimedOut : UI_TEXT.execRequestShape}\n`,
+        )
+        exitHeadless(EXEC_EXIT.failed, stderr.queuedBytes > 0)
+      } finally {
+        process.off('SIGINT', stop)
+        process.off('SIGTERM', stop)
+      }
+    }
+    try {
+      // Available source/offline/surface adapters are required before those
+      // commands can succeed; missing dependencies retain explicit refusals.
+      const features = loadJudge()
+      const evidenceRoot = cliEvidenceRoot({
+        evidenceDir: process.env['MUSE_JUDGE_EVIDENCE_DIR'],
+        configHome: process.env['XDG_CONFIG_HOME'] ?? path.join(homedir(), '.config'),
+      })
+      const store: Phase2EvidenceStore = filePhase2EvidenceStore({
+        root: evidenceRoot,
+        readFile: (file: string): string | undefined => {
+          try {
+            return readFileSync(file, 'utf8')
+          } catch (error: unknown) {
+            if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+            return undefined
+          }
+        },
+      })
+      // Production phase-2 binding (M98 P2B, redesign), the window's own
+      // policy and side-factory port: explicit modes bypass only the
+      // automatic readiness default, never consent, confidentiality,
+      // provenance or admission. The factory runs inside `dist/judgeP2.js`,
+      // so judge schemas stay lazy for ordinary commands.
+      const commandDeps = await features.createCommandDeps({
+        binding: await cliJudgeBinding({
+          features,
+          options: command.options,
+          store,
+          readSecret: async (name) => await secrets.get(name),
+          // The same D78 daily journal every paid headless use settles into.
+          daily: async () => {
+            const accounting = await import('./runtimeAccountingEntry.js')
+            return accounting.createRuntimeDailyBudget({
+              dataFolder: agentDataFolder({
+                platform: process.platform,
+                env: process.env,
+                homeDir: homedir(),
+              }),
+              now: () => Date.now(),
+              sleep: (ms) =>
+                new Promise((resolve) => {
+                  setTimeout(resolve, ms)
+                }),
+            })
+          },
+        }),
+        billing: 'free',
+        worstCaseUsd: () => Usd.from(0).toAmount(),
+      })
+      const code = await features.runJudgeCommand(
+        command,
+        { stdin: process.stdin, stdout, stderr },
+        {
+          log,
+          initialize: async (signal) => {
+            await loadDisplayLanguage(log)
+            signal.throwIfAborted()
+            // Node bundles have separate language state; install the table
+            // read above before the lazy command renders its first response.
+            loadJudge()
+          },
+          ...commandDeps,
+        },
+        controller.signal,
+      )
+      exitHeadless(code, stdout.queuedBytes > 0 || stderr.queuedBytes > 0)
+    } finally {
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+    }
   }
   if (command.command === 'invalid' && command.exitCode === EXEC_EXIT.usage) {
     // The refusal was built from the bundled English table at parse time.
@@ -1422,6 +2311,11 @@ async function main(): Promise<number> {
     }
     const stdout = createFdWriter(process.stdout.fd, closed)
     const stderr = createFdWriter(process.stderr.fd, closed)
+    // The headless clock measures spans on a monotonic base anchored at
+    // the epoch, so the timeout counts from the process start and a wall
+    // clock step cannot move a deadline. Stored times derive from it
+    // through the EpochMs boundary where a record is written (runExec);
+    // this clock itself stays fractional and span-typed.
     const now = () => performance.timeOrigin + performance.now()
     // Only `exec` (its own option) and `scan-secrets` (its `--timeout` flag)
     // name a deadline; without one — and the `legal` scan always — the run
@@ -1538,11 +2432,19 @@ async function main(): Promise<number> {
       headlessCode = await runHeadless(
         lifecycle,
         {
-          ...((command.options.accountPool === true ||
+          ...(((command.options.backend === 'modelApi' &&
+            !command.options.keyFromStdin &&
+            command.options.provider === undefined) ||
+            command.options.accountPool === true ||
             execAccountSelection(command.options).account !== ACCOUNT_DEFAULT_ID) && {
             accounts: loadAccounts(log).exec,
           }),
           vault: {
+            dataDir: agentDataFolder({
+              platform: process.platform,
+              env: process.env,
+              homeDir: homedir(),
+            }),
             open: async (context) => {
               const binding = await loadVault()
               return await binding.exec.open(context)
@@ -1567,14 +2469,15 @@ async function main(): Promise<number> {
           randomHex: (bytes) => randomBytes(bytes).toString('hex'),
           log,
           resourceOverrides: command.resourceOverrides,
-          createResources: (overrides) => resourcesFor(log, overrides),
+          // H–C1: the run's flags configure the process's one governor and its v2 sink.
+          createResources: (overrides) => processResources.configure({ overrides }),
         },
         referenceTable,
         uiLocale(),
       )
       return headlessCode
     } catch (error: unknown) {
-      log.error(error instanceof Error ? (error.stack ?? error.message) : String(error))
+      log.error(`Run failed: ${failureForLog(error)}`)
       await stderr.flush(lifecycle.remainingGraceMs())
       headlessCode =
         command.command === 'exec' ? EXEC_EXIT.internal : HEADLESS_WIRING_EXIT[command.command]
@@ -1604,6 +2507,52 @@ async function main(): Promise<number> {
   })
   setProviderPolicyText(UI_TEXT, uiLocale())
   switch (command.command) {
+    case 'maker': {
+      const done = new AbortController()
+      const stop = () => {
+        done.abort()
+      }
+      process.once('SIGINT', stop)
+      process.once('SIGTERM', stop)
+      try {
+        return await runtimeMakerBundle(distDir).runRuntimeMaker(command, {
+          dataDirectory: agentDataFolder({
+            platform: process.platform,
+            env: process.env,
+            homeDir: homedir(),
+          }),
+          distDirectory: distDir,
+          workspace: path.resolve(command.cwd ?? process.cwd()),
+          platform: process.platform,
+          env: process.env,
+          secrets: makerSecrets,
+          readSecret: () => readSecretLine(UI_TEXT.makerAddMachine, process.stdin, process.stderr),
+          print: (line) => {
+            writeLine(process.stdout, line)
+          },
+          reportFailure: (line) => {
+            log.error(line)
+          },
+          done: done.signal,
+          table: UI_TEXT,
+          locale: uiLocale(),
+        })
+      } catch (error: unknown) {
+        // A malformed registration/key-store error can echo pasted input; never log it.
+        log.error(failureForLog(error))
+        log.error(
+          command.action === 'panel' ||
+            (command.action === 'hardware' && command.operation === 'enable') ||
+            (command.action === 'machines' && command.operation === 'add')
+            ? UI_TEXT.makerUnattendedDenied
+            : UI_TEXT.makerDevicesTitle,
+        )
+        return 1
+      } finally {
+        process.off('SIGINT', stop)
+        process.off('SIGTERM', stop)
+      }
+    }
     case 'dictate': {
       const recording = runtimeRecording(
         log,
@@ -1646,21 +2595,27 @@ async function main(): Promise<number> {
       }
     }
     case 'resources': {
-      const resources = resourcesFor(log)
       try {
-        writeLine(process.stdout, await resources.command(command.action, command.json))
+        writeLine(process.stdout, await processResources.command(command.action, command.json))
         return 0
-      } catch {
-        // An unreadable journal is named as such; it is never printed as empty history.
-        writeLine(
-          process.stderr,
-          command.action === 'history'
-            ? UI_TEXT.resourceHistoryInvalid
-            : UI_TEXT.resourceUnavailable,
-        )
+      } catch (error: unknown) {
+        // An unreadable journal is named as such; it is never printed as
+        // empty history. Only a corrupt or missing journal reads that way.
+        if (command.action === 'history') {
+          if (error instanceof SyntaxError) {
+            writeLine(process.stderr, UI_TEXT.resourceHistoryInvalid)
+            return EXIT_FAILED
+          }
+          if (!isErrno(error)) throw error
+          writeLine(process.stderr, UI_TEXT.resourceHistoryInvalid)
+          return EXIT_FAILED
+        }
+        // Any other reading names itself unavailable only when it is.
+        if (!(error instanceof ResourceUnavailableError)) throw error
+        writeLine(process.stderr, UI_TEXT.resourceUnavailable)
         return EXIT_FAILED
       } finally {
-        resources.dispose()
+        processResources.dispose()
       }
     }
     case 'fontsInstall': {
@@ -1733,9 +2688,45 @@ async function main(): Promise<number> {
           sharingPorts(log, runtime, sharingDeps()),
           UI_TEXT,
           uiLocale(),
+          log,
         )
       } finally {
         await runtime?.close()
+      }
+    }
+    case 'node': {
+      const controller = new AbortController()
+      const stop = () => {
+        controller.abort()
+      }
+      process.on('SIGTERM', stop)
+      process.on('SIGINT', stop)
+      try {
+        const loaded = nodeModule(path.join(distDir, NODE_BUNDLE_FILE))
+        const print = (line: string): void => {
+          writeLine(process.stdout, line)
+        }
+        return await loaded.runNodeArgs(
+          command.argv,
+          {
+            root: nodeDataFolder({
+              platform: process.platform,
+              env: process.env,
+              homeDir: homedir(),
+            }),
+            signal: controller.signal,
+            binding: loaded.productionNodeBinding({ print, version: packageVersion }),
+            now: Date.now,
+            print,
+            readSecret: () =>
+              readSecretLine(UI_TEXT.nodeLabels.unlock, process.stdin, process.stderr),
+          },
+          UI_TEXT,
+          uiLocale(),
+        )
+      } finally {
+        process.off('SIGTERM', stop)
+        process.off('SIGINT', stop)
       }
     }
     case 'schedule': {
@@ -1778,6 +2769,15 @@ async function main(): Promise<number> {
         createRuntimeScheduleDelivery: engineModule.createRuntimeScheduleDelivery,
         setUiText: engineModule.setUiText,
       }
+      // The person's stop for the command's store waits (D121): Ctrl-C
+      // ends a wait with the abort in words instead of killing the process
+      // mid-write. The journal is crash-safe either way.
+      const stopController = new AbortController()
+      const stopCommand = () => {
+        stopController.abort()
+      }
+      process.once('SIGINT', stopCommand)
+      process.once('SIGTERM', stopCommand)
       const load = runtimeSchedulesBinding(
         path.join(distDir, 'schedules.js'),
         log,
@@ -1786,6 +2786,8 @@ async function main(): Promise<number> {
         scheduleSessions.ports,
         undefined,
         scheduleEngine,
+        undefined,
+        stopController.signal,
       )
       let afterWake: (() => Promise<void>) | undefined
       try {
@@ -1856,6 +2858,8 @@ async function main(): Promise<number> {
         )
         return EXIT_FAILED
       } finally {
+        process.off('SIGINT', stopCommand)
+        process.off('SIGTERM', stopCommand)
         await scheduleSessions.close()
       }
     }
@@ -1869,6 +2873,7 @@ async function main(): Promise<number> {
       try {
         return await runVaultCommand(command.options, {
           open: openVaultCommands,
+          policy: vaultPolicyDeps(),
           readMaterial: (signal) => readVaultMaterial(process.stdin, process.stderr, signal),
           readLine: (prompt, signal) =>
             readVaultLine(process.stdin, process.stderr, prompt, signal),
@@ -1893,12 +2898,84 @@ async function main(): Promise<number> {
     case 'setup': {
       return await setupHooks(command.options, command.maintenance, log)
     }
+    case 'lsp': {
+      return await runLanguageServer(command.options, log)
+    }
+    case 'panel': {
+      // M104 lanes B and C: dist/runtimePanel.js serves one MHP host on
+      // standard I/O; dist/runtimePanelCompanion.js serves one browser window.
+      const panelDeps: PanelRuntimeDeps = {
+        stdin: process.stdin,
+        stdout: process.stdout,
+        table: UI_TEXT,
+        locale: uiLocale(),
+        log,
+        dataFolder: agentDataFolder({
+          platform: process.platform,
+          env: process.env,
+          homeDir: homedir(),
+        }),
+        distDir,
+        createRuntime: (serveOptions, questions, unsavedFiles, checkpoints) =>
+          runtimeFor(
+            serveOptions,
+            log,
+            questions,
+            undefined,
+            unsavedFiles,
+            undefined,
+            undefined,
+            checkpoints,
+          ),
+        runGit: processGitRunner(),
+        github: {
+          secrets,
+          fetch: globalThis.fetch.bind(globalThis),
+          userAgent: `${EXTENSION_NAME}/${packageVersion()}`,
+        },
+        openBrowser: openPanelBrowser,
+        version: packageVersion(),
+      }
+      return command.options.transport === 'companion'
+        ? await panelCompanionLoader(
+            path.join(distDir, RUNTIME_PANEL_COMPANION_BUNDLE_FILE),
+            log,
+          )().runPanelCompanion(command.options, panelDeps)
+        : await panelLoader(path.join(distDir, RUNTIME_PANEL_BUNDLE_FILE), log)().runPanel(
+            command.options,
+            panelDeps,
+          )
+    }
+    case 'supervise': {
+      return await superviseLoader(path.join(distDir, SUPERVISE_BUNDLE_FILE), log)().runSupervise(
+        command.args,
+        {
+          ...(await superviseInput(log)),
+          entry: __filename,
+          stdin: process.stdin,
+          stdout: process.stdout,
+          stderr: process.stderr,
+        },
+      )
+    }
+    case 'stop': {
+      return await superviseLoader(path.join(distDir, SUPERVISE_BUNDLE_FILE), log)().runStop({
+        ...(await superviseInput(log)),
+        print: (line) => {
+          writeLine(process.stdout, line)
+        },
+      })
+    }
     case 'chatGptProvider': {
       const providers = await chatGptDeps()
       return await providers.run(command.action)
     }
+    case 'grokProvider': {
+      const providers = await grokDeps()
+      return await providers.run(command.action)
+    }
     case 'serve': {
-      return await serve(command.options, log, () => loadAccounts(log))
+      return await serve(command.options, log, () => loadAccounts(log), processResources)
     }
     case 'login': {
       const { museCode } = await runtimeFor(command.options, log)
@@ -1923,6 +3000,17 @@ async function main(): Promise<number> {
       })
     }
     case 'authSet': {
+      if (command.admin === true && command.provider !== undefined) {
+        const providersFile = await userProvidersFile()
+        const { runAuthSetProvider } = await import('./providerAuth')
+        return await runAuthSetProvider(
+          authDeps(),
+          command.provider,
+          providersFile.readUserFile,
+          providersFile.withUserFileLock,
+          { admin: true },
+        )
+      }
       // A provider-only set (`auth set --provider <id>`, the ACP paste-key
       // method) routes to the provider's own key shape, never Meta's.
       const providerId = authSetProviderId(command)
@@ -1960,7 +3048,7 @@ async function main(): Promise<number> {
       const result = await loadAccountsBundle(log).runTerminalDeveloperCommand(
         UI_TEXT,
         uiLocale(),
-        servicesInput,
+        servicesInput(log),
         {
           readLine: (prompt) => readSecretLine(prompt, process.stdin, process.stderr),
           print: (line) => {
@@ -1982,31 +3070,7 @@ async function main(): Promise<number> {
       try {
         const network = globalThis.fetch.bind(globalThis)
         return await authGitHub(command.action, {
-          // The terminal is this sign-in's surface: the code and GitHub's
-          // address are printed; the token never is.
-          source: deviceFlowSource({
-            store: secrets,
-            flow: {
-              fetch: network,
-              now: Date.now,
-              sleep: (ms, signal) => nodeSleep(ms, undefined, { signal }),
-            },
-            present: (prompt) => {
-              writeLine(
-                process.stdout,
-                fill(UI_TEXT.githubSignIn.code, {
-                  url: prompt.verificationUri,
-                  code: prompt.userCode,
-                }),
-              )
-              return Promise.resolve()
-            },
-            openExternal: (url) => {
-              writeLine(process.stdout, fill(UI_TEXT.githubSignIn.signedOut, { url }))
-              return Promise.resolve()
-            },
-            fetch: network,
-          }),
+          source: terminalGitHubDeviceFlow(network, secrets),
           storeName: credentialStoreName(process.platform),
           signal: controller.signal,
           print: (line) => {
@@ -2033,7 +3097,12 @@ async function main(): Promise<number> {
             providersFile.withUserFileLock,
             providersFile.readUserFile,
           )
-        : await runAuthStatusProvider(deps, command.provider, providersFile.withUserFileLock)
+        : await runAuthStatusProvider(
+            deps,
+            command.provider,
+            providersFile.withUserFileLock,
+            command.admin === true ? { admin: true } : undefined,
+          )
     }
     case 'authClear': {
       if (command.provider === undefined) return await authClear(authDeps())
@@ -2043,6 +3112,7 @@ async function main(): Promise<number> {
         authDeps(),
         command.provider,
         providersFile.withUserFileLock,
+        command.admin === true ? { admin: true } : undefined,
       )
     }
     case 'providersList': {
@@ -2053,13 +3123,9 @@ async function main(): Promise<number> {
       const { runOpenRouterConnect } = await import('./openRouterCommands')
       return await runOpenRouterConnect(await providersDeps(), await openRouterApi())
     }
-    case 'providerKeyUsage': {
-      const { runOpenRouterUsage } = await import('./openRouterCommands')
-      return await runOpenRouterUsage(
-        await providersDeps(),
-        await openRouterApi(),
-        command.provider,
-      )
+    case 'providersUsageTargets': {
+      const { providersUsageTargets } = await import('./providersCommands')
+      return await providersUsageTargets(await providersDeps())
     }
     case 'providersAdd': {
       const { providersAdd } = await import('./providersCommands')
@@ -2073,9 +3139,50 @@ async function main(): Promise<number> {
       const { providersTest } = await import('./providersCommands')
       return await providersTest(await providersDeps(), command.provider)
     }
+    case 'providersRefresh': {
+      const { providersRefresh } = await import('./providersCommands')
+      return await providersRefresh(await providersDeps(), command.provider)
+    }
+    case 'providersHeaders': {
+      const { providersHeaders } = await import('./providersHeadersCommand')
+      return await providersHeaders(await providersDeps(), command.options)
+    }
     case 'providersRemove': {
       const { providersRemove } = await import('./providersCommands')
       return await providersRemove(await providersDeps(), command.provider)
+    }
+    case 'providersUsage': {
+      const { providersUsage, spendEstimateFromBreakdown } = await import('./providersSpend')
+      const { usageLocalDay } = await import('../core/usage/localDay')
+      const deps = await providersDeps()
+      return await providersUsage(
+        {
+          ...deps,
+          // Our own estimate comes from the local usage journal: the same
+          // provider-grouped read the usage page serves. A journal failure
+          // shows the provider's figures alone, never against a zero.
+          readSpendEstimate: (provider, startMs, endMs) =>
+            (async (): Promise<SpendEstimate | undefined> => {
+              try {
+                const access = usageFor(log).access()
+                const state = await access.read({
+                  range: 'custom',
+                  from: usageLocalDay(startMs),
+                  to: usageLocalDay(endMs),
+                  groupBy: 'provider',
+                  metric: 'cost',
+                })
+                return spendEstimateFromBreakdown(state.breakdown, [provider])
+              } catch (error: unknown) {
+                log.warn(
+                  `Spend estimate unreadable (${failureForLog(error)}); showing provider figures alone`,
+                )
+                return undefined
+              }
+            })(),
+        },
+        { provider: command.provider, days: command.days, json: command.json },
+      )
     }
     case 'estimate': {
       return await runRuntimeEstimateCommand(command.argv, {
@@ -2087,6 +3194,18 @@ async function main(): Promise<number> {
         error: (text) => {
           writeLine(process.stderr, text)
         },
+        // The same owners as the ACP agent: the agent data folder the
+        // headless governor reads resources.json from, and the runtime's
+        // account registry (identity only, read lazily).
+        machineDir: accountsDataDir,
+        accounts: {
+          list: async (provider: string) => {
+            const owner = loadAccounts(log)
+            return (await owner.metadata.read(provider)) === undefined
+              ? []
+              : await owner.store.list(provider)
+          },
+        },
       })
     }
     case 'report': {
@@ -2096,57 +3215,7 @@ async function main(): Promise<number> {
       const nowMs = Date.now()
       return await runReportCommand({
         options: command.options,
-        version: packageVersion(),
-        nodeVersion: process.version,
-        platform: process.platform,
-        pathEntries: (process.env['PATH'] ?? '').split(path.delimiter),
-        homeDir,
-        localAppData: process.platform === 'win32' ? process.env['LOCALAPPDATA'] : undefined,
-        xdgConfigHome: process.env['XDG_CONFIG_HOME'],
-        museBinaryPath: '',
-        fileExists: (file) => {
-          try {
-            return existsSync(file)
-          } catch {
-            return false
-          }
-        },
-        readTextFile: (file): string | undefined => {
-          try {
-            return readFileSync(file, 'utf8')
-          } catch {
-            return undefined
-          }
-        },
-        listDirectory: (directory) => {
-          try {
-            return readdirSync(directory)
-          } catch {
-            return []
-          }
-        },
-        // The agent took its credential variables out of its environment at
-        // start (rule 8): presence is read from what it took.
-        hasEnvironmentApiKey: wasEnvironmentApiKeyPresent,
-        readStoredKeyPresence: async () => {
-          try {
-            const stored = await secrets.get(SECRET_KEYS.modelApiKey)
-            return stored !== undefined && stored !== ''
-          } catch {
-            // A store that cannot be read reads no (documented in docs/acp.md).
-            return false
-          }
-        },
-        nowMs,
-        // Reading prunes expired records but sets and consumes no marker.
-        readJournal: async () => {
-          const journal = await reportJournal(log)
-          const merged = await journal.readMerged()
-          return {
-            entries: reportEventsOf(merged.entries, nowMs),
-            recordingUnavailable: !journal.isAvailable,
-          }
-        },
+        ...localReportReads({ log, homeDir, nowMs, wasEnvironmentApiKeyPresent }),
         writeStdout: (text) => {
           writeLine(process.stdout, text)
         },
@@ -2155,6 +3224,11 @@ async function main(): Promise<number> {
         },
         printError: (line) => {
           writeLine(process.stderr, line)
+        },
+        // The terminal says why a report could not be built, and the log
+        // keeps it (lane REPORTFLOW R2).
+        logError: (line) => {
+          log.error(line)
         },
       })
     }
@@ -2172,9 +3246,8 @@ async function main(): Promise<number> {
         return await runtimeReports(log, undefined, undefined, () =>
           readRuntimeDailyBudget({ dataFolder, now: () => Date.now() }),
         )().run(command.args)
-      } catch {
-        writeLine(process.stderr, UI_TEXT.reportUi.generationFailed)
-        return EXIT_FAILED
+      } catch (error) {
+        return reportsFailure(error)
       }
     }
     case 'version': {
@@ -2185,17 +3258,67 @@ async function main(): Promise<number> {
       // No backend, no model startup: the journal-backed settings/record
       // surface for the current workspace (M116), loaded on first use.
       const homeDir = homedir()
+      const playbookDataFolder = agentDataFolder({
+        platform: process.platform,
+        env: process.env,
+        homeDir,
+      })
       const playbook = playbookLoader(path.join(distDir, PLAYBOOK_BUNDLE_FILE), log)()
+      if (command.argv[0] === 'run') {
+        // Headless `playbook run <name>` (M116, D219): one check command
+        // through the same admission, journal and report as the panel. It
+        // is not part of the shared read-only grammar, so ACP's /playbook
+        // keeps its surface.
+        const workspaceFolder = process.cwd()
+        return await playbook.runPlaybookCheckCli(
+          command.argv.slice(1),
+          {
+            agentDataFolder: playbookDataFolder,
+            workspaceFolder,
+            teamId: 'panel',
+            laneId: 'surface',
+            platform: process.platform,
+            readSettingsFile: () => {
+              const file = path.join(workspaceFolder, '.vscode', 'settings.json')
+              return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+            },
+            // The process's own governor facade (M107): its latest reading; a
+            // governor that cannot answer reads as unknown, never as paused.
+            readResourceStatus: () => processResources.status(),
+            spawn: {
+              run: (line, timeoutMs) =>
+                spawnCheckLine(line, timeoutMs, {
+                  platform: process.platform,
+                  systemRoot: process.env['SystemRoot'],
+                  workspaceRoot: workspaceFolder,
+                  env: process.env,
+                  fileExists: existsSync,
+                  realpath: realpathSync,
+                  log: (message) => {
+                    log.warn(message)
+                  },
+                }),
+            },
+            writeStdout: (text) => {
+              writeLine(process.stdout, text)
+            },
+            printError: (line) => {
+              writeLine(process.stderr, line)
+            },
+            log: (message) => {
+              log.warn(message)
+            },
+          },
+          UI_TEXT,
+          uiLocale(),
+        )
+      }
       return await playbook.runPlaybookCli(
         command.argv,
         {
           port: playbook.createPlaybookSurface(
             {
-              agentDataFolder: agentDataFolder({
-                platform: process.platform,
-                env: process.env,
-                homeDir,
-              }),
+              agentDataFolder: playbookDataFolder,
               workspaceFolder: process.cwd(),
               teamId: 'panel',
               laneId: 'surface',
@@ -2209,6 +3332,52 @@ async function main(): Promise<number> {
           printError: (line) => {
             writeLine(process.stderr, line)
           },
+        },
+        UI_TEXT,
+        uiLocale(),
+      )
+    }
+    case 'watchdog': {
+      // No backend, no model startup: the issue watchdog over its store
+      // and the terminal's GitHub sign-in (M115w WU), loaded on first use.
+      // The sign-in is read silently, and only for the verbs that call
+      // GitHub; anything else never touches the credential store.
+      const watchdog = watchdogLoader(path.join(distDir, WATCHDOG_BUNDLE_FILE), log)()
+      const parsed = watchdog.parseWatchdogCommand(command.argv)
+      const isWithGitHub = parsed !== undefined && watchdog.requiresWatchdogGitHub(parsed)
+      let port: WatchdogSurfacePort
+      try {
+        port = await watchdog.createWatchdogSurface(
+          {
+            log,
+            dataFolder: agentDataFolder({
+              platform: process.platform,
+              env: process.env,
+              homeDir: homedir(),
+            }),
+            userAgent: `muse-spark-code/${packageVersion()}`,
+            secrets: isWithGitHub ? secrets : undefined,
+          },
+          UI_TEXT,
+          uiLocale(),
+        )
+      } catch (error: unknown) {
+        if (!(error instanceof Error)) throw error
+        log.warn(`The watchdog surface is unavailable: ${wireWordForLog(error.name)}`)
+        writeLine(process.stderr, UI_TEXT.watchdog.cli.commandFailed)
+        return 1
+      }
+      return await watchdog.runWatchdogCli(
+        command.argv,
+        {
+          port,
+          writeStdout: (text) => {
+            writeLine(process.stdout, text)
+          },
+          printError: (line) => {
+            writeLine(process.stderr, line)
+          },
+          log,
         },
         UI_TEXT,
         uiLocale(),
@@ -2231,47 +3400,60 @@ async function main(): Promise<number> {
         keepHistory: false,
         allowEgress: () => Promise.resolve(false),
       })
+      const dataFolder = agentDataFolder({
+        platform: process.platform,
+        env: process.env,
+        homeDir: homedir(),
+      })
+      // Finding 15: storage that cannot be verified is not served; a guard
+      // that cannot load fails the command before the connector starts.
+      const storageGuard = storageGuardLoader(
+        path.join(distDir, CONNECTOR_STORE_GUARD_BUNDLE_FILE),
+        log,
+      )().connectorStorageGuard(path.join(dataFolder, CONNECTOR_FOLDER))
+      // D240: the HTTPS words load the remote bundle; stdio keeps its own.
+      const firstWord = command.argv[0]
+      const run =
+        firstWord === 'serve-http' || firstWord === 'client'
+          ? connectorRemoteLoader(path.join(distDir, CONNECTOR_REMOTE_BUNDLE_FILE), log)()
+              .runConnectorRemote
+          : connectorLoader(path.join(distDir, CONNECTOR_BUNDLE_FILE), log)().runConnector
       try {
-        return await connectorLoader(path.join(distDir, CONNECTOR_BUNDLE_FILE), log)().runConnector(
-          {
-            argv: command.argv,
-            table: UI_TEXT,
-            locale: uiLocale(),
-            dataFolder: agentDataFolder({
-              platform: process.platform,
-              env: process.env,
-              homeDir: homedir(),
-            }),
-            homeDir: homedir(),
-            version: packageVersion(),
-            stdin: process.stdin,
-            stdout: process.stdout,
-            stderr: process.stderr,
-            isInteractive: process.stdin.isTTY,
-            registered: () => sharingCredentials.map((variable) => variable.value),
-            openBrowser: openUsageBrowser,
-            schedules: {
-              list: (root) => scheduleAnswer(root, { operation: 'list', isJson: true }),
-              pause: (root, id) => scheduleAnswer(root, { operation: 'pause', id, isJson: true }),
-            },
-            reports: {
-              generate: async (root, kind, subjectId, signal) => {
-                // M113's own grammar: a positional subject, except playbook's --milestone.
-                let subject: string[] = []
-                if (subjectId !== undefined)
-                  subject = kind === 'playbook' ? ['--milestone', subjectId] : [subjectId]
-                const result = await reports().acp.execute([kind, ...subject].join(' '), {
-                  cwd: root,
-                  sessionId: 'connector',
-                  format: 'md',
-                  signal,
-                })
-                if (result.code !== 0) throw new Error(UI_TEXT.reportUi.generationFailed)
-                return result.text
-              },
+        return await run({
+          argv: command.argv,
+          table: UI_TEXT,
+          locale: uiLocale(),
+          dataFolder,
+          homeDir: homedir(),
+          version: packageVersion(),
+          stdin: process.stdin,
+          stdout: process.stdout,
+          stderr: process.stderr,
+          isInteractive: process.stdin.isTTY,
+          registered: () => sharingCredentials.map((variable) => variable.value),
+          openBrowser: openUsageBrowser,
+          schedules: {
+            list: (root) => scheduleAnswer(root, { operation: 'list', isJson: true }),
+            pause: (root, id) => scheduleAnswer(root, { operation: 'pause', id, isJson: true }),
+          },
+          storageGuard,
+          reports: {
+            generate: async (root, kind, subjectId, signal) => {
+              // M113's own grammar: a positional subject, except playbook's --milestone.
+              let subject: string[] = []
+              if (subjectId !== undefined)
+                subject = kind === 'playbook' ? ['--milestone', subjectId] : [subjectId]
+              const result = await reports().acp.execute([kind, ...subject].join(' '), {
+                cwd: root,
+                sessionId: 'connector',
+                format: 'md',
+                signal,
+              })
+              if (result.code !== 0) throw new Error(UI_TEXT.reportUi.generationFailed)
+              return result.text
             },
           },
-        )
+        })
       } finally {
         await schedules?.close()
       }
@@ -2328,17 +3510,19 @@ async function main(): Promise<number> {
   }
 }
 
-/** The process's exit code is the command's; a crash prints its stack and fails. */
+/** The process's exit code is the command's; a crash prints its failure word and fails. */
 async function run(): Promise<void> {
-  const processResources = resourcesFor(
-    stderrLogger((line) => {
-      writeLine(process.stderr, line)
-    }, 'warn'),
-  )
+  const log = stderrLogger((line) => {
+    writeLine(process.stderr, line)
+  }, 'warn')
+  const processResources = resourcesFor(log)
+  watchSupervisor(process.env, process.platform)
   try {
-    process.exitCode = await main()
+    process.exitCode = await main(processResources)
   } catch (error: unknown) {
-    writeLine(process.stderr, redactWhole(crashTextForLog(error), []))
+    // A crash names its failure word, never its text: raw stacks stay out
+    // of the log.
+    log.error(`Run failed: ${failureForLog(error)}`)
     process.exitCode = EXIT_FAILED
   } finally {
     processResources.dispose()

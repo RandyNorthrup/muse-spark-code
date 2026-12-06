@@ -4,7 +4,7 @@ import { UserRefusalError } from '../shared/refusal'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ContentBlock } from '@agentclientprotocol/sdk'
+import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
 import type { TurnPart } from '../core/agent/agentBackend'
 import { AttachmentStore } from '../core/attachments'
 import type { ToolIo } from '../core/backends/modelapi/tools'
@@ -136,8 +136,9 @@ export class AcpMedia implements AcpMediaPort {
     if (input.name === '' || input.name.length > MEDIA_NAME_MAX_CHARS) throw unknown(info.mediaType)
     if (this.deps.backend !== 'modelApi') throw new MediaRefusal(UI_TEXT.media.museCodeRefusal)
     const model = this.deps.model()
-    if (model.modelId !== this.deps.modelId())
-      throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+    // The session moved to another model while the attach was prepared:
+    // stale, not unknown. The sentence says so and asks for another try.
+    if (model.modelId !== this.deps.modelId()) throw new Error(UI_TEXT.requestStaleRetry)
     const gate = modalityGate(info, model)
     // Audio no model hears goes to Muse Voice where the runtime transcribes it.
     const isTranscribed =
@@ -164,8 +165,8 @@ export class AcpMedia implements AcpMediaPort {
       this.deps.platform,
       this.deps.io,
     )
-    if (!confined.ok) throw new MediaRefusal(UI_TEXT.textFilePrivate)
     if (
+      !confined.ok ||
       [confined.relative, confined.canonical].some(
         (name) => isProtectedPath(name) || isPrivateFileName(name),
       )

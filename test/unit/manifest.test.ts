@@ -230,6 +230,15 @@ describe('package.json manifest', () => {
     expect(retention.enum).toEqual(['in_memory', '24h'])
   })
 
+  it('keeps the prompt-cache ttl a machine choice defaulting to the provider default (RLPROVSYNC)', () => {
+    // A cloned .vscode/settings.json must not raise the person's
+    // cache-write rate from the 30-minute 1.25x to the 12-hour 2.5x.
+    const ttl = manifest.contributes.configuration.properties['museSpark.modelApiPromptCacheTtl']
+    expect(ttl.scope).toBe('machine')
+    expect(ttl.default).toBe('default')
+    expect(ttl.enum).toEqual(['default', '12h'])
+  })
+
   it('keeps the session budget a machine choice, and claims no more than it keeps (M82)', () => {
     // A cloned .vscode/settings.json must not set what is billed.
     const properties = manifest.contributes.configuration.properties as Record<
@@ -328,6 +337,8 @@ describe('package.json manifest', () => {
       'chat',
       // M95 (PLAN.md D74): the step whose command link opens the wizard.
       'ownModel',
+      // M125 lane W: the step that opens the local judge's setup wizard.
+      'judgeSetup',
     ])
     const events = walkthrough?.steps.flatMap((step) => step.completionEvents ?? []) ?? []
     expect(events).toContain(`onView:${CHAT_VIEW_ID}`)
@@ -335,6 +346,7 @@ describe('package.json manifest', () => {
     expect(events).toContain(`onContext:${CONTEXT_KEYS.signedIn}`)
     expect(events).toContain(`onCommand:${COMMAND_IDS.createRulesFile}`)
     expect(events).toContain(`onCommand:${COMMAND_IDS.startWithOwnModel}`)
+    expect(events).toContain(`onCommand:${COMMAND_IDS.setUpLocalJudge}`)
   })
 
   it('binds nothing on Windows that Windows itself takes first (M26)', () => {
@@ -399,9 +411,9 @@ describe('package.json manifest', () => {
       [COMMAND_IDS.schedulePrompt]: CONTEXT_KEYS.scheduleDeliveryCertified,
       [COMMAND_IDS.showSchedules]: CONTEXT_KEYS.scheduleDeliveryCertified,
       [COMMAND_IDS.showScheduleTimeline]: CONTEXT_KEYS.scheduleDeliveryCertified,
-      [COMMAND_IDS.vault]: 'false',
-      [COMMAND_IDS.lockVault]: 'false',
-      [COMMAND_IDS.estimate]: 'false',
+      // The vault and estimator commands stay palette-visible (RLTESTDRIVE
+      // 10, RLTESTDRIVE2 11): hiding them reintroduces the 0.19.0
+      // findability defect, so this map must not name them at all.
     })
     const registered: readonly string[] = Object.values(COMMAND_IDS)
     for (const command of palette.keys()) {
@@ -460,6 +472,8 @@ describe('packaging (M26)', () => {
         'native/darwin/muse-vault-peer-x64',
         'dist/native/darwin/muse-vault-arm64',
         'dist/native/darwin/muse-vault-x64',
+        'native/windows/MuseSparkDeviceStorage.cs',
+        'native/windows/MuseSparkDeviceWorker.cs',
       ]),
     )
     expect(shipped).not.toContain('native/darwin/muse-dictate')
@@ -469,9 +483,19 @@ describe('packaging (M26)', () => {
     // @napi-rs/keyring is a dependency but not a bundled one: the build
     // keeps it external and only the ACP agent ships it, so the extension's
     // notices never list it (scripts/build.mjs).
+    // The @sigstore/* packages are bundled, but only in dist/packsVerify.js,
+    // which ships only in the ACP agent: their licence texts travel in that
+    // package's own notices, generated from the same metafiles at package
+    // time (scripts/third-party-notices.mjs --acp), so the extension's
+    // notices never list them either. The exemption holds only while their
+    // carrier still ships there (docs/certification/cc-notices.md).
+    const ACP_ONLY = new Set(['@sigstore/bundle', '@sigstore/tuf', '@sigstore/verify'])
+    expect(read('scripts', 'lib', 'acpBundles.mjs')).toContain("'packsVerify.js'")
     const notices = read('THIRD_PARTY_NOTICES.txt')
     expect(notices.startsWith('THIRD-PARTY SOFTWARE NOTICES\n')).toBe(true)
-    const bundled = Object.keys(manifest.dependencies).filter((name) => name !== '@napi-rs/keyring')
+    const bundled = Object.keys(manifest.dependencies).filter(
+      (name) => name !== '@napi-rs/keyring' && !ACP_ONLY.has(name),
+    )
     for (const name of [...bundled, 'react', 'zod', '@muse-code/sdk']) {
       expect(notices, name).toContain(`\n${name} (`)
     }
@@ -556,8 +580,11 @@ describe('packaging (M26)', () => {
     expect(reuse).toContain('needs: verify')
     expect(reuse).toContain('actions: read')
     // Rule 2 adds two: the verify job reads other runs, and the build
-    // caller grants what build.yml's first-attempt job asks.
-    expect(count(release, /^ {6}actions: read$/gm)).toBe(7)
+    // caller grants what build.yml's first-attempt job asks. M110-C's
+    // node-image caller grants what node-image.yml's build job asks (its
+    // ACP-artifact download): least privilege, one grant per need
+    // (docs/certification/cc-notices.md).
+    expect(count(release, /^ {6}actions: read$/gm)).toBe(8)
     expect(reuse).toContain('FORCE_REBUILD: ${{ vars.RELEASE_FORCE_REBUILD }}')
     // D140: the reuse job also downloads the two Linux helper builds, so
     // every per-download count moves from four to six.

@@ -33,6 +33,9 @@ export function tierWarning(status: VaultStatus): string {
   // failure never borrows the repair message (only `brokerBlocked` shows it).
   if (status.state === 'unavailable' || status.reason === 'vaultLost') {
     switch (status.reason) {
+      case 'switchedOff': {
+        return UI_TEXT.vault.switchedOff
+      }
       case 'brokerBlocked': {
         return UI_TEXT.vault.brokerBlocked
       }
@@ -356,6 +359,30 @@ export function VaultSection({
           </div>
         </details>
       ))}
+      {/* D241: retired migration slots, each with its own Undo. The key
+          beside the label is technical detail, spliced like item handles. */}
+      {(state.retired ?? []).length > 0 && (
+        <>
+          <h3>{UI_TEXT.vault.retiredEntries}</h3>
+          {(state.retired ?? []).map((entry) => (
+            <div className="vault-actions" key={entry.key}>
+              <span id={`vault-retired-${entry.key}`}>
+                {entry.label} ({entry.key})
+              </span>
+              <button
+                type="button"
+                aria-describedby={`vault-retired-${entry.key}`}
+                disabled={!isUnlocked}
+                onClick={() => {
+                  post({ type: 'vaultUndoRetired', key: entry.key })
+                }}
+              >
+                {UI_TEXT.undoAction}
+              </button>
+            </div>
+          ))}
+        </>
+      )}
       {editingGrant && isUnlocked && (
         <VaultGrantEditor
           items={visibleItems}

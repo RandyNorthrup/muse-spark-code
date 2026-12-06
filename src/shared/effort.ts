@@ -4,17 +4,59 @@
 import {
   EFFORT_LEVELS,
   type EffortLevel,
+  MODEL_API_EFFORT_LEVELS,
   MODEL_EFFORT_LEVELS,
   THINKING_OFF_EFFORT,
   UI_TEXT,
 } from './constants'
+import type { BackendKind } from './protocol'
 
 export function isEffortLevel(value: string): value is EffortLevel {
   return (EFFORT_LEVELS as readonly string[]).includes(value)
 }
 
+/**
+A served catalogue row's tiers (C-M106-3R3): the ordered selectable tiers,
+their display strings, and the row's default, as `model/list` sent them.
+Unknown tiers ride verbatim. Satisfied by the host summary and the
+webview's model row alike.
+*/
+export interface CatalogueTiers {
+  readonly variants?: readonly string[] | 'unknown' | undefined
+  readonly reasoningEffortVariants?:
+    readonly { readonly tier: string; readonly description?: string | undefined }[] | undefined
+  readonly defaultReasoningEffort?: string | undefined
+}
+
 export function effortLabel(effort: EffortLevel): string {
   return UI_TEXT.effortLevels[effort]
+}
+
+/**
+A served model row, as any layer carries it: the controller's cached
+options, the palette context's models, the ACP session's summaries. Every
+admission caller resolves tiers through `servedEffortLevels` below, never
+by reading the static family table directly (RVCM1063D cause 1).
+*/
+export interface ServedEffortRow extends CatalogueTiers {
+  readonly modelId?: string | undefined
+  readonly effortLevels?: readonly EffortLevel[] | undefined
+}
+
+/**
+The tiers a model may be asked for (RVCM1063D cause 1): the served
+catalogue's row for this model id, through `effortLevelsFor`. The dots,
+keyboard stepping, the palette slash command, the conversation
+controller's admission and ACP all call this one function. No caller reads
+`MODEL_EFFORT_LEVELS` itself.
+*/
+export function servedEffortLevels(
+  models: readonly ServedEffortRow[] | undefined,
+  modelId: string | undefined,
+  backend: BackendKind = 'museCode',
+): readonly EffortLevel[] {
+  const row = models?.find((model) => model.modelId === modelId)
+  return effortLevelsFor(modelId, row?.effortLevels, backend, row)
 }
 
 /**
@@ -27,20 +69,52 @@ export function effortForThinking(effort: EffortLevel, isThinkingEnabled: boolea
 }
 
 /**
-The tiers a model serves (verified live per model family, see
+The tiers a model serves on a backend: the served catalogue's tiers, then
+the row's own list, then the table per exact model id (see
 MODEL_EFFORT_LEVELS); the full UI range when the model is unknown or not
-yet reported, so the slider never offers less than the CLI does.
+yet reported, so the slider never offers less than the CLI does. The Model
+API backend offers no `ultra`: it is Muse Code's client-side top tier, and
+the API has no such value.
 */
 export function effortLevelsFor(
   modelId: string | undefined,
   supported?: readonly EffortLevel[],
+  backend: BackendKind = 'museCode',
+  catalogue?: CatalogueTiers,
 ): readonly EffortLevel[] {
-  if (modelId?.includes('/') === true) return supported ?? []
-  if (modelId === undefined) {
-    return EFFORT_LEVELS
+  if (catalogue?.variants !== undefined) {
+    return catalogue.variants === 'unknown' ? [] : catalogue.variants.filter(isEffortLevel)
   }
-  const family = Object.keys(MODEL_EFFORT_LEVELS).find((prefix) => modelId.startsWith(prefix))
-  return family === undefined ? EFFORT_LEVELS : (MODEL_EFFORT_LEVELS[family] ?? EFFORT_LEVELS)
+  if (supported !== undefined) return supported
+  if (modelId?.includes('/') === true) return []
+  if (modelId === undefined) {
+    return backend === 'modelApi' ? MODEL_API_EFFORT_LEVELS : EFFORT_LEVELS
+  }
+  const levels =
+    MODEL_EFFORT_LEVELS[modelId] ??
+    (backend === 'modelApi' ? MODEL_API_EFFORT_LEVELS : EFFORT_LEVELS)
+  return backend === 'modelApi' && levels.includes('ultra')
+    ? levels.filter((level) => level !== 'ultra')
+    : levels
+}
+
+/**
+The tiers a listed model family is verified to serve; undefined where the
+family is unknown, so dispatch refuses only what it knows is unsupported.
+The table is keyed by exact model id (RLSDKMUSE): an exact row wins, and
+otherwise the longest listed id the model extends, so
+`muse-spark-1.3-contributor` never reads `muse-spark-1.3`'s tiers.
+*/
+export function knownEffortTiers(modelId: string): readonly EffortLevel[] | undefined {
+  if (modelId.includes('/')) return undefined
+  const exact = MODEL_EFFORT_LEVELS[modelId]
+  if (exact !== undefined) return exact
+  let family: string | undefined
+  for (const prefix of Object.keys(MODEL_EFFORT_LEVELS)) {
+    if (modelId.startsWith(prefix) && (family === undefined || prefix.length > family.length))
+      family = prefix
+  }
+  return family === undefined ? undefined : MODEL_EFFORT_LEVELS[family]
 }
 
 /** Slider position (0-based) for a tier; -1 when the model does not serve it. */

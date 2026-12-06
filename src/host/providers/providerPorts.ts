@@ -11,6 +11,7 @@
 // Each interface names the plan section that defines its contract, so lane
 // P's merge reconciles names instead of behaviour.
 
+import type { ModelReroute } from '../../core/providers/geminiReroutes'
 import type { CustomCompat } from '../../core/providers/providersFile'
 import type { PresetCard } from '../../shared/modelsPanel'
 
@@ -25,9 +26,38 @@ export interface ModelsPanelSeam {
   readonly tester: KeyTester
   readonly fetcher: ModelFetcher
   readonly exchanger: CodeExchanger | undefined
+  /** The Hugging Face code exchanger; undefined until the app is registered. */
+  readonly huggingfaceExchanger?: CodeExchanger | undefined
   readonly usage: KeyUsageReader | undefined
   readonly pkce: PkceSource
   readonly suggest: SuggestionEngine
+  /**
+  M95c part 6: add or remove a saved provider's custom request headers.
+  It loads with the seam (dist/modelsSubscriptions.js), never with the
+  panel; a seam without it refuses the action in words.
+  */
+  readonly manageHeaders?:
+    ((entry: ProviderEntry, ports: ProviderHeadersPorts) => Promise<void>) | undefined
+}
+
+/** What the header manager asks the editor for: its own pickers and the credential store. */
+export interface ProviderHeadersPorts {
+  readonly pickOne: (
+    items: readonly { readonly label: string; readonly description?: string }[],
+    placeholder: string,
+  ) => Promise<{ readonly label: string; readonly description?: string } | undefined>
+  readonly showInputBox: (options: {
+    readonly title: string
+    readonly prompt: string
+    readonly password: boolean
+    readonly ignoreFocusOut: boolean
+    readonly validateInput: (typed: string) => string | undefined
+  }) => PromiseLike<string | undefined>
+  readonly secrets: {
+    get(key: string): PromiseLike<string | undefined>
+    store(key: string, value: string): PromiseLike<void>
+    delete(key: string): PromiseLike<void>
+  }
 }
 
 /**
@@ -57,6 +87,7 @@ export interface ProviderEntry {
             readonly cachedInput?: number | undefined
             readonly cacheWrite?: number | undefined
             readonly cacheWrite1h?: number | undefined
+            readonly cacheWrite12h?: number | undefined
             readonly request?: number | undefined
             readonly image?: number | undefined
           }
@@ -73,6 +104,8 @@ export interface ProviderEntry {
   readonly numCtx?: Readonly<Record<string, number>> | undefined
   /** An Azure entry's deployment name, sent as the wire `model` (PROVM95). */
   readonly deployment?: string | undefined
+  /** An xAI entry's end-user id, sent as `safety_identifier` (OC5). */
+  readonly safetyIdentifier?: string | undefined
   /** A private-network address the user confirmed once (D74). */
   readonly privateNetwork?: boolean | undefined
 }
@@ -134,6 +167,8 @@ export interface PresetInfo {
   readonly auth: ProviderAuthMode
   /** Where the key comes from, shown in the password box (never a shape check). */
   readonly keyHint: string
+  /** One honest sentence about what the provider keeps, shown where the key is entered. */
+  readonly privacyNote?: string | undefined
   /** The provider's key page (Get a key). */
   readonly keyPage: string
   /** Whether a free check exists, or a one-token request must be asked first. */
@@ -178,6 +213,14 @@ export interface ProviderModelRow {
   readonly cachedPerMillion?: number | undefined
   readonly recommended?: boolean | undefined
   readonly serverless?: boolean | undefined
+  /** The record's lifecycle word where it is not active (PROV-HONEST). */
+  readonly lifecycle?: 'deprecated' | 'retired' | undefined
+  /** The announced shutdown day where one is known. */
+  readonly retiresAt?: string | undefined
+  /** The catalogue calls this model beta. */
+  readonly beta?: boolean | undefined
+  /** Google serves this id with another model, active or future. */
+  readonly reroute?: ModelReroute | undefined
 }
 
 /**
@@ -196,7 +239,7 @@ export interface ModelFetcher {
 
 /** The Test step's answer (D74: the free check, or the one-token cost asked first). */
 export type KeyTestResult =
-  | { readonly kind: 'ok'; readonly models: number }
+  | { readonly kind: 'ok'; readonly models: number; readonly keyUsage?: KeyUsageSnapshot }
   | { readonly kind: 'failed'; readonly detail: string }
   | { readonly kind: 'paid'; readonly cost: string }
 

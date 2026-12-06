@@ -12,9 +12,9 @@
 // `node scripts/check-linux-helper-pins.mjs` verifies the result,
 // including against the uploaded assets.
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isEntryPoint } from './lib/entryPoint.mjs'
 
 const PINS_MODULE = path.join('src', 'shared', 'linuxHelperPins.ts')
 // The full install set per architecture: the binary, whisper, ggml, and
@@ -52,12 +52,18 @@ export const EXPECTED = {
   ],
 }
 
-/** SHA-256 and size of one built helper file; refuses empty files. */
+/** SHA-256 and size of one built helper file; refuses empty files (single-FD, no TOCTOU). */
 export function hashHelperFile(file) {
-  const info = statSync(file)
-  if (!info.isFile() || info.size === 0) throw new Error(`Helper file is missing or empty: ${file}`)
-  const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex')
-  return { bytes: info.size, sha256 }
+  const fd = openSync(file, 'r')
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size === 0)
+      throw new Error(`Helper file is missing or empty: ${file}`)
+    const sha256 = createHash('sha256').update(readFileSync(fd)).digest('hex')
+    return { bytes: info.size, sha256 }
+  } finally {
+    closeSync(fd)
+  }
 }
 
 const ARCHES = ['x64', 'arm64']
@@ -116,10 +122,7 @@ function measure(directory, arch) {
   return measured
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-) {
+if (isEntryPoint(import.meta.url)) {
   try {
     const [x64dir, arm64dir] = process.argv.slice(2)
     if (x64dir === undefined || arm64dir === undefined || process.argv.length !== 4)
@@ -141,6 +144,7 @@ if (
     }
   } catch (error) {
     console.error(error.message)
+    // eslint-disable-next-line unicorn/no-top-level-side-effects -- the main-guard runs this only when the file is the program, never on import; the rule does not prove reachability (PLAN §8, RLF-UNICORN79).
     process.exitCode = 1
   }
 }

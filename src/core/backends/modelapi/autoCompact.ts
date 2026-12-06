@@ -4,12 +4,16 @@ import {
   AUTO_COMPACTION_COOLDOWN_REQUESTS,
   AUTO_COMPACTION_MIN_OCCUPANCY,
   AUTO_COMPACTION_NEAR_WINDOW,
+  COMPACTION_SUMMARY_MAX_TOKENS,
   HANDOFF_OPEN_TODO_STATUSES,
   MODEL_API_CONTEXT_BYTES_PER_TOKEN,
+  OPENAI_CACHE_WRITE_12H_MULTIPLE,
 } from '../../../shared/constants'
 import { Buffer } from 'node:buffer'
 import type { TodoItem } from '../../../shared/agentEvents'
 import type { ModelPricing } from '../../providers/priceCard'
+import type { ModelPolicy } from './modelPolicy'
+import { minOutputTokensForPolicy } from './modelPolicy'
 import type { CreateResponseBody } from './schemas'
 import { requestParts } from './sessionBudget'
 
@@ -33,9 +37,30 @@ export function measureAutoCompactRequest(
   return { contextTokens, removableTokens }
 }
 
+/**
+R2 (Pi v1.4.0, Pi #9512/#9075): the summary request's output budget is the
+selected model's own output limit, clamped so summary input + output fit the
+model's context window. Only a capability record that states no output limit
+keeps the legacy fixed cap; a budget below the provider's minimum is a
+rejected request, so the minimum floors it as the send path always has.
+*/
+export function compactionSummaryBudget(options: {
+  readonly policy: Pick<ModelPolicy, 'output'>
+  readonly windowTokens: number
+  readonly summaryInputTokens: number
+}): number {
+  return Math.max(
+    minOutputTokensForPolicy(options.policy),
+    Math.min(
+      options.policy.output.maxTokens ?? COMPACTION_SUMMARY_MAX_TOKENS,
+      options.windowTokens - options.summaryInputTokens,
+    ),
+  )
+}
+
 export interface AutoCompactModel {
   readonly pricing: ModelPricing
-  readonly cacheDuration?: '5m' | '1h'
+  readonly cacheDuration?: '5m' | '1h' | '12h'
   /** Measured local seconds per token; no invented performance tariff. */
   readonly localTime?: {
     readonly prefill: number
@@ -53,6 +78,10 @@ export interface AutoCompactInput extends AutoCompactModel {
   readonly summaryOutputTokens: number
   readonly summaryRequests: number
   readonly cachedTokens: number
+  /** Provider-recommended or user-configured near-window trigger (defaults to 90% of window). */
+  readonly nearWindowTokens?: number | undefined
+  /** Provider-recommended or user-configured minimum occupancy for cost compaction (defaults to 50% of window). */
+  readonly minOccupancyTokens?: number | undefined
 }
 
 export interface AutoCompactDecision {
@@ -69,14 +98,25 @@ function rates(input: AutoCompactInput, inputTokens: number) {
   if (input.pricing.kind !== 'priced') return
   const { card } = input.pricing
   const tier = card.longContextTier
-  const inputRate = tier !== undefined && inputTokens >= tier.fromTokens ? tier.input : card.input
+  const isLongContext = tier !== undefined && inputTokens >= tier.fromTokens
+  const activeTier = isLongContext ? tier : undefined
+  const inputRate = activeTier?.input ?? card.input
+  const writeRate1h = activeTier?.cacheWrite1h ?? card.cacheWrite1h
+  const writeRate12h =
+    activeTier?.cacheWrite12h ?? card.cacheWrite12h ?? inputRate * OPENAI_CACHE_WRITE_12H_MULTIPLE
+  const baseWriteRate = activeTier?.cacheWrite ?? card.cacheWrite
+  let prefill: number
+  if (input.cacheDuration === '12h') {
+    prefill = writeRate12h
+  } else if (input.cacheDuration === '1h') {
+    prefill = writeRate1h ?? baseWriteRate ?? inputRate
+  } else {
+    prefill = baseWriteRate ?? inputRate
+  }
   return {
-    prefill:
-      (input.cacheDuration === '1h' ? card.cacheWrite1h : undefined) ??
-      card.cacheWrite ??
-      inputRate,
-    read: card.cachedInput ?? inputRate,
-    output: tier !== undefined && inputTokens >= tier.fromTokens ? tier.output : card.output,
+    prefill,
+    read: activeTier?.cachedInput ?? card.cachedInput ?? inputRate,
+    output: activeTier?.output ?? card.output,
   }
 }
 
@@ -98,6 +138,15 @@ export class AutoCompact {
 
   public get carriedDebt(): number {
     return this.debt
+  }
+
+  /** Measured remaining-request horizon from completed registered todos; undefined when unmeasured. */
+  public expectedRemainingRequests(): number | undefined {
+    if (this.samples.length === 0) return undefined
+    const remaining = this.todos.filter((todo) =>
+      HANDOFF_OPEN_TODO_STATUSES.has(todo.status),
+    ).length
+    return (this.samples.reduce((sum, sample) => sum + sample, 0) / this.samples.length) * remaining
   }
 
   public noteSummary(tokens: number): void {
@@ -162,7 +211,10 @@ export class AutoCompact {
       input.removableTokens <= 0
     )
       return undefined
-    const isNear = input.contextTokens >= input.windowTokens * AUTO_COMPACTION_NEAR_WINDOW
+    const nearThreshold = input.nearWindowTokens ?? input.windowTokens * AUTO_COMPACTION_NEAR_WINDOW
+    const minThreshold =
+      input.minOccupancyTokens ?? input.windowTokens * AUTO_COMPACTION_MIN_OCCUPANCY
+    const isNear = input.contextTokens >= nearThreshold
     const savingTokens = Math.max(0, input.removableTokens - input.summaryTokens)
     // The write premium applies to the context AFTER archive replacement.
     const writtenTokens = Math.max(0, input.contextTokens - savingTokens)
@@ -191,20 +243,14 @@ export class AutoCompact {
     const saving = savingTokens * read
     const breakEvenRequests =
       saving + this.saving > 0 ? (this.debt + newDebt) / (saving + this.saving) : Infinity
-    const remaining = this.todos.filter((todo) =>
-      HANDOFF_OPEN_TODO_STATUSES.has(todo.status),
-    ).length
-    const horizon =
-      this.samples.length === 0
-        ? 0
-        : (this.samples.reduce((sum, sample) => sum + sample, 0) / this.samples.length) * remaining
+    const horizon = this.expectedRemainingRequests() ?? 0
     if (
       !isOverflow &&
       !isNear &&
       (!hasTransition ||
         !hasValidRates ||
         this.requests < AUTO_COMPACTION_COOLDOWN_REQUESTS ||
-        input.contextTokens < input.windowTokens * AUTO_COMPACTION_MIN_OCCUPANCY ||
+        input.contextTokens < minThreshold ||
         savingTokens <= 0 ||
         breakEvenRequests > horizon)
     )

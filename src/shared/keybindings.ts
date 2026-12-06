@@ -4,6 +4,11 @@ import type { ReferenceText } from './featureCatalog'
 
 interface KeyGesture {
   readonly key: string
+  /**
+  Match `event.code` instead of `event.key` (M88): macOS's Option
+  characters would change `key` (Option+B is `∫`), but never the code.
+  */
+  readonly code?: string
   readonly printable?: boolean
   readonly shift?: boolean
   readonly alt?: boolean
@@ -23,6 +28,16 @@ const DIRECTION_KEYS = {
 } as const satisfies Readonly<Record<string, KeyBinding>>
 
 export const WEBVIEW_KEYBINDINGS = {
+  'team.pool': {
+    previous: {
+      keys: [{ key: 'ArrowUp', alt: true, primary: false, shift: false }],
+      text: { ui: 'referenceTeamPoolKeys' },
+    },
+    next: {
+      keys: [{ key: 'ArrowDown', alt: true, primary: false, shift: false }],
+      text: { ui: 'referenceTeamPoolKeys' },
+    },
+  },
   'team.tree': {
     next: { keys: [{ key: 'ArrowDown' }], text: { ui: 'teamTreeKeyboardHint' } },
     previous: { keys: [{ key: 'ArrowUp' }], text: { ui: 'teamTreeKeyboardHint' } },
@@ -105,6 +120,12 @@ export const WEBVIEW_KEYBINDINGS = {
   'history.archive': {
     archive: { keys: [{ key: 'Delete' }], text: { ui: 'referenceArchiveKeys' } },
   },
+  // Alt+B toggles the highlighted row's bookmark from History's search box
+  // (M88, PLAN.md D67): matched on `code`, free in VS Code's default keymap
+  // on Windows, macOS and Linux (docs/certification/rlm88.md).
+  'history.bookmark': {
+    toggle: { keys: [{ key: 'b', code: 'KeyB', alt: true }], text: { ui: 'bookmarkAdd' } },
+  },
   palette: {
     next: { keys: [{ key: 'ArrowDown' }], text: { ui: 'referencePaletteKeys' } },
     previous: { keys: [{ key: 'ArrowUp' }], text: { ui: 'referencePaletteKeys' } },
@@ -164,10 +185,161 @@ export const WEBVIEW_KEYBINDINGS = {
   elicitation: { close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceElicitationKeys' } } },
   'deferred.close': { close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceModalKeys' } } },
   'bestOfN.close': { close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceModalKeys' } } },
+  'devices.unlink': { close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceModalKeys' } } },
+  'node.tree': {
+    next: { keys: [{ key: 'ArrowDown' }], text: { ui: 'referenceNodeTreeKeys' } },
+    previous: { keys: [{ key: 'ArrowUp' }], text: { ui: 'referenceNodeTreeKeys' } },
+    first: { keys: [{ key: 'Home' }], text: { ui: 'referenceNodeTreeKeys' } },
+    last: { keys: [{ key: 'End' }], text: { ui: 'referenceNodeTreeKeys' } },
+    accept: { keys: [{ key: 'Enter' }, { key: ' ' }], text: { ui: 'referenceNodeTreeKeys' } },
+    expand: { keys: [{ key: 'ArrowRight' }], text: { ui: 'referenceNodeTreeKeys' } },
+    collapse: { keys: [{ key: 'ArrowLeft' }], text: { ui: 'referenceNodeTreeKeys' } },
+  },
+  'node.editor': {
+    save: {
+      keys: [{ key: 's', primary: true, shift: false }],
+      text: { ui: 'referenceNodeEditorKeys' },
+    },
+  },
+  // Muse Desktop (M111, D91.12) lane WB: the workbench's own chord table
+  // lives in shared/desktop/keybindings.ts; these two contexts cover the
+  // workbench's text inputs so no handler owns a key literal.
+  'desktop.quickOpen': {
+    accept: { keys: [{ key: 'Enter' }], text: { ui: 'referenceMenuKeys' } },
+    close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceMenuKeys' } },
+  },
+  // Muse Desktop (M111, D91.13) lane BP: the bottom panel's widgets. The
+  // workbench's global chords live in shared/desktop/keybindings.ts; these
+  // contexts cover the panel's own keys so no handler owns a key literal.
+  'desktop.terminalSearch': {
+    next: {
+      keys: [{ key: 'Enter', shift: false }],
+      text: { ui: 'referenceDesktopTerminalSearchKeys' },
+    },
+    previous: {
+      keys: [{ key: 'Enter', shift: true }],
+      text: { ui: 'referenceDesktopTerminalSearchKeys' },
+    },
+    close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceDesktopTerminalSearchKeys' } },
+  },
+  'desktop.problems': {
+    open: { keys: [{ key: 'Enter' }, { key: ' ' }], text: { ui: 'referenceDesktopProblemsKeys' } },
+    next: { keys: [{ key: 'ArrowDown' }], text: { ui: 'referenceDesktopProblemsKeys' } },
+    previous: { keys: [{ key: 'ArrowUp' }], text: { ui: 'referenceDesktopProblemsKeys' } },
+    first: { keys: [{ key: 'Home' }], text: { ui: 'referenceDesktopProblemsKeys' } },
+    last: { keys: [{ key: 'End' }], text: { ui: 'referenceDesktopProblemsKeys' } },
+  },
+  'desktop.panelTabs': {
+    next: {
+      keys: [
+        { key: 'ArrowRight', primary: false },
+        { key: 'ArrowDown', primary: false },
+      ],
+      text: { ui: 'referenceDesktopPanelTabsKeys' },
+    },
+    previous: {
+      keys: [
+        { key: 'ArrowUp', primary: false },
+        { key: 'ArrowLeft', primary: false },
+      ],
+      text: { ui: 'referenceDesktopPanelTabsKeys' },
+    },
+    first: { keys: [{ key: 'Home' }], text: { ui: 'referenceDesktopPanelTabsKeys' } },
+    last: { keys: [{ key: 'End' }], text: { ui: 'referenceDesktopPanelTabsKeys' } },
+    moveUp: {
+      keys: [{ key: 'ArrowUp', primary: true }],
+      text: { ui: 'referenceDesktopPanelTabsKeys' },
+    },
+    moveDown: {
+      keys: [{ key: 'ArrowDown', primary: true }],
+      text: { ui: 'referenceDesktopPanelTabsKeys' },
+    },
+  },
+  'desktop.panelResize': {
+    increase: { keys: [{ key: 'ArrowUp' }], text: { ui: 'referenceDesktopResizeKeys' } },
+    decrease: { keys: [{ key: 'ArrowDown' }], text: { ui: 'referenceDesktopResizeKeys' } },
+    wider: { keys: [{ key: 'ArrowRight' }], text: { ui: 'referenceDesktopResizeKeys' } },
+    narrower: { keys: [{ key: 'ArrowLeft' }], text: { ui: 'referenceDesktopResizeKeys' } },
+    first: { keys: [{ key: 'Home' }], text: { ui: 'referenceDesktopResizeKeys' } },
+    last: { keys: [{ key: 'End' }], text: { ui: 'referenceDesktopResizeKeys' } },
+  },
+  // M111 lane ED: the shared editor group's tab strip and group keys
+  // (D91.13 reserves primary+1..9 for the editor groups).
+  'editor.group': {
+    next: { keys: [{ key: 'ArrowRight' }], text: { ui: 'referenceEditorGroupKeys' } },
+    previous: { keys: [{ key: 'ArrowLeft' }], text: { ui: 'referenceEditorGroupKeys' } },
+    first: { keys: [{ key: 'Home' }], text: { ui: 'referenceEditorGroupKeys' } },
+    last: { keys: [{ key: 'End' }], text: { ui: 'referenceEditorGroupKeys' } },
+    accept: {
+      keys: [{ key: 'Enter' }, { key: ' ' }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceEditorGroupKeys' } },
+    closeTab: { keys: [{ key: 'Delete' }], text: { ui: 'referenceEditorGroupKeys' } },
+    cycleNext: {
+      keys: [{ key: 'PageDown', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    cyclePrevious: {
+      keys: [{ key: 'PageUp', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group1: {
+      keys: [{ key: '1', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group2: {
+      keys: [{ key: '2', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group3: {
+      keys: [{ key: '3', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group4: {
+      keys: [{ key: '4', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group5: {
+      keys: [{ key: '5', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group6: {
+      keys: [{ key: '6', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group7: {
+      keys: [{ key: '7', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group8: {
+      keys: [{ key: '8', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+    group9: {
+      keys: [{ key: '9', primary: true, alt: false }],
+      text: { ui: 'referenceEditorGroupKeys' },
+    },
+  },
+  // M111 lane ST1: the settings app's page list and its confirmation dialog.
+  'settings.nav': {
+    next: { keys: [{ key: 'ArrowDown' }], text: { ui: 'referenceSettingsKeys' } },
+    previous: { keys: [{ key: 'ArrowUp' }], text: { ui: 'referenceSettingsKeys' } },
+    first: { keys: [{ key: 'Home' }], text: { ui: 'referenceSettingsKeys' } },
+    last: { keys: [{ key: 'End' }], text: { ui: 'referenceSettingsKeys' } },
+    accept: {
+      keys: [{ key: 'Enter' }, { key: ' ' }],
+      text: { ui: 'referenceSettingsKeys' },
+    },
+  },
+  'settings.dialog': {
+    close: { keys: [{ key: 'Escape' }], text: { ui: 'referenceSettingsKeys' } },
+  },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, KeyBinding>>>>
 
 interface KeyEvent {
   readonly key: string
+  readonly code?: string
   readonly shiftKey: boolean
   readonly altKey: boolean
   readonly ctrlKey: boolean
@@ -178,6 +350,21 @@ function isAction<C extends keyof typeof WEBVIEW_KEYBINDINGS>(
   action: string,
 ): action is string & keyof (typeof WEBVIEW_KEYBINDINGS)[C] {
   return Object.hasOwn(WEBVIEW_KEYBINDINGS[context], action)
+}
+
+/** A gesture's key or code against the event; a code never reads `key`. */
+function isGestureMatched(gesture: KeyGesture, event: KeyEvent): boolean {
+  switch (true) {
+    case gesture.code !== undefined: {
+      return event.code === gesture.code
+    }
+    case gesture.printable === true: {
+      return event.key.length === 1
+    }
+    default: {
+      return gesture.key.toLowerCase() === event.key.toLowerCase()
+    }
+  }
 }
 /** Resolve one gesture in its own handler context. No handler owns key literals. */
 export function webviewKey<C extends keyof typeof WEBVIEW_KEYBINDINGS>(
@@ -192,9 +379,7 @@ export function webviewKey<C extends keyof typeof WEBVIEW_KEYBINDINGS>(
       (binding.when === undefined || settings?.[binding.when.setting] === binding.when.value) &&
       binding.keys.some(
         (key) =>
-          (key.printable === true
-            ? event.key.length === 1
-            : key.key.toLowerCase() === event.key.toLowerCase()) &&
+          isGestureMatched(key, event) &&
           (key.phase ?? 'down') === phase &&
           (key.shift === undefined || key.shift === event.shiftKey) &&
           (key.alt === undefined || key.alt === event.altKey) &&
@@ -222,7 +407,7 @@ export function referenceKeyboardActions() {
               const name = key.key.length === 1 ? key.key.toUpperCase() : key.key
               return key.primary === true
                 ? `Ctrl+${name} / Cmd+${name}`
-                : `${key.shift === true ? 'Shift+' : ''}${key.key === ' ' ? 'Space' : key.key}`
+                : `${key.alt === true ? 'Alt+' : ''}${key.shift === true ? 'Shift+' : ''}${key.key === ' ' ? 'Space' : name}`
             }),
         ),
       ].join(' / '),

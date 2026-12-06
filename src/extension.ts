@@ -1,4 +1,3 @@
-import { SpendLedgerError } from './core/paid/spendLedgerError'
 import {
   checkScheduleOwnCap,
   paidExtraAdmission,
@@ -6,21 +5,32 @@ import {
 } from './core/paid/spendClaim'
 import { scheduleWindowWorkspace } from './host/schedules/schedulesBridge'
 import type { ScheduleEditorDeliveryPorts } from './host/schedules/deliveryBinding'
+import { createScheduleTeamBoards } from './host/schedules/scheduleTeamBoards'
 import type { BackendSession } from './host/schedules/backgroundTarget'
 import type { StartSessionOptions } from './core/agent/agentBackend'
 import type { ScheduleV2 } from './shared/scheduleV2'
 import { isChildTurn } from './shared/agentEvents'
 import { unlessAborted } from './core/timeouts'
+import { formatDate } from './shared/l10n/text'
+import { runtimeAccountsLoader } from './runtime/providers/accountsBundle'
 import {
+  ACCOUNT_REQUEST_CERTIFICATION,
+  MUSE_DISABLE_SANDBOX_ARG,
+  MUSE_SANDBOX_NETWORK_ARG,
+  RUNTIME_ACCOUNTS_BUNDLE_FILE,
+} from './shared/constants'
+import {
+  ACCOUNT_DEFAULT_ID,
+  ACCOUNT_PAID_STORE,
   PAID_APPROVAL_ORDER_DIRECTORY,
   LEGAL_EXPLANATION_BUNDLE_FILE,
   REFERENCE_BUNDLE_FILE,
   VAULT_BUNDLE_FILE,
   PROVIDER_SECRET_PREFIX,
+  SECRET_KEYS,
   PROVIDERS_CONFIG_DIR_NAME,
   PROVIDERS_FILE_NAME,
   LEGAL_REGISTRY_NOTICE_KEY,
-  BACKEND_SETTING,
   BYPASS_SETTING,
   CLI_PROCESS_SETTINGS,
   HTTP_POSTURE_SETTINGS,
@@ -29,7 +39,6 @@ import {
   POSIX_TERMINAL_SHELL,
   TERMINAL_ENV_KEYS,
   TERMINAL_ENV_SECTION,
-  HAS_APPROVAL_UI,
   CHAT_PANEL_VIEW_TYPE,
   CHAT_VIEW_ID,
   COMMAND_IDS,
@@ -38,6 +47,7 @@ import {
   OPTIONAL_RUNTIME_AVAILABILITY,
   CONTEXT_KEYS,
   DEFAULT_MODEL_ID,
+  CONTRIBUTOR_MODEL_SUFFIX,
   EXTENSION_NAME,
   EXTENSION_QUALIFIED_ID,
   DICTATION_HELPER_DIR,
@@ -48,10 +58,16 @@ import {
   MODEL_API_STATUS_READ_TIMEOUT_MS,
   REVIEW_BUNDLE_FILE,
   PLAN_MARKDOWN_BUNDLE_FILE,
+  TEAM_HTTP_BRIDGE_BUNDLE_FILE,
   AGENT_IMPORT_BUNDLE_FILE,
   CONVERSATION_GIT_BUNDLE_FILE,
   CONVERSATION_BUNDLE_FILE,
   BUNDLED_SKILLS_BUNDLE_FILE,
+  ESTIMATE_PRICES_BUNDLE_FILE,
+  ESTIMATE_FLEET_BUNDLE_FILE,
+  ESTIMATE_HISTORY_BUNDLE_FILE,
+  ESTIMATE_PRICE_CATALOG_URLS,
+  ESTIMATE_PRICE_MAX_AGE_MS,
   ESTIMATOR_BUNDLE_FILE,
   PLAN_SNAPSHOT_BUNDLE_FILE,
   BUNDLED_SKILLS_SETTING,
@@ -62,8 +78,6 @@ import {
   GITHUB_AUTH_PROVIDER,
   GITHUB_AUTH_SCOPES,
   CHECKPOINT_STORE_BUNDLE_FILE,
-  BROWSER_CHECK_BUNDLE_FILE,
-  BROWSER_RUNTIME_BUNDLE_FILE,
   CODE_INTEL_BUNDLE_FILE,
   MODELS_PANEL_BUNDLE_FILE,
   MODELS_SUBSCRIPTIONS_BUNDLE_FILE,
@@ -77,6 +91,8 @@ import {
   MUSE_CODE_BUNDLE_FILE,
   MUSE_CODE_REVIEWER_BUNDLE_FILE,
   JUDGE_BUNDLE_FILE,
+  JUDGE_P2_BUNDLE_FILE,
+  JUDGE_EVIDENCE_DIRNAME,
   AUTH_BUNDLE_FILE,
   PAID_BUNDLE_FILE,
   MUSE_CODE_REVIEWER_DIR,
@@ -84,6 +100,7 @@ import {
   MODEL_API_SCHEDULES_DIR,
   MODEL_API_UPLOADS_DIR,
   MEDIA_PRIVATE_ROOT_DIR,
+  MCP_ERA_VERDICTS_DIR,
   CHECKPOINTS_DIR,
   TURN_CHECKPOINTS_SETTING,
   MODEL_API_SESSIONS_DIR,
@@ -96,6 +113,7 @@ import {
   GLOBAL_STATE_KEYS,
   MACOS_KEYCHAIN_LOOKUP_ARGS,
   MACOS_KEYCHAIN_LOOKUP_TIMEOUT_MS,
+  BYTES_PER_MIB,
   MACOS_SECURITY_TOOL,
   MENTION_INDEX_LIMIT,
   MENTION_INDEX_TTL_MS,
@@ -105,51 +123,75 @@ import {
   MUSE_INIT_ARGS,
   MUSE_INIT_TIMEOUT_MS,
   MUSE_INSTALL_COMMANDS,
+  MAKER_HOST_BUNDLE_FILE,
   RULES_FILE_BUNDLE_FILE,
   NATIVE_GIT_BUNDLE_FILE,
   OUTPUT_DOCUMENT_SCHEME,
   PRODUCT_NAME,
+  type PromptCacheTtl,
   PROMPT_BUNDLE_FILE,
   PROMPT_COMMAND_IDS,
   PROMPT_SYNC_SETTING,
   SANDBOX_NETWORK_DENIED,
   SANDBOX_NETWORK_SETTING,
   PAGE_WORKER_FILE,
+  PLAYBOOK_WINDOW_BUNDLE_FILE,
   SEARCH_WORKER_FILE,
   SETTINGS_SECTION,
   SHELL_SANDBOX_SETTING,
   REPORT_ERROR_CODES,
   REPORT_EXIT_CODE,
+  REPORT_SURFACE_READY_TIMEOUT_MS,
   UI_TEXT,
+  TEAM_SWITCH_SETTING,
   VSCODE_COMMANDS,
-  WALKTHROUGH_QUALIFIED_ID,
   WINDOWS_POWERSHELL_TERMINAL_PATH,
   WORKSPACE_STATE_KEYS,
   TAB_CONTEXT_FILES,
+  DEVELOPER_COMMAND_ID,
 } from './shared/constants'
+import {
+  BROWSER_CHECK_BUNDLE_FILE,
+  BROWSER_RUNTIME_BUNDLE_FILE,
+} from './shared/browserCheckConstants'
 import { Usd, sumUsd, type UsdAmount } from './shared/usd'
+import { epochNow, toEpochMs } from './shared/epochMs'
 
 import {
+  checkTeamAvailability,
+  isSameTeamModelId,
+  type TeamAvailabilityCandidate,
+} from './shared/teamAvailability'
+import {
   createUsageRecording,
+  currentOwnedLimitSnapshots,
   isUsageWriterBundle,
   type UsageRecording,
 } from './core/usage/recording'
 import { isCodedError } from './core/workspaceRoot'
-import type { createPromptHost } from './host/prompts/promptEntry'
+import type { PlaybookSource } from './host/playbook/playbookAnswer'
+import {
+  hasWindowPlaybook,
+  playbookPanelChannel,
+  playbookWindowLoader,
+} from './host/playbook/playbookBundle'
+import type { PlaybookWindowBundle } from './host/playbook/playbookEntry'
+import type { createPromptHost } from './host/vscode/prompts/promptEntry'
 
-import type { ReportPanel } from './host/reporting/reportPanel'
+import type { ReportPanel } from './host/vscode/reporting/reportPanel'
 
 // Extension host entry point. Kept to registration and adapter wiring; the
 // behaviour lives in src/host (VS Code adapters) and src/core (pure logic).
 
 import { createHash } from 'node:crypto'
-import type { UsagePanel } from './host/usage/usagePanel'
+import { TeamHostBinding, isTeamSwitchOn } from './host/teamHostBinding'
+import type { UsagePanel } from './host/vscode/usage/usagePanel'
 import path from 'node:path'
 import * as vscode from 'vscode'
+import { createHardwareContexts } from './core/maker/hardwareContext'
 import * as z from 'zod/mini'
 import type { AgentHost, BackendKind } from './core/agent/agentBackend'
 
-import type { EditedFile } from './core/verify/diagnosticsReport'
 import {
   bundledSkillSourcesRoot,
   bundledSkillsPackageRoot,
@@ -165,13 +207,19 @@ import {
   resolveAgainstRoot,
   rootRelativePath,
 } from './core/workspaceRoot'
+import { SubscriptionCredential } from './host/auth/subscriptionCredential'
+import { SubscriptionKeySource } from './core/backends/modelapi/subscriptionKey'
 import type { QuestionStore } from './shared/questions'
+import type { TeamSettingCapabilities } from './core/team/modelSettings'
+import type { KeyUsageSnapshot } from './host/providers/providerPorts'
 import {
   museSettingsPath,
+  readContributorMode,
   readDelegationMode,
   readWorkflowTriggerMode,
 } from './host/backend/museSettings'
 import type { CreateRulesFileDeps } from './host/commands/createRulesFile'
+import { createDeferredVerifyEditor } from './host/editor/verifyEditorBundle'
 import type {
   ConversationController,
   ConversationReports,
@@ -188,11 +236,8 @@ import {
   TAB_SNOOZE_STATE_KEY,
   type TabFilesExclude,
   createTabActivation,
-  createTabConsent,
-  tabPriceFingerprint,
-  tabTextChangeEvent,
   deferredRefresh,
-} from './host/tab/tabBundle'
+} from './host/vscode/tab/tabBundle'
 import {
   bundledSkillsLoader,
   createBundledSkillsOffer,
@@ -210,6 +255,10 @@ import {
   loadResourceWindow,
   onResourceWindow,
 } from './core/resources/admission'
+import { createReadingHolder } from './core/orchestration/playbook/readingHolder'
+import type { TeamPlaybookCiState } from './core/team/teamPlaybookBoard'
+import type { TeamPlaybookPort } from './core/team/teamHostService'
+import type { ResourceStatus } from './shared/resources'
 import {
   createCheckpointPort,
   finishCheckpointTurn,
@@ -220,13 +269,12 @@ import {
 } from './host/checkpoints/checkpointHost'
 import type * as RecorderBundle from './host/support/recorderEntry'
 import {
-  changedSettingNames,
-  extensionReportFacts,
   manifestSettingNames,
+  readExtensionReportFacts,
   reportScrubContext,
 } from './host/support/reportFacts'
 import type { ChatSurface } from './host/views/chatSurface'
-import type { WebviewHostContext } from './host/views/webviewSetup'
+import type { WebviewHostContext } from './host/vscode/views/webviewSetup'
 import type { WebviewBundleResolution } from './host/views/webviewBundle'
 import { withFailureDocument } from './host/views/webviewBundle'
 import { tryResolveWebviewBundleDir } from './host/views/webviewBundleRoot'
@@ -235,13 +283,14 @@ import {
   providerCredentials,
   recoverProviderRemovals,
 } from './host/models/modelsPanelBundle'
-import type { ModelsPanelFeatures } from './host/models/modelsPanelEntry'
-import type { createPaidDailyBudget } from './host/paid/paidDailyBudget'
+import type { ModelsPanelFeatures } from './host/vscode/models/modelsPanelEntry'
+import type { createPaidDailyBudget } from './host/vscode/paid/paidDailyBudget'
 
 import type { AccountFacts } from './shared/usage'
 import { terminalEnvironment } from './core/backends/musecode/launch'
 import { environmentValue, windowsPowerShellEnvironment } from './core/execGuard'
 import {
+  createHardwareStopRunner,
   createToolIo,
   runResourceCommand as runProcess,
   readPickedFile,
@@ -253,22 +302,44 @@ import { hookEnvironment } from './core/execGuard'
 import { processGitLocator, processGitProcess, processGitRunner } from './host/git'
 import { NO_WORKSPACE } from './core/executables'
 import { createSchedulesBridge, registerScheduleCommands } from './host/schedules/schedulesBridge'
+import {
+  admitMuseCodeOnce,
+  museCodeSignInOf,
+  type MuseCodeBindingPorts,
+  type MuseCodeSeen,
+} from './host/schedules/museCodeBinding'
+import { voiceOnceOutcome } from './host/schedules/onceOutcome'
 import { notify } from './core/events/notify'
 import { agentDataFolder, workspaceKey } from './runtime/dataFolder'
-import { requireFile } from './host/lazyBundle'
+import { namedBundleLoader, requireFile } from './host/lazyBundle'
 import { isJudgeEngineOn } from './core/judge/engine'
 import { promptBundleLoader } from './host/prompts/promptBundle'
+import { BookmarkStore } from './core/prompts/bookmarkStore'
+import { SequenceStore } from './core/prompts/sequenceStore'
 import { judgeWindowPort } from './host/judge/judgeBundle'
+import {
+  createJudgeSetupStatusItem,
+  openJudgeSetupPanel,
+  type JudgeSetupPanel,
+  type JudgeSetupSectionPort,
+} from './host/vscode/judgeSetup/judgeSetupPanel'
+import {
+  judgeSetupPanelPaths,
+  isJudgeSetupDeferred,
+  readJudgeSetupState,
+  didRemoveJudgeSetupInstall,
+} from './host/judgeSetup/judgeSetupState'
 import { createLegalFixApplier, legalFixFileEdits } from './host/legalFixApplier'
 import { legalScanResultSchema, type LegalScanRunner } from './shared/legal'
 import { isReferenceRequest, referenceLoader } from './host/referenceLoader'
+import type { DeveloperOptions } from './core/developer/developerOptions'
+import type { DeveloperSnapshot } from './shared/developerOptions'
 import { reportingCheckJournal } from './host/reporting/reportCheckBundle'
 import { reportPanelLoader } from './host/reporting/reportPanelBundle'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir, hostname, userInfo } from 'node:os'
+import { availableParallelism, homedir, hostname, userInfo } from 'node:os'
 import { usagePanelLoader, isUsageBudgetBundle } from './host/usage/usagePanelBundle'
 import { confineWorkspacePath, resolveWorkspacePath } from './core/workspacePath'
-import { isProtectedPath } from './core/protectedPaths'
 import { readBackendChoice } from './core/backendSelection'
 import { personalAgentsRoot } from './core/context/customAgents'
 import { memoryDataRoot } from './core/memory/memoryLocation'
@@ -281,7 +352,11 @@ import { keychainItemPresence } from './core/backends/musecode/credentialFile'
 import { AccountHosts, connectAccountSession } from './host/auth/accountHost'
 import { CliAccount, isCliSignedIn } from './host/auth/cliAccount'
 import { runDeviceSignIn } from './host/auth/deviceSignIn'
-import { isValidModelApiKey } from './host/auth/credentialStore'
+import {
+  createSingleFlightSecretStore,
+  isValidModelApiKey,
+  watchSecretChanges,
+} from './host/auth/credentialStore'
 import type { DamagedChoiceNotice } from './runtime/resources/history'
 import { ModelApiBackendManager } from './host/backend/modelApiBackendManager'
 import {
@@ -302,9 +377,7 @@ import { systemPath } from './host/backend/memoryIo'
 import { type ShellJobDeps, shellJobAssembly } from './host/backend/shellJob'
 import { pluginContainment } from './host/backend/pluginContainment'
 import { EditorContextTracker } from './host/editor/editorContextTracker'
-import { createRevertIo } from './host/editor/revertIo'
-import { createVerifyEditor } from './host/editor/verifyEditor'
-import { verifyGuidance } from './core/verify/checkCommands'
+import { vscodeReviewPorts } from './host/vscode/editor/reviewPorts'
 import { IdeMcpServer } from './host/ide/ideMcpServer'
 import { loadRulesFileBundle } from './host/commands/rulesFileBundle'
 import { insertMentionReference } from './host/commands/insertMention'
@@ -312,21 +385,22 @@ import { openMuseTerminal, type TerminalLaunchOptions } from './host/commands/op
 import { toggleInputFocus } from './host/commands/focusInput'
 import { toggleFocusView } from './host/commands/toggleFocusView'
 import { conversationLoader } from './host/conversation/conversationBundle'
+import { questionsDeferAfterSeconds } from './host/vscode/questions/questionStore'
+import { composeConversationDeps } from './host/compose/conversationDeps'
 import { restartConversationBackends } from './host/conversation/conversationBackends'
 import { BackgroundNotifier } from './host/conversation/turnNotifications'
-import { vscodeBackgroundNoticeDeps } from './host/conversation/vscodeBackgroundNotices'
+import { vscodeBackgroundNoticeDeps } from './host/vscode/conversation/vscodeBackgroundNotices'
 import { canonicalPath } from './host/canonicalPath'
-import { loadToolImage } from './core/toolImages'
 import { modelApiClientLoader } from './host/backend/modelApiBundle'
 import { ideImageTools } from './host/ide/imageTools'
 import { ideWebFetchTools, isIdeWebFetchOffered, oneQuestionPerUrl } from './host/ide/webFetchTool'
-import { isWebFetchAllowed } from './host/web/webFetchConfirm'
+import { isWebFetchAllowed } from './host/vscode/web/webFetchConfirm'
 import { pageConverter } from './host/web/pageConverter'
 import { lazyPageUrlCheck, lazyWebFetcher, webFetchLoader } from './host/web/webFetchBundle'
 import { BrowserChecks } from './host/browser/browserChecks'
-import { isBrowserCheckAllowed } from './host/browser/browserCheckConfirm'
-import { downloadBrowserRuntime } from './host/browser/runtimeCommand'
-import { runtimeConsent } from './host/browser/runtimeConsent'
+import { isBrowserCheckAllowed, browserDevOrigins } from './host/vscode/browser/browserCheckConfirm'
+import { downloadBrowserRuntime } from './host/vscode/browser/runtimeCommand'
+import { runtimeConsent } from './host/vscode/browser/runtimeConsent'
 import { ideBrowserCheckTools } from './host/ide/browserCheckTool'
 import { type BrowserCheckHost, browserScopeKey } from './core/browser/browserTool'
 import { ideCodeIntelTools } from './host/ide/codeIntelTools'
@@ -334,34 +408,51 @@ import { codeIntelLoader } from './host/ide/codeIntelBundle'
 import { ideLegalScanTools, isIdeLegalScanOffered } from './host/ide/legalScanTool'
 
 import { fill as fillLegalNotice, fill, formatBytes, plural, uiLocale } from './shared/l10n/text'
+import { formatUsd } from './shared/l10n/exactUsd'
+import { createTabStatusItem } from './host/vscode/tab/tabStatusItem'
 import { legalFixLoader, legalScanLoader, legalExplanationLoader } from './host/ide/legalScanBundle'
-import { vscodeLanguageServices } from './host/codeIntel/languageServices'
-import { usablePaidFeatures } from './shared/paid'
+import { vscodeLanguageServices } from './host/vscode/codeIntel/languageServices'
+import { paidFeaturePrice } from './shared/paid'
 import { agentImportLoader } from './host/agentImportBundle'
-import { createCliFeatures } from './host/cliFeatures'
+import { createCliFeatures } from './host/vscode/cliFeatures'
 import { hasIgnoreFile } from './host/tab/tabIgnoreFile'
 import { hasClaimedVersion, createWhatsNew } from './host/whatsNew/whatsNew'
-import { createSessionTransferFiles } from './host/conversation/transferDialogs'
-import { createWorktreeFeatures } from './host/worktreeFeatures'
+import { createSessionTransferFiles } from './host/vscode/conversation/transferDialogs'
+import { createWorktreeFeatures } from './host/vscode/worktreeFeatures'
 import { heldWorktreesRoot, holdFor } from './core/worktreeConversations'
 import { WindowHold, WorktreeRegistry } from './host/git/worktreeRegistry'
 import { lazyReview } from './host/review/reviewBundle'
-import { lazyEstimator } from './host/estimator/estimatorBundle'
-import { estimatorSourcePorts } from './host/estimator/localFleet'
+import {
+  lazyEstimator,
+  type EstimatorRun,
+  type EstimatorSourcePorts,
+} from './host/estimator/estimatorBundle'
+import type * as EstimateFleetEntry from './host/estimator/estimateFleetEntry'
+import { estimateHistoryDirectory } from './host/estimator/historyDirectory'
+import type { FileHistoryPorts } from './host/estimator/historyStore'
+import { lazyHistoryPorts } from './host/estimator/historyBundle'
+import { estimatorNetworkPolicy, lazyPriceCatalog } from './host/estimator/priceCatalogBundle'
 import { planSnapshotLoader } from './host/estimator/planSnapshotBundle'
-import { PendingPrompts, type BoardSession } from './core/sessionBoard'
+import { createProviderGenerationTracker } from './host/auth/providerGeneration'
+import { PendingPrompts } from './core/sessionBoard'
 import { BestOfNCoordinator } from './core/bestOfN/bestOfNCoordinator'
-import { createMemoryFeatures } from './host/memoryFeatures'
+import { createMemoryFeatures } from './host/vscode/memoryFeatures'
 import { createPlanFiles, createPlanIo } from './host/planFeatures'
 import { planMarkdownLoader } from './host/planMarkdownBundle'
 import { extensionHooksBundle, type ExtensionHooksModule } from './host/extensionHooksBundle'
-import { showPickOne } from './host/quickPick'
+import { showPickOne } from './host/vscode/quickPick'
+import { warnResourceUnavailable } from './shared/resourceCause'
 import { createResourceWindow } from './host/resources/resourceWindow'
 import { checkpointStoreLoader } from './host/checkpoints/checkpointStoreBundle'
 import { type CheckpointLocation, checkpointLocation } from './host/checkpoints/checkpointLocation'
 import { isProcessAlive } from './host/checkpoints/windowPresence'
 import { ReportRecorder } from './host/support/reportRecorder'
-import { vscodeReportEditorIo } from './host/support/reportEditorIo'
+import type * as ReportFallbackBundle from './host/support/reportFallbackEntry'
+import {
+  vscodeReportEditorIo,
+  vscodeReportFallbackWindow,
+} from './host/vscode/support/reportEditorIo'
+import { reportError } from './host/support/reportTimeout'
 import { createLogger, errorDetail, type Logger, logRejection } from './host/logger'
 import { failureForLog } from './core/backends/musecode/logText'
 import {
@@ -371,15 +462,25 @@ import {
   readProxySettings,
   readVoiceNetworkPosture,
 } from './host/networkPosture'
+import { showEditorDocument } from './host/vscode/editor/showDocument'
+import { openWalkthrough } from './host/vscode/commands/openWalkthrough'
 import { OutputDocumentStore } from './host/outputDocuments'
-import { loggedPopups } from './host/popups'
-import { pickMentionFile } from './host/mention/mentionQuickPick'
+import { loggedPopups } from './host/vscode/popups'
+import { pickMentionFile } from './host/vscode/mention/mentionQuickPick'
 import { createWorkspaceFileLister, findRootFiles } from './host/mention/workspaceFiles'
-import { permissionSettingsOf, readSettings, toSettingsSnapshot } from './host/settings'
-import { ChatViewProvider, SIDEBAR_SURFACE_ID } from './host/views/ChatViewProvider'
-import { openChatPanel, restoreChatPanel } from './host/views/chatPanel'
-import { TasksPanel } from './host/views/tasksPanel'
-import { SurfaceRegistry } from './host/views/surfaceRegistry'
+import {
+  requiresBackendRestart,
+  permissionSettingsOf,
+  readSettings,
+  toSettingsSnapshot,
+} from './host/settings'
+import { ChatViewProvider, SIDEBAR_SURFACE_ID } from './host/vscode/views/ChatViewProvider'
+import { openChatPanel, restoreChatPanel } from './host/vscode/views/chatPanel'
+import { TasksPanel } from './host/vscode/views/tasksPanel'
+import { deviceExecutionHost, devicesWindow } from './host/vscode/views/devicesPanelTab'
+import { makerLoader } from './host/vscode/maker/makerLoader'
+import { DEVICES_BUNDLE_FILE, DEVICES_HELPER_DIR, DEVICES_STORAGE_DIR } from './shared/constants'
+import { SurfaceRegistry } from './host/vscode/views/surfaceRegistry'
 import { loadUiTable, readUiTableFile } from './host/l10n'
 import type { InsightsReader } from './runtime/usage/traceLogs'
 import type { DictationSetup } from './core/voice/dictation'
@@ -387,20 +488,22 @@ import { dictationLoader, type DictationBundle } from './host/voice/dictationBun
 import { dialogFiltersOption } from './host/media/dialogFilters'
 import type { AttachedMedia } from './core/media/attachedMedia'
 import { lazyAttachedMedia } from './core/media/attachedMediaPort'
-import { mediaBundleLoader, mediaHostBundleLoader } from './host/media/mediaBundle'
+import { mediaBundleLoader } from './host/media/mediaBundle'
+import { mediaHostBundleLoader } from './host/vscode/media/mediaHostBundle'
 import { RECORDING_COMMAND_IDS, screenRecordLoader } from './host/media/screenRecordBundle'
-import type { ScreenRecordingResult } from './core/media/record/driver'
-import { registerVaultCommands, vaultBundleLoader } from './host/vault/vaultPanelBundle'
+import type { ScreenRecordingDriver, ScreenRecordingResult } from './core/media/record/driver'
+import { registerVaultCommands, vaultBundleLoader } from './host/vscode/vault/vaultPanelBundle'
 import { createMigrationShell, type MigrationShell } from './host/vault/migrationShell'
 import { museCodeReviewerPort } from './host/review/museCodeReviewerBundle'
 import { isActivationPaidSettingOn } from './host/paid/paidActivation'
 import { modelsSubscriptionsLoader } from './host/models/modelsSubscriptionsBundle'
 import { paidBundleLoader } from './host/paid/paidBundle'
-import type { PaidFeatures } from './host/paid/paidHost'
+import type { PaidFeatures } from './host/vscode/paid/paidHost'
 import type { askPaidUse as askPaidUseFn } from './host/paid/paidEntry'
 import type * as ScheduleSurfaces from './host/conversation/scheduleSurfacesEntry'
 import { authBundleLoader } from './host/auth/authBundle'
 import type { AuthPort, AuthService } from './host/auth/authService'
+import { registerEditorChat } from './host/vscode/models/lmProviderBundle'
 
 import { imageUseRequest } from './core/backends/modelapi/imageGeneration'
 import { BACKEND_KINDS, type HostAction } from './shared/protocol'
@@ -501,6 +604,9 @@ function signInMethodFor(
   hasCliSession: boolean,
   hasKey: boolean,
 ): AccountFacts['signInMethod'] {
+  // An external orchestrator (D250) signs in with its own CLI, never here:
+  // no method of ours names its account in the panel.
+  if (kind === 'external') return 'none'
   if (kind === 'museCode') {
     return hasCliSession ? 'cli' : 'none'
   }
@@ -817,15 +923,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
   context.subscriptions.push({
     dispose: configureResources({
+      // One persisted creation registry in the agent data folder, shared
+      // with the ACP agent and the CLI, so a later start reclaims temp
+      // trees a closed window left behind (RLF-TEMPLEAK). Without it the
+      // governor fell back to a fresh manifest per window and nothing
+      // was ever reclaimed.
+      registryFile: path.join(
+        agentDataFolder({
+          platform: process.platform,
+          env: process.env,
+          homeDir: homedir(),
+        }),
+        'resource-created',
+        'registry.json',
+      ),
       history: resourceHistory,
+      // The sweep's outcome is said in the log: freed space, and anything
+      // unverifiable left in place (never a path or an entry id).
+      onCleanup: (result) => {
+        if (result.removed > 0) log.info(UI_TEXT.resourceCleanupRemoved)
+        if ((result.refused?.length ?? 0) > 0) log.warn(UI_TEXT.resourceCleanupRefused)
+      },
       inspect: (key) => vscode.workspace.getConfiguration('museSpark').inspect(key),
       // The cause, when there is one: a usage-history write failure once
       // read as an unavailable sampler every 30 seconds.
       onError: (error?: unknown) => {
-        log.warn(
-          error === undefined
-            ? 'Resource tree or sampler reading is unavailable'
-            : `The resource governor carried on after a failure: ${errorDetail(error)}`,
+        warnResourceUnavailable(
+          (message) => {
+            log.warn(message)
+          },
+          UI_TEXT,
+          error,
         )
       },
       windowsJob: async () => {
@@ -839,7 +967,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   })
   const usageRecording = createUsageRecording({
     client: vscode.env.appName,
-    now: Date.now,
+    now: epochNow,
     newId: () => crypto.randomUUID(),
     isEnabled: () =>
       vscode.workspace.getConfiguration(SETTINGS_SECTION).get<boolean>('usageHistory', true),
@@ -854,7 +982,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           homeDir: homedir(),
         }),
         writerId: crypto.randomUUID(),
-        now: Date.now,
+        now: epochNow,
         isEnabled: () =>
           vscode.workspace.getConfiguration(SETTINGS_SECTION).get<boolean>('usageHistory', true),
         onWriteError,
@@ -991,6 +1119,9 @@ async function activateWindow(
   // limit is needed; null stays unset. One reader for the three clients
   // below keeps the activation bundle small (modelsActivationBudget).
   const personCap = (): number | undefined => currentSettings().modelApiMaxRetries ?? undefined
+  // RLPROVSYNC: the person's cache-lifetime choice, read live per request.
+  const promptCacheTtl = (): PromptCacheTtl => currentSettings().modelApiPromptCacheTtl
+  const shouldMarkCacheBreakpoints = (): boolean => currentSettings().modelApiPromptCacheBreakpoints
   const updateSetting = (key: string, value: unknown) =>
     vscode.workspace
       .getConfiguration(SETTINGS_SECTION)
@@ -999,6 +1130,20 @@ async function activateWindow(
   // directory and memory have always been keyed by. Only the checkpoint store
   // uses the canonical root (below), and it accepts both spellings.
   const workspaceRoot = firstFolderPath()
+  // M103: the window's maker assembly loads on the first maker command or
+  // `ide` tools request; activation carries only this loader. The hardware
+  // guard latch below stays independent of the maker's enable switch.
+  const maker = makerLoader({
+    context,
+    log,
+    l10n,
+    workspaceRoot,
+    bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', MAKER_HOST_BUNDLE_FILE).fsPath,
+  })
+  context.subscriptions.push(maker)
+  const hardwareContexts = createHardwareContexts()
+  const hardware = hardwareContexts(workspaceRoot)
+  const hardwareContext = (root = workspaceRoot) => hardwareContexts(root).current()
   const nativeStarts = new AbortController()
   context.subscriptions.push({
     dispose: () => {
@@ -1166,12 +1311,21 @@ async function activateWindow(
       .fsPath,
     log,
   })
+  // This window's one owner of secret reads (the reconciled keystore
+  // wrapper): one single-flight, remembered store over VS Code's secret
+  // storage, so each entry is read from the OS store once per window
+  // until forgotten. A change notice from the editor forgets that entry,
+  // so the next use reads the store once more; the migration's raw
+  // legacy port below keeps reading SecretStorage directly, and its
+  // writes arrive here as change notices like any other.
+  const ownedSecrets = createSingleFlightSecretStore(context.secrets)
+  context.subscriptions.push(watchSecretChanges(context.secrets, ownedSecrets))
   // The key-store migration's shell (D89.14, lane M): every host
   // credential path below shares this store instead of SecretStorage
   // directly. Reads always pass through, so activation and a vault-less
   // window behave exactly as now; writes mirror into the vault once the
   // Models & Agents binding binds the migration after an unlock.
-  const migrationShell: MigrationShell = createMigrationShell(context.secrets)
+  const migrationShell: MigrationShell = createMigrationShell(ownedSecrets)
   const secrets = migrationShell.store
   const migrationMinorRelease = (): number => {
     // A damaged manifest ordinal refuses the migration (the engine records
@@ -1199,7 +1353,10 @@ async function activateWindow(
       catalogFile: vscode.Uri.joinPath(context.extensionUri, 'dist', 'providerCatalog.json').fsPath,
       configFile: providerConfigFile,
       personCap,
+      promptCacheTtl,
+      promptCacheBreakpoints: shouldMarkCacheBreakpoints,
       isRemote: vscode.env.remoteName !== undefined,
+      grokClientId: () => currentSettings().grokClientId,
       isConfidential: () => currentSettings().confidentialWorkspace,
       access: context.languageModelAccessInformation,
       disconnected: async () => {
@@ -1221,16 +1378,215 @@ async function activateWindow(
       },
     }))
   const providersSeamBundle = () => subscriptionFeatures().seam
-  const credentials = providerCredentials(secrets, log, async () => {
-    const features = subscriptionFeatures()
-    const entries = await features.seam.store.list()
-    // Only a live, non-confidential host grant supplies credential-free readiness.
-    return entries.map((entry) =>
-      entry.id === 'copilot' && features.hasCopilotAccess()
-        ? { ...entry, auth: 'none' as const }
-        : entry,
-    )
+  // C-M95-SUB: the Model API backend on the Muse Code subscription. The
+  // source reads only the CLI's auth file (never SecretStorage); the
+  // setting is the one opt-in, so the store gate counts the subscription
+  // only while the user has it on.
+  const subscriptionSource = new SubscriptionKeySource({
+    platform: process.platform,
+    homeDir: homedir(),
+    xdgConfigHome: process.env['XDG_CONFIG_HOME'],
   })
+  const credentials = providerCredentials(
+    secrets,
+    log,
+    async () => {
+      const features = subscriptionFeatures()
+      const entries = await features.seam.store.list()
+      // Only a live, non-confidential host grant supplies credential-free readiness.
+      return entries.map((entry) =>
+        entry.id === 'copilot' && features.hasCopilotAccess()
+          ? { ...entry, auth: 'none' as const }
+          : entry,
+      )
+    },
+    async () => currentSettings().useMuseCodeSubscription && (await subscriptionSource.isReady()),
+  )
+  const subscription = new SubscriptionCredential({
+    credentials,
+    isEnabled: () => currentSettings().useMuseCodeSubscription,
+    platform: process.platform,
+    homeDir: homedir(),
+    xdgConfigHome: process.env['XDG_CONFIG_HOME'],
+    source: subscriptionSource,
+  })
+  let editorAccounts:
+    | ReturnType<
+        NonNullable<
+          ReturnType<
+            ReturnType<typeof runtimeAccountsLoader>
+          >['createEditorAccountServicesForLocale']
+        >
+      >
+    | undefined
+  // D88 b2: the Accounts page's several-accounts switch marks its own
+  // confirmed write; a raw Settings flip without the mark is reverted by
+  // the configuration watcher below, so turning it on always shows
+  // decision 6's vendor-terms confirmation first.
+  let hasSeveralConfirmedWrite = false
+  // The accounts bundle loads on the first accounts or developer use; the
+  // developer owner and its rendering ride it too, so activation carries none.
+  const accountsBundle = runtimeAccountsLoader({
+    bundlePath: path.join(context.extensionPath, 'dist', RUNTIME_ACCOUNTS_BUNDLE_FILE),
+    log,
+  })
+  const developerParts = () => {
+    const {
+      openEditorDeveloperOptions,
+      developerBadge,
+      developerConfirmation,
+      developerStatusText,
+      handleDeveloperRequest,
+    } = accountsBundle()
+    if (
+      openEditorDeveloperOptions === undefined ||
+      developerBadge === undefined ||
+      developerConfirmation === undefined ||
+      developerStatusText === undefined ||
+      handleDeveloperRequest === undefined
+    )
+      throw new Error(UI_TEXT.accounts.unavailable)
+    return {
+      openEditorDeveloperOptions,
+      developerBadge,
+      developerConfirmation,
+      developerStatusText,
+      handleDeveloperRequest,
+    }
+  }
+  const accountServices = () => {
+    if (editorAccounts !== undefined) return editorAccounts
+    const create = accountsBundle().createEditorAccountServicesForLocale
+    if (create === undefined) throw new Error(UI_TEXT.accounts.unavailable)
+    editorAccounts = create(l10n.table, l10n.locale, {
+      dataDir: path.join(context.globalStorageUri.fsPath, 'accounts'),
+      log,
+      secrets: context.secrets,
+      session: () => {
+        const active = registry.active
+        const selected =
+          active === undefined ? undefined : controllers.get(active.id)?.boardSession()
+        return selected?.backend === 'modelApi' ? selected.sessionId : undefined
+      },
+      settings: () => ({
+        isSwapOn: currentSettings().accountSwap,
+        isParallelOn: currentSettings().accountParallel,
+        severalOnThisDevice: currentSettings()['accounts.severalOnThisDevice'],
+      }),
+      promptForApiKey,
+      setSeveral: async (enabled) => {
+        if (enabled) hasSeveralConfirmedWrite = true
+        await vscode.workspace
+          .getConfiguration(SETTINGS_SECTION)
+          .update('accounts.severalOnThisDevice', enabled, vscode.ConfigurationTarget.Global)
+      },
+      askPolicy: async (row) => {
+        const answer = await vscode.window.showWarningMessage(
+          fill(UI_TEXT.accounts.confirmWarning, { provider: row.provider }),
+          {
+            modal: true,
+            detail: [
+              UI_TEXT.accounts.legitimate,
+              fill(UI_TEXT.accounts.checked, {
+                date: formatDate(Date.parse(`${row.checkedAt}T12:00:00`)),
+              }),
+              ...row.sources.map((source) => `${source.quote}\n${source.url}`),
+            ].join('\n\n'),
+          },
+          UI_TEXT.accounts.confirm,
+          UI_TEXT.accounts.ownCapsOnly,
+          UI_TEXT.accounts.cancel,
+        )
+        switch (answer) {
+          case UI_TEXT.accounts.confirm: {
+            return 'confirm'
+          }
+          case UI_TEXT.accounts.ownCapsOnly: {
+            return 'ownCapsOnly'
+          }
+          default: {
+            return 'cancel'
+          }
+        }
+      },
+      notice: (sessionId, text) => {
+        for (const controller of controllers.values()) {
+          if (controller.boardSession()?.sessionId !== sessionId) continue
+          void vscode.window.showInformationMessage(text)
+          break
+        }
+        modelsFeatures?.accountsChanged()
+      },
+    })
+    return editorAccounts
+  }
+  context.subscriptions.push({ dispose: () => editorAccounts?.dispose() })
+  // M108 X (D88 amendment b): the window's developer-options owner. It opens
+  // the same machine folder the terminal owner uses, so either host honours
+  // the other's unlock. Snapshots push to the status bar badge and every
+  // panel; the expiry notice fires on the refresh that expires the grant.
+  const developerStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right)
+  context.subscriptions.push(developerStatus)
+  let wasDeveloperUnlocked = false
+  let developerUnlockExpiresAt: number | null = null
+  const refreshDeveloperBadge = (snapshot: DeveloperSnapshot) => {
+    const badge = developerParts().developerBadge(snapshot)
+    if (badge === undefined) {
+      developerStatus.hide()
+      return
+    }
+    developerStatus.text = `$(beaker) ${badge}`
+    developerStatus.tooltip = developerParts().developerStatusText(snapshot)
+    developerStatus.command = DEVELOPER_COMMAND_ID
+    developerStatus.show()
+  }
+  let developerOwner: Promise<DeveloperOptions> | undefined
+  const openDeveloperOwner = async (): Promise<DeveloperOptions> => {
+    // A refused open clears itself, so the palette command retries it.
+    const parts = developerParts()
+    const pending = (developerOwner ??= parts.openEditorDeveloperOptions({
+      dataDir: agentDataFolder({
+        platform: process.platform,
+        env: process.env,
+        homeDir: homedir(),
+      }),
+      store: accountServices().commands.accounts,
+      metadata: accountServices().commands.metadata,
+      confirm: async (question) => {
+        const asked = parts.developerConfirmation(question)
+        const answer = await vscode.window.showWarningMessage(
+          asked.message,
+          { modal: true },
+          asked.accept,
+          asked.cancel,
+        )
+        return answer === asked.accept
+      },
+      changed: (snapshot) => {
+        const hasExpired =
+          wasDeveloperUnlocked &&
+          !snapshot.isUnlocked &&
+          developerUnlockExpiresAt !== null &&
+          developerUnlockExpiresAt <= Date.now()
+        wasDeveloperUnlocked = snapshot.isUnlocked
+        developerUnlockExpiresAt = snapshot.expiresAt
+        refreshDeveloperBadge(snapshot)
+        registry.broadcast({
+          type: 'developerReply',
+          version,
+          badge: parts.developerBadge(snapshot) ?? null,
+          reply: snapshot,
+        })
+        if (hasExpired) void vscode.window.showInformationMessage(UI_TEXT.developer.expired)
+      },
+    }))
+    try {
+      return await pending
+    } catch (error: unknown) {
+      if (developerOwner === pending) developerOwner = undefined
+      throw error
+    }
+  }
   // The paid Model API features (M33–M35, PLAN.md D30): on only with the
   // setting on and the price accepted; every panel shows which are on.
   // Whether a Model API key is stored (M44): the Muse Code backend then
@@ -1320,6 +1676,18 @@ async function activateWindow(
         budgetUsd: currentSettings().tabDailyBudgetUsd,
         todayUsd: tab.todayTotalUsd(),
       }),
+      // M108 lane P (D88.7): the stored Model API key is Meta's default account
+      // (D88.2), so every use here keeps this workspace's consent; a use billed
+      // to another account asks for that account, kept in this workspace's
+      // storage. Per-request selection binds this port when it lands (M95/M109).
+      accountPaid: {
+        billing: () =>
+          editorAccounts?.billing() ?? { provider: 'meta', account: ACCOUNT_DEFAULT_ID },
+        folder: path.join(
+          (context.storageUri ?? context.globalStorageUri).fsPath,
+          ACCOUNT_PAID_STORE.folder,
+        ),
+      },
       log,
       l10n: { table: UI_TEXT, locale: uiLocale() },
     }))
@@ -1348,16 +1716,33 @@ async function activateWindow(
     log,
   })
   const judge = judgeWindowPort({
+    // The window passes the cap through exact; display dollars are formatted
+    // from the amount at the surface.
+    dailyBudgetUsd: () => dailyPaid.capUsd(),
     ledger: dailyPaid.judgeLedger,
     bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', JUDGE_BUNDLE_FILE).fsPath,
     engine: () => currentSettings()['judge.engine'],
+    // Production phase-2 inputs (M98 P2B): plain data only. The window
+    // builds the binding inside its lazy bundle; without a configured
+    // separate id it keeps phase-1 behaviour.
+    separateId: () => currentSettings()['judge.separate'],
+    evidenceRoot: path.join(context.globalStorageUri.fsPath, JUDGE_EVIDENCE_DIRNAME),
+    judgeP2BundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', JUDGE_P2_BUNDLE_FILE)
+      .fsPath,
+    // M95's stored record for a SystemOne route's provider (the user's own
+    // key, origin-bound); read only when a configured route needs it.
+    readStoredCredential: async (providerId) =>
+      await context.secrets.get(`${PROVIDER_SECRET_PREFIX}${providerId}`),
     context: (action) => {
       if (!isProjectTrusted()) return
       for (const controller of controllers.values()) {
         const current = controller.judgeContext(action.sessionId, action.turnId)
-        if (current !== undefined)
+        // Our judge never reviews an external orchestrator's calls (D250):
+        // the person answers its permission requests in the panel.
+        if (current !== undefined && current.backend !== 'external')
           return {
             ...current,
+            backend: current.backend,
             ownerId: String(auth.admissionGeneration),
             confidential: currentSettings().confidentialWorkspace,
           }
@@ -1374,6 +1759,18 @@ async function activateWindow(
         return
       }
     },
+    // The local workspace settings files, which the judge bundle reads within
+    // bounds only to name a separate judge set there (machine-scoped paid
+    // settings never honour it).
+    workspaceSettingsFiles: () =>
+      [
+        ...(vscode.workspace.workspaceFolders ?? []).map((folder) =>
+          vscode.Uri.joinPath(folder.uri, '.vscode', 'settings.json'),
+        ),
+        ...(vscode.workspace.workspaceFile === undefined ? [] : [vscode.workspace.workspaceFile]),
+      ]
+        .filter((uri) => uri.scheme === 'file')
+        .map((uri) => uri.fsPath),
     startSession: async (options) => {
       const host = await backend.ensureHost()
       return await host.startSession(options)
@@ -1390,6 +1787,9 @@ async function activateWindow(
       for (const controller of controllers.values()) {
         if (controller.boardSession()?.sessionId === action.sessionId)
           controller.postJudge({ type: 'judgeState', state: status })
+        const facts = judge.readPanelSnapshot()
+        if (facts !== undefined && controller.boardSession()?.sessionId === action.sessionId)
+          controller.postJudge({ type: 'judgeUsage', usage: facts })
       }
     },
     notice: (text) => {
@@ -1558,6 +1958,7 @@ async function activateWindow(
       const settings = currentSettings()
       return {
         tabModel: settings.tabModel,
+        tabMaxOutputTokens: settings.tabMaxOutputTokens,
         tabLanguages: settings.tabLanguages,
         tabMultiline: settings.tabMultiline,
         tabTrigger: settings.tabTrigger,
@@ -1614,10 +2015,7 @@ async function activateWindow(
       for (const edit of tabRecentEdits.values()) edits.unshift(edit)
       return edits
     },
-    onDidChangeTextDocument: (listener) =>
-      vscode.workspace.onDidChangeTextDocument((event) => {
-        listener(tabTextChangeEvent(event))
-      }),
+    onDidChangeTextDocument: (listener) => vscode.workspace.onDidChangeTextDocument(listener),
     activeLanguageId: () => vscode.window.activeTextEditor?.document.languageId,
     knownLanguages: async () => await vscode.languages.getLanguages(),
     confirmCopilotDisable: async (languageId) => {
@@ -1676,6 +2074,19 @@ async function activateWindow(
       // path (RVM94KR2 4).
       stream: (body, signal, budget, admit) =>
         keyClient().streamResponse(body, signal, undefined, budget, admit),
+      // M95c part 7: a `provider/model` Tab model resolves through the
+      // configured providers; a completion sends no tools, so the agent
+      // turn's tool-calling gate is opted out.
+      resolveByo: async (ref) => {
+        const client = await subscriptionFeatures().createClient(keyClient())
+        const models = client.models
+        if (models === undefined) throw new Error(fill(UI_TEXT.providerUnknown, { provider: ref }))
+        return await models.resolve(ref, { requireTools: false })
+      },
+      // M94 goal (D121): the provider's maximum output for the model,
+      // answered by the key client beside the stream (the policy and
+      // record modules load with the backend, never at activation).
+      recordMaxOutputTokens: (model: string) => keyClient().recordMaxOutputTokens(model),
       ledgerDirectory: path.join(context.globalStorageUri.fsPath, TAB_LEDGER_DIR),
       windowId: crypto.randomUUID(),
       onSent: () => {
@@ -1689,16 +2100,37 @@ async function activateWindow(
     onTodayTotalChanged: () => {
       broadcastPaidState()
     },
+    createStatus: (deps, showMenu) => createTabStatusItem(deps, showMenu),
+    notifyBudgetReached: (spent, budget) => {
+      void (async () => {
+        const table = UI_TEXT
+        const answer = await vscode.window.showWarningMessage(
+          fill(table.tabBudgetReachedDetail, {
+            spent: formatUsd(spent),
+            budget: formatUsd(budget),
+          }),
+          table.openSettings,
+        )
+        if (answer === table.openSettings) {
+          await vscode.commands.executeCommand(
+            VSCODE_COMMANDS.openSettings,
+            'museSpark.tabDailyBudgetUsd',
+          )
+        }
+      })()
+    },
     // D48's question (Q-M94a), keyed by model and price (RVM94KR2): the
     // first request for a key asks with its rates and today's budget; Deny
     // snoozes the window. A kept or window grant counts only for its key.
-    consent: createTabConsent({
-      priceOf: tabPriceFingerprint,
-      ask: async (model) =>
+    // The provider builds it inside the lazy bundle; activation only hands
+    // these deps over, so the question costs activation nothing.
+    consentDeps: {
+      ask: async (model, byo) =>
         await paid.consent.askScope({
           feature: 'tab',
           modelId: model,
           budgetUsd: currentSettings().tabDailyBudgetUsd,
+          ...(byo !== undefined && { byo }),
         }),
       isOn: () => paid.gate.isOn('tab'),
       isRemembered: () => paid.consent.isRemembered('tab'),
@@ -1709,13 +2141,13 @@ async function activateWindow(
         await context.workspaceState.update(TAB_CONSENT_STATE_KEY, record)
       },
       log,
-    }),
-  })
-  tabDisposables.push({
-    dispose: () => {
-      tab.dispose()
     },
   })
+  tabDisposables.push(
+    new vscode.Disposable(() => {
+      tab.dispose()
+    }),
+  )
   // Tab on at startup (the default): the provider is registered now, and
   // the secret read and dist/tab.js wait for the first request (RVM94HU 7).
   tab.refresh()
@@ -1787,7 +2219,19 @@ async function activateWindow(
       },
     )
   }
+  const stopHardware = createHardwareStopRunner({
+    platform: process.platform,
+    systemRoot: process.env['SystemRoot'],
+    log: (message) => {
+      log.trace(message)
+    },
+  })
   const backend = new MuseCodeBackendManager({
+    hardwareContext,
+    runHardwareStop: async (stop) => {
+      const result = await stopHardware(stop)
+      if (result.exitCode !== 0) throw new Error(UI_TEXT.hardwareRefused)
+    },
     shellJobAssembly: () => windowsJobAssembly?.() ?? Promise.resolve(undefined),
     bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', MUSE_CODE_BUNDLE_FILE).fsPath,
     usageRecording,
@@ -1829,6 +2273,7 @@ async function activateWindow(
     isWorkspaceTrusted: isProjectTrusted,
     getProxySettings: () =>
       readProxySettings(vscode.workspace.getConfiguration(HTTP_SETTINGS_SECTION)),
+    isFastPathOff: () => currentSettings()['judge.fastPathOff'],
   })
   // The sandbox-off warning (musecode-write-asks): once per window, in the
   // first Muse Code conversation that starts on a host without the sandbox.
@@ -2007,6 +2452,8 @@ async function activateWindow(
     // window runs them (M50).
     modelApiMcp: () =>
       auth.current.backend === 'modelApi' ? () => modelApi.mcpSnapshot() : undefined,
+    modelApiMcpAccept: () =>
+      auth.current.backend === 'modelApi' ? (server) => modelApi.acceptMcpTools(server) : undefined,
     modelApiHooks: () =>
       auth.current.backend === 'modelApi' ? currentSettings().modelApiHooks : undefined,
     openLog: () => {
@@ -2095,9 +2542,16 @@ async function activateWindow(
   const loadAuth = (): AuthService =>
     (authInstance ??= authBundle().createAuthService({
       l10n: { table: UI_TEXT, locale: uiLocale() },
+      // The flight recorder runs from activation (lane REPORTFLOW, PLAN.md
+      // M93): sign-in starts and ends, the CLI probe and the backend
+      // resolution land before any conversation exists.
+      report: (kind, code) => {
+        reports.record(kind, code)
+      },
       getPlanAccount: async () =>
         subscriptions === undefined &&
-        (await context.secrets.get(`${PROVIDER_SECRET_PREFIX}chatgpt`)) === undefined
+        (await context.secrets.get(`${PROVIDER_SECRET_PREFIX}chatgpt`)) === undefined &&
+        (await context.secrets.get(`${PROVIDER_SECRET_PREFIX}grok`)) === undefined
           ? undefined
           : await subscriptionFeatures().planAccount(),
       backend: {
@@ -2170,7 +2624,20 @@ async function activateWindow(
         if (message.type !== 'authState') {
           return
         }
-        paidBackend = message.backend
+        // authState names a sign-in backend, never an external orchestrator
+        // host (D250); the wire kind is wider than sign-in, so narrow here.
+        const signInBackend = message.backend === 'external' ? undefined : message.backend
+        if (signInBackend !== undefined) {
+          const scoped =
+            usageRecording.scopeLimits?.({
+              accountId: ACCOUNT_DEFAULT_ID,
+              generation: estimatorOwnerGeneration(),
+              backend: signInBackend,
+            }) ?? usageRecording
+          MuseCodeBackendManager.usageRecording = scoped
+          ModelApiBackendManager.usageRecording = scoped
+        }
+        paidBackend = signInBackend
         broadcastPaidState()
         // A key pasted or signed out of changes what the Muse Code backend offers (M44).
         refreshScheduleWorkspace()
@@ -2225,6 +2692,40 @@ async function activateWindow(
     markBackendError: (detail) => loadAuth().markBackendError(detail),
     stopSignIn: () => loadAuth().stopSignIn(),
   }
+  let estimatorProviderGeneration = 0
+  const estimatorOwnerGeneration = () =>
+    `${String(auth.admissionGeneration)}.${String(estimatorProviderGeneration)}`
+  // Where surviving observation producers read their current owner for every
+  // observation: a credential change retires the old generation, and live
+  // producers publish under the new one without being replaced.
+  const estimatorUsageScope = (): { accountId: string; generation: string } => ({
+    accountId: ACCOUNT_DEFAULT_ID,
+    generation: estimatorOwnerGeneration(),
+  })
+  MuseCodeBackendManager.usageScope = estimatorUsageScope
+  ModelApiBackendManager.usageScope = estimatorUsageScope
+  // Edge 3: the generation answers "who pays", not "which bytes". Any
+  // secret write reaches this listener, so it compares the identity behind
+  // the credential, not the bytes: a refreshed token for the same account
+  // is the same owner (no change), while a replaced or removed key or a
+  // signed-out or switched account retires the generation. Producers read
+  // the live generation per read, so nothing keeps publishing under the
+  // replaced credential.
+  const providerGeneration = createProviderGenerationTracker({
+    secrets: context.secrets,
+    onGenerationChanged: () => {
+      estimatorProviderGeneration += 1
+    },
+    log,
+  })
+  // Baseline the stable keys without bumping; dynamic provider keys bump
+  // fail-safe on first sight (their prior identity is unknown).
+  void providerGeneration.seed([SECRET_KEYS.modelApiKey, `${PROVIDER_SECRET_PREFIX}chatgpt`])
+  context.subscriptions.push(
+    context.secrets.onDidChange((event) => {
+      void providerGeneration.noteSecretChanged(event.key)
+    }),
+  )
   // The window closing ends the account hosts, then the browser sign-in
   // (awaited, so its host is closed too), then the backends (the review of
   // PR #49).
@@ -2304,6 +2805,7 @@ async function activateWindow(
   // The workspace's files and a shell (M7): the Model API backend's tools,
   // and the files the ide server's image tools read and write (M44).
   const toolIo = createToolIo({
+    hardwareContext,
     platform: process.platform,
     listFiles: listWorkspaceFiles,
     ...(workspaceRoot !== undefined && { workspaceRoot }),
@@ -2336,12 +2838,15 @@ async function activateWindow(
   // The verify loop (M68, PLAN.md D49): what the language servers report on
   // edited files, which only an editor showing a file makes them do, and the
   // formatter over the Model API backend's edits.
-  const verifyEditor = createVerifyEditor({
-    platform: process.platform,
-    log,
-    workspaceRoot,
-    realPath: canonicalPath,
-  })
+  const verifyEditor = createDeferredVerifyEditor(
+    {
+      platform: process.platform,
+      log,
+      workspaceRoot,
+      realPath: canonicalPath,
+    },
+    vscode.Uri.joinPath(context.extensionUri, 'dist').fsPath,
+  )
   context.subscriptions.push(verifyEditor)
   const diagnostics = diagnosticsTool({
     getDiagnostics: collectDiagnostics,
@@ -2369,6 +2874,20 @@ async function activateWindow(
       log,
     },
   })
+  const editorChat = registerEditorChat({
+    globalState: context.globalState,
+    extensionPath: context.extensionPath,
+    table: l10n,
+    log,
+    recording: usageRecording,
+    allowed: () => !currentSettings().confidentialWorkspace,
+    models: async () => {
+      const client = await subscriptionFeatures().createClient(keyClient())
+      if (client.models === undefined) throw new Error(UI_TEXT.editorChatRefused)
+      return client.models
+    },
+  })
+  context.subscriptions.push(editorChat)
   const ideTools = [diagnostics]
   // Web fetch (M69, PLAN.md D49): resolved, checked and pinned here, for the
   // Model API backend's `web_fetch` and Muse Code's `mcp__ide__webFetch`.
@@ -2383,7 +2902,7 @@ async function activateWindow(
     log,
     pageConverter(vscode.Uri.joinPath(context.extensionUri, 'dist', PAGE_WORKER_FILE).fsPath, log),
   )
-  const askWebFetch = oneQuestionPerUrl(isWebFetchAllowed)
+  const isWebFetchAllowedOnce = oneQuestionPerUrl(isWebFetchAllowed)
   // The browser check (M81 A1, PLAN.md D49): the Model API backend's
   // `browser_check` and Muse Code's `mcp__ide__browserCheck`, on the pinned
   // headless shell the runtime bundle downloads after the user's consent
@@ -2417,9 +2936,22 @@ async function activateWindow(
     },
   })
   context.subscriptions.push(browserChecks)
+  const devOrigins = browserDevOrigins(
+    context.globalState,
+    () => currentSettings().browserCheckExtraHosts,
+  )
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(`${SETTINGS_SECTION}.browserCheckExtraHosts`)) {
+        void devOrigins.change().catch(() => {
+          log.warn('Browser check: origin confirmation failed')
+        })
+      }
+    }),
+  )
   const browserCheck: BrowserCheckHost = {
     check: browserChecks.check,
-    extraHosts: () => currentSettings().browserCheckExtraHosts,
+    extraHosts: devOrigins.read,
     isOffered: () => browserChecks.isOffered(),
   }
   const isIdeBrowserCheckOffered = (): boolean =>
@@ -2432,7 +2964,7 @@ async function activateWindow(
       await downloadBrowserRuntime(browserChecks, isIdeBrowserCheckOffered)
     }),
   )
-  const askBrowserCheck = oneQuestionPerUrl(isBrowserCheckAllowed, browserScopeKey)
+  const isBrowserCheckAllowedOnce = oneQuestionPerUrl(isBrowserCheckAllowed, browserScopeKey)
   // Code intelligence over VS Code's language services (M67, PLAN.md D49):
   // native tools on the Model API backend, `ide` tools for Muse Code. Only
   // with a folder open, since every path is the workspace's.
@@ -2534,7 +3066,7 @@ async function activateWindow(
         isOffered: () => isIdeWebFetchOffered(isProjectTrusted(), currentSettings().sandboxNetwork),
         checkUrl: lazyPageUrlCheck(webFetchBundle),
         fetchPage: webFetch,
-        confirm: askWebFetch,
+        confirm: isWebFetchAllowedOnce,
         log,
       }),
       // The same rule for the browser check, text only for Muse Code (M81),
@@ -2542,7 +3074,7 @@ async function activateWindow(
       ...ideBrowserCheckTools({
         isOffered: isIdeBrowserCheckOffered,
         extraHosts: browserCheck.extraHosts,
-        confirm: askBrowserCheck,
+        confirm: isBrowserCheckAllowedOnce,
         check: browserCheck.check,
         log,
       }),
@@ -2561,6 +3093,9 @@ async function activateWindow(
         },
         log,
       }),
+      // M103: the maker tools require dist/makerHost.js on the first request;
+      // trust and the hardware switch gate them, Stop never is.
+      ...maker.ideTools(),
     ],
     log,
   )
@@ -2638,21 +3173,7 @@ async function activateWindow(
         const check = backend.workspaceActionGuard(nativeStarts.signal)
         return await withCheckpointEdit(checkpoints, log, check, async () => await work(check))
       },
-      io: createRevertIo({
-        io: toolIo,
-        platform: process.platform,
-        trash: async (fsPath) => {
-          await vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { useTrash: true })
-        },
-      }),
-      openDiff: async (beforeUri, fsPath, title) => {
-        await vscode.commands.executeCommand(
-          VSCODE_COMMANDS.diff,
-          vscode.Uri.parse(beforeUri),
-          vscode.Uri.file(fsPath),
-          title,
-        )
-      },
+      ...vscodeReviewPorts(toolIo),
       log,
     },
   })
@@ -2678,58 +3199,153 @@ async function activateWindow(
       if (event.provider.id === GITHUB_AUTH_PROVIDER) estimatorAuthenticationRevision += 1
     }),
   )
-  const estimator = lazyEstimator({
-    bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', ESTIMATOR_BUNDLE_FILE).fsPath,
+  const estimatorBundlePath = vscode.Uri.joinPath(
+    context.extensionUri,
+    'dist',
+    ESTIMATOR_BUNDLE_FILE,
+  ).fsPath
+  // The estimator's price port (M117 C-M117-4, PLAN.md D6): the reader and
+  // cache live in dist/estimatePrices.js, required the first time an
+  // estimate looks one up. Only this loader sits in the activation bundle.
+  const priceCatalog = lazyPriceCatalog({
+    bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', ESTIMATE_PRICES_BUNDLE_FILE)
+      .fsPath,
     log,
-    ports: () => {
-      let signedInRevision = -1
-      const snapshot = planSnapshotLoader({
-        bundlePath: snapshotBundlePath,
-        log,
-        root: firstFolderPath() ?? '',
-        networkPolicy: async () => {
-          const revision = estimatorAuthenticationRevision
-          const session =
-            currentSettings()['reports.network'] === 'off'
-              ? undefined
-              : await vscode.authentication.getSession(
-                  GITHUB_AUTH_PROVIDER,
-                  [...GITHUB_AUTH_SCOPES],
-                  { silent: true },
-                )
-          signedInRevision = session === undefined ? -1 : revision
-          return {
-            surface: 'editor',
-            get mode() {
-              return currentSettings()['reports.network']
-            },
-            get githubSignedIn() {
-              return session !== undefined && revision === estimatorAuthenticationRevision
-            },
-            allowEgress: () =>
-              Promise.resolve(
-                vscode.workspace.isTrusted &&
-                  currentSettings().sandboxNetwork !== SANDBOX_NETWORK_DENIED,
-              ),
-          }
-        },
-      })
-      return estimatorSourcePorts(
-        () => ({
-          // No catalogs are pinned until M113 merges its Reports catalogs.
-          enabled: currentSettings()['estimator.priceLookup'],
-          networkAllowed:
-            vscode.workspace.isTrusted &&
-            currentSettings().sandboxNetwork !== SANDBOX_NETWORK_DENIED &&
-            (currentSettings()['reports.network'] === 'always' ||
-              (currentSettings()['reports.network'] === 'whenSignedIn' &&
-                signedInRevision === estimatorAuthenticationRevision)),
-          maxAgeMs: 0,
-          catalogUrls: [],
+  })
+  // An estimate requested by one conversation is delivered only to that
+  // conversation: each surface reads the fleet through its own controller's
+  // provider, never the focused pane's, with the live credential generation.
+  // The history journal in the agent data folder (M117 C-M117-2): it loads
+  // from dist/estimateHistory.js on an estimate's first history read, so
+  // neither the journal nor its record rules ride in activation (PLAN.md D6).
+  // Each estimator gets its own ports, so each reads through one journal.
+  const estimatorHistory = (): FileHistoryPorts =>
+    lazyHistoryPorts({
+      bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', ESTIMATE_HISTORY_BUNDLE_FILE)
+        .fsPath,
+      log,
+      directory: estimateHistoryDirectory(
+        agentDataFolder({
+          platform: process.platform,
+          env: process.env,
+          homeDir: homedir(),
         }),
-        snapshot,
-      )
-    },
+      ),
+    })
+  // The fleet binding loads with the estimate, in dist/estimateFleet.js (D6).
+  const estimateFleet = namedBundleLoader<typeof EstimateFleetEntry>({
+    bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', ESTIMATE_FLEET_BUNDLE_FILE)
+      .fsPath,
+    log,
+    names: [
+      'estimatorSourcePorts',
+      'extensionFleetSources',
+      'fleetIoFromSources',
+      'ownedSubscriptionUsage',
+    ],
+    label: 'estimate fleet',
+    unavailable: () => UI_TEXT.estimateUnavailable,
+  })
+  const estimatorPortsFor = (
+    history: FileHistoryPorts,
+    readProviderId?: () => string,
+  ): EstimatorSourcePorts => {
+    const {
+      estimatorSourcePorts,
+      extensionFleetSources,
+      fleetIoFromSources,
+      ownedSubscriptionUsage,
+    } = estimateFleet()
+    let signedInRevision = -1
+    const networkPolicy = estimatorNetworkPolicy({
+      settings: currentSettings,
+      isTrusted: () => vscode.workspace.isTrusted,
+      isSignedIn: () => signedInRevision === estimatorAuthenticationRevision,
+    })
+    const snapshot = planSnapshotLoader({
+      bundlePath: snapshotBundlePath,
+      log,
+      root: firstFolderPath() ?? '',
+      networkPolicy: async () => {
+        const revision = estimatorAuthenticationRevision
+        const session =
+          currentSettings()['reports.network'] === 'off'
+            ? undefined
+            : await vscode.authentication.getSession(
+                GITHUB_AUTH_PROVIDER,
+                [...GITHUB_AUTH_SCOPES],
+                { silent: true },
+              )
+        signedInRevision = session === undefined ? -1 : revision
+        return networkPolicy
+      },
+    })
+    return estimatorSourcePorts(
+      () => ({
+        // The pinned public catalogs (M117 C-M117-4): no account, under
+        // the Reports network policy, dated per catalog refresh.
+        enabled: currentSettings()['estimator.priceLookup'],
+        networkAllowed: networkPolicy.mode !== 'off',
+        maxAgeMs: ESTIMATE_PRICE_MAX_AGE_MS,
+        catalogUrls: [...ESTIMATE_PRICE_CATALOG_URLS],
+      }),
+      snapshot,
+      // M117: bind the usage owners already used by Account & usage.
+      fleetIoFromSources(
+        extensionFleetSources({
+          inspect: (key) => vscode.workspace.getConfiguration(SETTINGS_SECTION).inspect(key),
+          currentOwner: () => {
+            const providerId = readProviderId?.()
+            return {
+              accountId: ACCOUNT_DEFAULT_ID,
+              generation: estimatorOwnerGeneration(),
+              ...(providerId !== undefined && { providerId }),
+            }
+          },
+          readOwnedLimits: () =>
+            (usageRecording.ownedLimits?.() ?? []).filter(
+              (row) => row.snapshot.backend === auth.current.backend,
+            ),
+          readUsage: async () => {
+            if (!backend.isRunning || auth.current.backend !== 'museCode') return
+            const scope = {
+              accountId: ACCOUNT_DEFAULT_ID,
+              generation: estimatorOwnerGeneration(),
+            }
+            const host = await backend.ensureHost()
+            const usage = await host.readUsage()
+            return usage === undefined
+              ? undefined
+              : ownedSubscriptionUsage(usage, usageRecording.ownedLimits?.() ?? [], scope)
+          },
+        }),
+      ),
+      history,
+      () =>
+        priceCatalog.createEstimatePricePort({
+          storageRoot: context.globalStorageUri.fsPath,
+          workspaceRoot: firstFolderPath() ?? process.cwd(),
+          policy: networkPolicy,
+        }),
+    )
+  }
+  const estimatorForSurface = (surface: ChatSurface): EstimatorRun =>
+    lazyEstimator({
+      bundlePath: estimatorBundlePath,
+      log,
+      ports: () =>
+        estimatorPortsFor(
+          estimatorHistory(),
+          () => controllers.get(surface.id)?.estimateProviderId ?? 'meta',
+        ),
+    })
+  // A window report has no conversation and names no provider: its owner
+  // carries the window account and generation, and the binding reads the
+  // rows published under the default provider (the binding's own fallback).
+  const windowEstimator = lazyEstimator({
+    bundlePath: estimatorBundlePath,
+    log,
+    ports: () => estimatorPortsFor(estimatorHistory()),
   })
 
   const mentions = new MentionIndex({
@@ -2758,6 +3374,7 @@ async function activateWindow(
     log,
   })
   const bundledSkillsPaths = () => ({
+    log,
     vendorRoot: bundledPackageRoot,
     skillsRoot: personalSkillsRoot(museConfig()),
     sourcesRoot: bundledSkillSourcesRoot(museConfig()),
@@ -2951,6 +3568,307 @@ async function activateWindow(
       log,
       context: { workspaceRoot: root, storageRoot, l10n },
     })
+  // M96 lane X: the window's team host service. A workspace that stores no
+  // team never loads dist/team.js. Engine entries run as Model API
+  // conversations in the task's own copy; other agent kinds are unavailable.
+  const teamComposerModel = () => {
+    const surface = registry.active
+    return surface === undefined ? undefined : controllers.get(surface.id)?.teamComposerModel()
+  }
+  const teamModelRates = new Map<string, { input: number; output: number }>()
+  // D250: one external orchestrator host per picked agent in this window;
+  // its agent process lives and dies with the window.
+  const externalHosts = new Map<string, AgentHost>()
+  context.subscriptions.push({
+    dispose: () => {
+      for (const externalHost of externalHosts.values()) void externalHost.close()
+      externalHosts.clear()
+    },
+  })
+  // An entry model's current capability record for pre-dispatch and
+  // new-conversation validation (P2-5), qualified provider ids included:
+  // Meta's known families resolve locally, anything else from today's
+  // discovery match. Unknown stays unknown (legacy leniency; the session
+  // re-checks live tiers at apply).
+  const teamCapabilitiesForModel = async (
+    modelId: string,
+  ): Promise<TeamSettingCapabilities | undefined> => {
+    const { knownEffortTiers } = await import('./shared/effort')
+    const { capabilitiesForModelId } = await import('./core/team/teamPanelEntry')
+    const metaRecord = () => subscriptionFeatures().teamMetaRecord(modelId)
+    if (modelId.includes('/')) {
+      const configured = await subscriptionFeatures().teamDiscovery()
+      const match = configured.models.find((entry) => entry.model.modelId === modelId)
+      return capabilitiesForModelId({
+        modelId,
+        discoveryMatch: match?.record,
+        isKnownMetaFamily: false,
+        metaRecord,
+      })
+    }
+    return capabilitiesForModelId({
+      modelId,
+      discoveryMatch: undefined,
+      isKnownMetaFamily: knownEffortTiers(modelId) !== undefined,
+      metaRecord,
+    })
+  }
+  // M116 (D218/D219): the team runner's playbook readings. Capacity serves
+  // the latest M107 governor reading (unknown until the governor reports);
+  // CI serves the latest report-engine observation (unknown until a
+  // generation attempts the github read). Unknown never pauses work and
+  // never routes to CI.
+  const teamCapacity = createReadingHolder<ResourceStatus>()
+  const teamCi = createReadingHolder<TeamPlaybookCiState>()
+  let isTeamCapacityWired = false
+  const teamHost: TeamHostBinding = new TeamHostBinding({
+    ports: {
+      playbook: {
+        start: (start) => teamPlaybook().start(start),
+        release: (taskId) => teamPlaybook().release(taskId),
+      },
+      hooks: {
+        relativePath: (folder) =>
+          workspaceRoot === undefined
+            ? undefined
+            : path.relative(workspaceRoot, folder).replaceAll('\\', '/'),
+        fire: async (sessionId, event, fields, matcher, signal) => {
+          const runner = areHooksArmed() ? await hookRunnerFor(false) : undefined
+          return (
+            (await runner?.teamEvent(sessionId, event, fields, matcher, signal)) ?? {
+              keepWorking: false,
+            }
+          )
+        },
+      },
+      state: {
+        get: (key) => context.workspaceState.get(key),
+        update: async (key, value) => {
+          await context.workspaceState.update(key, value)
+        },
+      },
+      settings: {
+        // D227: the team stays off only while explicitly set `false`; an
+        // absent setting counts as on, and the two-model rule keeps teams
+        // off until a second model is set up.
+        isTeamOn: () =>
+          isTeamSwitchOn(
+            vscode.workspace.getConfiguration(SETTINGS_SECTION).get<unknown>(TEAM_SWITCH_SETTING),
+          ),
+        isTeamWorkersOn: () => currentSettings().modelApiTeamWorkers,
+        isRefusalFallbackOn: () => currentSettings().refusalFallback,
+        // The machine side (D121): the machine's own parallelism,
+        // never a ceiling of ours. Engines are further bound by the
+        // provider's documented limits and live throttling.
+        maxWorkers: () => availableParallelism(),
+        isTrusted: () => vscode.workspace.isTrusted,
+        maxStopContinuations: () => currentSettings().hooksMaxStopContinuations,
+      },
+      orchestrator: {
+        modelId: () => teamComposerModel()?.modelId ?? DEFAULT_MODEL_ID,
+        backend: () => teamComposerModel()?.backend ?? auth.backend ?? currentSettings().backend,
+        // Default runs on the conversation's own model; on the Model API it bills the key.
+        defaultAgent: (modelId) =>
+          (teamComposerModel()?.backend ?? auth.backend) === 'modelApi'
+            ? { kind: 'engine', agentId: 'default', model: modelId, pays: 'key' }
+            : undefined,
+        approvalMode: (sessionId) =>
+          Array.from(controllers.values(), (controller) =>
+            controller.teamApprovalMode(sessionId),
+          ).find((mode) => mode !== undefined),
+      },
+      engine: {
+        repositoryRoot: () => workspaceRoot,
+        storageRoot: path.join(context.storageUri?.fsPath ?? storageRoot, 'team'),
+        platform: process.platform,
+        isTrusted: () => vscode.workspace.isTrusted,
+        rates: (agent) => teamModelRates.get(agent.model),
+        // D261: a refused turn never moves to another account of its
+        // provider, so each record's preset is read where it is kept.
+        providersConfigFile: providerConfigFile,
+        listModels: async () => {
+          const host = await modelApi.ensureHost()
+          const models = await host.listModels()
+          for (const model of models) {
+            if (model.inputUsdPerMTokens !== undefined && model.outputUsdPerMTokens !== undefined)
+              teamModelRates.set(model.modelId, {
+                input: model.inputUsdPerMTokens,
+                output: model.outputUsdPerMTokens,
+              })
+          }
+          return models.map((model) => model.modelId)
+        },
+        capabilitiesForModel: teamCapabilitiesForModel,
+        landing: {
+          // A landing writes the file on disk: an editor's unsaved work there stops it first.
+          validateTarget: (file) => {
+            if (
+              vscode.workspace.textDocuments.some(
+                (document) =>
+                  document.isDirty && isSamePath(document.uri.fsPath, file, process.platform),
+              )
+            )
+              throw new Error(fill(UI_TEXT.teamTrafficNotices.landingUnsaved, { path: file }))
+            return Promise.resolve()
+          },
+        },
+        startWorker: async ({
+          folder,
+          modelId,
+          approvalMode,
+          admit,
+          noteUsage,
+          parentSessionId,
+          fenceIo,
+          settings,
+        }) => {
+          // D227: the service loads only while teams are available, so a
+          // dispatch re-asks configuration, not a latch; the budget check
+          // follows. The two-model rule gated the load itself.
+          if (!teamHost.canConfigure()) throw new Error(UI_TEXT.teamBudgetUnavailable)
+          let budgetScope
+          try {
+            budgetScope = await modelApi.bestOfNBudgetScope(parentSessionId)
+          } catch (error: unknown) {
+            throw new Error(UI_TEXT.teamBudgetUnavailable, { cause: error })
+          }
+          const host = await modelApi.buildTeamWorkerHost(
+            folder,
+            admit,
+            noteUsage,
+            budgetScope,
+            fenceIo,
+            settings?.outputCap,
+          )
+          try {
+            const session = await host.startSession({
+              workspaceRoot: folder,
+              modelId,
+              approvalMode,
+            })
+            if (settings?.effort !== undefined) await session.setReasoningEffort(settings.effort)
+            return {
+              session,
+              toolNames: host.sessionToolNames(session.sessionId) ?? [],
+              close: () => host.close(),
+            }
+          } catch (error: unknown) {
+            await host.close()
+            throw error
+          }
+        },
+        now: () => Date.now(),
+        log,
+      },
+      // Muse Code and external-agent workers (RLF-TEAMWORKERS): the lazy
+      // team bundle starts the team's own Muse Code host on the first one.
+      processWorkers: {
+        repositoryRoot: () => workspaceRoot,
+        storageRoot: path.join(context.storageUri?.fsPath ?? storageRoot, 'team'),
+        journalStorageDirectory: context.storageUri?.fsPath ?? storageRoot,
+        platform: process.platform,
+        isTrusted: () => vscode.workspace.isTrusted,
+        extensionVersion: version,
+        resolveMuseServe: () => {
+          const resolution = backend.resolveLaunch()
+          if (!resolution.ok) return
+          const { launch } = resolution
+          return {
+            command: launch.command,
+            prefixArgs: launch.args.slice(0, launch.args.length - launch.serveArgs.length),
+            // The editor's sandbox posture, as its own host runs it.
+            postureArgs: launch.serveArgs.filter(
+              (argument, index, all) =>
+                argument === MUSE_DISABLE_SANDBOX_ARG ||
+                argument === MUSE_SANDBOX_NETWORK_ARG ||
+                all[index - 1] === MUSE_SANDBOX_NETWORK_ARG,
+            ),
+            env: backend.childEnvironment(),
+          }
+        },
+        isContributorMode: () => backend.contributorModeEnabled(),
+        // The person's own checks: a worker's `run_checks` runs them in a check slot.
+        checks: () => currentSettings().checkCommands,
+        baseEnv: () => process.env,
+        pathEntries: () => (process.env['PATH'] ?? '').split(path.delimiter),
+        ...(process.platform === 'win32' &&
+          process.env['SystemRoot'] !== undefined && {
+            windows: {
+              storageDir: storageRoot,
+              systemRoot: process.env['SystemRoot'],
+              readJobSource,
+              log: (message: string) => {
+                log.warn(message)
+              },
+            },
+          }),
+        now: () => Date.now(),
+        log,
+      },
+      cards: {
+        show: (sessionId, item) => {
+          for (const controller of controllers.values()) controller.showTeamCard(sessionId, item)
+        },
+      },
+      paid: {
+        // Not forced to ask: a scoped "Always" for these models answers without a popup.
+        allowKeyTasks: async (tasks, dailyBudgetUsd) =>
+          await paid.consent.allows(
+            { feature: 'teamWorkers', tasks, dailyBudgetUsd: dailyBudgetUsd ?? dailyPaid.capUsd() },
+            false,
+          ),
+      },
+      newId: () => crypto.randomUUID(),
+      now: () => Date.now(),
+      log,
+    },
+    // VS Code runs all three kinds: engine workers in this window, Muse Code
+    // and external agents as processes the team's lazy bundle starts.
+    canRunKind: (kind) => ['engine', 'museCode', 'external'].includes(kind),
+    loadFactory: async () => {
+      const { createTeamHost } = await import('./host/team/teamHostEntry')
+      return createTeamHost
+    },
+    loadTeamMcp: async () => {
+      const { createTeamMcpRuntime } = await import('./host/team/teamMcpEntry')
+      const mcp = createTeamMcpRuntime(UI_TEXT, uiLocale())
+      return { server: new mcp.TeamMcpServer(log), rosterAnswer: mcp.teamRosterAnswer }
+    },
+    uiText: () => UI_TEXT,
+    uiLocale,
+    showTree: (tree) => {
+      for (const controller of controllers.values()) controller.showTeamTree(tree)
+    },
+    openRoles: (roleId) => {
+      ensureModelsFeatures().openPanel({ section: 'roles', itemId: roleId })
+      return Promise.resolve()
+    },
+    showDiff: async (_taskId, diff) => {
+      const document = await vscode.workspace.openTextDocument({ content: diff, language: 'diff' })
+      await vscode.window.showTextDocument(document, { preview: true })
+    },
+  })
+  context.subscriptions.push({
+    dispose: () => {
+      void teamHost.dispose()
+    },
+  })
+  // M88 (PLAN.md D67): this window's bookmarks and prompt sequence library.
+  // Both stores read through on every call, so every panel shares them; the
+  // session store's retention asks the bookmark store's ids before it deletes.
+  const bookmarkStore = new BookmarkStore(
+    {
+      get: (key) => Promise.resolve(context.globalState.get(key)),
+      update: (key, value) => Promise.resolve(context.globalState.update(key, value)),
+    },
+    vscode.workspace.workspaceFile?.toString() ??
+      vscode.workspace.workspaceFolders?.[0]?.uri.toString(),
+    () => Date.now(),
+  )
+  const sequenceStore = new SequenceStore(
+    agentDataFolder({ platform: process.platform, env: process.env, homeDir: homedir() }),
+    workspaceRoot,
+  )
   const modelApiStore =
     context.storageUri === undefined
       ? undefined
@@ -2974,6 +3892,7 @@ async function activateWindow(
             // The lazy session store releases provider uploads on deletion/purge.
             // Production media and its account ledger load only on first use.
             uploads: (accountId) => loadSessionUploads(accountId),
+            isRetained: (sessionId) => bookmarkStore.has('modelApi', sessionId),
           },
         })
   // M105 lane V seam 1: the window's attached-media registry. The attach
@@ -3041,6 +3960,7 @@ async function activateWindow(
     log,
   })
   const modelApi: ModelApiBackendManager = new ModelApiBackendManager({
+    team: teamHost.seams,
     attachedMedia,
     // Machine scope only (lane V seam 3B): a repository never picks the converter.
     mediaConverterPath: () => currentSettings().mediaConverterPath,
@@ -3049,6 +3969,9 @@ async function activateWindow(
     ...(windowsMcpJob !== undefined && { mediaJobExecutable: windowsMcpJob }),
     // Each conversion's owner-only folder sits in this private root (VB).
     mediaPrivateRoot: path.join(storageRoot, MEDIA_PRIVATE_ROOT_DIR),
+    ...(ACCOUNT_REQUEST_CERTIFICATION.isComplete && {
+      createAccountRequests: (client) => accountServices().requests(client),
+    }),
     onServiceFailure: () => {
       notify(
         Array.from(controllers.values(), (controller) => () => {
@@ -3080,7 +4003,14 @@ async function activateWindow(
       prepareCheckpointTurn(checkpoints, turnRecorder, sessionId, turnId, log, top),
     afterTurnRuns: (sessionId, turnId, end) =>
       finishCheckpointTurn(checkpoints, turnRecorder, sessionId, turnId, end),
-    getApiKey: () => credentials.getApiKey(),
+    // A conversation's new child work starts through the window's playbook (M116).
+    playbook: (...work) =>
+      hasWindowPlaybook(playbookDataFolder, log) ? playbook().admit(...work) : undefined,
+    getApiKey: () => subscription.getApiKey(),
+    // Paid extras bill the stored key even while chat bills the plan.
+    getPaidApiKey: () => credentials.getApiKey(),
+    subscriptionAccountId: subscription.accountId(),
+    getBillingRoute: (isPaid) => subscription.route(isPaid),
     workspaceRoot,
     io: checkpointedIo,
     listAttemptFiles: (attemptRoot) =>
@@ -3270,6 +4200,8 @@ async function activateWindow(
           shellJobAssembly: windowsJobAssembly,
           env: () => process.env,
           fetch: globalThis.fetch.bind(globalThis),
+          // Each server's era verdict, kept across restarts (D213).
+          verdictsDir: path.join(storageRoot, MCP_ERA_VERDICTS_DIR),
           log,
         }),
       ),
@@ -3280,9 +4212,19 @@ async function activateWindow(
     codeIntel: languageServices,
     isRepoMapInPrompt: () => currentSettings().modelApiRepoMap,
     isObservationPackingOn: () => currentSettings().modelApiObservationPacking,
+    isFastPathOff: () => currentSettings()['judge.fastPathOff'],
     maxToolOutputBytes: () => currentSettings().modelApiMaxToolOutputBytes,
+    mcpDeferThresholdTokens: () => currentSettings().modelApiMcpDeferTokens,
+    mcpAlwaysLoadServers: () => currentSettings().modelApiMcpAlwaysLoad,
     pacingOwner: requestPacingOwner,
     isAutoCompactionOn: () => currentSettings().modelApiAutoCompaction,
+    compactionOverrides: () => {
+      const settings = currentSettings()
+      return {
+        thresholdTokens: settings.modelApiAutoCompactThresholdTokens,
+        tailTokens: settings.modelApiAutoCompactTailTokens,
+      }
+    },
     autoCompactionEvaluated: () => IS_AUTO_COMPACTION_EVALUATED,
     strictTools: () => currentSettings().modelApiStrictTools,
     parallelReads: () => currentSettings().modelApiParallelReads,
@@ -3319,12 +4261,15 @@ async function activateWindow(
       formatAfterEdit: (absolutePath, text) => verifyEditor.formatAfterEdit(absolutePath, text),
     },
     createAttemptVerify: (attemptRoot) => {
-      const editor = createVerifyEditor({
-        platform: process.platform,
-        log,
-        workspaceRoot: attemptRoot,
-        realPath: canonicalPath,
-      })
+      const editor = createDeferredVerifyEditor(
+        {
+          platform: process.platform,
+          log,
+          workspaceRoot: attemptRoot,
+          realPath: canonicalPath,
+        },
+        vscode.Uri.joinPath(context.extensionUri, 'dist').fsPath,
+      )
       return {
         checkRuns: reportChecksFor(attemptRoot),
         isDiagnosticsOn: () => currentSettings().diagnosticsAfterEdits,
@@ -3383,8 +4328,56 @@ async function activateWindow(
   // `Report a Problem` with no conversation open (M93): the dialog opens
   // once the surface it opened is ready to show it.
   let isReportPending = false
+  // The pending open's way out (lane REPORTFLOW R2): a surface that never
+  // becomes ready falls back to the editor itself instead of waiting
+  // forever.
+  let reportFallbackTimer: ReturnType<typeof setTimeout> | undefined
+  function clearReportFallbackTimer(): void {
+    if (reportFallbackTimer === undefined) {
+      return
+    }
+    clearTimeout(reportFallbackTimer)
+    reportFallbackTimer = undefined
+  }
+  /**
+  The editor-native fallback (lane REPORTFLOW R2): the sealed draft
+  behind Copy, Save and the issue page, needing neither the webview nor
+  the report bundle. A fallback that itself fails says so once, in fixed
+  words.
+  */
+  async function runReportFallbackNow(): Promise<void> {
+    try {
+      const bundle: typeof ReportFallbackBundle = await import('./host/support/reportFallbackEntry')
+      if (typeof bundle.createReportFallback !== 'function') {
+        throw new TypeError('The report fallback bundle does not export its factory')
+      }
+      const fallback = bundle.createReportFallback(
+        { source: reportSource, io: vscodeReportEditorIo, window: vscodeReportFallbackWindow, log },
+        UI_TEXT,
+        uiLocale(),
+      )
+      await fallback.run(undefined, undefined)
+    } catch (error: unknown) {
+      reportError(log, 'fallback failed', error)
+      void vscode.window.showErrorMessage(UI_TEXT.actionFailed)
+    }
+  }
+  function armReportFallbackTimer(): void {
+    clearReportFallbackTimer()
+    reportFallbackTimer = setTimeout(() => {
+      reportFallbackTimer = undefined
+      if (!isReportPending) {
+        return
+      }
+      // The surface never became ready: stop waiting for it and offer the
+      // report in the editor itself.
+      isReportPending = false
+      void runReportFallbackNow().catch(logRejection(log, 'the problem report fallback'))
+    }, REPORT_SURFACE_READY_TIMEOUT_MS)
+  }
   let isHelpPending = false
   let isEstimatePending = false
+  let isDeveloperPending = false
   const referenceBundle = referenceLoader({
     bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', REFERENCE_BUNDLE_FILE).fsPath,
     log,
@@ -3395,38 +4388,45 @@ async function activateWindow(
   // structure (no `account/read`), the key's presence from the secret store.
   const reportSource: ReportDataSource = {
     readFacts: async () => {
+      // Every fact has its own bounded read (M93, lane REPORTFLOW R2): the
+      // CLI probe, the installed version, the credential file, the key
+      // store (which may prompt), the settings read, the status read and
+      // the command list each answer in REPORT_FACT_TIMEOUT_MS or become
+      // the word `unknown` for their fact. The backend actually running
+      // conversations rides along too. This never throws for a failed
+      // source: the report still opens.
       const settings = currentSettings()
-      const resolution = backend.resolveLaunch()
       const configuration = vscode.workspace.getConfiguration()
-      let serviceStatus
-      if (settings.backend === 'modelApi') {
-        try {
-          serviceStatus = await keyClient().readServiceStatus(
-            AbortSignal.timeout(MODEL_API_STATUS_READ_TIMEOUT_MS),
-          )
-        } catch {
-          // An optional public status read cannot prevent the local report.
-        }
-      }
-      return extensionReportFacts({
-        ...(serviceStatus !== undefined && { serviceStatus }),
+      const gathered = await readExtensionReportFacts({
         extensionVersion: version,
         vscodeVersion: vscode.version,
         nodeVersion: process.versions.node,
         platform: process.platform,
         backend: settings.backend,
         sandbox: settings.shellSandbox,
-        cli: resolution.ok
-          ? { isFound: true, version: backend.installedVersion(resolution.launch.installDir) }
-          : { isFound: false, version: undefined },
-        credentialFileVerdict: backend.credentialFileVerdict(),
-        hasStoredApiKey: (await credentials.getApiKey()) !== undefined,
+        ...(chosenBackend !== undefined && { activeBackend: chosenBackend }),
         hasEnvironmentApiKey: backend.hasEnvironmentKey(),
-        changedSettingNames: changedSettingNames(
-          manifestSettingNames(context.extension.packageJSON),
-          (name) => configuration.inspect(name),
-        ),
+        settingNames: manifestSettingNames(context.extension.packageJSON),
+        inspectSetting: (name) => configuration.inspect(name),
+        probeLaunch: () => {
+          const resolution = backend.resolveLaunch()
+          return resolution.ok
+            ? { isFound: true, installDir: resolution.launch.installDir }
+            : { isFound: false }
+        },
+        readCliVersion: (installDir) => backend.installedVersion(installDir),
+        readContributorMode: () =>
+          readContributorMode({ ...museConfig(), readTextFile: readTextFileSync }),
+        readCredentialVerdict: () => backend.credentialFileVerdict(),
+        readStoredKey: async () => (await credentials.getApiKey()) !== undefined,
+        // An optional public status read cannot prevent the local report.
+        readServiceStatus: () =>
+          settings.backend === 'modelApi'
+            ? keyClient().readServiceStatus(AbortSignal.timeout(MODEL_API_STATUS_READ_TIMEOUT_MS))
+            : Promise.resolve(undefined),
+        readCommands: () => Promise.resolve(vscode.commands.getCommands(true)),
       })
+      return gathered.facts
     },
     readJournal: () => reports.readJournal(),
     readScrub: () =>
@@ -3439,6 +4439,11 @@ async function activateWindow(
         hostName: () => hostname(),
       }),
     nowMs: () => Date.now(),
+    // "Report This" waits for its event's write before the snapshot,
+    // bounded (lane REPORTFLOW R2, P3-7).
+    flushJournal: (timeoutMs) => reports.flushWrites(timeoutMs),
+    // The dialog's snapshot bounds this read and hides the reporter button
+    // when it throws or hangs (lane REPORTFLOW R2).
     canUseVscodeReporter: async () => {
       const commands = await vscode.commands.getCommands(true)
       return commands.includes(VSCODE_COMMANDS.openIssueReporter)
@@ -3447,10 +4452,14 @@ async function activateWindow(
   const conversationReports: ConversationReports = {
     source: reportSource,
     io: vscodeReportEditorIo,
+    window: vscodeReportFallbackWindow,
     recordWebviewError: (error) => {
       reports.recordWebviewError(error)
     },
     record: (kind, code) => reports.record(kind, code),
+    recordAudit: (audit) => {
+      reports.recordAudit(audit)
+    },
   }
   /** The host for the next conversation, by the same selection the sign-in gate uses. */
   const ensureSelectedHost = async () => {
@@ -3587,10 +4596,15 @@ async function activateWindow(
       ),
   }
 
-  const runHostAction = async (action: HostAction): Promise<void> => {
+  const runHostAction = async (action: HostAction, query?: string): Promise<void> => {
     switch (action) {
       case 'openSettings': {
-        await vscode.commands.executeCommand(VSCODE_COMMANDS.openSettings, SETTINGS_SECTION)
+        // The failed row's budget button (M88, D67 item 16) deep-links to
+        // the budget setting itself; anything else opens our section.
+        await vscode.commands.executeCommand(
+          VSCODE_COMMANDS.openSettings,
+          query ?? SETTINGS_SECTION,
+        )
         break
       }
       case 'openKeybindings': {
@@ -3704,6 +4718,17 @@ async function activateWindow(
       }
       case 'showWhatsNew': {
         whatsNew.show()
+        break
+      }
+      // M104 lane D: the portable presentation pages' openers in VS Code —
+      // the walkthrough and the Models & Agents roles. showPlans is the
+      // conversation controller's own, as the showPlans message is.
+      case 'showWalkthrough': {
+        await vscode.commands.executeCommand(COMMAND_IDS.openWalkthrough)
+        break
+      }
+      case 'showRoles': {
+        await vscode.commands.executeCommand(COMMAND_IDS.modelsAndAgents)
         break
       }
     }
@@ -3840,6 +4865,69 @@ async function activateWindow(
     bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', 'reportingPanel.js').fsPath,
     log,
   })
+  // M116 (C-M116-6): the window's playbook. Activation holds this loader and
+  // the data it needs; dist/playbook.js loads on the first playbook request
+  // and runs the policy on a worker thread of its own. `/playbook` in the
+  // composer (M126 F9) answers from the same window's journal.
+  const playbookBundlePath = vscode.Uri.joinPath(
+    context.extensionUri,
+    'dist',
+    PLAYBOOK_WINDOW_BUNDLE_FILE,
+  ).fsPath
+  const loadPlaybook = playbookWindowLoader(playbookBundlePath, log)
+  const playbookDataFolder = agentDataFolder({
+    platform: process.platform,
+    env: process.env,
+    homeDir: homedir(),
+  })
+  let playbookWindow: PlaybookWindowBundle | undefined
+  const playbook = (): PlaybookWindowBundle => {
+    playbookWindow ??= loadPlaybook().createPlaybookWindow(
+      {
+        bundlePath: playbookBundlePath,
+        agentDataFolder: playbookDataFolder,
+        workspaceRoot,
+        isWorkspaceTrusted: () => vscode.workspace.isTrusted,
+        platform: process.platform,
+        systemRoot: process.env['SystemRoot'],
+        shellJobAssembly: windowsJobAssembly,
+        reviewCharter: (targets) => bundledSkillsBundle().playbookReviewerCharter(targets),
+        ui: vscode.window,
+        log,
+      },
+      UI_TEXT,
+      uiLocale(),
+    )
+    return playbookWindow
+  }
+  context.subscriptions.push({
+    dispose: () => {
+      playbookWindow?.dispose()
+    },
+  })
+  /**
+  M116 (D218): the team runner's rounds run on the window's playbook worker.
+  The capacity holder starts refreshing on the governor's readings the first
+  time a team starts a round; until then admission reads unknown and pauses
+  nothing (D219). A redesign the policy offers is journaled and told to the
+  orchestrator's conversation; the team has no redesign surface of its own.
+  */
+  const teamPlaybook = (): Omit<TeamPlaybookPort, 'head'> => {
+    if (!isTeamCapacityWired) {
+      isTeamCapacityWired = true
+      onResourceWindow((resource) => {
+        const pull = (): void => {
+          void teamCapacity.refresh(() => resource.port.status())
+        }
+        pull()
+        resource.port.subscribe(pull)
+      })
+    }
+    return playbook().team(() => ({
+      ci: teamCi.get() ?? { known: false },
+      capacity: teamCapacity.get(),
+    }))
+  }
   const reportingPanels = new Map<string, ReportPanel>()
   const showDeterministicReport = async (
     surface: ChatSurface | undefined,
@@ -3875,7 +4963,11 @@ async function activateWindow(
           // M113 C-M113-4: the estimate report runs M117's engine for the
           // validated request through the lazy estimator bundle, in every
           // window. The bundle loads on the first estimate report only.
-          reportEstimateRun: (request, signal) => estimator.estimate(request, signal),
+          reportEstimateRun: (request, signal) =>
+            (surface === undefined ? windowEstimator : estimatorForSurface(surface)).estimate(
+              request,
+              signal,
+            ),
           ...(context.storageUri !== undefined && {
             reportStoredSessionDir: path.join(context.storageUri.fsPath, MODEL_API_SESSIONS_DIR),
           }),
@@ -3889,6 +4981,14 @@ async function activateWindow(
             env: process.env,
             homeDir: homedir(),
           }),
+          // M116 (D218): report generations that attempt the github read
+          // feed the team runner's CI holder; idle CI reads absent until
+          // its first run lands in a report.
+          noteGithubCi: (outcome) => {
+            teamCi.set(
+              'failed' in outcome ? { known: false } : { known: true, hasCi: outcome.runs > 0 },
+            )
+          },
           workspaceRoot,
           storageRoot,
           attachMarkdown: (text) => {
@@ -3933,6 +5033,20 @@ async function activateWindow(
     path.join(context.extensionPath, 'dist', 'screenRecord.js'),
     log,
   )
+  // The window's screen recorder: one driver per window, so its busy state
+  // holds across commands; the window closing ends a picker and any run.
+  const recordingLifetime = new AbortController()
+  context.subscriptions.push({
+    dispose: () => {
+      recordingLifetime.abort()
+    },
+  })
+  let screenRecordingDriver: ScreenRecordingDriver | undefined
+  // The first recording start's in-flight driver creation; concurrent first
+  // commands share it, and a failure clears it so the next command retries.
+  let screenRecordingDriverPromise: Promise<ScreenRecordingDriver | undefined> | undefined
+  // The macOS permission the system last refused; the command's refusal takes it once.
+  let refusedRecordingPermission: 'screen' | 'microphone' | undefined
   const latestScreenRecording = async (): Promise<ScreenRecordingResult> => {
     const bundle = loadScreenRecord()
     const folders =
@@ -4012,6 +5126,34 @@ async function activateWindow(
     isProjectTrusted() &&
     !schedulesLifetime.signal.aborted &&
     auth.current.status === 'signedIn'
+  // Muse Code timed sends' account binding (M88 lane C, D67 item 15):
+  // the credential file's structure as the host reads it now, what each
+  // workspace last saw of it, and the transcript the sweep speaks
+  // through. Presence only, never a value.
+  const museCodeScheduleSeen = (): Record<string, unknown> => {
+    const parsed = z
+      .record(z.string(), z.unknown())
+      .safeParse(
+        context.workspaceState.get<unknown>(WORKSPACE_STATE_KEYS.museCodeScheduleBinding) ?? {},
+      )
+    return parsed.success ? parsed.data : {}
+  }
+  const museCodeScheduleBinding: MuseCodeBindingPorts = {
+    hasEnvironmentKey: () => backend.hasEnvironmentKey(),
+    currentSignIn: () => museCodeSignInOf(backend.credentialFileVerdict()),
+    seen: {
+      load: (key: string) => Promise.resolve(museCodeScheduleSeen()[key]),
+      save: async (key: string, seen: MuseCodeSeen): Promise<void> => {
+        await context.workspaceState.update(WORKSPACE_STATE_KEYS.museCodeScheduleBinding, {
+          ...museCodeScheduleSeen(),
+          [key]: seen,
+        })
+      },
+    },
+    notice: (text: string) => {
+      for (const controller of controllers.values()) controller.scheduleNotice(undefined, text)
+    },
+  }
   const scheduleHost: ScheduleEditorDeliveryPorts['host'] = async (kind, key) => {
     if (
       workspaceRoot === undefined ||
@@ -4035,6 +5177,27 @@ async function activateWindow(
           isActive: isScheduleActive,
           generation: () => auth.admissionGeneration,
           host: scheduleHost,
+          teamBoards: createScheduleTeamBoards({
+            workspaceRoot,
+            isActive: isScheduleActive,
+            admit: (input) => teamHost.admitScheduledBoardTask(input),
+          }),
+          admit: (schedule) =>
+            admitMuseCodeOnce(schedule, { ...museCodeScheduleBinding, nowMs: Date.now() }),
+          // An unsent once-send's outcome (M88 lane C): said in every
+          // live conversation, and raised while unfocused through the
+          // first one. Map reads and posts only, so it never throws.
+          settled: (result, schedule) => {
+            voiceOnceOutcome(result, schedule, {
+              notice: (text) => {
+                for (const controller of controllers.values())
+                  controller.scheduleNotice(undefined, text)
+              },
+              attention: (notice) => {
+                controllers.values().next().value?.notifyScheduleOutcome(notice)
+              },
+            })
+          },
           findLive: liveSchedule,
           options: async (schedule) => {
             const options: StartSessionOptions = {
@@ -4230,8 +5393,10 @@ async function activateWindow(
     isDeliveryReady: () => SCHEDULE_EDITOR_DELIVERY_CERTIFICATION.isReady,
     defaultDelivery: () => currentSettings().scheduleDefaultDelivery,
     pauseAfterFailures: () => currentSettings().schedulePauseAfterFailures,
+    isWorkspaceTrusted: isProjectTrusted,
     ...(scheduleDelivery !== undefined && { delivery: scheduleDelivery }),
     ...(scheduleMigration !== undefined && { migration: scheduleMigration }),
+    museCodeBinding: museCodeScheduleBinding,
   })
   // Warm the deferred schedule surfaces while the wiring builds, so the
   // first delivery finds them; liveSchedule still falls back to the
@@ -4265,6 +5430,54 @@ async function activateWindow(
         },
       )
       tasksTabs.set(surface.id, tasksTab)
+      // What every editor answers the same way (settings, the paid gate, the
+      // model API manager); VS Code supplies its own modals and windows.
+      const sharedDeps = composeConversationDeps({
+        editor: {
+          openExternal: (url) => {
+            void vscode.env.openExternal(vscode.Uri.parse(url))
+          },
+          copyText: async (text) => {
+            await vscode.env.clipboard.writeText(text)
+          },
+          saveAll: async () => {
+            await vscode.workspace.saveAll(false)
+          },
+          confirm: async (title, detail, action) =>
+            (await vscode.window.showWarningMessage(title, { modal: true, detail }, action)) ===
+            action,
+          openFolderInNewWindow: async (absolutePath) => {
+            await vscode.commands.executeCommand(
+              VSCODE_COMMANDS.openFolder,
+              vscode.Uri.file(absolutePath),
+              { forceNewWindow: true },
+            )
+          },
+        },
+        settings: currentSettings,
+        auth,
+        workspaceRoot,
+        platform: process.platform,
+        realPath: canonicalPath,
+        paid,
+        modelApi,
+        isKeyStored: () => isKeyStored,
+        museVoiceSetup,
+        backgroundSessions: () =>
+          [...backgroundSchedules].map(([sessionId, background]) => ({
+            sessionId,
+            backend: background.backend,
+            status: background.status,
+            name: background.title,
+            workspaceRoot,
+          })),
+        controllers: () => controllers.values(),
+        isProjectTrusted,
+        toolImageIo: toolImagePreviewIo(toolIo, async (fsPath) => {
+          const stat = await vscode.workspace.fs.stat(vscode.Uri.file(fsPath))
+          return stat.size
+        }),
+      })
       controller = factory.createConversation(
         {
           usageRecording,
@@ -4274,19 +5487,133 @@ async function activateWindow(
             return await runner?.rewriteMessage(text)
           },
           surface,
-          questions: factory.questionsForHost(questionsStore),
+          questions: factory.questionsForHost(questionsStore, questionsDeferAfterSeconds),
           showDeterministicReport: (argumentsText) =>
             showDeterministicReport(surface, argumentsText),
+          playbookSource: {
+            loadBundle: () => playbook().answerBundle(),
+            agentDataFolder: playbookDataFolder,
+            workspaceRoot,
+            table: l10n.table,
+            locale: l10n.locale,
+            log,
+          } satisfies PlaybookSource,
+          playbook: (host) =>
+            hasWindowPlaybook(playbookDataFolder, log) ? playbook().conversation(host) : undefined,
+          playbookPanel: playbookPanelChannel(playbook, log),
           tasksTab,
           auth,
           ensureHost: ensureSelectedHost,
-          workspaceRoot,
-          modelId: DEFAULT_MODEL_ID,
-          initialPermissionMode: currentSettings().initialPermissionMode,
-          hasApprovalUi: HAS_APPROVAL_UI,
-          openExternal: (url) => {
-            void vscode.env.openExternal(vscode.Uri.parse(url))
+          orchestratorSlot: {
+            resolveForNewConversation: async (_pickerModelId, host) => {
+              if (!teamHost.canConfigure()) return
+              const { readOrchestratorOverride, validateOrchestratorSettings } =
+                await import('./core/team/teamPanelEntry')
+              const override = readOrchestratorOverride({
+                get: (key) => context.workspaceState.get(key),
+              })
+              if (override === undefined) return
+              // The complete saved settings are checked against the resolved
+              // model's current capabilities before any session exists: an
+              // unsupported value refuses with its reason, never silently
+              // changed or left unapplied.
+              const unsupported = validateOrchestratorSettings(
+                override.settings,
+                override.modelId,
+                override.backend === 'modelApi'
+                  ? await teamCapabilitiesForModel(override.modelId)
+                  : undefined,
+              )
+              if (unsupported !== undefined) throw new Error(unsupported)
+              if (override.backend === 'external') {
+                // D250: the agent runs as itself over ACP. An output cap
+                // has no ACP surface to land on, so it refuses here in
+                // the same words as any unserved setting, never dropped.
+                if (override.settings?.outputCap !== undefined)
+                  throw new Error(
+                    fill(UI_TEXT.teamSettingUnsupported, {
+                      setting: 'outputCap',
+                      value: String(override.settings.outputCap),
+                      model: override.modelId,
+                    }),
+                  )
+                const { externalAgentPickNotice, resolveExternalAgent } =
+                  await import('./core/team/teamPanelEntry')
+                const picked =
+                  override.agentId === undefined
+                    ? undefined
+                    : resolveExternalAgent(
+                        { agentId: override.agentId, model: override.modelId },
+                        currentSettings().teamExternalAgents,
+                      )
+                if (picked === undefined) throw new Error(UI_TEXT.teamExternalGone)
+                if (
+                  host.info.kind !== 'external' &&
+                  (await vscode.window.showWarningMessage(
+                    // D262: who pays, true per agent, and Anthropic's terms before a custom Claude on a plan.
+                    externalAgentPickNotice(picked),
+                    { modal: true },
+                    UI_TEXT.wizardContinue,
+                    UI_TEXT.wizardCancel,
+                  )) !== UI_TEXT.wizardContinue
+                )
+                  return
+                const cacheKey = `${picked.agentId}\n${picked.model}`
+                let externalHost = externalHosts.get(cacheKey)
+                if (externalHost === undefined) {
+                  const { createExternalOrchestrator } =
+                    await import('./host/team/externalOrchestratorEntry')
+                  externalHost = createExternalOrchestrator(l10n.table, l10n.locale, {
+                    agent: picked,
+                    bridge: {
+                      command: process.execPath,
+                      args: [
+                        vscode.Uri.joinPath(
+                          context.extensionUri,
+                          'dist',
+                          TEAM_HTTP_BRIDGE_BUNDLE_FILE,
+                        ).fsPath,
+                      ],
+                      env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
+                    },
+                    log,
+                    platform: process.platform,
+                    baseEnv: process.env,
+                    storageRoot: context.globalStorageUri.fsPath,
+                    newId: () => crypto.randomUUID(),
+                    now: () => Date.now(),
+                  })
+                  externalHosts.set(cacheKey, externalHost)
+                }
+                return {
+                  host: externalHost,
+                  modelId: override.modelId,
+                  settings: override.settings,
+                }
+              }
+              const kind = override.backend === 'modelApi' ? 'modelApi' : 'museCode'
+              if (
+                host.info.kind !== kind &&
+                (await vscode.window.showWarningMessage(
+                  kind === 'modelApi' ? UI_TEXT.modelApiBackendNotice : UI_TEXT.backendMuseCode,
+                  { modal: true },
+                  UI_TEXT.wizardContinue,
+                  UI_TEXT.wizardCancel,
+                )) !== UI_TEXT.wizardContinue
+              )
+                return
+              return {
+                host:
+                  kind === 'modelApi' ? await modelApi.ensureHost() : await backend.ensureHost(),
+                modelId: override.modelId,
+                settings: override.settings,
+              }
+            },
           },
+          team: teamHost,
+          teamMcp: teamHost.teamMcp,
+          workspaceRoot,
+          ...sharedDeps,
           openSideChat: (sessionId) => {
             openChatPanel(hostContext, registry, {
               sessionId,
@@ -4336,31 +5663,64 @@ async function activateWindow(
             )
           },
           // M105 W (E1-recording-host-binding): the recording command's deps.
-          // No native driver binds in this round: macOS needs its signed
-          // helper, Windows direct capture is unavailable here, and Linux
-          // needs a D-Bus portal transport (lead-owned; see m105.md). The
-          // absent driver refuses explicitly; latest-file discovery reads
-          // the running platform's OS recordings location. The
-          // conversation overrides attach with admission.
-          recordingCommandDeps: () =>
-            Promise.resolve({
-              l10n: { table: UI_TEXT, locale: uiLocale() },
+          // The platform's native recorder binds here (RLF-RECORDING):
+          // Windows' helper, macOS' signed app and Linux' desktop portal,
+          // each saying in words when this computer cannot record. A
+          // platform without one leaves the driver absent, which refuses
+          // explicitly; latest-file discovery reads the running platform's
+          // OS recordings location. The conversation overrides attach with
+          // admission.
+          recordingCommandDeps: async () => {
+            const l10n = { table: UI_TEXT, locale: uiLocale() }
+            // Awaits the drivers bundle on the first recording start; one
+            // driver per window, so its busy state holds across commands.
+            // Concurrent first commands share the same creation, and a
+            // failure clears it so the next command retries.
+            if (screenRecordingDriverPromise === undefined) {
+              const created = loadScreenRecord().createRecordingDriver({
+                platform: process.platform,
+                arch: process.arch,
+                extensionPath: context.extensionPath,
+                storageDir: storageRoot,
+                tempRoot: recordingTempRoot,
+                environment: process.env,
+                remoteName: vscode.env.remoteName,
+                l10n,
+                lifetime: recordingLifetime.signal,
+                personMaxBytes: () => currentSettings().mediaMaxUploadMiB * BYTES_PER_MIB,
+                onPermissionDenied: (permission) => {
+                  refusedRecordingPermission = permission
+                },
+              })
+              screenRecordingDriverPromise = created
+              try {
+                screenRecordingDriver = await created
+              } catch (error: unknown) {
+                screenRecordingDriverPromise = undefined
+                throw error
+              }
+            } else {
+              screenRecordingDriver ??= await screenRecordingDriverPromise
+            }
+            return {
+              l10n,
               log,
               isRemote: vscode.env.remoteName !== undefined,
-              // No driver key: unbound this round (see above); absence refuses.
+              ...(screenRecordingDriver !== undefined && { driver: screenRecordingDriver }),
               maxSeconds: currentSettings().screenRecordingMaxSeconds,
               latest: latestScreenRecording,
+              takeRefusedPermission: () => {
+                const refused = refusedRecordingPermission
+                refusedRecordingPermission = undefined
+                return refused
+              },
               attach: () => Promise.resolve(false),
-            }),
-          isBypassAllowed: () => currentSettings().allowDangerouslySkipPermissions,
+            }
+          },
+          isHardwareWorkspace: () => hardware.isPositivelyHardware(),
+          isHardwareApprovalPresent: () =>
+            vscode.window.state.focused && surface.isApprovalPresent?.() === true,
           isRemoteWindow: vscode.env.remoteName !== undefined,
-          confirmRemoteBypass: async () =>
-            (await vscode.window.showWarningMessage(
-              UI_TEXT.bypassRemoteTitle,
-              { modal: true, detail: UI_TEXT.bypassRemoteDetail },
-              UI_TEXT.bypassRemoteConfirm,
-            )) === UI_TEXT.bypassRemoteConfirm,
-          isConfidentialWorkspace: () => currentSettings().confidentialWorkspace,
           // One explicit yes per conversation before the model switches; the
           // Model API backend asks the same question for a custom agent's model.
           confirmContributor: isContributorModelAllowed,
@@ -4377,9 +5737,6 @@ async function activateWindow(
           },
           museCodeReviewer,
           judge,
-          copyText: async (text) => {
-            await vscode.env.clipboard.writeText(text)
-          },
           insertCode: async (text) => {
             const editor = vscode.window.activeTextEditor
             if (editor === undefined) {
@@ -4398,9 +5755,6 @@ async function activateWindow(
           shouldWarnSandboxOff,
           editorContext: () => editorContext.active,
           isAutosaveEnabled: () => currentSettings().autosave,
-          saveAll: async () => {
-            await vscode.workspace.saveAll(false)
-          },
           // Workspace files open with unsaved changes (PLAN.md D27).
           unsavedFiles: () =>
             vscode.workspace.textDocuments
@@ -4423,19 +5777,12 @@ async function activateWindow(
           },
           editReview: review.editReview,
           review,
-          estimator,
+          // Each conversation estimates through its own provider owner:
+          // a held estimate never adopts the focused pane's provider.
+          estimator: estimatorForSurface(surface),
+          estimatorGeneration: () => estimatorOwnerGeneration(),
           openDocument,
           openFile,
-          readToolImage: async (imagePath) =>
-            await loadToolImage(
-              imagePath,
-              workspaceRoot,
-              process.platform,
-              toolImagePreviewIo(toolIo, async (fsPath) => {
-                const stat = await vscode.workspace.fs.stat(vscode.Uri.file(fsPath))
-                return stat.size
-              }),
-            ),
           // A server that failed to start is started again, and the session
           // that asked waits for it, so it gets the tool too (D25).
           ideMcpEndpoint: async () => {
@@ -4450,13 +5797,16 @@ async function activateWindow(
           },
           newAttachmentId: () => crypto.randomUUID(),
           sessions,
+          // M88 (PLAN.md D67): this window's bookmarks and prompt sequences.
+          bookmarks: bookmarkStore,
+          sequences: sequenceStore,
           // The usage modal's Account section and insights (M14).
           readServiceStatus: () =>
             keyClient().readServiceStatus(AbortSignal.timeout(MODEL_API_STATUS_READ_TIMEOUT_MS)),
           accountFacts: async (kind) => {
             const resolution = backend.resolveLaunch()
             const isCliSession = await hasCliSession()
-            const hasKey = (await credentials.getApiKey()) !== undefined
+            const hasKey = await subscription.hasCredential()
             const signInMethod = signInMethodFor(kind, isCliSession, hasKey)
             const cliVersion = resolution.ok
               ? backend.installedVersion(resolution.launch.installDir)
@@ -4498,21 +5848,6 @@ async function activateWindow(
           // conversation by construction (M6).
           isRestorable: surface.id === SIDEBAR_SURFACE_ID,
           dictation,
-          // Muse Voice on the Model API backend, and on Muse Code with a stored key (M44).
-          museVoice: () => {
-            if (
-              !paid.gate.isOn('voice') ||
-              !usablePaidFeatures(auth.current.backend, isKeyStored).includes('voice')
-            )
-              return
-            if (
-              auth.current.backend === 'modelApi' &&
-              currentSettings().dictationEngine === 'system'
-            )
-              return
-            return museVoiceSetup
-          },
-          modelApiSessionBudgetUsd: () => currentSettings().modelApiSessionBudgetUsd,
           // Muse Voice is a Meta service: its account is the stored Meta
           // key's own digest, never the selected conversation provider's,
           // and undefined when no Meta key exists (the press then says why).
@@ -4520,25 +5855,10 @@ async function activateWindow(
             const key = await credentials.getApiKey()
             return key === undefined ? undefined : createHash('sha256').update(key).digest('hex')
           },
-          ownedVoiceBudgetScope: async (sessionId) => {
-            if (auth.current.backend !== 'modelApi') {
-              throw new SpendLedgerError('integrity', { scope: 'session', file: 'extension' })
-            }
-            const host = await modelApi.ensureHost()
-            return await host.getOwnedBudgetScope(sessionId)
-          },
           exports: cliFeatures.exports,
           transferFiles: createSessionTransferFiles(),
           reports: conversationReports,
           plans,
-          // The palette's paid-feature toggles (M33): on goes through the price confirmation.
-          setPaidFeature: async (feature, isOn) => {
-            if (isOn) {
-              await paid.gate.turnOn(feature)
-            } else {
-              await paid.gate.turnOff(feature)
-            }
-          },
           // VS Code's trust and the hold apart (M71), so a refusal says which;
           // the controller asks both before any git (Best-of-N, board, review).
           isWorkspaceTrusted: () => vscode.workspace.isTrusted,
@@ -4546,58 +5866,15 @@ async function activateWindow(
           createGit: conversationGitFactory(conversationGit, gitFeatures),
           onForegroundTasksChanged: refreshTaskContext,
           schedulesBridge,
-          isScheduledPaidOn: () => paid.gate.isOn('scheduledPrompts'),
-          confirmScheduledRun: async (job, modelId) =>
-            await paid.consent.allows({ feature: 'scheduledPrompts', prompt: job.prompt, modelId }),
-          allowsPaidUse: async (request) => await paid.consent.allows(request),
-          forgetPaidUse: async () => {
-            await paid.consent.forget()
-          },
           checkpoints,
           // Text files and notebooks open with unsaved changes, by absolute path (M72).
           unsavedPaths: () =>
             [...vscode.workspace.textDocuments, ...vscode.workspace.notebookDocuments]
               .filter((document) => document.isDirty && document.uri.scheme === FILE_SCHEME)
               .map((document) => document.uri.fsPath),
-          confirmFileAction: async (title, detail, action) =>
-            (await vscode.window.showWarningMessage(title, { modal: true, detail }, action)) ===
-            action,
-          // Muse Code checks its own edits (M68): its checks run through its own
-          // shell, so none are named while Restricted Mode runs no shell (D13).
-          // The diagnostics sentence only for a session that has the ide server.
-          verifyGuidance: (hasIdeServer) => {
-            const settings = currentSettings()
-            return verifyGuidance(
-              settings.diagnosticsAfterEdits && hasIdeServer,
-              isProjectTrusted() ? settings.checkCommands : [],
-            )
-          },
           bundledSkillsOffer: () => bundledSkillsOffer.next(),
           // The session board's pending prompts, shared by every surface (M77).
           pendingPrompts: boardPrompts,
-          boardSessions: () => {
-            const sessions: BoardSession[] = []
-            for (const active of controllers.values()) {
-              const session = active.boardSession()
-              if (session !== undefined) sessions.push(session)
-            }
-            for (const [sessionId, background] of backgroundSchedules)
-              if (sessions.every((session) => session.sessionId !== sessionId))
-                sessions.push({
-                  sessionId,
-                  backend: background.backend,
-                  status: background.status,
-                  name: background.title,
-                  workspaceRoot,
-                })
-            return sessions
-          },
-          focusBoardSession: (sessionId, backendKind) => {
-            for (const active of controllers.values()) {
-              if (active.revealBoardSession(sessionId, backendKind)) return true
-            }
-            return false
-          },
           // The deterministic legal scan (M97, PLAN.md D76): dist/legalScan.js
           // (D6) on the first scan; the Plan hold stays in the host review bundle.
           legalScan: runLegalScan,
@@ -4661,51 +5938,8 @@ async function activateWindow(
           }),
           createLegalHold: (holdDeps) => review.createHold(holdDeps),
           bestOfNCoordinator,
-          bestOfNWorkspaceEdits: (session) => {
-            const owner =
-              session === undefined ? undefined : modelApi.captureExternalEditOwner(session)
-            return async (root, paths) => {
-              const files: EditedFile[] = []
-              for (const file of paths) {
-                const checked = await confineWorkspacePath(root, file, process.platform, {
-                  realPath: canonicalPath,
-                })
-                if (
-                  !checked.ok ||
-                  isProtectedPath(checked.relative) ||
-                  isProtectedPath(checked.canonical) ||
-                  checked.relative !== checked.canonical
-                ) {
-                  throw new Error(UI_TEXT.bestOfNTargetChanged)
-                }
-                files.push({ relative: checked.canonical, absolute: checked.checkedAbsolute })
-              }
-              return modelApi.beginExternalEdit(owner, files)
-            }
-          },
-          modelApiAccountId: () => modelApi.accountId(),
-          noteBestOfNRequest: () => {
-            paid.usage.addBestOfNRequest()
-          },
-          noteBestOfNUsage: (modelId, usage) => {
-            paid.usage.addBestOfNUsage(modelId, usage)
-          },
-          bestOfNBudgetScope: (sessionId) => modelApi.bestOfNBudgetScope(sessionId),
-          openBestOfNWorktree: async (absolutePath) => {
-            await vscode.commands.executeCommand(
-              VSCODE_COMMANDS.openFolder,
-              vscode.Uri.file(absolutePath),
-              { forceNewWindow: true },
-            )
-          },
           runGit,
           runBestOfNGit,
-          isPaidFeatureOn: (feature) => paid.gate.isOn(feature),
-          notePaidUse: (feature, units, searchPriceUsd) => {
-            paid.usage.add(feature, units, searchPriceUsd)
-          },
-          buildAttemptHost: (worktreeRoot, admitRequest, noteUsage, budgetScope) =>
-            modelApi.buildAttemptHost(worktreeRoot, admitRequest, noteUsage, budgetScope),
           realPath: canonicalPath,
           now: () => Date.now(),
           log,
@@ -4714,6 +5948,13 @@ async function activateWindow(
         uiLocale(),
       )
       controllers.set(surface.id, controller)
+      // A surface that shows the team opened: the declared setup probes run
+      // here, never on a conversation's path (M96 acceptance 47).
+      const opened = controller
+      void teamHost.open().then(() => {
+        const tree = teamHost.tree()
+        if (tree !== undefined) opened.showTeamTree(tree)
+      })
     }
     return controller
   }
@@ -4753,7 +5994,12 @@ async function activateWindow(
     resolveWebviewBundle,
     l10n,
     log,
-    getSettings: () => toSettingsSnapshot(currentSettings()),
+    getSettings: () =>
+      toSettingsSnapshot({
+        ...currentSettings(),
+        allowDangerouslySkipPermissions:
+          currentSettings().allowDangerouslySkipPermissions && !hardware.isPositivelyHardware(),
+      }),
     onInputFocusChanged: (surface, isFocused) => {
       isInputFocused = isFocused
       if (isFocused) {
@@ -4782,9 +6028,16 @@ async function activateWindow(
         isEstimatePending = false
         surface.post({ type: 'openEstimator' })
       }
+      // The palette's Developer options command opened this surface (M108
+      // X): the page opens once it has a surface to show in.
+      if (isDeveloperPending) {
+        isDeveloperPending = false
+        surface.post({ type: 'openDeveloper' })
+      }
       // `Report a Problem` opened this surface (M93): its dialog now has a page to show in.
       if (isReportPending) {
         isReportPending = false
+        clearReportFallbackTimer()
         void controller.openReport().catch(logRejection(log, 'the problem report'))
       }
       surface.post({ type: 'editorContext', context: editorContext.summary })
@@ -4836,6 +6089,39 @@ async function activateWindow(
           log.error(`help reference failed: ${failureForLog(error)}`)
           surface.post({ type: 'referenceValues', model: '', values: {}, nls: {}, error: true })
         })
+        return
+      }
+      // M108 X: the Developer options page's requests run against the
+      // window's owner as a local page surface; the page carries no
+      // authority, and a refused owner answers unavailable, never a stack.
+      if (message.type === 'developerRequest') {
+        void (async () => {
+          try {
+            const owner = await openDeveloperOwner()
+            const parts = developerParts()
+            const reply = await parts.handleDeveloperRequest(
+              owner,
+              { id: 'panel', isLocal: true, kind: 'page' },
+              message.request,
+            )
+            surface.post({
+              type: 'developerReply',
+              version,
+              badge: parts.developerBadge(owner.snapshot()) ?? null,
+              reply,
+            })
+          } catch (error: unknown) {
+            // A refused owner answers unavailable, logging only the named
+            // failure, never its text.
+            log.error(`developer request failed: ${failureForLog(error)}`)
+            surface.post({
+              type: 'developerReply',
+              version,
+              badge: null,
+              reply: { type: 'developer/error', code: 'unavailable' },
+            })
+          }
+        })()
         return
       }
       if (message.type === 'resourcePull') {
@@ -4917,9 +6203,13 @@ async function activateWindow(
     isReady: (surface) => readyPromptSurfaces.has(surface),
     isEnabled: () => OPTIONAL_RUNTIME_AVAILABILITY.schedules && currentSettings().schedules,
     openConversation,
-    open: async (surface, view) => {
+    open: async (surface, view, seed) => {
       surface.reveal()
-      await controllerFor(surface).handle({ type: 'openSchedules', view })
+      await controllerFor(surface).handle({
+        type: 'openSchedules',
+        view,
+        ...(seed !== undefined && { seed }),
+      })
     },
   })
   context.subscriptions.push(...scheduleCommands.commands)
@@ -5060,14 +6350,84 @@ async function activateWindow(
     log,
   })
   let modelsFeatures: ModelsPanelFeatures | undefined
+  let modelsFeaturesGeneration: string | undefined
+  // D107 (M125 lane W): the Set Up Local Judge wizard: one panel per
+  // window, a status entry until setup or deferral, and the Judge
+  // section's management port. One install per user, shared with the
+  // CLI; the driver's heavy flows load on first open.
+  const setupPaths = judgeSetupPanelPaths(context.extensionUri.fsPath)
+  let setupPanel: JudgeSetupPanel | undefined
+  const setupStatus = createJudgeSetupStatusItem({
+    readState: () => readJudgeSetupState(setupPaths),
+    isDeferred: () => isJudgeSetupDeferred((key) => context.globalState.get(key)),
+  })
+  context.subscriptions.push(setupStatus.item)
+  const openSetupWizard = (shouldAutoScan: boolean): void => {
+    const opened = openJudgeSetupPanel(
+      {
+        extensionUri: context.extensionUri,
+        resolveWebviewBundle,
+        l10n,
+        log,
+        paths: setupPaths,
+        onClosed: (isDeferred) => {
+          setupPanel = undefined
+          if (isDeferred) {
+            void context.globalState.update(GLOBAL_STATE_KEYS.judgeSetupDeferred, true)
+          }
+          setupStatus.refresh()
+        },
+        openHosted: async () => {
+          await vscode.commands.executeCommand(VSCODE_COMMANDS.openSettings, 'museSpark.judge')
+        },
+      },
+      setupPanel,
+      shouldAutoScan,
+    )
+    if (opened !== undefined) setupPanel = opened
+  }
+  const judgeSetupSection: JudgeSetupSectionPort = {
+    read: () => readJudgeSetupState(setupPaths),
+    open: () => {
+      openSetupWizard(false)
+    },
+    change: () => {
+      openSetupWizard(true)
+    },
+    remove: async () => {
+      const isRemoved = await didRemoveJudgeSetupInstall({
+        paths: setupPaths,
+        log,
+        confirm: async (title, message, yes) =>
+          (await vscode.window.showWarningMessage(
+            title,
+            { modal: true, detail: message },
+            yes,
+            UI_TEXT.wizardCancel,
+          )) === yes,
+        info: (message) => {
+          void vscode.window.showInformationMessage(message)
+        },
+      })
+      setupStatus.refresh()
+      return isRemoved
+    },
+  }
+
   const ensureModelsFeatures = (): ModelsPanelFeatures => {
-    if (modelsFeatures === undefined) {
+    if (modelsFeatures === undefined || modelsFeaturesGeneration !== estimatorOwnerGeneration()) {
+      modelsFeaturesGeneration = estimatorOwnerGeneration()
       const bundle = modelsPanelBundle()
       const seam = providersSeamBundle()
       modelsFeatures = bundle.createModelsPanelFeatures(
         {
+          editorChat,
+          ...(ACCOUNT_REQUEST_CERTIFICATION.isComplete && {
+            accounts: { request: (value: unknown) => accountServices().request(value) },
+          }),
           connectChatGpt: (isNewAccount) => subscriptionFeatures().connectChatGpt(isNewAccount),
           connectCopilot: () => subscriptionFeatures().connectCopilot(),
+          connectGrok: () => subscriptionFeatures().connectGrok(),
           removeSubscription: (id) => subscriptionFeatures().removeSubscription(id),
           isConfidential: () => currentSettings().confidentialWorkspace,
           secrets: bundle.credentialLeaseSecrets(context.secrets),
@@ -5085,6 +6445,241 @@ async function activateWindow(
           l10n,
           log,
           globalState: context.globalState,
+          team: {
+            configuration: {
+              offers: async () => {
+                const { buildTeamModelOffers, allExternalAgents } =
+                  await import('./core/team/teamPanelEntry')
+                const { isExternalAgentInstalled } =
+                  await import('./host/team/externalOrchestratorEntry')
+                const engineHost = await modelApi.ensureHost()
+                const models = await engineHost.listModels()
+                const configured = await subscriptionFeatures().teamDiscovery()
+                const museHost =
+                  auth.backend === 'museCode' ? await backend.ensureHost() : undefined
+                const museCode = museHost === undefined ? [] : await museHost.listModels()
+                // Quota rows stamped for another account are dropped, so a
+                // replaced key stops using the old quota (RVCM963J 7,
+                // RVCM963JB P2-4: per provider, not one generic account).
+                const currentAccount = await modelApi.accountId()
+                const engine = [
+                  ...models
+                    .filter(
+                      (model) => model.providerId === undefined || model.providerId === 'meta',
+                    )
+                    .map((model) => ({
+                      model,
+                      record: subscriptionFeatures().teamMetaRecord(model.modelId),
+                      preset: 'meta',
+                    })),
+                  ...configured.models,
+                ]
+                // Only the current owner's observations (M117 C-M117-3), as
+                // Account & usage reads them; the stamped-account filter
+                // below then applies per provider.
+                const limits = currentOwnedLimitSnapshots(
+                  usageRecording.ownedLimits?.() ?? [],
+                  { accountId: ACCOUNT_DEFAULT_ID, generation: estimatorOwnerGeneration() },
+                  { at: Date.now(), newId: () => crypto.randomUUID(), client: vscode.env.appName },
+                )
+                // The paying identity per provider (P2-4): Meta keeps the
+                // generic account; a BYO apiKey record contributes its
+                // secret digest; anything else keeps legacy matching.
+                const { providerIdentities } = await import('./host/providers/credentialRecords')
+                const providers = new Set<string>()
+                for (const entry of engine) providers.add(entry.record.identity.provider)
+                for (const row of limits) providers.add(row.provider)
+                const identities = await providerIdentities(
+                  context.secrets,
+                  providers,
+                  currentAccount,
+                )
+                const discovered = buildTeamModelOffers({
+                  currentAccountOf: (provider) => identities.get(provider),
+                  engine,
+                  museCode,
+                  // D250: the presets and the person's own agents by
+                  // command, offered to the slot exactly as to the pools;
+                  // an agent whose command is not on this machine is not
+                  // offered (its absence is recorded, never hidden).
+                  external: allExternalAgents(currentSettings().teamExternalAgents),
+                  isExternalInstalled: (agent) =>
+                    isExternalAgentInstalled(agent, process.platform, process.env),
+                  limits,
+                  // The machine side (D121): the machine's own parallelism,
+                  // never a ceiling of ours. Engines are further bound by
+                  // the provider's documented limits and live throttling.
+                  maxWorkers: availableParallelism(),
+                  canRunKind: (kind) => kind === 'engine',
+                  // Any offered kind can lead here: the engine on the
+                  // Model API host, Muse Code on its backend (offered
+                  // only while signed in there), an external agent on
+                  // its own ACP host (D250).
+                  canLeadKind: () => true,
+                })
+                return discovered.offers
+              },
+              defaultRef: () => `engine:${teamComposerModel()?.modelId ?? DEFAULT_MODEL_ID}`,
+              maxWorkers: () => availableParallelism(),
+              confirmOrchestrator: async (ref) => {
+                if (ref === undefined) return
+                if (ref.startsWith('external:')) {
+                  // D250: who pays is confirmed where the pick is made,
+                  // with the agent named; its sign-in stays its own.
+                  const { externalAgentPickNotice, resolveExternalAgent } =
+                    await import('./core/team/teamPanelEntry')
+                  const picked = resolveExternalAgent(
+                    {
+                      agentId: ref.slice('external:'.length),
+                      model: ref.slice('external:'.length),
+                    },
+                    currentSettings().teamExternalAgents,
+                  )
+                  if (picked === undefined) throw new Error(UI_TEXT.teamEditor.invalid)
+                  if (
+                    (await vscode.window.showWarningMessage(
+                      externalAgentPickNotice(picked),
+                      { modal: true },
+                      UI_TEXT.wizardContinue,
+                      UI_TEXT.wizardCancel,
+                    )) !== UI_TEXT.wizardContinue
+                  )
+                    throw new Error(UI_TEXT.teamTryDenied)
+                  return
+                }
+                // A Muse Code pick is offered only while signed in there:
+                // same backend, nothing switches, nothing to confirm.
+                if (ref.startsWith('museCode:')) return
+                if (!ref.startsWith('engine:')) throw new Error(UI_TEXT.teamEditor.invalid)
+                if (
+                  (teamComposerModel()?.backend ?? auth.backend) !== 'modelApi' &&
+                  (await vscode.window.showWarningMessage(
+                    UI_TEXT.modelApiBackendNotice,
+                    { modal: true },
+                    UI_TEXT.wizardContinue,
+                    UI_TEXT.wizardCancel,
+                  )) !== UI_TEXT.wizardContinue
+                )
+                  throw new Error(UI_TEXT.teamTryDenied)
+                const modelId = ref.slice('engine:'.length)
+                if (
+                  modelId.endsWith(CONTRIBUTOR_MODEL_SUFFIX) &&
+                  !(await isContributorModelAllowed(modelId))
+                )
+                  throw new Error(UI_TEXT.teamTryDenied)
+              },
+            },
+            dryRun: {
+              cost: () => paidFeaturePrice('teamWorkers'),
+              run: async (document, sample, signal) => {
+                if (
+                  workspaceRoot === undefined ||
+                  !teamHost.canConfigure() ||
+                  !paid.gate.isOn('teamWorkers')
+                )
+                  throw new Error(UI_TEXT.teamBudgetUnavailable)
+                const modelId =
+                  document.orchestrator?.agent?.model ??
+                  teamComposerModel()?.modelId ??
+                  DEFAULT_MODEL_ID
+                if (
+                  document.orchestrator?.agent !== undefined &&
+                  document.orchestrator.agent.kind !== 'engine'
+                )
+                  throw new Error(UI_TEXT.teamBudgetUnavailable)
+                // D227: Try runs a worker, so the draft needs a second
+                // usable model beside the orchestrator's. Default entries
+                // resolve to the orchestrator and never count; staffed
+                // entries were picked from offers and count as available,
+                // and the paid gate above already passed, so key entries
+                // count. The comparison is lane R's shared mirror:
+                // activation carries no team runtime module.
+                const candidates: TeamAvailabilityCandidate[] = []
+                for (const role of document.roles)
+                  for (const entry of role.pool) {
+                    if (entry.agent === undefined) continue
+                    candidates.push({
+                      modelId: entry.agent.model,
+                      billsKey: entry.agent.pays === 'key',
+                      isAvailable: true,
+                    })
+                  }
+                const draftAvailability = checkTeamAvailability({
+                  isSwitchedOff: false,
+                  leadModelId: modelId,
+                  candidates,
+                  isSameModel: isSameTeamModelId,
+                  teamWorkersOn: true,
+                })
+                if (!draftAvailability.isAvailable) throw new Error(UI_TEXT.teamNeedsSecondModel)
+                const previewHost = await modelApi.ensureHost()
+                const models = await previewHost.listModels()
+                const model = models.find((row) => row.modelId === modelId)
+                if (model === undefined) throw new Error(UI_TEXT.teamBudgetUnavailable)
+                const { tryTeam, teamTryConfirmation } = await import('./core/team/teamPanelEntry')
+                const { payingKeyDigest } = await import('./host/providers/credentialRecords')
+                const task = teamTryConfirmation(model)
+                return await tryTeam(
+                  {
+                    isAllowed: () => teamHost.canConfigure() && paid.gate.isOn('teamWorkers'),
+                    modelId,
+                    workspaceRoot,
+                    // The quote bills the account that pays: a
+                    // bring-your-own model's provider credential, not the
+                    // generic Meta account (P2-A).
+                    keyDigest: () =>
+                      payingKeyDigest(context.secrets, modelId, () => modelApi.accountId()),
+                    consent: () =>
+                      paid.consent.allows(
+                        {
+                          feature: 'teamWorkers',
+                          tasks: [task],
+                          dailyBudgetUsd: dailyPaid.capUsd(),
+                        },
+                        true,
+                      ),
+                    noteDispatched: () => {
+                      paid.usage.add('teamWorkers', 1)
+                    },
+                    noteUsage: (usage) => {
+                      paid.usage.addTeamWorkerUsage(modelId, usage)
+                    },
+                    reserve: async (maximum) => {
+                      const claim = await dailyPaid.judgeLedger.reserve(maximum)
+                      if (claim === undefined) throw new Error(UI_TEXT.teamBudgetUnavailable)
+                      return claim
+                    },
+                    start: (guard) => modelApi.buildTeamTryHost(workspaceRoot, guard),
+                  },
+                  document,
+                  sample,
+                  signal,
+                )
+              },
+            },
+            snapshots: {
+              remainingDailyBudgetUsd: () => dailyPaid.judgeLedger.remainingUsd(),
+              records: async () => {
+                const { readTeamRoleRecords } = await import('./core/team/teamPanelEntry')
+                return readTeamRoleRecords({ get: (key) => context.workspaceState.get(key) })
+              },
+            },
+            // Setup has no saved-entry prerequisite; the configuration registry gates U1.
+            isEnabled: () => teamHost.canConfigure(),
+            state: {
+              get: (key) => context.workspaceState.get(key),
+              update: async (key, value) => {
+                await context.workspaceState.update(key, value)
+              },
+            },
+            reload: () => {
+              teamHost.reload()
+            },
+            tree: () => teamHost.tree(),
+            onTreeChange: (listener) => teamHost.onTreeChange(listener),
+            handle: (message) => teamHost.handle(message),
+          },
+          judgeSetup: judgeSetupSection,
           suggestedProviderSetting,
           isRemote: vscode.env.remoteName !== undefined,
           setComposerModel,
@@ -5095,15 +6690,34 @@ async function activateWindow(
           // panel without the section too.
           vault,
           vaultDir,
-          onKeyUsage: (snapshot) => {
-            usageRecording.limit({
+          onKeyUsage: (
+            snapshot: KeyUsageSnapshot & {
+              readonly providerId: string
+              readonly credentialId: string
+              readonly observationId: string
+            },
+            observedAccount?: string,
+          ) => {
+            // The identity that fetched this usage travels with it: never
+            // re-read "current" after the response, or a rotated key inherits
+            // old quota (RVCM963JB P2-4). The owner is bound per observation
+            // through the live generation: a balance that arrives after a
+            // credential change constrains the new owner instead of reviving
+            // the retired one.
+            const producer = usageRecording.scopeLimits?.({
+              accountId: ACCOUNT_DEFAULT_ID,
+              generation: estimatorOwnerGeneration(),
+              backend: 'modelApi',
+            })
+            producer?.limit({
               backend: 'modelApi',
               provider: snapshot.providerId,
               source: 'openRouter',
               credentialId: snapshot.credentialId,
               observationId: snapshot.observationId,
-              observedAt: Date.now(),
+              observedAt: epochNow(),
               windows: [],
+              ...(observedAccount !== undefined && { observedAccount }),
               // OpenRouter's `/key` numbers become exact decimals here (M121).
               account: {
                 usedUsd: Usd.from(snapshot.usedThisMonth).toAmount(),
@@ -5117,7 +6731,37 @@ async function activateWindow(
               },
             })
           },
+          // PROVSPEND: the same read as the first shared-shape report; the
+          // journal entry is identical to the snapshot path above (the
+          // report's exact decimals stringify to the same amounts).
+          onSpend: (report) => {
+            if (report.capability !== 'key-usage') return
+            // Bound to the live owner generation, like the snapshot path above.
+            const producer = usageRecording.scopeLimits?.({
+              accountId: ACCOUNT_DEFAULT_ID,
+              generation: estimatorOwnerGeneration(),
+              backend: 'modelApi',
+            })
+            producer?.limit({
+              backend: 'modelApi',
+              provider: 'openrouter',
+              source: 'openRouter',
+              observedAt: toEpochMs(Date.parse(report.asOf)),
+              windows: [],
+              account: {
+                usedUsd: Usd.from(report.usedThisMonthUsd).toAmount(),
+                period: 'month',
+                ...(report.limitUsd !== undefined && {
+                  limitUsd: Usd.from(report.limitUsd).toAmount(),
+                }),
+                ...(report.remainingUsd !== undefined && {
+                  remainingUsd: Usd.from(report.remainingUsd).toAmount(),
+                }),
+              },
+            })
+          },
           onWizardSaved: async (outcome) => {
+            estimatorProviderGeneration += 1
             await auth.refresh()
             const surface = registry.active
             if (surface !== undefined) {
@@ -5146,6 +6790,16 @@ async function activateWindow(
               return Promise.resolve()
             },
             log,
+            // D241: the palette undo's one-shot sources — the raw store,
+            // the seam's provider ids and the installed minor ordinal.
+            migrationSources: {
+              secrets: context.secrets,
+              listProviderIds: async () => {
+                const entries = await providersSeamBundle().store.list()
+                return entries.map((entry) => entry.id)
+              },
+              minorRelease: migrationMinorRelease,
+            },
           },
           UI_TEXT,
           uiLocale(),
@@ -5173,7 +6827,25 @@ async function activateWindow(
             ...(await dailyPaid.readToday()),
             ...(await modelApi.readUsageBudgets()),
           ],
-          readLiveLimits: () => Promise.resolve(usageRecording.limits?.() ?? []),
+          // Account & usage reads only owned observations: another account's
+          // live rows never show as this window's current limit. A provider
+          // with no live row from the current owner reads as explicit
+          // unknown, never as a resurrected limit.
+          readLiveLimits: () =>
+            Promise.resolve(
+              currentOwnedLimitSnapshots(
+                usageRecording.ownedLimits?.() ?? [],
+                {
+                  accountId: ACCOUNT_DEFAULT_ID,
+                  generation: estimatorOwnerGeneration(),
+                },
+                {
+                  at: Date.now(),
+                  newId: () => crypto.randomUUID(),
+                  client: vscode.env.appName,
+                },
+              ),
+            ),
           providerConsoles: () => [],
           // The stored credential's identity selects the budgets the usage
           // page shows: a rotated or removed key's numbers disappear. The
@@ -5209,6 +6881,19 @@ async function activateWindow(
   usageStatus.command = COMMAND_IDS.openUsagePage
   usageStatus.show()
   context.subscriptions.push(usageStatus)
+  // M108 X: the owner opens here so an unlock from an earlier session
+  // badges this one; a refused open only hides the badge, and the palette
+  // command retries.
+  void openDeveloperOwner()
+    .then((owner) => {
+      const snapshot = owner.snapshot()
+      wasDeveloperUnlocked = snapshot.isUnlocked
+      developerUnlockExpiresAt = snapshot.expiresAt
+      refreshDeveloperBadge(snapshot)
+    })
+    .catch((error: unknown) => {
+      log.error(`developer options unavailable: ${failureForLog(error)}`)
+    })
 
   void recoverProviderRemovals(
     context.globalState.get(GLOBAL_STATE_KEYS.providerPendingRemovals),
@@ -5236,7 +6921,32 @@ async function activateWindow(
   // A setting turned on while VS Code was closed, or in another window, is
   // confirmed here: at activation, and when this window gains focus (D30).
   void paid.gate.review().catch(logRejection(log, 'paid feature review'))
+  // M100 phase 2 (lane W): the production Devices tab and its lazy service.
+  // Opening the tab loads no bundle; the first Devices host message loads
+  // dist/devices.js with the production authorities. The window's
+  // subscriptions own both, so deactivation closes the tab and revokes or
+  // ends the service with its store and storage helper. The host facts are
+  // the editor's own (D80): a remote, web or headless host refuses.
+  const devices = devicesWindow({
+    hostContext,
+    bundlePath: vscode.Uri.joinPath(context.extensionUri, 'dist', DEVICES_BUNDLE_FILE).fsPath,
+    log,
+    production: {
+      storageDirectory: path.join(context.globalStorageUri.fsPath, DEVICES_STORAGE_DIR),
+      helperDirectory: path.join(context.globalStorageUri.fsPath, DEVICES_HELPER_DIR),
+      systemRoot: process.env['SystemRoot'],
+      extensionPath: context.extensionPath,
+      secrets: context.secrets,
+      host: deviceExecutionHost({
+        uiKind: vscode.env.uiKind === vscode.UIKind.Web ? 'web' : 'desktop',
+        remoteName: vscode.env.remoteName,
+        extensionKind:
+          context.extension.extensionKind === vscode.ExtensionKind.UI ? 'ui' : 'workspace',
+      }),
+    },
+  })
   context.subscriptions.push(
+    devices,
     { dispose: paid.gate.onDidChange(broadcastPaidState) },
     { dispose: paid.consent.onDidChange(broadcastPaidState) },
     { dispose: paid.usage.onDidChange(broadcastPaidState) },
@@ -5394,11 +7104,29 @@ async function activateWindow(
           void controller.revokeBypass().catch(logRejection(log, 'Bypass revocation'))
         }
       }
+      // D88 b2: several accounts turn on only through the Accounts page's
+      // switch, which shows decision 6's confirmation first. A raw Settings
+      // flip is reverted with a redirect; the page's own write carries the
+      // mark and passes through.
+      if (event.affectsConfiguration(`${SETTINGS_SECTION}.accounts.severalOnThisDevice`)) {
+        if (hasSeveralConfirmedWrite) {
+          hasSeveralConfirmedWrite = false
+        } else if (currentSettings()['accounts.severalOnThisDevice']) {
+          void vscode.workspace
+            .getConfiguration(SETTINGS_SECTION)
+            .update('accounts.severalOnThisDevice', false, vscode.ConfigurationTarget.Global)
+            .then(
+              () => {
+                void vscode.window.showInformationMessage(UI_TEXT.accounts.severalSettingsRedirect)
+              },
+              logRejection(log, 'several-accounts revert'),
+            )
+        }
+      }
       // A host keeps its sandbox posture, its environment and its binary for
       // life, and the backend choice is made per host: drop them so the next
       // message spawns afresh (and resumes the conversation, D25).
-      const isBackendSetting = event.affectsConfiguration(BACKEND_SETTING)
-      if (isBackendSetting) {
+      if (requiresBackendRestart((key) => event.affectsConfiguration(key))) {
         if (isSubscriptionConnecting) return
         void restartBackend('the backend setting changed')
           .then(() => auth.refresh())
@@ -5451,7 +7179,7 @@ async function activateWindow(
       },
     }),
     registerLoggedCommand(log, COMMAND_IDS.openInNewTab, () => {
-      openChatPanel(hostContext, registry)
+      return openChatPanel(hostContext, registry)
     }),
     registerLoggedCommand(log, 'museSpark.openUsagePage', openUsagePage),
     registerLoggedCommand(
@@ -5461,6 +7189,34 @@ async function activateWindow(
         await controller.handle({ type: 'hostAction', action: 'openTasksTab' })
       }),
     ),
+    registerLoggedCommand(log, COMMAND_IDS.openDevices, () => {
+      devices.open()
+    }),
+    // M103: each maker command loads the assembly on its first run.
+    registerLoggedCommand(log, COMMAND_IDS.enableHardware, async () => {
+      const made = await maker.assembly()
+      await made.commands.enableHardware()
+    }),
+    registerLoggedCommand(log, COMMAND_IDS.disableHardware, async () => {
+      const made = await maker.assembly()
+      await made.commands.disableHardware()
+    }),
+    registerLoggedCommand(log, COMMAND_IDS.addMachine, async () => {
+      const made = await maker.assembly()
+      await made.commands.openDevices()
+    }),
+    registerLoggedCommand(log, COMMAND_IDS.removeMachine, async () => {
+      const made = await maker.assembly()
+      await made.commands.removeMachine()
+    }),
+    registerLoggedCommand(log, COMMAND_IDS.stopMachine, async () => {
+      const made = await maker.assembly()
+      await made.commands.stopMachine()
+    }),
+    registerLoggedCommand(log, COMMAND_IDS.openDeviceLog, async () => {
+      const made = await maker.assembly()
+      await made.commands.openDeviceLog()
+    }),
     ...Object.entries(RECORDING_COMMAND_IDS).map(([kind, id]) =>
       registerLoggedCommand(
         log,
@@ -5545,6 +7301,7 @@ async function activateWindow(
     registerLoggedCommand(log, COMMAND_IDS.connectChatGpt, () =>
       subscriptionFeatures().connectChatGpt(),
     ),
+    registerLoggedCommand(log, COMMAND_IDS.connectGrok, () => subscriptionFeatures().connectGrok()),
     registerLoggedCommand(log, COMMAND_IDS.connectCopilot, () =>
       subscriptionFeatures().connectCopilot(),
     ),
@@ -5576,7 +7333,7 @@ async function activateWindow(
         fileExists: isExistingPath,
         writeFile: (fsPath, content) => writeUserFile(check, fsPath, content),
         openFile: async (fsPath) => {
-          await vscode.window.showTextDocument(vscode.Uri.file(fsPath))
+          await showEditorDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(fsPath)))
         },
         runInit: () => {
           check()
@@ -5606,11 +7363,9 @@ async function activateWindow(
       await rulesFile.createRulesFile(deps, UI_TEXT, uiLocale())
     }),
     registerLoggedCommand(log, COMMAND_IDS.openWalkthrough, async () => {
-      await vscode.commands.executeCommand(
-        VSCODE_COMMANDS.openWalkthrough,
-        WALKTHROUGH_QUALIFIED_ID,
-        false,
-      )
+      const panel = await openWalkthrough()
+      if (panel !== undefined) context.subscriptions.push(panel)
+      return panel
     }),
     registerLoggedCommand(log, COMMAND_IDS.openInSidebar, openSidebar),
     registerLoggedCommand(log, COMMAND_IDS.showLogs, () => {
@@ -5628,6 +7383,21 @@ async function activateWindow(
       }
       surface.reveal()
       surface.post({ type: 'openHelp' })
+    }),
+    // The Developer options page (M108 X, D88 amendment b): the palette
+    // entry unlocks with its confirmation, then opens the page in the
+    // conversation in view or one opened for it.
+    registerLoggedCommand(log, DEVELOPER_COMMAND_ID, async () => {
+      const owner = await openDeveloperOwner()
+      await owner.unlock('palette')
+      const surface = registry.active
+      if (surface === undefined) {
+        isDeveloperPending = true
+        await openConversation()
+        return
+      }
+      surface.reveal()
+      surface.post({ type: 'openDeveloper' })
     }),
     // Open the capacity estimator (M117, PLAN.md D97): the composer takes
     // `/estimate ` in the conversation in view or one opened for it.
@@ -5648,7 +7418,11 @@ async function activateWindow(
     registerLoggedCommand(log, COMMAND_IDS.reportProblem, async () => {
       const surface = registry.active
       if (surface === undefined) {
+        // No page yet: open one for the dialog, and bound the wait (lane
+        // REPORTFLOW R2). A surface that never becomes ready offers the
+        // report in the editor itself instead of waiting forever.
         isReportPending = true
+        armReportFallbackTimer()
         await openConversation()
         return
       }
@@ -5833,6 +7607,10 @@ async function activateWindow(
     ),
     registerLoggedCommand(log, COMMAND_IDS.setUpSandbox, async () => {
       await sandbox.runCommand()
+    }),
+    // M125 lane 0 opens the Judge settings; lane W binds this entry to the wizard.
+    registerLoggedCommand(log, COMMAND_IDS.setUpLocalJudge, () => {
+      openSetupWizard(false)
     }),
     registerLoggedCommand(log, COMMAND_IDS.retryPluginHooks, () => {
       pluginJobs.reset()

@@ -1,4 +1,4 @@
-import type { UsageRecording } from '../../usage/recording'
+import type { UsageRecording, UsageScopeReader } from '../../usage/recording'
 // One `muse serve` process and the MSP sessions multiplexed over it.
 //
 // Built on the SDK's raw `Connection` rather than its `MuseClient` facade:
@@ -14,6 +14,15 @@ import type { ScheduleApprovalAction } from '../../../shared/scheduleV2'
 import { mspApprovalMode } from '../../../shared/permissionModes'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
+import { createHardwareContexts, type HardwareWorkspace } from '../../maker/hardwareContext'
+import { SessionHardwareGuard } from '../../maker/sessionGuard'
+import { isHardwareStop, hardwareStop, type HardwareStop } from '../../maker/guard/hardwareCommands'
+import {
+  hardwareApprovalMode,
+  isBoardVolumeWorkspace,
+  prepareHardwareTurn,
+} from '../../maker/guard/shellPolicy'
+import type { HardwareContext } from '../../maker/guard/httpCommands'
 import { observeAgentItem, observeChildReceipt } from '../../agent/agentObservation'
 import type { ChildProcess } from 'node:child_process'
 import { spawnGuarded } from '../../guardedChildProcess'
@@ -39,6 +48,7 @@ import type { ModeSyncOps } from './approvalModesEntry'
 import * as z from 'zod/mini'
 import {
   type AgentEvent,
+  type ApprovalChoice,
   type ItemSnapshot,
   type QuestionAnswer,
   type RequirementRef,
@@ -46,10 +56,10 @@ import {
   type SessionGoal,
 } from '../../../shared/agentEvents'
 import {
+  APPROVAL_PERSISTENCE_SETTLE_MS,
   APPROVAL_REJECT_ATTEMPTS,
   APPROVAL_REJECT_DEADLINE_MS,
   CLARIFICATION_FORMAT,
-  CONTRIBUTOR_MODEL_SUFFIX,
   GOAL_RECOVERY_MAX_PAGES,
   GOAL_RECOVERY_PAGE_LIMIT,
   JSON_RPC_ERRORS,
@@ -69,17 +79,27 @@ import {
   STILL_WAITING_NOTICE_MS,
   MSP_USER_SHELL_CAPABILITY,
   MUSE_APPROVAL_LEDGER_FAULT,
+  MUSE_APPROVAL_PERSISTENCE_FAULT,
   MUSE_APPROVAL_REPLAY_FAULT,
   MUSE_AUTO_REVIEW_PROFILE,
   MUSE_EVENT_LOG_FAULT,
   MUSE_EXIT_PERSISTENT_CODES,
   type EffortLevel,
-  RECAP_SETTLE_TIMEOUT_MS,
+  MSP_SETTLE_TIMEOUT_MS,
   type SubagentAction,
   UI_TEXT,
 } from '../../../shared/constants'
 import { isEffortLevel } from '../../../shared/effort'
 import { fill } from '../../../shared/l10n/text'
+import { loopTailNote } from '../../judge/fast/apply'
+import { detectLoop, toolRepeatKey } from '../../judge/fast/reflex/loop'
+import { loopTurnReason, type FastDecisionPin } from '../../judge/fast/turnRecord'
+import {
+  FastTurnBoundary,
+  type FinishedToolOutput,
+  type FinishedTurnTexts,
+} from '../../judge/fast/turnEnd'
+import { fingerprint } from '../../verify/fingerprint'
 import { DeadlineError, startStillWaiting, stillWaitingText, withDeadline } from '../../timeouts'
 import { textFileInput } from '../../textAttachment'
 import {
@@ -91,6 +111,7 @@ import {
   type AgentHost,
   type ApprovalDecision,
   type CompactOutcome,
+  type ComputerUseSettingsInfo,
   type ComputerUseSetup,
   type ForeignSkillImport,
   type GoalCommand,
@@ -113,18 +134,24 @@ import {
   type SessionMcpServer,
   type SessionPage,
   type SessionPluginRow,
+  type SessionLeave,
   type SessionRecap,
+  type SkillActivation,
+  type SkillActivationChange,
   type SkillSummary,
   type StartSessionOptions,
   type TurnPart,
   type TurnSubmission,
   type WithdrawOutcome,
+  type WorkflowChildControl,
   DecisionNotAppliedError,
   GoalRefusedError,
+  isMuseCodeFaultError,
   isPromptSettledError,
   MuseCodeFaultError,
   PromptSettledError,
   type PromptSettledReason,
+  SessionNotFoundError,
   SessionNotLoadedError,
   SteerRefusedError,
 } from '../../agent/agentBackend'
@@ -133,6 +160,8 @@ import type { CoreLogger } from '../../logging'
 import { wireWordForLog } from '../../logging'
 import { notify } from '../../events/notify'
 import {
+  BranchObservationFilter,
+  branchObservationOf,
   MALFORMED_PARAMS,
   mapNotification,
   type MappedNotification,
@@ -142,10 +171,17 @@ import {
   type WireNotification,
 } from './mapNotification'
 import type { MuseUsageDeltas, UsageNotesBundle } from './usageDeltas'
-import { failureForLog } from './logText'
+import { museCodeLimitWindows } from './usageDeltas'
+import { causeForLog, failureForLog } from './logText'
 import { redactSecrets } from '../../../shared/redact'
 import { PromptLedger } from './promptLedger'
-import { submitMuseFeedback, type FeedbackOutcomeReader, type FeedbackRequest } from './feedback'
+import { toEpochMs } from '../../../shared/epochMs'
+import {
+  NATIVE_FEEDBACK_READER,
+  type FeedbackOutcomeReader,
+  type FeedbackRequest,
+} from './feedback'
+import { isDeleteCapableReader, NATIVE_LIFECYCLE_READER } from './lifecycle'
 import {
   historyOutcome,
   sessionClosedSchema,
@@ -176,19 +212,22 @@ export interface MuseHostInfo extends HostInfo {
 }
 
 export interface MuseCodeEffortInfo {
-  readonly variants?: readonly string[] | 'unknown'
-  readonly reasoningEffortVariants?: readonly {
-    readonly tier: string
-    readonly description?: string
-  }[]
-  readonly defaultReasoningEffort?: string
+  readonly variants?: readonly string[] | 'unknown' | undefined
+  readonly reasoningEffortVariants?:
+    | readonly {
+        readonly tier: string
+        readonly description?: string | undefined
+      }[]
+    | undefined
+  readonly defaultReasoningEffort?: string | undefined
 }
 
 /**
-Reads one `model/list` row's effort metadata (Muse Code 1.4.0/1.4.1 carry
-the tiers a model serves, a described subset and the default). The row
-shape is UNVERIFIED until a 1.4.x live capture lands (capture plan
-META-LIST): unknown fields stay absent, never guessed.
+Reads one `model/list` row's effort metadata (Muse Code 1.4.x carries the
+tiers a model serves, a described subset and the default; verified
+2026-10-18 on 1.4.10,
+test/fixtures/muse-contributor/model-list-1.4.10.json). Unknown fields
+stay absent, never guessed.
 */
 export function parseMuseCodeEffortInfo(row: unknown): MuseCodeEffortInfo {
   const parsed = museCodeEffortRowSchema.safeParse(row)
@@ -263,6 +302,36 @@ export interface MuseCodeFeaturePorts {
   the person may use one.
   */
   readonly contributorMode?: boolean
+  /**
+  D107 (M125 lane C): the fast judge's one switch
+  (`museSpark.judge.fastPathOff`), read at each decision. On keeps the
+  same-model caution judge only: no tail hint, no stuck chip. Absent
+  reads as off's opposite: the deterministic checks run.
+  */
+  readonly isFastPathOff?: () => boolean
+  /**
+  D107 (M125 lane U): the evaluation pin lane V's arms set, read at
+  each fast decision. True forces the decision to apply, false forces
+  it not to, undefined runs the verdict. Production passes none.
+  */
+  readonly fastDecisionPin?: FastDecisionPin | undefined
+}
+
+// The captured-frame readers every backend construction binds (C-M106-3R2):
+// the note-only `feedback/submit` receipt
+// (test/fixtures/m106/msp-1.4.4-host-feedback.json) and the
+// `session/started` notice (test/fixtures/m127/note-session-started-1.4.9.json,
+// test/fixtures/acphonest/note-session-started-1.4.11.json), so externally
+// started sessions reach the session list. The 1.4.4 `model/list` effort
+// reader binds the same way, but the manager preloads its module on first
+// spawn (see `MuseCodeBackendManager`), so it stays out of the activation
+// bundle (lane K budget) while every spawn reads the same catalogue. The
+// lifecycle reader is started-only: no CLI serves the delete frames (gone
+// from 1.4.4 on), so deletion stays refused with sessionDeleteUnsupported
+// and History stays archive-only.
+export const NATIVE_MUSE_CODE_FEATURE_PORTS: MuseCodeFeaturePorts = {
+  feedback: NATIVE_FEEDBACK_READER,
+  lifecycle: NATIVE_LIFECYCLE_READER,
 }
 
 const SESSION_LIST_CHANGED = 'session/listChanged'
@@ -399,6 +468,11 @@ export const modelListResultSchema = z.object({
       isActive: z.optional(z.boolean()),
     }),
   ),
+  // The catalogue's provenance (CLI 1.4.14, captured 2026-11-02,
+  // test/fixtures/muse-empty-catalogue/): `bundledCatalog` with zero rows
+  // is the #115 shape. Absent on older hosts; read loose, logged as a
+  // wire word on an empty serve, never branched on (RLF-EMPTYCAT).
+  source: z.optional(z.string()),
 })
 
 /**
@@ -426,186 +500,44 @@ export function toModelSummary(
   }
 }
 
-/**
-One listed base model's contributor counterpart, by name: the CLI accepts
-`<base>-contributor` at `session/start` for every listed base (verified
-2026-10-18 on 1.4.10 for all four served ids, and the CLI's own bundled
-code-review agent names `muse-wonder-full-1.0-contributor`), while
-`model/list` never serves the row itself. Limits and effort support are
-the base row's own; the label is the id, never an invented name; a
-contributor session is never flagged active on the wire, so neither is
-the derived row.
-*/
-export function toContributorSummary(base: MuseCodeModelSummary): MuseCodeModelSummary {
-  return {
-    modelId: `${base.modelId}${CONTRIBUTOR_MODEL_SUFFIX}`,
-    displayLabel: `${base.modelId}${CONTRIBUTOR_MODEL_SUFFIX}`,
-    contextLimit: base.contextLimit,
-    ...(base.outputLimit !== undefined && { outputLimit: base.outputLimit }),
-    isDefault: false,
-    isActive: false,
-    ...(base.variants !== undefined && { variants: base.variants }),
-    ...(base.reasoningEffortVariants !== undefined && {
-      reasoningEffortVariants: base.reasoningEffortVariants,
-    }),
-    ...(base.defaultReasoningEffort !== undefined && {
-      defaultReasoningEffort: base.defaultReasoningEffort,
-    }),
-  }
+/** Load the deferred modes and rare-command chunk once per call site. */
+function loadApprovalModes() {
+  return import('./approvalModesEntry')
 }
 
 /**
-The contributor counterparts of a `model/list` reading: one per listed
-base model, skipping rows that already name the tier (so a future CLI
-that serves the rows itself never doubles them).
+Feedback rides only on a choice that accepts it: Muse Code 1.4.11 refuses
+an `approval/decide` carrying feedback for any other choice (the SDK's
+`feedbackNotAccepted` failure, changelog 1.4.11), so the decision is sent
+without it and the turn goes on. A choice the ledger never saw keeps its
+feedback: the host, not this client, refuses those.
 */
-export function contributorModelSummaries(
-  models: readonly MuseCodeModelSummary[],
-): readonly MuseCodeModelSummary[] {
-  const listed = new Set(models.map((model) => model.modelId))
-  return models
-    .filter(
-      (model) =>
-        !model.modelId.endsWith(CONTRIBUTOR_MODEL_SUFFIX) &&
-        !listed.has(`${model.modelId}${CONTRIBUTOR_MODEL_SUFFIX}`),
-    )
-    .map((model) => toContributorSummary(model))
-}
-
-/**
-One recorded `skill/list` row as the summary the palette reads (M127):
-the declared `title` rides along only when the skill sets one.
-*/
-export function toSkillSummary(
-  skill: z.infer<typeof skillListResultSchema>['skills'][number],
-): SkillSummary {
+export function stripUnacceptedDecisionFeedback(
+  choices: readonly ApprovalChoice[] | undefined,
+  decision: ApprovalDecision,
+): ApprovalDecision {
+  if (choices === undefined || decision.feedback === undefined) return decision
+  const choice = choices.find((candidate) => candidate.choiceId === decision.choiceId)
+  if (choice === undefined || choice.acceptsFeedback === true) return decision
   return {
-    selector: skill.selector,
-    displayName: skill.displayName,
-    ...(skill.title !== undefined && { title: skill.title }),
-    description: skill.description,
-    argumentHint: skill.argumentHint,
+    approvalId: decision.approvalId,
+    choiceId: decision.choiceId,
+    requirementId: decision.requirementId,
   }
 }
 
-/** Exported for the M127 capture tests. */
-export const backgroundTaskListResultSchema = z.object({
-  tasks: z.array(
-    z.object({
-      taskId: z.string(),
-      kind: z.string(),
-      status: z.string(),
-      startedAt: z.optional(z.string()),
-      tool: z.optional(z.string()),
-      backgroundInitiator: z.optional(z.string()),
-    }),
-  ),
-})
-
-/** One recorded `task/list` row as the summary readers get. */
-export function toBackgroundTaskSummary(
-  task: z.infer<typeof backgroundTaskListResultSchema>['tasks'][number],
-): BackgroundTaskSummary {
-  return {
-    taskId: task.taskId,
-    kind: task.kind,
-    status: task.status,
-    ...(task.startedAt !== undefined && { startedAt: task.startedAt }),
-    ...(task.tool !== undefined && { tool: task.tool }),
-    ...(task.backgroundInitiator !== undefined && {
-      backgroundInitiator: task.backgroundInitiator,
-    }),
-  }
+function claimPending<T>(
+  pending: Map<string, { readonly sessionId: string; readonly settle: (value: T) => void }>,
+  commandId: string,
+  build: () => T,
+): T | undefined {
+  const waiting = pending.get(commandId)
+  if (waiting === undefined) return undefined
+  pending.delete(commandId)
+  const value = build()
+  waiting.settle(value)
+  return value
 }
-
-/** Exported for the M127 capture tests. */
-export const hookListResultSchema = z.object({
-  hooks: z.array(
-    z.object({
-      key: z.string(),
-      event: z.string(),
-      handlerKind: z.string(),
-      enabled: z.boolean(),
-    }),
-  ),
-})
-
-/** One recorded `hook/list` row as readers get it. */
-export function toSessionHookRow(
-  hook: z.infer<typeof hookListResultSchema>['hooks'][number],
-): SessionHookRow {
-  return { key: hook.key, event: hook.event, handlerKind: hook.handlerKind, enabled: hook.enabled }
-}
-
-/** Exported for the M127 capture tests. */
-export const pluginListResultSchema = z.object({
-  plugins: z.array(
-    z.object({
-      id: z.string(),
-      version: z.string(),
-      enabled: z.boolean(),
-      source: z.unknown(),
-    }),
-  ),
-})
-
-/** One recorded `plugin/list` row as readers get it. */
-export function toSessionPluginRow(
-  plugin: z.infer<typeof pluginListResultSchema>['plugins'][number],
-): SessionPluginRow {
-  return { id: plugin.id, version: plugin.version, enabled: plugin.enabled, source: plugin.source }
-}
-
-const skillImportFailureSchema = z.object({
-  id: z.nullable(z.string()),
-  reason: z.string(),
-})
-
-const skillImportQuarantineSchema = z.object({
-  id: z.string(),
-  reasons: z.array(z.string()),
-})
-
-/** Exported for the M127 capture tests. */
-export const skillImportResultSchema = z.object({
-  source: z.string(),
-  dryRun: z.boolean(),
-  status: z.string(),
-  counts: z.object({
-    installed: z.number(),
-    quarantined: z.number(),
-    skipped: z.number(),
-    failed: z.number(),
-  }),
-  installed: z.array(z.string()),
-  skipped: z.array(z.string()),
-  quarantined: z.array(skillImportQuarantineSchema),
-  failed: z.array(skillImportFailureSchema),
-})
-
-/** A recorded `skill/import` receipt as readers get it. */
-export function toForeignSkillImport(
-  result: z.infer<typeof skillImportResultSchema>,
-): ForeignSkillImport {
-  return {
-    source: result.source,
-    dryRun: result.dryRun,
-    status: result.status,
-    counts: result.counts,
-    installed: result.installed,
-    skipped: result.skipped,
-    quarantined: result.quarantined.map((entry) => ({
-      id: entry.id,
-      reasons: entry.reasons,
-    })),
-    failed: result.failed.map((entry) => ({ id: entry.id, reason: entry.reason })),
-  }
-}
-
-const recapRequestResultSchema = z.object({
-  commandId: z.string(),
-  status: z.string(),
-})
 
 /**
 Claims a `recap/completed` settlement for its waiter by the request's
@@ -620,19 +552,31 @@ export function claimRecapSettlement(
   >,
   params: z.infer<typeof recapCompletedSchema>,
 ): SessionRecap | undefined {
-  const waiting = pending.get(params.commandId)
-  if (waiting === undefined) {
-    return undefined
-  }
-  pending.delete(params.commandId)
-  const recap: SessionRecap = {
+  return claimPending(pending, params.commandId, () => ({
     outcome: params.outcome,
     ...(params.title !== undefined && { title: params.title }),
     ...(params.text !== undefined && { text: params.text }),
     ...(params.reason !== undefined && { reason: params.reason }),
-  }
-  waiting.settle(recap)
-  return recap
+  }))
+}
+
+/**
+Claims a `session/leaveCompleted` settlement for its waiter by the
+request's commandId (M127, 1.4.11): removes the waiter and answers the
+handoff, or answers undefined when nobody asked (a late settlement past
+the wait). Exported for the capture tests.
+*/
+export function claimLeaveSettlement(
+  pending: Map<
+    string,
+    { readonly sessionId: string; readonly settle: (leave: SessionLeave) => void }
+  >,
+  params: z.infer<typeof leaveCompletedSchema>,
+): SessionLeave | undefined {
+  return claimPending(pending, params.commandId, () => ({
+    outcome: params.outcome,
+    ...(params.reason !== undefined && { reason: params.reason }),
+  }))
 }
 
 const recapCompletedSchema = z.object({
@@ -645,34 +589,12 @@ const recapCompletedSchema = z.object({
   reason: z.optional(z.string()),
 })
 
-const computerUseSetupSchema = z.object({
-  accessibility: z.string(),
-  inputMonitoring: z.string(),
-  screenRecording: z.string(),
-  setup: z.string(),
-  message: z.optional(z.string()),
-  refused: z.optional(z.string()),
-})
-
-const workflowResumeResultSchema = z.object({
+/** A `session/leaveCompleted` settlement (1.4.11): outcome and reason are open. */
+export const leaveCompletedSchema = z.object({
   commandId: z.string(),
-  status: z.string(),
-  turnId: z.string(),
-})
-
-/** Exported for the M127 capture tests: parses the recorded `skill/list` result. */
-export const skillListResultSchema = z.object({
-  skills: z.array(
-    z.object({
-      selector: z.string(),
-      displayName: z.string(),
-      // The skill's declared human-readable name (1.4.7
-      // `metadata.display-name`); absent when the skill declares none.
-      title: z.optional(z.string()),
-      description: z.string(),
-      argumentHint: z.optional(z.string()),
-    }),
-  ),
+  sessionId: z.string(),
+  outcome: z.string(),
+  reason: z.optional(z.string()),
 })
 
 const readOutputResultSchema = z.object({
@@ -750,9 +672,25 @@ function settledOr(error: unknown): unknown {
   return reason === undefined ? error : new PromptSettledError(reason, error.message)
 }
 
+/**
+A resume the store cannot serve as a `SessionNotFoundError`; anything else
+unchanged. Two wire kinds, both meaning the history cannot come back: the
+store's own `sessionNotFound` (the binary's exported error table names it,
+-32020, not retryable), and `methodNotFound` from a host that serves no
+store at all (an ephemeral host unserves `session/read` and
+`session/resume`; measured 2026-11-02 on CLI 1.4.14).
+*/
+function refusedOr(error: unknown, sessionId: string): unknown {
+  return error instanceof MspError &&
+    (error.kind === 'sessionNotFound' || error.kind === 'methodNotFound')
+    ? new SessionNotFoundError(sessionId)
+    : error
+}
+
 const FAULT_MARKERS: Readonly<Record<MuseCodeFault, string>> = {
   approvalReplay: MUSE_APPROVAL_REPLAY_FAULT,
   approvalLedger: MUSE_APPROVAL_LEDGER_FAULT,
+  approvalPersistence: MUSE_APPROVAL_PERSISTENCE_FAULT,
 }
 
 /** Muse Code's own approval fault as a `MuseCodeFaultError`; anything else unchanged. */
@@ -778,6 +716,31 @@ function taskRefusalOr(error: unknown): unknown {
     : error
 }
 
+// A workflow control's refusal (RLF-M47, captured live 2026-10-23):
+// `commandRejected` with `data.reason` `missing_run` (the run settled or
+// never existed), `already_terminal` (M47's 1.3.0 cancel probe),
+// `invalid_target` (no in-flight attempt: a scheduled, ended or unknown
+// child) or `stale_attempt` (the attempt moved; re-read and re-key).
+const WORKFLOW_REFUSALS: ReadonlyMap<
+  string,
+  'workflowRunEnded' | 'workflowChildNotRunning' | 'workflowChildMovedOn'
+> = new Map([
+  ['missing_run', 'workflowRunEnded'],
+  ['already_terminal', 'workflowRunEnded'],
+  ['invalid_target', 'workflowChildNotRunning'],
+  ['stale_attempt', 'workflowChildMovedOn'],
+])
+
+/** A workflow refusal in words; anything else unchanged. */
+function workflowRefusalOr(error: unknown): unknown {
+  if (!(error instanceof MspError) || error.kind !== COMMAND_REJECTED) {
+    return error
+  }
+  const reason = error.data['reason']
+  const key = typeof reason === 'string' ? WORKFLOW_REFUSALS.get(reason) : undefined
+  return key === undefined ? error : new Error(UI_TEXT[key])
+}
+
 // `item/readOutput` encodings: text media is always utf8, binary media base64.
 const BASE64_ENCODING = 'base64'
 const UTF8_ENCODING = 'utf8'
@@ -797,6 +760,8 @@ export interface CommandTimeouts {
   readonly longMs?: number | undefined
   /** The watchdog's silence (`MSP_UNRESPONSIVE_SILENCE_MS` unless a test shortens it). */
   readonly unresponsiveSilenceMs?: number
+  /** The persistence re-check window (`APPROVAL_PERSISTENCE_SETTLE_MS` unless a test shortens it). */
+  readonly approvalPersistenceSettleMs?: number
 }
 
 export const DEFAULT_COMMAND_TIMEOUTS: CommandTimeouts = {}
@@ -1104,6 +1069,7 @@ async function sendCommand(
   params: Record<string, unknown>,
   commandId: string,
   run?: UnattendedRun,
+  assertCanSend?: () => void,
 ): Promise<Record<string, unknown>> {
   const { log } = channel
   const commandParams = { ...params, commandId }
@@ -1114,7 +1080,10 @@ async function sendCommand(
   }
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const send = () => answered(channel, generation, method, commandParams)
+      const send = () => {
+        assertCanSend?.()
+        return answered(channel, generation, method, commandParams)
+      }
       const ack = await (run === undefined ? send() : run.dispatch(send))
       if (ack['commandId'] !== undefined && ack['commandId'] !== commandId) {
         throw new Error(`${method} ack did not echo its commandId ${commandId}`)
@@ -1229,6 +1198,7 @@ async function commandWithin(
   signal?: AbortSignal,
   commandId: string = channel.connection.mintCommandId(),
   run?: UnattendedRun,
+  assertCanSend?: () => void,
 ): Promise<unknown> {
   const { log, timeouts } = channel
   const timeoutMs = commandTimeoutMs(method, timeouts)
@@ -1239,7 +1209,7 @@ async function commandWithin(
       generation,
       method,
       timeoutMs,
-      () => sendCommand(channel, generation, method, params, commandId, run),
+      () => sendCommand(channel, generation, method, params, commandId, run, assertCanSend),
       signal,
     )
     log.trace(`${method} answered in ${String(Date.now() - startedAt)} ms`)
@@ -1292,6 +1262,11 @@ export function describeExit(
       }
 }
 
+function defaultHardwareContext(): () => HardwareContext {
+  const owner = createHardwareContexts()(process.cwd())
+  return () => owner.current()
+}
+
 interface NativeFireToken {
   readonly run: UnattendedRun
   readonly token: SessionToken
@@ -1299,12 +1274,14 @@ interface NativeFireToken {
 
 export class MuseSession implements ScheduledAgentSession {
   private readonly observedAgents = new Map<string, ItemSnapshot>()
-
   private readonly listeners = new Set<SessionEventListener>()
   /** One card per prompt and stage, and the open ones for a late listener (D26). */
   private readonly prompts = new PromptLedger()
   /** A stage's callers share its eventual result, and Stop waits for it. */
   private readonly decisionsInFlight = new Map<string, Promise<void>>()
+  private readonly hardwareGuard: SessionHardwareGuard
+  /** Told when an approval's stage news lands (the persistence re-check). */
+  private readonly stageWaiters = new Map<string, Set<() => void>>()
   /**
   What arrived before anyone listened (D26): the events right after
   `session/resume` (the re-issued prompts, a running turn's stream) land
@@ -1315,6 +1292,8 @@ export class MuseSession implements ScheduledAgentSession {
   /** The surfaces holding this handle (PLAN.md D25): the last release disposes it. */
   private holders = 1
   private isDisposed = false
+  /** A last release started: the stop is settling, or the host is already gone. */
+  private releaseStarted = false
   /** Told when Muse Code reports this session's event log failed (CLI recovery). */
   private readonly logDamagedListeners = new Set<() => void>()
   /**
@@ -1341,6 +1320,27 @@ export class MuseSession implements ScheduledAgentSession {
   private drainingSchedules = false
   private modeOpsCache: ModeSyncOps | undefined
   private readonly leaseGeneration: number
+  /**
+  D107 (M125 lane C): the fast judge's session state. The loop signals
+  and the turn's outputs cover one turn's episode; the tail queue drains
+  into the next `turn/start`.
+  */
+  private fastReply: string | undefined
+  private readonly fastTurnOutputs: FinishedToolOutput[] = []
+  /** The turn boundary: `turnStarted` closes the turn before it, `turnCompleted` its own. */
+  private readonly fastTurns = new FastTurnBoundary({
+    backend: 'museCode',
+    pin: (decision) => this.fastDecisionPin?.(decision),
+    isOff: () => this.fastOff(),
+    read: () => this.fastDrainTurn(),
+    emit: (event) => {
+      this.emit(event)
+    },
+  })
+
+  /** The host's feedback disclosure ports, bound by `track` (absent in tests). */
+  public readonly previewFeedbackNote?: (note: string) => string
+  public readonly submitFeedback?: (input: FeedbackRequest) => Promise<string>
 
   public constructor(
     public readonly sessionId: string,
@@ -1351,10 +1351,31 @@ export class MuseSession implements ScheduledAgentSession {
     private readonly canRunUserShell: boolean,
     private readonly usageDeltas?: MuseUsageDeltas,
     initialApprovalMode?: string,
+    feedback?: {
+      readonly previewNote: (note: string) => string
+      readonly submit: (input: FeedbackRequest) => Promise<string>
+    },
+    private readonly isFastPathOff?: () => boolean,
+    private readonly fastDecisionPin?: FastDecisionPin,
+    private readonly hardwareContext: () => HardwareContext = defaultHardwareContext(),
+    private readonly runHardwareStop?: (stop: HardwareStop) => Promise<void>,
   ) {
     this.owner = new SessionOwner(initialApprovalMode)
     this.log = channel.log
+    this.hardwareGuard = new SessionHardwareGuard(
+      this.hardwareContext,
+      (id) => this.prompts.pending(id),
+      (id) => {
+        void this.rejectWaitingStage(id)
+      },
+    )
     this.leaseGeneration = channel.generation
+    if (feedback === undefined) {
+      return
+    }
+
+    this.previewFeedbackNote = feedback.previewNote
+    this.submitFeedback = feedback.submit
   }
 
   /** One MSP command against this session with a freshly minted commandId. */
@@ -1420,12 +1441,23 @@ export class MuseSession implements ScheduledAgentSession {
         : candidate.decision === 'abort',
     )
     if (choice === undefined) throw new Error('No safe scheduled approval choice')
-    await this.decideApproval({
-      approvalId: event.approvalId,
-      requirementId: event.requirementId,
-      choiceId: choice.choiceId,
-      ...(reason !== undefined && { feedback: reason }),
-    })
+    try {
+      await this.decideApproval({
+        approvalId: event.approvalId,
+        requirementId: event.requirementId,
+        choiceId: choice.choiceId,
+        ...(reason !== undefined && { feedback: reason }),
+      })
+    } catch (error: unknown) {
+      // A Muse Code fault means the decision applied while its reply
+      // was spoiled: the scheduled run goes on with the host's events.
+      if (!isMuseCodeFaultError(error)) {
+        throw error
+      }
+      this.log.info(
+        `Scheduled approval ${event.approvalId} decision applied while Muse Code faulted: ${failureForLog(error)}`,
+      )
+    }
   }
 
   private async admitScheduled(
@@ -1442,7 +1474,7 @@ export class MuseSession implements ScheduledAgentSession {
     this.heldScheduleEvents = []
     try {
       const admittedMode = mspApprovalMode(run.context.mode)
-      const modes = await import('./approvalModesEntry')
+      const modes = await loadApprovalModes()
       await modes.applyModeChange(this.modeOps(), admittedMode, token, run)
       // While the unattended run is in charge the session reviews with the
       // host default `:auto-review`: the run answers what the grant allows
@@ -1504,7 +1536,7 @@ export class MuseSession implements ScheduledAgentSession {
     // not reject every later turn and mode change on the handle.
     this.restoringScheduleMode = (async () => {
       try {
-        const modes = await import('./approvalModesEntry')
+        const modes = await loadApprovalModes()
         await modes.restoreScheduleEffect(this.modeOps(), effect)
       } catch (error: unknown) {
         this.log.warn(
@@ -1585,6 +1617,36 @@ export class MuseSession implements ScheduledAgentSession {
         undefined,
         commandId ?? this.channel.connection.mintCommandId(),
         run,
+        () => {
+          // Recheck at every wire attempt: preparation and refusal retries can await.
+          // Only a board-volume workspace refuses here, where a file edit
+          // programs the board and no approval event exists for the guard
+          // to scrub; every other hardware workspace starts its turn and
+          // the guard holds per command (scrub, validate, the secured
+          // approval mode sendTurn set before the turn).
+          if (
+            [
+              'turn/start',
+              'turn/steer',
+              'subagent/sendMessage',
+              'subagent/followupTask',
+              'subagent/resume',
+              'goal/set',
+              'goal/edit',
+              'goal/resume',
+              'userInput/answer',
+              'userInput/clarify',
+            ].includes(method) &&
+            isBoardVolumeWorkspace(this.hardwareGuard.current())
+          )
+            throw new Error(UI_TEXT.hardwareBindingUnavailable)
+          if (method !== 'approval/decide' || typeof params['approvalId'] !== 'string') return
+          const pending = this.prompts.pending(params['approvalId'])
+          this.hardwareGuard.validate(
+            pending?.availableChoices.find((choice) => choice.choiceId === params['choiceId']),
+            pending?.subject,
+          )
+        },
       )
     } catch (error: unknown) {
       this.noteLogFault(error)
@@ -1610,7 +1672,11 @@ export class MuseSession implements ScheduledAgentSession {
   }
 
   private finishDispose(): void {
+    if (this.isDisposed) {
+      return
+    }
     this.scheduledQueue.clear()
+    this.hardwareGuard.dispose()
     this.isDisposed = true
     this.listeners.clear()
     this.logDamagedListeners.clear()
@@ -1674,6 +1740,43 @@ export class MuseSession implements ScheduledAgentSession {
     }
   }
 
+  /**
+  A stop call (cancel, interrupt, stop-all) on a dead host is already done:
+  nothing runs there to stop, so the call is skipped and the state is named,
+  never sent into a log line that says only `Error`. The pre-check covers a
+  processed exit; the catch covers the exit that lands, or landed
+  unprocessed, during the call. A failure that names a dead host (the
+  channel, a broken pipe, the SDK's closed-connection refusal) skips;
+  anything else still throws.
+  */
+  private async ifLive(verb: 'turn/cancel' | 'turn/interrupt' | 'task/stopAll'): Promise<void> {
+    if (this.channel.signal.aborted) {
+      this.log.info(`session ${this.sessionId} ${verb} skipped: host exited`)
+      return
+    }
+    try {
+      await this.command(verb, {})
+    } catch (error: unknown) {
+      // Read fresh: the exit can land while the call is in flight, past
+      // the pre-check above. A broken pipe names a dead host: over the
+      // stdio transport the host only ever closes stdin on its way out.
+      // So does the SDK's own closed-connection refusal (its two local
+      // wordings; every other ProtocolError keeps its report).
+      const signal = this.channel.signal
+      if (
+        !signal.aborted &&
+        !(error instanceof Error && 'code' in error && error.code === 'EPIPE') &&
+        !(
+          error instanceof ProtocolError &&
+          (error.message === 'connection is closed' || error.message === 'connection closed')
+        )
+      ) {
+        throw error
+      }
+      this.log.info(`session ${this.sessionId} ${verb} skipped: host exited`)
+    }
+  }
+
   /** The single wire decision whose outcome every caller of this stage sees. */
   private async sendApprovalDecision(decision: ApprovalDecision): Promise<void> {
     const { approvalId, requirementId } = decision
@@ -1727,6 +1830,10 @@ export class MuseSession implements ScheduledAgentSession {
       // fault); the card follows the host's resolve.
       return fault
     }
+    const persistence = faultOr(error, 'approvalPersistence')
+    if (persistence !== error && error instanceof MspError) {
+      return await this.persistenceOutcome(requirementId, persistence, error)
+    }
     // No answer (the deadline, a closed connection): the command may still
     // be queued in a busy Muse Code and apply later. On 2026-10-02 one sent
     // at 23:49:40 was taken in at 23:52:33, after two more for the same
@@ -1738,7 +1845,7 @@ export class MuseSession implements ScheduledAgentSession {
       )
       return error
     }
-    if (await this.isStillWaiting(requirementId)) {
+    if ((await this.isStillWaiting(requirementId)) === true) {
       this.prompts.unmarkDecided(requirementId)
       return new DecisionNotAppliedError(error.message)
     }
@@ -1748,15 +1855,16 @@ export class MuseSession implements ScheduledAgentSession {
   /**
   Whether the host, which answered the decision with a refusal, still
   waits on this very stage: then the decision did not apply and may be
-  made again. A check that fails cannot tell, and the stage stays decided.
+  made again. Undefined when the check itself fails: it cannot tell,
+  and the stage stays decided either way.
   */
-  private async isStillWaiting(requirementId: RequirementRef): Promise<boolean> {
+  private async isStillWaiting(requirementId: RequirementRef): Promise<boolean | undefined> {
     let pending: z.infer<typeof listPendingResultSchema>
     try {
       pending = listPendingResultSchema.parse(await this.command('approval/listPending', {}))
     } catch (error: unknown) {
       this.log.warn(`approval/listPending after a failed decision failed: ${failureForLog(error)}`)
-      return false
+      return undefined
     }
     return pending.approvals.some((params) => {
       const parsed = pendingStageSchema.safeParse(params)
@@ -1766,6 +1874,116 @@ export class MuseSession implements ScheduledAgentSession {
         parsed.data.currentRequirementId.sourceIndex === requirementId.sourceIndex
       )
     })
+  }
+
+  /**
+  What the worded persistence timeout means (RLF-HARVEST H1, captured
+  2026-10-30): Muse Code answers "the decision may still apply", and an
+  immediate `approval/listPending` can still name the decided stage
+  moments before its own stage update shows it applied. The fault is
+  returned only once the stage is seen advanced; while it still reads
+  waiting, the host's own stage event gets the last word, and only a
+  stage still waiting after that (or after the settle window) is
+  offered again as not applied. Never by the -32603 code alone: the
+  wording names this condition.
+  */
+  private async persistenceOutcome(
+    requirementId: RequirementRef,
+    fault: unknown,
+    error: MspError,
+  ): Promise<unknown> {
+    const { approvalId } = requirementId
+    if ((await this.stageAdvanced(requirementId)) === true) {
+      this.log.info(
+        `Approval ${approvalId} stage ${String(requirementId.sourceIndex)}: Muse Code timed out saving the decision, but applied it`,
+      )
+      return fault
+    }
+    await this.waitForStageEvent(approvalId)
+    const advanced = await this.stageAdvanced(requirementId)
+    if (advanced === true) {
+      this.log.info(
+        `Approval ${approvalId} stage ${String(requirementId.sourceIndex)}: Muse Code timed out saving the decision, but its stage update shows it applied`,
+      )
+      return fault
+    }
+    if (advanced === undefined) {
+      // The pending check itself failed twice: nothing here proves the
+      // decision did not apply, so the stage stays decided (as for a
+      // decision with no answer) and the card follows the host's events.
+      this.log.info(
+        `Approval ${approvalId} stage ${String(requirementId.sourceIndex)}: Muse Code timed out saving the decision and the pending check cannot tell whether it applied; it is not offered again`,
+      )
+      return error
+    }
+    this.log.info(
+      `Approval ${approvalId} stage ${String(requirementId.sourceIndex)}: Muse Code timed out saving the decision and still waits on it; it may be made again`,
+    )
+    this.prompts.unmarkDecided(requirementId)
+    return new DecisionNotAppliedError(error.message)
+  }
+
+  /**
+  Whether Muse Code has moved past this stage: the ledger's current
+  stage, a closed approval, or `approval/listPending` no longer naming
+  it. Undefined when only the host could tell and its check failed;
+  `isStillWaiting` logs that check.
+  */
+  private async stageAdvanced(requirementId: RequirementRef): Promise<boolean | undefined> {
+    const pending = this.prompts.pending(requirementId.approvalId)
+    const hasMovedLocally =
+      pending !== undefined && pending.requirementId.sourceIndex !== requirementId.sourceIndex
+    if (hasMovedLocally || this.prompts.isClosed(requirementId.approvalId)) {
+      return true
+    }
+    const waiting = await this.isStillWaiting(requirementId)
+    return waiting === undefined ? undefined : !waiting
+  }
+
+  /** Told when an approval's stage news lands (the persistence re-check). */
+  private noteStageEvent(approvalId: string): void {
+    const waiters = this.stageWaiters.get(approvalId)
+    if (waiters === undefined) {
+      return
+    }
+    this.stageWaiters.delete(approvalId)
+    for (const settle of waiters) {
+      settle()
+    }
+  }
+
+  /**
+  Wait for the host's next stage news on this approval, at most the
+  settle window (`APPROVAL_PERSISTENCE_SETTLE_MS`): expiry is not an
+  error here, it just sends the caller to its final pending read.
+  */
+  private async waitForStageEvent(approvalId: string): Promise<void> {
+    let settle!: () => void
+    // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- Node 20 (VS Code 1.99's host) lacks Promise.withResolvers (PLAN.md §8); the executor assigns the resolver synchronously, so the settlement always has one.
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const waiters = this.stageWaiters.get(approvalId) ?? new Set<() => void>()
+    waiters.add(settle)
+    this.stageWaiters.set(approvalId, waiters)
+    const settleMs =
+      this.channel.timeouts.approvalPersistenceSettleMs ?? APPROVAL_PERSISTENCE_SETTLE_MS
+    try {
+      await withDeadline(
+        settled,
+        settleMs,
+        `no stage news for approval ${approvalId} within ${String(settleMs)} ms`,
+      )
+    } catch (error: unknown) {
+      if (!(error instanceof DeadlineError)) {
+        throw error
+      }
+    } finally {
+      waiters.delete(settle)
+      if (waiters.size === 0) {
+        this.stageWaiters.delete(approvalId)
+      }
+    }
   }
 
   /**
@@ -1824,6 +2042,91 @@ export class MuseSession implements ScheduledAgentSession {
     }
   }
 
+  /** D107 (M125 lane C): the fast judge's one switch, read at each decision. */
+  private fastOff(): boolean {
+    return this.isFastPathOff?.() === true
+  }
+
+  /** One delivered event through the fast judge's turn tracking. */
+  private fastOnEvent(event: AgentEvent): void {
+    if (this.fastOff()) return
+    if (event.type === 'turnStarted') {
+      this.fastTurns.start(event.turnId)
+      return
+    }
+    if (event.type === 'turnCompleted' || event.type === 'turnWithdrawn') {
+      this.fastTurns.end(event.turnId)
+      return
+    }
+    if (event.type !== 'itemCompleted') return
+    if (event.item.kind === 'agentMessage' && typeof event.item.text === 'string') {
+      this.fastReply = event.item.text
+      return
+    }
+    this.fastObserveItem(event.item)
+  }
+
+  /**
+  D107 §6.3 (lane C): one completed tool call through the loop
+  detector. A loop queues its hint for the next turn's input tail, once
+  per episode, and raises the stuck chip's event for the surface; the
+  turn is never stopped (D121). No effort frame is ever sent (D107
+  §6.6: effort routing is not built for Muse Code in M125).
+  */
+  private fastObserveItem(item: ItemSnapshot): void {
+    if (this.fastOff() || item.kind !== 'toolCall') return
+    const tool = item.tool ?? ''
+    this.fastTurnOutputs.push({ tool, output: item.visibleOutput ?? '' })
+    this.fastTurns.loop.push({
+      key: toolRepeatKey({ name: tool, arguments: item.args ?? '' }),
+      failed: item.status === 'failed',
+      outputDigest: fingerprint(`${item.visibleOutput ?? ''}\n${item.failureReason ?? ''}`),
+    })
+    const loop = detectLoop(this.fastTurns.loop)
+    const pin = this.fastDecisionPin?.('loop.stuck')
+    const isRaised = loop.stuck || pin === true
+    const isActed = isRaised && !this.fastTurns.stuck && pin !== false
+    if (isActed) {
+      this.fastTurns.tail.push(loopTailNote(loop.stuck ? loop.pattern : 'repeat', tool))
+      if (loop.stuck) this.emit({ type: 'judgeStuck', pattern: loop.pattern })
+    }
+    this.fastTurns.stuck = isRaised
+    this.fastTurns.recorder.observeLoop(isRaised, isActed, loopTurnReason(loop, pin))
+  }
+
+  /**
+  D107 §6.4 and §7.3 (lane C): what a finished turn left for the fast
+  verdicts (`FastTurnBoundary`), drained so the next turn starts empty: the
+  last reply and the outputs since the turn began. A backed done queues its
+  note; an unbacked done is a surface note (lane U), nothing model-side.
+  */
+  private fastDrainTurn(): FinishedTurnTexts {
+    const texts = { reply: this.fastReply, outputs: this.fastTurnOutputs.splice(0) }
+    this.fastReply = undefined
+    this.fastTurns.newEpisode()
+    return texts
+  }
+
+  private async workflowControl(
+    verb: 'workflow/pause' | 'workflow/cancel' | 'workflow/childControl',
+    params: Record<string, unknown>,
+  ): Promise<string> {
+    const modes = await loadApprovalModes()
+    return modes.parseWorkflowControl(await this.workflowCommand(verb, params))
+  }
+
+  /** One workflow command under its own id; a workflow refusal keeps its words. */
+  private async workflowCommand(
+    verb: 'workflow/resume' | 'workflow/pause' | 'workflow/cancel' | 'workflow/childControl',
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    try {
+      return await this.command(verb, params, this.channel.connection.mintCommandId())
+    } catch (error: unknown) {
+      throw workflowRefusalOr(error)
+    }
+  }
+
   /** Merge captured native attempt history for both live updates and local inspection. */
   public observeAgent(item: ItemSnapshot): ItemSnapshot {
     if (item.kind !== 'subagent' && item.kind !== 'workflow') return item
@@ -1852,6 +2155,11 @@ export class MuseSession implements ScheduledAgentSession {
   /** One more surface holds this handle (a second panel resumed the same session). */
   public retain(): void {
     this.holders += 1
+  }
+
+  /** @internal A last release started: `track` hands a re-adopt to a fresh handle. */
+  public get isReleasing(): boolean {
+    return this.releaseStarted
   }
 
   /**
@@ -1889,6 +2197,7 @@ export class MuseSession implements ScheduledAgentSession {
   public receive(mapped: MappedNotification, isReplay = false): void {
     if ('closedApprovalId' in mapped) {
       this.prompts.close(mapped.closedApprovalId)
+      this.noteStageEvent(mapped.closedApprovalId)
       return
     }
     this.usageDeltas?.receive(mapped.event, isReplay)
@@ -1896,11 +2205,51 @@ export class MuseSession implements ScheduledAgentSession {
       this.unqueuedTurns.add(mapped.event.turnId)
     }
     this.emit(mapped.event)
+    // D107 (lane C): the fast judge observes the delivered stream, never
+    // a replay: a resumed turn's old calls queue nothing for the next one.
+    if (!isReplay) this.fastOnEvent(mapped.event)
   }
 
   /** @internal An event for this session's listeners, once, in arrival order. */
   public emit(event: AgentEvent, wasObserved = false, bufferedFire?: NativeFireToken): void {
     if (this.isDisposed) {
+      return
+    }
+    if (event.type === 'approvalRequested' || event.type === 'approvalUpdated') {
+      const toolName =
+        event.type === 'approvalRequested'
+          ? event.toolName
+          : this.prompts.pending(event.approvalId)?.toolName
+      event = this.hardwareGuard.scrub(event, toolName)
+    }
+    if (
+      (event.type === 'approvalRequested' || event.type === 'approvalUpdated') &&
+      event.subject.kind === 'shell' &&
+      event.subject.command !== undefined &&
+      isHardwareStop(event.subject.command, 'bash', this.hardwareGuard.current())
+    ) {
+      const stop = hardwareStop(event.subject.command, 'bash', this.hardwareGuard.current())
+      if (stop !== undefined) {
+        void (async () => {
+          const [attempt] = await Promise.allSettled([
+            (async () => {
+              if (this.runHardwareStop === undefined)
+                throw new Error(UI_TEXT.hardwareBindingUnavailable)
+              await this.runHardwareStop(stop)
+            })(),
+          ])
+          if (attempt.status === 'rejected') {
+            this.emit({
+              type: 'backendNotice',
+              level: 'error',
+              text: UI_TEXT.hardwareStopUnconfirmed,
+            })
+          }
+          // Never allow the CLI to repeat this operation through its ambient shell.
+          this.prompts.admit(event)
+          await this.rejectWaitingStage(event.approvalId)
+        })()
+      }
       return
     }
     const terminalRun =
@@ -1957,9 +2306,15 @@ export class MuseSession implements ScheduledAgentSession {
     if (admitted === undefined) {
       return
     }
+    if (
+      (admitted.type === 'approvalRequested' || admitted.type === 'approvalUpdated') &&
+      !this.hardwareGuard.admit(admitted)
+    )
+      return
     switch (admitted.type) {
       case 'approvalRequested':
       case 'approvalUpdated': {
+        this.noteStageEvent(admitted.approvalId)
         const ownership =
           admitted.type === 'approvalRequested'
             ? (this.scheduledItems.get(admitted.itemId) ?? fire)
@@ -2008,6 +2363,7 @@ export class MuseSession implements ScheduledAgentSession {
         break
       }
       case 'approvalResolved': {
+        this.noteStageEvent(admitted.approvalId)
         this.scheduledApprovals.delete(admitted.approvalId)
         break
       }
@@ -2101,13 +2457,36 @@ export class MuseSession implements ScheduledAgentSession {
     if (this.owner.quarantined)
       throw new Error(this.owner.quarantineCause ?? UI_TEXT.permissionReviewerMissing)
     if (scheduledOwner !== undefined) await scheduledOwner.checkParts(parts)
+    // A turn that touches no hardware starts, in a hardware project too:
+    // D83 asks or refuses each device action, it does not refuse the
+    // turn. prepareHardwareTurn secures the approval mode first (no
+    // Bypass, no simple-command shortcut), so every shell command of
+    // the turn reaches the guard's scrub and validate. Only a
+    // board-volume root stays refused at its start, where this
+    // adapter's file edits would program the board with no approval
+    // event to scrub.
+    if (isBoardVolumeWorkspace(this.hardwareGuard.current()))
+      throw new Error(UI_TEXT.hardwareBindingUnavailable)
     if (!this.owner.start(token, scheduledOwner)) throw new Error(UI_TEXT.scheduleBusy)
+    try {
+      await this.prepareHardware()
+    } catch (error: unknown) {
+      this.owner.startFailed(token)
+      throw error
+    }
     let ack: unknown
     try {
       ack = await this.command(
         'turn/start',
         {
-          input: mspInput(parts),
+          // D107 (lane C): the fast judge's queued hints ride as trailing
+          // text parts, after everything already decided. Empty with the
+          // switch off or every decision abstaining: the input then keeps
+          // today's bytes.
+          input: [
+            ...mspInput(parts),
+            ...this.fastTurns.tail.splice(0).map((text): TurnPart => ({ type: 'text', text })),
+          ],
           ...(displayText !== undefined && { displayText }),
         },
         undefined,
@@ -2207,7 +2586,7 @@ export class MuseSession implements ScheduledAgentSession {
       (scheduledOwner !== undefined && !this.owner.canCancel(token, scheduledOwner))
     )
       return
-    await this.command('turn/cancel', {})
+    await this.ifLive('turn/cancel')
   }
 
   /** Stop the running turn immediately. */
@@ -2215,7 +2594,7 @@ export class MuseSession implements ScheduledAgentSession {
     const token = this.owner.token()
     await this.rejectPartlyDecided()
     if (!this.owner.matches(token)) return
-    await this.command('turn/interrupt', {})
+    await this.ifLive('turn/interrupt')
   }
 
   /** Durable model selection; applies from the next model call. */
@@ -2242,8 +2621,12 @@ export class MuseSession implements ScheduledAgentSession {
   public async setApprovalMode(mode: string): Promise<void> {
     const token = this.owner.token()
     await this.restoringScheduleMode
-    const modes = await import('./approvalModesEntry')
-    await modes.runSetApprovalMode(this.modeOps(), token, mode)
+    const modes = await loadApprovalModes()
+    await modes.runSetApprovalMode(
+      this.modeOps(),
+      token,
+      hardwareApprovalMode(mode, this.hardwareGuard.current()),
+    )
   }
 
   /** Summarise older context; `status` is `noop` with a reason when nothing to do. */
@@ -2283,11 +2666,26 @@ export class MuseSession implements ScheduledAgentSession {
       )
       throw new PromptSettledError('movedOn', `${stage}: the approval moved on`)
     }
+    const current = this.prompts.pending(approvalId)
+    this.hardwareGuard.validate(
+      current?.availableChoices.find((choice) => choice.choiceId === decision.choiceId),
+      current?.subject,
+    )
     this.prompts.markDecided(requirementId)
-    const pending = this.sendApprovalDecision(decision)
+    const admitted = stripUnacceptedDecisionFeedback(
+      this.prompts.pending(approvalId)?.availableChoices,
+      decision,
+    )
+    if (admitted.feedback === undefined && decision.feedback !== undefined) {
+      this.log.info(
+        `Approval ${approvalId} choice ${decision.choiceId} takes no feedback; it was not sent`,
+      )
+    }
+    const pending = this.sendApprovalDecision(admitted)
     this.decisionsInFlight.set(key, pending)
     try {
       await pending
+      this.hardwareGuard.settled(key)
     } finally {
       this.decisionsInFlight.delete(key)
     }
@@ -2362,8 +2760,8 @@ export class MuseSession implements ScheduledAgentSession {
   }
 
   /** `task/stopAll` (M46): every background task; accepted over none too. */
-  public async stopAllTasks(): Promise<void> {
-    await this.command('task/stopAll', {})
+  public stopAllTasks(): Promise<void> {
+    return this.ifLive('task/stopAll')
   }
 
   /**
@@ -2387,7 +2785,15 @@ export class MuseSession implements ScheduledAgentSession {
     if (action === 'reopen' || action === 'readResult') {
       throw new Error(`subagent/${action}`)
     }
+    // A resumed child runs commands without a new turn of its own, so the
+    // session's approval mode is secured first, as sendTurn secures it.
+    if (action === 'resume') await this.prepareHardware()
     await this.command(`subagent/${action}`, { subagentId })
+  }
+
+  /** The hardware fence's approval mode, secured before work this session starts. */
+  public prepareHardware(): Promise<void> {
+    return prepareHardwareTurn(this.hardwareGuard.current(), (mode) => this.setApprovalMode(mode))
   }
 
   /** `subagent/sendMessage` (a note while it runs) or `subagent/followupTask` (M18). */
@@ -2396,6 +2802,9 @@ export class MuseSession implements ScheduledAgentSession {
     body: string,
     isFollowup: boolean,
   ): Promise<void> {
+    // A follow-up task wakes the child without a new turn of this session,
+    // so the approval mode is secured first, as sendTurn secures it.
+    await this.prepareHardware()
     await this.command(isFollowup ? 'subagent/followupTask' : 'subagent/sendMessage', {
       subagentId,
       body,
@@ -2409,6 +2818,9 @@ export class MuseSession implements ScheduledAgentSession {
   `session/goalChanged`.
   */
   public async controlGoal(command: GoalCommand): Promise<GoalCommandOutcome> {
+    // A goal set, edit or resume wakes unattended turns, which D83
+    // refuses in a hardware workspace; pause and clear always pass.
+    await prepareHardwareTurn(this.hardwareGuard.current(), command.verb)
     let ack: unknown
     try {
       ack = await this.command(
@@ -2444,28 +2856,26 @@ export class MuseSession implements ScheduledAgentSession {
 
   /** The user-invocable skills in this session's workspace and plugins. */
   public async listSkills(): Promise<readonly SkillSummary[]> {
-    const result = await this.command('skill/list', {})
-    return skillListResultSchema.parse(result).skills.map((skill) => toSkillSummary(skill))
+    const modes = await loadApprovalModes()
+    return modes.parseSkillList(await this.command('skill/list', {}))
   }
 
   /** The session's live background-task inventory, oldest first (M127, `task/list` query). */
   public async listBackgroundTasks(): Promise<readonly BackgroundTaskSummary[]> {
-    const result = await this.command('task/list', {})
-    return backgroundTaskListResultSchema
-      .parse(result)
-      .tasks.map((task) => toBackgroundTaskSummary(task))
+    const modes = await loadApprovalModes()
+    return modes.parseBackgroundTaskList(await this.command('task/list', {}))
   }
 
   /** The session's installed hook rows (M127, `hook/list` query). */
   public async listSessionHooks(): Promise<readonly SessionHookRow[]> {
-    const result = await this.command('hook/list', {})
-    return hookListResultSchema.parse(result).hooks.map((hook) => toSessionHookRow(hook))
+    const modes = await loadApprovalModes()
+    return modes.parseSessionHookList(await this.command('hook/list', {}))
   }
 
   /** The installed plugin records (M127, `plugin/list` query). */
   public async listSessionPlugins(): Promise<readonly SessionPluginRow[]> {
-    const result = await this.command('plugin/list', {})
-    return pluginListResultSchema.parse(result).plugins.map((plugin) => toSessionPluginRow(plugin))
+    const modes = await loadApprovalModes()
+    return modes.parseSessionPluginList(await this.command('plugin/list', {}))
   }
 
   /**
@@ -2477,6 +2887,9 @@ export class MuseSession implements ScheduledAgentSession {
     source: string,
     options?: { readonly dryRun?: boolean; readonly force?: boolean },
   ): Promise<ForeignSkillImport> {
+    // The receipt's reader is deferred with the other rare session commands;
+    // it loads before the import runs, so a missing chunk imports nothing.
+    const { parseSkillImport } = await loadApprovalModes()
     const commandId = this.channel.connection.mintCommandId()
     const result = await this.command(
       'skill/import',
@@ -2487,7 +2900,7 @@ export class MuseSession implements ScheduledAgentSession {
       },
       commandId,
     )
-    return toForeignSkillImport(skillImportResultSchema.parse(result))
+    return parseSkillImport(result)
   }
 
   /**
@@ -2498,29 +2911,122 @@ export class MuseSession implements ScheduledAgentSession {
   public async resumeWorkflowRun(
     workflowRunId: string,
   ): Promise<{ readonly status: string; readonly turnId: string }> {
+    const modes = await loadApprovalModes()
+    return modes.parseWorkflowResume(
+      await this.workflowCommand('workflow/resume', { workflowRunId }),
+    )
+  }
+
+  /**
+  Pause a live workflow run (M127, `workflow/pause`): admission-only, the
+  run's view events carry the settlement. The read-only Tasks surface
+  shows runs; driving one from it is an owner UI decision.
+  */
+  public async pauseWorkflowRun(workflowRunId: string): Promise<string> {
+    return await this.workflowControl('workflow/pause', { workflowRunId })
+  }
+
+  /**
+  Cancel a workflow run (M127, `workflow/cancel`): admission-only, like
+  the pause above.
+  */
+  public async cancelWorkflowRun(workflowRunId: string): Promise<string> {
+    return await this.workflowControl('workflow/cancel', { workflowRunId })
+  }
+
+  /**
+  Skip or retry one workflow child (M127, `workflow/childControl`):
+  admission-only, keyed by the `(childId, attempt)` pair the run's
+  `children[]` carries. A stale attempt rejects `stale_attempt`: re-read
+  the item and re-key, never guess.
+  */
+  public async controlWorkflowChild(control: WorkflowChildControl): Promise<string> {
+    return await this.workflowControl('workflow/childControl', {
+      action: control.action,
+      attempt: control.attempt,
+      childId: control.childId,
+      workflowRunId: control.workflowRunId,
+    })
+  }
+
+  /**
+  Apply a skill activation (M127, `skill/setActivation`): the selector
+  names a skill from the session's full catalog, the scope its source.
+  Answers the activation in force plus what it replaced.
+  */
+  public async setSkillActivation(change: SkillActivationChange): Promise<SkillActivation> {
+    const { parseSkillSetActivation } = await loadApprovalModes()
     const commandId = this.channel.connection.mintCommandId()
-    const result = await this.command('workflow/resume', { workflowRunId }, commandId)
-    const parsed = workflowResumeResultSchema.parse(result)
-    return { status: parsed.status, turnId: parsed.turnId }
+    const result = await this.command(
+      'skill/setActivation',
+      {
+        activation: change.activation,
+        scope: change.scope,
+        selector: change.selector,
+      },
+      commandId,
+    )
+    return parseSkillSetActivation(result)
+  }
+
+  /**
+  The session's computer-use setup state (M127, `computerUseSetup/read`):
+  the same grants-and-phase answer as the check, for this session.
+  */
+  public async readComputerUseSetup(): Promise<ComputerUseSetup> {
+    const modes = await loadApprovalModes()
+    return modes.toComputerUseSetup(await this.command('computerUseSetup/read', {}))
   }
 
   /** Releases this surface's hold; the last one forgets the session (D25). */
   public dispose(): void {
-    if (this.isDisposed) {
+    if (this.isDisposed || this.releaseStarted) {
       return
     }
     this.holders -= 1
     if (this.holders > 0) {
       return
     }
-    // The CLI process can outlive this handle. Stop its work while the
-    // connection is still open, even when the turn that started it has ended.
-    void this.stopAllTasks().catch((error: unknown) => {
-      this.log.warn(
-        `task/stopAll before releasing session ${this.sessionId} failed: ${failureForLog(error)}`,
+    this.releaseStarted = true
+    if (this.channel.signal.aborted) {
+      // The host is gone or going (its close aborts this signal first), so
+      // there is nothing to stop on it. Said once, then forgotten.
+      this.log.info(
+        `session ${this.sessionId} released with its closing host without stopping its background tasks`,
       )
-    })
-    this.finishDispose()
+      this.finishDispose()
+      return
+    }
+    // The CLI process can outlive this handle. Its work stops while the
+    // connection is still open, even when the turn that started it has
+    // ended — and the stop settles before the handle is forgotten, so a
+    // surface re-adopted in between never shares a dying handle. Deafened
+    // at once, as before; only the forgetting waits for the stop.
+    this.listeners.clear()
+    this.logDamagedListeners.clear()
+    void this.stopAllTasks()
+      .then(() => {
+        this.finishDispose()
+      })
+      .catch((error: unknown) => {
+        // A close that won the race already said its line, as did a revoke
+        // the host replacement closes behind; the trace keeps the
+        // bookkeeping for a finished handle. Anything else names the
+        // failure's kind: causeForLog carries the kind, plus a machine code
+        // or one of our own sentences — never less than the kind, so a
+        // coded transport failure is not a bare name.
+        if (this.isDisposed || this.channel.signal.aborted) {
+          this.log.trace(
+            `task/stopAll settled after session ${this.sessionId} was already forgotten`,
+          )
+          this.finishDispose()
+          return
+        }
+        this.log.warn(
+          `task/stopAll before releasing session ${this.sessionId} failed: ${causeForLog(error)}`,
+        )
+        this.finishDispose()
+      })
   }
 
   /** The host is closing: the handle goes whoever still holds it. */
@@ -2528,7 +3034,10 @@ export class MuseSession implements ScheduledAgentSession {
     if (this.isDisposed) {
       return
     }
-    // The process has already closed, so there is no session command to send.
+    // The process has already closed, so there is no session command to
+    // send. Runs even while a release's stop is settling: the sync flip
+    // keeps that stop's failure quiet, since the closing was already said.
+    this.releaseStarted = true
     this.holders = 0
     this.finishDispose()
   }
@@ -2542,6 +3051,13 @@ export class MuseCodeHost implements AgentHost {
   session. Unset outside the editor (unit tests drive the writers directly).
   */
   public static usageNotesLoader: (() => UsageNotesBundle) | undefined
+  /**
+  Where this host reads its current owner for every usage observation: a
+  reauthentication retires the old generation, and surviving hosts publish
+  under the new one instead of the retired one. Undefined publishes
+  nothing; an observation without an owner cannot exist.
+  */
+  public static usageScope: UsageScopeReader | undefined
   private readonly observedUsage = new Set<number>()
   private readonly sessions = new Map<string, MuseSession>()
   private readonly exitListeners = new Set<(exit: HostExit) => void>()
@@ -2553,6 +3069,11 @@ export class MuseCodeHost implements AgentHost {
   private readonly pendingRecaps = new Map<
     string,
     { readonly sessionId: string; readonly settle: (recap: SessionRecap) => void }
+  >()
+  /** In-flight `session/leave` settlements by request commandId (M127, 1.4.11). */
+  private readonly pendingLeaves = new Map<
+    string,
+    { readonly sessionId: string; readonly settle: (leave: SessionLeave) => void }
   >()
   private readonly usageListeners = new Set<(usage: SubscriptionUsage) => void>()
   /** Set by `close()`: the exit that follows is the extension's, not a crash (D25). */
@@ -2569,10 +3090,13 @@ export class MuseCodeHost implements AgentHost {
   private readonly unclaimed = new Map<string, MappedNotification[]>()
   /** Methods already logged as unshown or malformed: one line each per host (D26). */
   private readonly loggedMethods = new Set<string>()
+  /** Branch observations already shown, per session (RLF-HARVEST). */
+  private readonly branchObservations = new BranchObservationFilter()
   /** Told once each time Muse Code stops answering (the watchdog, CLI recovery). */
   private readonly unresponsiveListeners = new Set<() => void>()
   /** The deadlines, log and watchdog every command on this connection shares. */
   private readonly channel: CommandChannel
+  private readonly hardwareContexts: ReturnType<typeof createHardwareContexts>
   public readonly info: MuseHostInfo
 
   public constructor(
@@ -2583,6 +3107,8 @@ export class MuseCodeHost implements AgentHost {
     private readonly usageRecording = MuseCodeHost.usageRecording,
     private readonly accountHome?: MuseCodeAccountHome,
     private restartCause?: string | undefined,
+    private readonly hardwareContext?: (workspaceRoot: string | undefined) => HardwareContext,
+    private readonly runHardwareStop?: (stop: HardwareStop) => Promise<void>,
   ) {
     if (
       accountHome !== undefined &&
@@ -2591,6 +3117,7 @@ export class MuseCodeHost implements AgentHost {
     )
       throw new Error(UI_TEXT.accounts.museCodeUnavailable)
     this.commandOwner = host.commandOwner ?? new MuseCodeCommandOwner()
+    this.hardwareContexts = createHardwareContexts(hardwareContext)
     this.channel = {
       connection: host.connection,
       timeouts,
@@ -2714,6 +3241,15 @@ export class MuseCodeHost implements AgentHost {
 
   /** A session's notification to its handle; false when nothing can show it. */
   private deliver(notification: WireNotification, isReplay = false): boolean {
+    // A branch re-observation is handled by not repeating the notice; a
+    // malformed one falls through to the mapper, which reports its shape.
+    const branch = branchObservationOf(notification)
+    if (
+      branch !== undefined &&
+      !this.branchObservations.shouldShow(branch.sessionId, branch.branch)
+    ) {
+      return true
+    }
     const mapped = mapNotification(notification)
     if (mapped === UNKNOWN_METHOD || mapped === MALFORMED_PARAMS) {
       this.noteUnmapped(notification.method, mapped)
@@ -2800,8 +3336,45 @@ export class MuseCodeHost implements AgentHost {
     method: string,
     params: Record<string, unknown>,
     signal?: AbortSignal,
+    assertCanSend?: () => void,
   ): Promise<unknown> {
-    return await commandWithin(this.channel, this.channel.generation, method, params, signal)
+    return await commandWithin(
+      this.channel,
+      this.channel.generation,
+      method,
+      params,
+      signal,
+      this.channel.connection.mintCommandId(),
+      undefined,
+      assertCanSend,
+    )
+  }
+
+  private commandWithId(
+    method: string,
+    params: Record<string, unknown>,
+    commandId: string,
+  ): Promise<unknown> {
+    return commandWithin(
+      this.channel,
+      this.channel.generation,
+      method,
+      params,
+      undefined,
+      commandId,
+    )
+  }
+
+  private hardwareOwner(workspaceRoot: string | undefined): HardwareWorkspace {
+    const context = this.hardwareContext?.(workspaceRoot)
+    if (
+      [context?.workspaceRoot, context?.hardwareOwner?.current().workspaceRoot].some(
+        (root) =>
+          root !== undefined && root.replaceAll('\\', '/') !== workspaceRoot?.replaceAll('\\', '/'),
+      )
+    )
+      throw new Error(UI_TEXT.hardwareRefused)
+    return context?.hardwareOwner ?? this.hardwareContexts(workspaceRoot)
   }
 
   /**
@@ -2822,6 +3395,16 @@ export class MuseCodeHost implements AgentHost {
         return true
       }
       return claimRecapSettlement(this.pendingRecaps, parsed.data) !== undefined
+    }
+    // A requested handoff's settlement never reaches the conversation: it
+    // resolves the waiter by the request's commandId, like the recap above.
+    if (method === 'session/leaveCompleted') {
+      const parsed = leaveCompletedSchema.safeParse(params)
+      if (!parsed.success) {
+        this.warnShape(method)
+        return true
+      }
+      return claimLeaveSettlement(this.pendingLeaves, parsed.data) !== undefined
     }
     if (
       this.features.lifecycle !== undefined &&
@@ -2849,7 +3432,21 @@ export class MuseCodeHost implements AgentHost {
         const usage = parsed.data
         if (!this.observedUsage.has(usage.observedAtMs)) {
           this.observedUsage.add(usage.observedAtMs)
-          this.recordLimitSnapshot(usage)
+          // The owner is bound per observation through the live scope, so a
+          // host that survives a reauthentication publishes under the new
+          // generation, never the retired one.
+          const scope = MuseCodeHost.usageScope?.()
+          const producer =
+            scope === undefined
+              ? undefined
+              : this.usageRecording?.scopeLimits?.({ ...scope, backend: 'museCode' })
+          producer?.limit({
+            backend: 'museCode',
+            provider: 'museCode',
+            source: 'museCode',
+            observedAt: toEpochMs(usage.observedAtMs),
+            windows: museCodeLimitWindows(usage),
+          })
         }
         this.accountHome?.assertCurrent()
         this.accountHome?.observeUsage(parsed.data)
@@ -2895,12 +3492,6 @@ export class MuseCodeHost implements AgentHost {
     }
   }
 
-  /** One `usage/changed` meter reading, journaled through the deferred writers. */
-  private recordLimitSnapshot(usage: SubscriptionUsage): void {
-    const input = this.usageNotes()?.museCodeLimitInput(usage)
-    if (input !== undefined) this.usageRecording?.limit(input)
-  }
-
   /** The session's journal writers, loaded with the service bundle on first use. */
   private createUsageDeltas(
     recording: UsageRecording,
@@ -2927,30 +3518,47 @@ export class MuseCodeHost implements AgentHost {
 
   /** Registers the handle for a session this connection now holds. */
   private track(
-    record: { readonly sessionId: string },
+    record: { readonly sessionId: string; readonly workspaceRoot?: string | null | undefined },
     modelId: string,
     isNew = false,
     initialApprovalMode?: string,
+    hardwareContext?: () => HardwareContext,
   ): MuseSession {
     const existing = this.sessions.get(record.sessionId)
-    if (existing !== undefined) {
+    if (existing !== undefined && !existing.isReleasing) {
       // A second surface on the same session: closing one must not deafen the other.
       existing.retain()
       return existing
     }
+    // A release settles its stop before the handle is forgotten; a surface
+    // re-adopted in that window gets a fresh handle, and the dying handle's
+    // untrack must not evict it.
+    const untracking: { current: MuseSession | undefined } = { current: undefined }
     const handle = new MuseSession(
       record.sessionId,
       modelId,
       this.channel,
       () => {
-        this.sessions.delete(record.sessionId)
+        if (this.sessions.get(record.sessionId) === untracking.current) {
+          this.sessions.delete(record.sessionId)
+        }
+        this.branchObservations.forget(record.sessionId)
       },
       this.info.grantedCapabilities.includes(MSP_USER_SHELL_CAPABILITY),
       this.usageRecording === undefined
         ? undefined
         : this.createUsageDeltas(this.usageRecording, record.sessionId, modelId, isNew),
       initialApprovalMode,
+      {
+        previewNote: (note) => this.previewFeedbackNote(note),
+        submit: (input) => this.submitFeedback(input),
+      },
+      this.features.isFastPathOff,
+      this.features.fastDecisionPin,
+      hardwareContext ?? (() => this.hardwareOwner(record.workspaceRoot ?? undefined).current()),
+      this.runHardwareStop,
     )
+    untracking.current = handle
     this.sessions.set(record.sessionId, handle)
     const waiting = this.unclaimed.get(record.sessionId) ?? []
     for (const mapped of waiting) {
@@ -3137,7 +3745,7 @@ export class MuseCodeHost implements AgentHost {
   /**
   A "while you were away" recap (M127): the ack admits, then the request
   settles exactly once on `recap/completed` matched by commandId. Past
-  `RECAP_SETTLE_TIMEOUT_MS` the wait ends and a late settlement becomes
+  `MSP_SETTLE_TIMEOUT_MS` the wait ends and a late settlement becomes
   a notice instead of a hang. One in flight per session, host-enforced.
   */
   public async requestSessionRecap(sessionId: string): Promise<SessionRecap> {
@@ -3155,22 +3763,15 @@ export class MuseCodeHost implements AgentHost {
     })
     this.pendingRecaps.set(commandId, { sessionId, settle })
     try {
-      const ack = recapRequestResultSchema.parse(
-        await commandWithin(
-          this.channel,
-          this.channel.generation,
-          'recap/request',
-          { sessionId },
-          undefined,
-          commandId,
-        ),
+      const modes = await loadApprovalModes()
+      modes.parseCommandAck(
+        await this.commandWithId('recap/request', { sessionId }, commandId),
+        'recap/request',
+        commandId,
       )
-      if (ack.commandId !== commandId) {
-        throw new Error(`recap/request ack did not echo its commandId ${commandId}`)
-      }
       return await withDeadline(
         settled,
-        RECAP_SETTLE_TIMEOUT_MS,
+        MSP_SETTLE_TIMEOUT_MS,
         `recap for session ${sessionId} did not settle in time`,
       )
     } finally {
@@ -3179,22 +3780,54 @@ export class MuseCodeHost implements AgentHost {
   }
 
   /**
+  Hand a loaded session to another host (M127, `session/leave`, 1.4.11):
+  the ack admits, then the handoff settles exactly once on
+  `session/leaveCompleted` matched by commandId. Past
+  `MSP_SETTLE_TIMEOUT_MS` the wait ends and a late settlement becomes a
+  notice instead of a hang. `stop` cancels unfinished work first.
+  */
+  public async leaveSession(
+    sessionId: string,
+    options?: { readonly stop?: boolean },
+  ): Promise<SessionLeave> {
+    // Arm before dispatch: the settlement can be in the same read as admission.
+    const commandId = this.channel.connection.mintCommandId()
+    let settle!: (leave: SessionLeave) => void
+    // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- Node 20 (VS Code 1.99's host) lacks Promise.withResolvers (PLAN.md §8); the executor assigns the resolver synchronously, so the settlement always has one.
+    const settled = new Promise<SessionLeave>((resolve) => {
+      settle = resolve
+    })
+    this.pendingLeaves.set(commandId, { sessionId, settle })
+    try {
+      const modes = await loadApprovalModes()
+      modes.parseCommandAck(
+        await this.commandWithId(
+          'session/leave',
+          { sessionId, ...(options?.stop === true && { stop: true }) },
+          commandId,
+        ),
+        'session/leave',
+        commandId,
+      )
+      return await withDeadline(
+        settled,
+        MSP_SETTLE_TIMEOUT_MS,
+        `leave for session ${sessionId} did not settle in time`,
+      )
+    } finally {
+      this.pendingLeaves.delete(commandId)
+    }
+  }
+
+  /**
   Cancel the session's in-flight recap (M127): it settles `cancelled`;
   idle is an accepted no-op. Answers the cancel's admission status.
   */
   public async cancelSessionRecap(sessionId: string): Promise<string> {
+    const modes = await loadApprovalModes()
     const commandId = this.channel.connection.mintCommandId()
-    const result = recapRequestResultSchema.parse(
-      await commandWithin(
-        this.channel,
-        this.channel.generation,
-        'recap/cancel',
-        { sessionId },
-        undefined,
-        commandId,
-      ),
-    )
-    return result.status
+    return modes.parseCommandAck(await this.commandWithId('recap/cancel', { sessionId }, commandId))
+      .status
   }
 
   /**
@@ -3203,16 +3836,26 @@ export class MuseCodeHost implements AgentHost {
   (a Linux host answers `computerUseUnavailable`) flow as the MSP error.
   */
   public async checkComputerUseSetup(): Promise<ComputerUseSetup> {
-    const result = await this.command('computerUseSetup/check', {})
-    const parsed = computerUseSetupSchema.parse(result)
-    return {
-      accessibility: parsed.accessibility,
-      inputMonitoring: parsed.inputMonitoring,
-      screenRecording: parsed.screenRecording,
-      setup: parsed.setup,
-      ...(parsed.message !== undefined && { message: parsed.message }),
-      ...(parsed.refused !== undefined && { refused: parsed.refused }),
-    }
+    const modes = await loadApprovalModes()
+    return modes.toComputerUseSetup(await this.command('computerUseSetup/check', {}))
+  }
+
+  /**
+  The host's computer-use settings (M127, `computerUseSettings/read`).
+  Refusals (a host without computer use answers `computerUseUnavailable`)
+  flow as the MSP error.
+  */
+  public async readComputerUseSettings(options?: {
+    readonly installed?: boolean
+    readonly showBuiltIns?: boolean
+  }): Promise<ComputerUseSettingsInfo> {
+    const modes = await loadApprovalModes()
+    return modes.parseComputerUseSettings(
+      await this.command('computerUseSettings/read', {
+        ...(options?.installed === true && { installed: true }),
+        ...(options?.showBuiltIns === true && { showBuiltIns: true }),
+      }),
+    )
   }
 
   /** Includes every returned deletion outcome; only known terminals settle a command. */
@@ -3230,84 +3873,29 @@ export class MuseCodeHost implements AgentHost {
   uses the terminal return, so this resolves `void`.)
   */
   public async deleteSession(sessionId: string): Promise<void> {
+    // A started-only reader (the native one: no delete frame was ever
+    // captured from a served CLI) refuses like no reader at all, before
+    // anything is sent that the CLI cannot answer.
     const reader = this.features.lifecycle
-    if (reader === undefined) throw new Error(UI_TEXT.memoryDeleteAction)
-    const signal = this.deletionStopped.signal
-    signal.throwIfAborted()
+    if (!isDeleteCapableReader(reader))
+      throw new Error(fill(UI_TEXT.sessionDeleteUnsupported, { version: this.info.serverVersion }))
+    this.deletionStopped.signal.throwIfAborted()
     const commandId = this.channel.connection.mintCommandId()
-    const deletion: {
-      state:
-        | { phase: 'pending' }
-        | { phase: 'terminalValidated'; event: MuseCodeLifecycleEvent }
-        | { phase: 'reported' }
-    } = { state: { phase: 'pending' } }
-    // Arm before dispatch: the notification can be in the same read as admission.
-    let onTerminal: ((event: MuseCodeLifecycleEvent) => void) | undefined
-    const terminal = new Promise<MuseCodeLifecycleEvent>((resolve) => {
-      onTerminal = (event) => {
-        if (
-          deletion.state.phase !== 'pending' ||
-          event.type !== 'deleteCompleted' ||
-          event.sessionId !== sessionId ||
-          event.commandId !== commandId ||
-          (event.outcome !== 'completed' && event.outcome !== 'failed')
-        ) {
-          return
-        }
-        deletion.state = { phase: 'terminalValidated', event }
-        resolve(event)
-      }
-      this.deletionTerminalListeners.add(onTerminal)
-    })
-    let onAbort: (() => void) | undefined
-    const stopped = new Promise<never>((_resolve, reject) => {
-      onAbort = () => {
-        const reason: unknown = signal.reason
-        reject(reason instanceof Error ? reason : new Error(UI_TEXT.sessionDeleteHostClosed))
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
-    const raced = Promise.race([
-      (async () => {
+    // Deferred with the modes chunk: a delete is rare and never at activation.
+    const { deleteHostSession } = await loadApprovalModes()
+    await deleteHostSession({
+      sessionId,
+      commandId,
+      signal: this.deletionStopped.signal,
+      listeners: this.deletionTerminalListeners,
+      log: this.log,
+      admit: async () => {
         reader.parseDeleteAdmission(
-          await commandWithin(
-            this.channel,
-            this.channel.generation,
-            'session/delete',
-            { sessionId },
-            undefined,
-            commandId,
-          ),
+          await this.commandWithId('session/delete', { sessionId }, commandId),
           commandId,
         )
-        return await terminal
-      })(),
-      stopped,
-    ])
-    // The deletion is waited on until it is confirmed or the wait is
-    // stopped, saying so out loud (owner 2026-10-16); no test names this
-    // wait, so it names no deadline at all.
-    const stopNoticing = startStillWaiting((elapsedMs) => {
-      this.log.info(stillWaitingText({ key: 'sessionDeletion' }, elapsedMs))
+      },
     })
-    try {
-      await raced
-      return
-    } catch (error: unknown) {
-      // Dispatch validated the terminal before shutdown; async admission may still be resuming.
-      if (deletion.state.phase === 'terminalValidated') {
-        this.log.info(
-          `session/delete for session ${sessionId} failed after its terminal was validated (${failureForLog(error)}); the validated terminal stands`,
-        )
-        return
-      }
-      throw error
-    } finally {
-      stopNoticing()
-      deletion.state = { phase: 'reported' }
-      if (onTerminal !== undefined) this.deletionTerminalListeners.delete(onTerminal)
-      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
-    }
   }
 
   /** Captured item/readOutput also reads a child without loading its session. */
@@ -3342,25 +3930,62 @@ export class MuseCodeHost implements AgentHost {
     mcpServers?: Readonly<Record<string, SessionMcpServer>>,
     options?: { readonly requireSideChat?: boolean; readonly permissionProfile?: string },
   ): Promise<LoadedSession> {
+    // `session/read` does not attach or restart queued turns (captured M6 envelope).
+    let read: unknown
+    try {
+      read = await this.command('session/read', { sessionId, excludeItems: true })
+    } catch (error: unknown) {
+      throw refusedOr(error, sessionId)
+    }
+    const stored = sessionEnvelopeSchema.parse(read)
+    const owner = this.hardwareOwner(stored.session.workspaceRoot ?? undefined)
+    owner.startSession()
+    const assertCanResume = () => {
+      owner.startSession()
+      // Attach refuses only on a board-volume root, where a turn the
+      // resume restarts could edit the board with no approval event.
+      // Every other hardware workspace attaches: pending approvals are
+      // scrubbed as they are presented, the mode is secured below
+      // before they are shown, and each new turn secures it again. An
+      // unknown inventory or an unscannable folder is fail-safe for
+      // commands, never proof of hardware.
+      if (isBoardVolumeWorkspace(owner.current()))
+        throw new Error(UI_TEXT.hardwareBindingUnavailable)
+    }
+    assertCanResume()
     const { loaded, hasPending } = await this.opened(async () => {
-      const envelope = sessionEnvelopeSchema.parse(
-        await this.command('session/resume', {
-          sessionId,
-          history: HISTORY_PREFERENCE_SNAPSHOT,
-          // The launch permission-profile pick (1.4.8): refused before
-          // anything is written when the host does not offer it.
-          ...(options?.permissionProfile !== undefined && {
-            permissionProfile: options.permissionProfile,
-          }),
-          ...this.mcpConfig(mcpServers),
-        }),
-      )
+      let resumed: unknown
+      try {
+        resumed = await this.command(
+          'session/resume',
+          {
+            sessionId,
+            history: HISTORY_PREFERENCE_SNAPSHOT,
+            // The launch permission-profile pick (1.4.8): refused before
+            // anything is written when the host does not offer it.
+            ...(options?.permissionProfile !== undefined && {
+              permissionProfile: options.permissionProfile,
+            }),
+            ...this.mcpConfig(mcpServers),
+          },
+          undefined,
+          assertCanResume,
+        )
+      } catch (error: unknown) {
+        throw refusedOr(error, sessionId)
+      }
+      const envelope = sessionEnvelopeSchema.parse(resumed)
       return {
         loaded: this.loaded(envelope, modelId),
         hasPending: (envelope.pendingRequests ?? []).length > 0,
       }
     })
     try {
+      // Secure the resumed session's approval mode before its pending
+      // approvals are presented or a queued turn can be steered, as
+      // sendTurn secures it before a new turn.
+      const session = this.sessions.get(sessionId)
+      if (session !== undefined) await session.prepareHardware()
       if (hasPending) await this.presentPending(sessionId)
       let history = loaded.history
       if (history.goal === undefined) {
@@ -3443,12 +4068,35 @@ export class MuseCodeHost implements AgentHost {
       },
       signal,
     )
-    const models = modelListResultSchema
-      .parse(result)
-      .models.map((model) => toModelSummary(model, this.features.modelEfforts))
-    return this.features.contributorMode === true
-      ? [...models, ...contributorModelSummaries(models)]
-      : models
+    const parsed = modelListResultSchema.parse(result)
+    // An empty serve is evidence, kept in the log with its provenance
+    // for every consumer (the panel says its own sentence on top):
+    // `bundledCatalog` with zero rows is the #115 shape (RLF-EMPTYCAT).
+    if (parsed.models.length === 0) {
+      this.log.warn(
+        `model/list served an empty catalogue (source: ${parsed.source === undefined ? 'not served' : wireWordForLog(parsed.source)})`,
+      )
+    }
+    const models = parsed.models.map((model) => {
+      try {
+        return toModelSummary(model, this.features.modelEfforts)
+      } catch (error: unknown) {
+        // A malformed row reads as before instead of failing the whole
+        // catalogue (C-M106-3R3): the row's identity is logged, its
+        // content stays out of the log. Anything else is a reader bug
+        // and fails the listing instead of hiding behind tierless rows.
+        // The zod failure is matched by name (registry.ts): minification
+        // must not decide which rows keep their tiers.
+        if (!(error instanceof Error && error.name === '$ZodError')) throw error
+        this.log.warn(
+          `model/list row for ${model.modelId} has malformed effort extras; reading it without tiers`,
+        )
+        return toModelSummary(model)
+      }
+    })
+    if (this.features.contributorMode !== true) return models
+    const { contributorModelSummaries } = await loadApprovalModes()
+    return [...models, ...contributorModelSummaries(models)]
   }
 
   /** Registered literal secrets remain in the host; only the scrubbed note is previewed. */
@@ -3462,6 +4110,7 @@ export class MuseCodeHost implements AgentHost {
     if (reader === undefined || !this.info.grantedCapabilities.includes('feedback')) {
       throw new Error(UI_TEXT.feedbackFailed)
     }
+    const { submitMuseFeedback } = await loadApprovalModes()
     return await submitMuseFeedback(
       input,
       {
@@ -3492,12 +4141,14 @@ export class MuseCodeHost implements AgentHost {
 
   public async startSession(options: StartSessionOptions): Promise<MuseSession> {
     return await this.opened(async () => {
+      const owner = this.hardwareOwner(options.workspaceRoot)
+      owner.startSession()
       let result: unknown
       try {
         result = await this.command('session/start', {
           workspaceRoot: options.workspaceRoot,
           modelId: options.modelId,
-          approvalMode: options.approvalMode,
+          approvalMode: hardwareApprovalMode(options.approvalMode, owner.current()),
           // The initial permission profile (1.4.6): select, never create.
           // An older host ignores the unknown member and keeps its default
           // profile; 1.4.7 commits it (amendment 42624).
@@ -3510,7 +4161,13 @@ export class MuseCodeHost implements AgentHost {
         throw ceilingOr(error)
       }
       const { session } = sessionStartResultSchema.parse(result)
-      return this.track(session, session.modelId ?? options.modelId, true, options.approvalMode)
+      return this.track(
+        { ...session, workspaceRoot: options.workspaceRoot },
+        session.modelId ?? options.modelId,
+        true,
+        options.approvalMode,
+        () => owner.current(),
+      )
     })
   }
 
@@ -3521,6 +4178,9 @@ export class MuseCodeHost implements AgentHost {
   public async close(): Promise<void> {
     // The exit that follows is the extension's own (D25).
     this.isClosing = true
+    // Decided before the aborts below: a release settling its stop untracks
+    // itself while the process closes, and the abandonment is still said.
+    const held = this.sessions.size
     this.deletionStopped.abort(new Error(UI_TEXT.sessionDeleteHostClosed))
     this.commandOwner.close()
     // Close the process first: the host emits session/statusChanged for every
@@ -3528,6 +4188,13 @@ export class MuseCodeHost implements AgentHost {
     try {
       await this.host.close()
     } finally {
+      // One line for the abandonment: held sessions go with the closing
+      // host, their background tasks unstopped (RLF-HARVEST H7).
+      if (held > 0) {
+        this.log.info(
+          `Closing the host releases ${String(held)} held session${held === 1 ? '' : 's'} without stopping their background tasks`,
+        )
+      }
       for (const session of this.sessions.values()) {
         session.disposeAll()
       }

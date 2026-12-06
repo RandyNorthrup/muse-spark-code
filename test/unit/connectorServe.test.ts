@@ -10,24 +10,27 @@
 // these cases and their ports stay unbound here — their wiring is proven
 // by test/e2e/connectorStdio.e2e.test.ts on the built product.)
 import { request } from 'node:http'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { PROMPT_SCHEMA_VERSION } from '../../src/shared/constants'
 import { EN, type UiText } from '../../src/shared/l10n/en'
 import { setUiText } from '../../src/shared/l10n/text'
 import type { SavedPrompt } from '../../src/shared/prompts'
 import { PromptStore } from '../../src/core/prompts/promptStore'
+import { CONNECTOR_DEFAULT_CONNECTION, CONNECTOR_FOLDER } from '../../src/shared/constants'
+import { connectorStorageGuard } from '../../src/runtime/connector/storageGuard'
 import { startApprovalPage } from '../../src/runtime/connector/approvalPage'
 import { parseConnectorCommand, runConnectorCommand } from '../../src/runtime/connector/command'
 import { runConnector, type ConnectorRuntimeDeps } from '../../src/runtime/connector/entry'
 import { ConnectorStore } from '../../src/runtime/connector/store'
-import { removeFolder } from './helpers/temporaryFolders'
+import { FIXTURE_HOOK_TIMEOUT_MS } from './helpers/fixtureBudget'
+import { usingPrivateDir } from './helpers/temporaryFolders'
 import { connectorCall, connectorHeaders, connectorLogin } from './helpers/connectorLoopback'
+import { OWNER_COMMAND_IO } from './helpers/connectorRemote'
 
 const CANARY = 'sk-connector-canary-1234567890'
 const frame = (message: unknown) => `${JSON.stringify(message)}\n`
@@ -41,15 +44,11 @@ async function granted(data: string, scopes: readonly string[]): Promise<void> {
     ...scopes.flatMap((scope) => ['--scope', scope]),
   ])
   if (command?.kind !== 'grant') throw new Error('grant parse')
-  const code = await runConnectorCommand(new ConnectorStore(data), command, {
-    isInteractive: true,
-    now: Date.now,
-    print: () => undefined,
-    printError: (line) => {
-      throw new Error(line)
-    },
-    confirm: () => Promise.resolve(true),
-  })
+  const code = await runConnectorCommand(
+    new ConnectorStore(data, connectorStorageGuard(path.join(data, CONNECTOR_FOLDER))),
+    command,
+    OWNER_COMMAND_IO,
+  )
   expect(code).toBe(0)
 }
 
@@ -84,6 +83,7 @@ function serve(data: string, openBrowser: (url: string) => Promise<void>): Servi
     openBrowser,
     schedules: { list: unbound, pause: unbound },
     reports: { generate: unbound },
+    storageGuard: connectorStorageGuard(path.join(data, CONNECTOR_FOLDER)),
   }
   const running = runConnector(deps)
   stdin.write(
@@ -198,8 +198,7 @@ async function saveAwaiting(server: Serving): Promise<string> {
 
 /** One save through the page's decision; its operation state and the library afterwards. */
 async function decidedSave(isApproved: boolean) {
-  const data = await mkdtemp(path.join(os.tmpdir(), 'm124-serve-'))
-  try {
+  return await usingPrivateDir('m124-serve-', async (data) => {
     await granted(data, ['prompts:write'])
     let launch = ''
     const server = serve(data, (url) => {
@@ -210,7 +209,11 @@ async function decidedSave(isApproved: boolean) {
       const operationId = await saveAwaiting(server)
       expect(await new PromptStore(data, undefined).list('user')).toEqual([])
       await decideOnPage(launch, isApproved)
-      await sleep(250)
+      // The terminal receipt, not a fixed sleep (RLM106, RLF-HYGIENE): the
+      // decision settles asynchronously, and 250 ms flaked under load while
+      // the 2 s poll floor forbids re-reading the state. Every call ends in
+      // exactly one terminal receipt, so the single read below observes it.
+      await waitForTerminalReceipt(data, operationId)
       return {
         state: await operationState(server, 2, operationId),
         prompts: await new PromptStore(data, undefined).list('user'),
@@ -218,15 +221,69 @@ async function decidedSave(isApproved: boolean) {
     } finally {
       await server.close()
     }
-  } finally {
-    await removeFolder(data)
+  })
+}
+
+/** The receipt events that end an operation, whatever ended it. */
+const TERMINAL_RECEIPT_EVENTS: ReadonlySet<string> = new Set([
+  'settled',
+  'refused',
+  'cancelled',
+  'failed',
+])
+const RECEIPT_WAIT_MS = 4000
+const RECEIPT_POLL_MS = 25
+
+// The operation's terminal receipt in the connection's audit journal. The
+// settled receipt is durable before the state moves; a best-effort end is
+// noted after it — either way the read that follows sees the end.
+async function waitForTerminalReceipt(data: string, operationId: string): Promise<void> {
+  const journal = path.join(
+    data,
+    CONNECTOR_FOLDER,
+    'audit',
+    `${CONNECTOR_DEFAULT_CONNECTION}.jsonl`,
+  )
+  const deadline = Date.now() + RECEIPT_WAIT_MS
+  for (;;) {
+    let text: string
+    try {
+      text = await readFile(journal, 'utf8')
+    } catch {
+      text = ''
+    }
+    for (const line of text.split('\n')) {
+      if (line === '') continue
+      let parsed: Record<string, unknown>
+      try {
+        parsed = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        continue // A torn line amid appends: skipped like the journal skips it.
+      }
+      if (
+        parsed['operationId'] === operationId &&
+        typeof parsed['event'] === 'string' &&
+        TERMINAL_RECEIPT_EVENTS.has(parsed['event'])
+      )
+        return
+    }
+    if (Date.now() > deadline)
+      throw new Error(`no terminal receipt for ${operationId} in: ${text.slice(-500)}`)
+    await sleep(RECEIPT_POLL_MS)
   }
 }
 
 describe('M124 connector serving (real store, page and pipes)', () => {
+  // A grant is this file's first Windows PowerShell start, and on a fresh hosted
+  // runner that start is cold: run 41516831678's shard 5 spent this suite's first
+  // case past its 15 s on it, and each later case took about 2 s. Cold costs belong
+  // in a hook, and every case keeps the repository's budget.
+  beforeAll(async () => {
+    await usingPrivateDir('m124-cold-', (data) => granted(data, ['prompts:read']))
+  }, FIXTURE_HOOK_TIMEOUT_MS)
+
   it('serves granted reads scrubbed and writes nothing of them to the audit', async () => {
-    const data = await mkdtemp(path.join(os.tmpdir(), 'm124-serve-'))
-    try {
+    await usingPrivateDir('m124-serve-', async (data) => {
       await granted(data, ['prompts:read', 'content:read'])
       const seeded: SavedPrompt = {
         schemaVersion: PROMPT_SCHEMA_VERSION,
@@ -255,9 +312,7 @@ describe('M124 connector serving (real store, page and pipes)', () => {
       expect(journal).not.toContain(CANARY)
       expect(journal).not.toContain(data)
       expect(journal).toContain('"event":"settled"')
-    } finally {
-      await removeFolder(data)
-    }
+    })
   })
 
   it('writes a save only after the approval page approves it, once', async () => {
@@ -274,8 +329,7 @@ describe('M124 connector serving (real store, page and pipes)', () => {
   })
 
   it('stops pending work when the kill switch lands, while Stop still answers', async () => {
-    const data = await mkdtemp(path.join(os.tmpdir(), 'm124-serve-'))
-    try {
+    await usingPrivateDir('m124-serve-', async (data) => {
       await granted(data, ['prompts:write', 'prompts:read'])
       const server = serve(data, () => Promise.resolve())
       try {
@@ -298,14 +352,11 @@ describe('M124 connector serving (real store, page and pipes)', () => {
       } finally {
         await server.close()
       }
-    } finally {
-      await removeFolder(data)
-    }
+    })
   })
 
   it('refuses the save and retires the real page listener when the browser opener fails', async () => {
-    const data = await mkdtemp(path.join(os.tmpdir(), 'm124-serve-'))
-    try {
+    await usingPrivateDir('m124-serve-', async (data) => {
       await granted(data, ['prompts:write'])
       let origin = ''
       const server = serve(data, (url) => {
@@ -332,9 +383,7 @@ describe('M124 connector serving (real store, page and pipes)', () => {
       } finally {
         await server.close()
       }
-    } finally {
-      await removeFolder(data)
-    }
+    })
   })
 })
 

@@ -1,3 +1,4 @@
+import { resolveAttemptBillingRoute } from '../backends/modelapi/billingRoute'
 // Shared configured-provider transport. Hosts supply their own secret store;
 // every send rechecks configuration, credential origin and pinned DNS answers.
 import { createHash, randomUUID } from 'node:crypto'
@@ -15,6 +16,7 @@ import {
   chat,
   endpointPolicy,
   gemini,
+  huggingface,
   modelMetadata,
   modelRef,
   ollama,
@@ -22,6 +24,7 @@ import {
   pkce,
   priceCard,
   providersFile,
+  requestHeaders,
   responses,
   tokenCount,
   createProviderRegistry,
@@ -40,22 +43,30 @@ import type { CreateResponseBody, StreamEvent, Usage } from '../backends/modelap
 import type { ProviderEntry, ProviderFormat } from './providersFile'
 import type { RegistryModel } from './providerRegistry'
 import { providersFileUnreadable } from '../accountStoreError'
+import type { TeamEngineModel, TeamDiscoveryAbsence } from '../team/teamModelRegistry'
 import type { ModelCapabilityRecord } from './capabilityRecord'
 import type { NativeModelMetadata } from './modelMetadata'
 import { parseNdjson } from '../backends/modelapi/ndjson'
 import { parseSse } from '../backends/modelapi/sse'
-import { ApiKeyAuthSource, NoAuthSource } from '../backends/modelapi/authSource'
-import { CodecClient, type WireCodec } from '../backends/modelapi/providerClient'
+import {
+  ApiKeyAuthSource,
+  CustomHeadersAuthSource,
+  NoAuthSource,
+} from '../backends/modelapi/authSource'
+import {
+  CodecClient,
+  type WireCodec,
+  type WireEncodeOptions,
+} from '../backends/modelapi/providerClient'
 import {
   RequestTransport,
-  abortableSleep,
   parseJsonResponse,
   readBoundedText,
-  ModelApiError,
   assertConfirmedAllowed,
-  isModelApiError,
 } from '../backends/modelapi/transport'
+import { isModelApiError, ModelApiError } from '../backends/modelapi/modelApiError'
 import { isUserRefusal, UserRefusalError } from '../refusal'
+import { failureForLog } from '../backends/musecode/logText'
 import {
   anthropicPacingLimits,
   openaiPacingLimits,
@@ -98,16 +109,20 @@ import {
 } from '../backends/modelapi/providerRefusal'
 import { isConnectionFailure, networkFailureCodes } from '../networkFailure'
 import type { CoreLogger } from '../logging'
-import { withDeadline, unlessAborted } from '../timeouts'
+import { wireWordForLog } from '../logging'
+import { abortableSleep, withDeadline, unlessAborted } from '../timeouts'
 import { Usd, type UsdAmount } from '../../shared/usd'
-import { fill } from '../../shared/l10n/text'
+import { fill, formatProviderDate } from '../../shared/l10n/text'
+import { applyGeminiReroute, type ModelReroute } from './geminiReroutes'
 import {
   ADDRESS_FAMILIES,
+  TEAM_CAPTURED_PROVIDER_PRESETS,
   ANTHROPIC_MAX_ARGUMENT_BYTES,
   ANTHROPIC_MAX_FRAME_BYTES,
   ANTHROPIC_MAX_ITEMS,
   EFFORT_PROVIDER_DEFAULT,
   MANUAL_THINKING_BUDGET_BY_EFFORT,
+  type PromptCacheTtl,
   PROVIDER_CONNECTION_LOST_CODE,
   PROVIDER_MANUAL_THINKING_BUDGET,
   PROVIDER_SECRET_PREFIX,
@@ -154,6 +169,21 @@ export interface ConfiguredProviderOptions {
   own wait or stop answer ends it.
   */
   readonly personCap?: () => number | undefined
+  /**
+  RLPROVSYNC: the person's `museSpark.modelApiPromptCacheTtl` setting,
+  read live so a change applies without a restart. Set, it is the minimum
+  cache lifetime sent as `prompt_cache_options.ttl` where the codec takes
+  it (OpenAI GPT-5.6 and later); unset, nothing is sent and the provider
+  default applies.
+  */
+  readonly promptCacheTtl?: () => PromptCacheTtl
+  /**
+  M95c part 3: the person's `museSpark.modelApiPromptCacheBreakpoints`
+  setting, read live per request. On, the Responses codec marks OpenAI's
+  explicit cache breakpoints where the model takes them (GPT-5.6 and
+  later); off or unset, it marks none.
+  */
+  readonly promptCacheBreakpoints?: () => boolean
 }
 const secretSchema = z.object({
   v: z.literal(1),
@@ -171,23 +201,7 @@ const catalogSchema = z.object({
     z.object({ models: z.record(z.string(), modelMetadata.nativeModelMetadataSchema) }),
   ),
 })
-const costRates = {
-  input: z.number().check(z.nonnegative()),
-  output: z.number().check(z.nonnegative()),
-  cache_read: z.optional(z.number().check(z.nonnegative())),
-  cache_write: z.optional(z.number().check(z.nonnegative())),
-}
-const costSchema = z.object({
-  ...costRates,
-  tiers: z.optional(
-    z.array(
-      z.object({
-        ...costRates,
-        tier: z.object({ type: z.literal('context'), size: z.int().check(z.minimum(1)) }),
-      }),
-    ),
-  ),
-})
+const costSchema = priceCard.catalogueCostSchema
 // GET /api/v1/key: m95-captures/openrouter/02-key-usage.json (2026-10-04).
 /**
 An exact decimal the response tokenizer minted. A class instance, never a
@@ -243,6 +257,24 @@ const openRouterUsageSchema = z.object({
 // Public PKCE documentation, read 2026-10-11; live exchange receipt pending CM952.
 const openRouterExchangeSchema = z.object({ key: z.string().check(z.minLength(1)) })
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+/**
+A scan row's label under the reroute table (PROV-HONEST): an actively
+rerouted id reads as the serving model with its own id beside it (the
+`Label (id)` splice, the id being technical); a future reroute keeps
+its name and names the serving model and its first day.
+*/
+export function rerouteScanLabel(
+  id: string,
+  liveLabel: string,
+  requestedName: string | undefined,
+  reroute: ModelReroute | undefined,
+): string {
+  if (reroute === undefined) return liveLabel
+  if (reroute.active) return `${reroute.servesLabel} (${id})`
+  if (reroute.from === undefined) return liveLabel
+  const base = requestedName ?? liveLabel
+  return `${base} (${fill(UI_TEXT.modelReroutesOn, { model: reroute.servesLabel, date: formatProviderDate(reroute.from) })})`
+}
 /**
 A provider entry the services cannot use, as a closed cause (round 2,
 finding 6): every cause a person can meet gets its own translated
@@ -416,10 +448,16 @@ runtime's `providers test` all read failures through this one reader.
 */
 export function providerFailureReader(
   entry: ProviderEntry,
-  preset: { readonly label: string; readonly category: string; readonly format: ProviderFormat },
+  preset: {
+    readonly label: string
+    readonly category: string
+    readonly format: ProviderFormat
+    readonly origin: { readonly kind: string }
+  },
 ) {
   return {
     parseError: (status: number, value: unknown): ModelApiError =>
+      azureDeploymentError(preset.origin.kind === 'azure-resource', status) ??
       parseFormatError(entry.format ?? preset.format, status, value),
     sendFailure: (error: unknown): string =>
       fill(UI_TEXT.providerUnreachable, {
@@ -429,6 +467,53 @@ export function providerFailureReader(
     refusal: (error: ModelApiError): string =>
       refusalSentence(refusalOf(error), providerDisplayName(entry, preset)),
   }
+}
+
+/**
+A pinned send may have arrived: name its code, never retry ambiguously.
+Said in words on every surface the error reaches, instead of an unrelated
+panel text.
+*/
+/**
+An injected send reports no dispatch, so a failure after it was called may
+have reached the provider: the ambiguous retry is refused as `not_sent`
+(its ticket stays), with the refusal's own message when the user refused
+and the unreachable-probe sentence otherwise.
+*/
+function injectedSendRefusal(error: unknown): UserRefusalError {
+  return new UserRefusalError(
+    isUserRefusal(error) ? error.message : UI_TEXT.providerProbeUnreachable,
+    'not_sent',
+    error,
+  )
+}
+
+export function providerSendFailure(error: unknown): ModelApiError {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : 'unknown'
+  return new ModelApiError(
+    fill(UI_TEXT.modelApiSendFailed, { detail: wireWordForLog(code) }),
+    0,
+    undefined,
+    undefined,
+  )
+}
+
+/**
+An Azure resource answers 404 for a deployment that is not there (C-M95-5):
+that one answer carries the product's own sentence, read here when the
+failure is handled so the installed language is the one shown, instead of
+the provider's words (so no key, path or account can leak). Anything else
+is parsed by the format's own reader below.
+*/
+const azureDeploymentError = (isAzure: boolean, status: number): ModelApiError | undefined => {
+  if (!isAzure) return undefined
+  const refusal = presets.azureDeploymentRefusal(status)
+  return refusal === undefined
+    ? undefined
+    : new ModelApiError(refusal, status, undefined, undefined)
 }
 
 function ignoreTransportLog(): void {
@@ -480,6 +565,27 @@ export function manualThinkingBudget(
       (maxOutputTokens ?? Infinity) - PROVIDER_MANUAL_THINKING_BUDGET,
     ),
   )
+}
+
+/**
+M101-REPLAY-ORIGIN: the producing refs as the wire compares them. Each
+origin ref from this entry becomes the entry's wire model for its native
+id, so the codec compares wire model to wire model. A ref from another
+entry (or one that parses to nothing) becomes the empty string, which
+never equals the wire model: a foreign id is stripped, never sent to a
+400.
+*/
+export function translateReplayOrigins(
+  entry: ProviderEntry,
+  origins: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const translated: Record<string, string> = {}
+  for (const [callId, ref] of Object.entries(origins)) {
+    const parsed = modelRef.parseModelRef(ref)
+    translated[callId] =
+      parsed?.providerId === entry.id ? presets.wireModelFor(entry, parsed.modelId) : ''
+  }
+  return translated
 }
 
 async function* chunks(response: PinnedResponse, idleMs: number | undefined, provider: string) {
@@ -539,7 +645,26 @@ export function createConfiguredProviderServices(
   // delegate; a provider set without Meta keeps the established refusal.
   const filesTransport = meta?.requestFile?.bind(meta)
   const transcription = meta?.requestTranscription?.bind(meta)
+  const searchPrice = meta?.searchPriceUsd?.bind(meta)
+  const inheritSearch = meta?.inheritSearchQuote?.bind(meta)
+  const releaseSearch = meta?.releaseSearchQuotes?.bind(meta)
+  const status = meta?.readServiceStatus?.bind(meta)
+  const providerId = meta?.providerId?.bind(meta)
+  const withKey = meta?.withAccountKey?.bind(meta)
   const base: ProviderClient = {
+    ...(searchPrice !== undefined && {
+      searchPriceUsd: (model) => (model.includes('/') ? undefined : searchPrice(model)),
+    }),
+    ...(inheritSearch !== undefined && { inheritSearchQuote: inheritSearch }),
+    ...(releaseSearch !== undefined && { releaseSearchQuotes: releaseSearch }),
+    ...(status !== undefined && { readServiceStatus: status }),
+    ...(providerId !== undefined && {
+      providerId: (model) =>
+        model.includes('/')
+          ? (modelRef.parseModelRef(model)?.providerId ?? providerId(model))
+          : providerId(model),
+    }),
+    ...(withKey !== undefined && { withAccountKey: withKey }),
     hasPaidDailyBudget: meta?.hasPaidDailyBudget ?? false,
     currentKeyDigest: () => delegate().currentKeyDigest(),
     listModels: (signal) => delegate().listModels(signal),
@@ -644,7 +769,7 @@ export function createConfiguredProviderServices(
         (preset.keyTest.kind !== 'provider-key' || preset.keyTest.origin !== keyTestOrigin))
     )
       throw invalidEntry(entry, { kind: 'addressMismatch', address: configuredUrl.origin })
-    const auth =
+    const credentialAuth =
       entry.auth === 'none'
         ? new NoAuthSource(base.origin)
         : new ApiKeyAuthSource(
@@ -656,6 +781,25 @@ export function createConfiguredProviderServices(
               ? 'x-api-key'
               : (preset.authHeader ?? 'bearer'),
           )
+    // M95c part 6: the person's custom headers ride every request to this
+    // provider (turns, counts, lists, key tests), read per attempt and
+    // bound to the origin they were entered for.
+    const auth = new CustomHeadersAuthSource(credentialAuth, async () => {
+      const stored = await options.secrets.get(requestHeaders.providerHeadersAccount(entry.id))
+      try {
+        return requestHeaders.parseStoredHeaders(entry.id, stored)
+      } catch (error: unknown) {
+        // A damaged record is said, never read as "no headers": a request
+        // without them could reach the wrong tenant or project.
+        if (!(error instanceof requestHeaders.StoredHeadersError)) throw error
+        throw new ModelApiError(
+          fill(UI_TEXT.providerHeaders.unreadable, { provider: entry.id }),
+          0,
+          undefined,
+          undefined,
+        )
+      }
+    })
     let target: PinnedTarget | undefined
     const readLimits = pacingReaderFor(preset.id)
     return {
@@ -759,15 +903,11 @@ export function createConfiguredProviderServices(
             // liability below instead of `not_sent`, which would release
             // the run's ticket and record zero.
             if (!connection.isConnected && options.send === undefined)
-              throw new UserRefusalError(
-                isUserRefusal(error) ? error.message : UI_TEXT.providerProbeUnreachable,
-                'not_sent',
-                error,
-              )
+              throw injectedSendRefusal(error)
             if (isUserRefusal(error) || signal.aborted) throw error
             // A pinned send can have reached the provider; retain its liability
-            // and refuse an ambiguous retry, with no echoed diagnostic text.
-            throw new ModelApiError(UI_TEXT.modelsPanelUnavailable, 0, undefined, undefined)
+            // and refuse an ambiguous retry, while saying the real cause.
+            throw providerSendFailure(error)
           }
           const iterator = chunks(response, idleMs, providerDisplayName(entry, preset))[
             Symbol.asyncIterator
@@ -908,7 +1048,7 @@ export function createConfiguredProviderServices(
       isRetryableFailure: (failure) => isRefusalRetryable(failure, presets.quirksOf(preset).retry),
     })
     const headers: Record<string, string> = {}
-    if ((entry.format ?? preset.format) === 'anthropic') headers['anthropic-version'] = '2023-06-01'
+    if ((entry.format ?? preset.format) === 'anthropic') headers['anthropic-version'] = '2026-10-21'
     if (preset.id === 'openrouter') {
       const attribution = presets.OPENROUTER_ATTRIBUTION
       headers[attribution.refererHeader] = attribution.referer
@@ -917,7 +1057,16 @@ export function createConfiguredProviderServices(
     }
     const result = await transport.request(
       address.path,
-      { method: 'GET', accept: 'application/json', headers, retries: 'rateLimitOnly' },
+      {
+        billingRoute: await resolveAttemptBillingRoute({
+          feature: 'catalogue',
+          isMetaDirect: false,
+        }),
+        method: 'GET',
+        accept: 'application/json',
+        headers,
+        retries: 'rateLimitOnly',
+      },
       signal,
     )
     if (isExact) {
@@ -980,9 +1129,23 @@ export function createConfiguredProviderServices(
       const preset = presetFor(entry)
       for (const nativeModel of entry.models) {
         const ref = `${entry.id}/${nativeModel}`
+        const sectionId = preset.id.replace('-plan', '')
         const native =
-          catalogue.providers[preset.id.replace('-plan', '')]?.models[nativeModel] ??
-          catalogue.unpriced?.[preset.id.replace('-plan', '')]?.[nativeModel]
+          catalogue.providers[sectionId]?.models[nativeModel] ??
+          catalogue.unpriced?.[sectionId]?.[nativeModel]
+        // A Gemini id Google reroutes is evidenced, priced and labelled as
+        // the model that serves it once the reroute is effective on the
+        // catalogue's date; a future reroute rides along to be named, and
+        // pricing and labels stay on the model that serves today.
+        const rerouted =
+          sectionId === 'gemini'
+            ? applyGeminiReroute(
+                catalogue.providers[sectionId]?.models,
+                nativeModel,
+                catalogue.fetchedAt,
+              )
+            : undefined
+        const effective = rerouted?.row ?? native
         // Dated provider-documentation facts the snapshot lacks (lane
         // REASONSHAPES): `preset`-kind evidence, shadowing the pinned
         // catalogue where it speaks and losing to the live list, a
@@ -990,16 +1153,24 @@ export function createConfiguredProviderServices(
         const documented = (preset.reasoningFacts ?? []).filter(
           (fact) => fact.modelId === nativeModel,
         )
-        const evidence: capabilities.CapabilityEvidence[] = documented.map((fact) => ({
-          source: { kind: 'preset', ref: `${fact.docUrl} (read ${fact.readOn})` },
-          fields: fact.fields,
-        }))
-        if (native !== undefined)
+        const evidence: capabilities.CapabilityEvidence[] = [
+          ...modelMetadata.presetFilesEvidence(preset.id),
+          ...documented.map((fact): capabilities.CapabilityEvidence => ({
+            source: { kind: 'preset', ref: `${fact.docUrl} (read ${fact.readOn})` },
+            fields: fact.fields,
+          })),
+        ]
+        if (effective !== undefined)
           evidence.push(
-            modelMetadata.nativeCapabilityEvidence(preset.id, native, {
-              kind: 'catalogue',
-              ref: options.catalogFile,
-            }),
+            modelMetadata.nativeCapabilityEvidence(
+              preset.id,
+              effective,
+              {
+                kind: 'catalogue',
+                ref: options.catalogFile,
+              },
+              entry.upstream,
+            ),
           )
         const overrides = entry.modelCapabilities?.[nativeModel]
         if (overrides !== undefined)
@@ -1010,41 +1181,15 @@ export function createConfiguredProviderServices(
         )
         const four = capabilities.capabilitiesOf({ capabilityRecord: record })
         const entered = entry.prices?.[nativeModel]
-        const cost = costSchema.safeParse(native?.['cost'])
-        const tier = cost.success ? cost.data.tiers?.[0] : undefined
+        const cost = costSchema.safeParse(effective?.['cost'])
+        // The catalogue card carries tiers, reasoning and cache-write rates
+        // (priceCard.cataloguePriceCard); the spend ledger is untouched.
+        const catalogued = cost.success
+          ? priceCard.cataloguePriceCard(sectionId, effective?.['cost'])
+          : undefined
         const card = priceCard.resolvePriceCard([
-          ...(cost.success
-            ? [
-                {
-                  input: cost.data.input / TOKENS_PER_MILLION,
-                  output: cost.data.output / TOKENS_PER_MILLION,
-                  cachedInput:
-                    cost.data.cache_read === undefined
-                      ? undefined
-                      : cost.data.cache_read / TOKENS_PER_MILLION,
-                  cacheWrite:
-                    cost.data.cache_write === undefined
-                      ? undefined
-                      : cost.data.cache_write / TOKENS_PER_MILLION,
-                  fetchedAt: catalogue.fetchedAt,
-                  ...(tier !== undefined && {
-                    longContextTier: {
-                      fromTokens: tier.tier.size,
-                      input: tier.input / TOKENS_PER_MILLION,
-                      output: tier.output / TOKENS_PER_MILLION,
-                      cachedInput:
-                        tier.cache_read === undefined
-                          ? undefined
-                          : tier.cache_read / TOKENS_PER_MILLION,
-                      cacheWrite:
-                        tier.cache_write === undefined
-                          ? undefined
-                          : tier.cache_write / TOKENS_PER_MILLION,
-                    },
-                  }),
-                  source: 'catalogue' as const,
-                },
-              ]
+          ...(catalogued !== undefined && priceCard.isValidPriceCard(catalogued)
+            ? [catalogued]
             : []),
           ...(entered === undefined ? [] : [{ ...entered, source: 'user' as const }]),
         ])
@@ -1105,7 +1250,8 @@ export function createConfiguredProviderServices(
           // evidence above projects, so fresh media meets the model's own
           // caps instead of riding through record-less.
           record,
-          displayLabel: typeof native?.['name'] === 'string' ? native['name'] : nativeModel,
+          ...(rerouted?.reroute !== undefined && { reroute: rerouted.reroute }),
+          displayLabel: typeof effective?.['name'] === 'string' ? effective['name'] : nativeModel,
           providerLabel: preset.label,
           contextTokens:
             entry.modelLimits?.[nativeModel]?.contextTokens ?? record.limits.contextTokens,
@@ -1178,6 +1324,14 @@ export function createConfiguredProviderServices(
         supportsStrictTools: true,
       }),
       sendCacheKey: record.cache.acceptsKey,
+      // Fireworks documents `prompt_cache_isolation_key` beside the cache
+      // key; it rides only where the record accepts a key (FW-G01).
+      ...(preset.id === 'fireworks' &&
+        record.cache.acceptsKey && { sendCacheIsolationKey: true as const }),
+      // Hugging Face's router suffix pins the upstream (HF-G04); absent, the
+      // bare model id travels exactly as before.
+      ...(preset.id === 'huggingface' &&
+        entry.upstream !== undefined && { upstreamSuffix: entry.upstream }),
       includeUsage: true,
       toolStream: preset.id === 'zai',
       parallelToolCalls: record.tools.parallel.state === 'yes' || undefined,
@@ -1273,10 +1427,23 @@ export function createConfiguredProviderServices(
       // Every wire format parses its own envelope: the table is keyed by
       // the closed ProviderFormat, so there is no `default:` branch that
       // could invent a product sentence, and a new member fails to typecheck
-      // until it gets its own parser.
-      parseError: (status, value) => parseFormatError(format, status, value),
-      encode: (body) => {
-        let path = '/v1/responses'
+      // until it gets its own parser. Azure names a missing deployment
+      // with a 404 on the resource: that one answer carries the product's
+      // own sentence instead of the provider's words (C-M95-5, never
+      // retried: a 404 is in no retry table).
+      parseError: (status, value) =>
+        azureDeploymentError(preset.origin.kind === 'azure-resource', status) ??
+        parseFormatError(format, status, value),
+      encode: (body, _model, encodeOptions?: WireEncodeOptions) => {
+        // M101-REPLAY-ORIGIN: only the Responses branch below reads the
+        // provenance map; every other format encodes exactly as before.
+        const replayOrigins =
+          encodeOptions?.replayOrigins === undefined
+            ? undefined
+            : translateReplayOrigins(entry, encodeOptions.replayOrigins)
+        // The deployment rides as the request's model, as the v1 API
+        // names it (research §1.2); the path is the preset's own.
+        let path = presets.responsesTurnPath(preset)
         let wire: unknown
         let extras: Readonly<Record<string, string>> = {}
         switch (format) {
@@ -1357,6 +1524,7 @@ export function createConfiguredProviderServices(
             // model (research §1.2 [AZ1, AZ3, AZ6]); the record above stays
             // keyed by the model family, never the deployment name.
             const isAzure = preset.id === 'azure'
+            const safetyIdentifier = presets.safetyIdentifierFor(entry)
             wire = responses
               .createResponsesCodec(
                 {
@@ -1368,11 +1536,23 @@ export function createConfiguredProviderServices(
                 // would send `auto` for every model, listed or not.
                 () => capabilities.capabilitiesOf({ capabilityRecord: record }),
               )
-              .encodeRequest({
-                ...body,
-                model: presets.wireModelFor(entry, native),
-                ...(shouldOmitReasoning && { reasoning: undefined }),
-              })
+              .encodeRequest(
+                {
+                  ...body,
+                  model: presets.wireModelFor(entry, native),
+                  ...(shouldOmitReasoning && { reasoning: undefined }),
+                },
+                {
+                  ...(replayOrigins !== undefined && { replayOrigins }),
+                  ...(safetyIdentifier !== undefined && { safetyIdentifier }),
+                  // RLPROVSYNC: the person's cache-lifetime choice rides to
+                  // the wire only where the codec takes it (OpenAI GPT-5.6
+                  // and later); the codec omits `default` itself.
+                  cacheTtl: options.promptCacheTtl?.() ?? 'default',
+                  // M95c part 3: the codec gates the model and profile itself.
+                  cacheBreakpoints: options.promptCacheBreakpoints?.() === true,
+                },
+              )
             if (isAzure) path = '/responses'
           }
         }
@@ -1495,10 +1675,15 @@ export function createConfiguredProviderServices(
             const result = await transport.request(
               count.path,
               {
+                billingRoute: await resolveAttemptBillingRoute({
+                  feature: 'tokenCount',
+                  isMetaDirect: false,
+                }),
                 method: 'POST',
                 body: count.body,
                 ...(encoded.headers !== undefined && { headers: encoded.headers }),
                 accept: 'application/json',
+                countRequest: true,
                 retries: 'rateLimitOnly',
               },
               signal,
@@ -1525,7 +1710,15 @@ export function createConfiguredProviderServices(
       // UTF-8 bytes bound text tokens conservatively and include tool schemas.
       countInputTokens: (body) => Promise.resolve(Buffer.byteLength(JSON.stringify(body))),
       ...(exactInputCount !== undefined && { countInputTokensDetailed: exactInputCount }),
-      streamResponse: async function* (body, signal, onRetry, budget, admitAttempt, confirmed) {
+      streamResponse: async function* (
+        body,
+        signal,
+        onRetry,
+        budget,
+        admitAttempt,
+        confirmed,
+        replayOrigins?: Readonly<Record<string, string>>,
+      ) {
         const minimum = providerOutputMinimum(
           entry.address,
           native,
@@ -1572,6 +1765,7 @@ export function createConfiguredProviderServices(
             budget,
             observe,
             confirmed === undefined ? undefined : { ...confirmed, providerId: entry.id },
+            replayOrigins,
           )
           for await (const event of events) {
             if ('response' in event && event.response.usage != null) usage = event.response.usage
@@ -1633,10 +1827,10 @@ export function createConfiguredProviderServices(
         return file.defaultModel
       },
       list: registry.list,
-      resolve: async (ref) =>
+      resolve: async (ref, resolveOptions) =>
         modelRef.parseModelRef(ref)?.providerId === 'meta' || meta?.isPlanModel?.(ref) === true
           ? metaResolvedModel(ref, delegate(), await delegate().planModelFacts?.(ref))
-          : await registry.resolve(ref),
+          : await registry.resolve(ref, resolveOptions),
     },
     isPlanModel: (ref) =>
       presets.planKeyPresetById(records.get(ref)?.entry.preset ?? '') !== undefined ||
@@ -1764,6 +1958,77 @@ export function createConfiguredProviderServices(
         throw new Error(UI_TEXT.providerConnectFailed)
       }
     },
+    huggingfaceExchange: async (
+      clientId: string,
+      code: string,
+      verifier: string,
+      redirectUri: string,
+      callerSignal?: AbortSignal,
+    ) => {
+      try {
+        // No timeout of our own: the exchange ends at the provider's
+        // answer, a network failure, or the caller's cancellation.
+        const signal = AbortSignal.any([...(callerSignal === undefined ? [] : [callerSignal])])
+        signal.throwIfAborted()
+        // A bad exchange input reaches the catch below, which reports the
+        // connect as failed. The redirect repeats the loopback callback
+        // the code was authorized with, nothing else.
+        const callback = new URL(redirectUri)
+        if (
+          clientId === '' ||
+          code.trim() === '' ||
+          !pkce.isPkceVerifier(verifier) ||
+          callback.protocol !== 'http:' ||
+          callback.hostname !== '127.0.0.1'
+        )
+          throw new Error(UI_TEXT.huggingfaceConnectFailed)
+        const entry: ProviderEntry = {
+          id: 'huggingface',
+          preset: 'huggingface',
+          address: huggingface.HF_ORIGIN,
+          auth: 'none',
+          models: [],
+        }
+        // No credential, retries or redirects: a code can be exchanged only once.
+        const bound = transportFor(entry, '')
+        const url = huggingface.HF_TOKEN_URL
+        await unlessAborted(bound.verifyEndpoint(url), signal)
+        signal.throwIfAborted()
+        const form = new URLSearchParams()
+        form.set('grant_type', 'authorization_code')
+        form.set('code', code)
+        form.set('redirect_uri', redirectUri)
+        form.set('client_id', clientId)
+        form.set('code_verifier', verifier)
+        const response = await bound.transport.fetch(url, {
+          method: 'POST',
+          redirect: 'error',
+          signal,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form,
+        })
+        if (!response.ok) {
+          await response.body?.cancel()
+          throw new Error(UI_TEXT.huggingfaceConnectFailed)
+        }
+        const value: unknown = JSON.parse(await readBoundedText(response))
+        // A complete successful exchange has minted a token even if
+        // cancellation arrived while its body was read. The Connect owner
+        // must report disposal.
+        const token = huggingface.huggingfaceTokenSchema.parse(value)
+        // The token authenticates by construction (pinned endpoint,
+        // single-use code): Bearer and non-empty is the whole shape
+        // check, and the preset's `whoami-v2` key test proves it.
+        if (token.token_type.toLowerCase() !== 'bearer')
+          throw new Error(UI_TEXT.huggingfaceConnectFailed)
+        const key = token.access_token.trim()
+        if (key === '') throw new Error(UI_TEXT.huggingfaceConnectFailed)
+        return key
+      } catch (error) {
+        // Never expose a response body, authorization code, verifier or returned token.
+        throw new Error(UI_TEXT.huggingfaceConnectFailed, { cause: error })
+      }
+    },
     openRouterUsage: async (
       entry: ProviderEntry,
       supplied?: string,
@@ -1804,6 +2069,32 @@ export function createConfiguredProviderServices(
       } catch {
         throw new Error(UI_TEXT.providerUsageFailed)
       }
+    },
+    teamDiscovery: async (): Promise<{
+      models: TeamEngineModel[]
+      absent: TeamDiscoveryAbsence[]
+    }> => {
+      const file = await read()
+      const listed = await registry.list?.()
+      if (listed === undefined) throw new Error(UI_TEXT.teamEditor.invalid)
+      const models: TeamEngineModel[] = []
+      const absent: TeamDiscoveryAbsence[] = []
+      for (const entry of file.providers) {
+        if (!TEAM_CAPTURED_PROVIDER_PRESETS.includes(entry.preset)) {
+          absent.push({ provider: entry.id, reason: 'capture' })
+          continue
+        }
+        for (const model of listed) {
+          if (model.providerId !== entry.id) continue
+          const bound = records.get(model.modelId)
+          if (bound === undefined) {
+            absent.push({ provider: entry.id, reason: 'discovery' })
+            continue
+          }
+          models.push({ model, record: bound.record, preset: entry.preset })
+        }
+      }
+      return { models, absent }
     },
     accountId: async () => {
       const file = await read()
@@ -1854,12 +2145,21 @@ export function createConfiguredProviderServices(
         // `missingAddress` above fails closed on an address-less entry, so
         // `address` is set here (lane PROVERRORS).
         const source = { kind: 'models-list' as const, ref: entry.address }
-        const known =
-          catalogue.providers[preset.id.replace('-plan', '')]?.models[id] ??
-          catalogue.unpriced?.[preset.id.replace('-plan', '')]?.[id]
+        const sectionId = preset.id.replace('-plan', '')
+        const requested =
+          catalogue.providers[sectionId]?.models[id] ?? catalogue.unpriced?.[sectionId]?.[id]
+        // An effective reroute evidences the scan as the serving model,
+        // like the registry list does; a future one rides along to be
+        // named, and the row stays on the model that serves today.
+        const rerouted =
+          sectionId === 'gemini'
+            ? applyGeminiReroute(catalogue.providers[sectionId]?.models, id, catalogue.fetchedAt)
+            : undefined
+        const known = rerouted?.row ?? requested
         const record = capabilities.resolveModelCapabilities(
           { provider: entry.id, nativeModel: id, format: entry.format ?? preset.format },
           [
+            ...modelMetadata.presetFilesEvidence(preset.id),
             ...(known === undefined
               ? []
               : [
@@ -1868,12 +2168,24 @@ export function createConfiguredProviderServices(
                     ref: options.catalogFile,
                   }),
                 ]),
-            modelMetadata.nativeCapabilityEvidence(preset.id, native, source),
+            modelMetadata.nativeCapabilityEvidence(preset.id, native, source, entry.upstream),
           ],
         )
         const four = capabilities.capabilitiesOf({ capabilityRecord: record })
         const listed = priceCard.listedPriceCard(preset.id, native)
-        const card = listed !== undefined && priceCard.isValidPriceCard(listed) ? listed : undefined
+        const listedCard =
+          listed !== undefined && priceCard.isValidPriceCard(listed) ? listed : undefined
+        // Hugging Face's router prices per upstream: an explicitly chosen
+        // upstream shows its own card; otherwise the dearest list card
+        // bounds the bill (the reply names the routed upstream in the model
+        // id suffix). Anything unlisted keeps the worst case, never a guess.
+        const hfUpstreams =
+          preset.id === 'huggingface' ? priceCard.huggingFaceUpstreamCards(native) : []
+        const selectedUpstream =
+          preset.id === 'huggingface' && entry.upstream !== undefined
+            ? hfUpstreams.find((row) => row.upstream === entry.upstream)
+            : undefined
+        const card = selectedUpstream?.card ?? listedCard
         const isPlan = presets.planKeyPresetById(entry.preset) !== undefined
         const isLocal = entry.auth === 'none'
         const isFree =
@@ -1884,13 +2196,16 @@ export function createConfiguredProviderServices(
                 card.input,
                 card.output,
                 card.cachedInput,
+                card.reasoning,
                 card.cacheWrite,
                 card.cacheWrite1h,
+                card.cacheWrite12h,
                 card.request,
                 card.image,
                 card.longContextTier?.input,
                 card.longContextTier?.output,
                 card.longContextTier?.cachedInput,
+                card.longContextTier?.cacheWrite,
               ].every((rate = 0) => rate === 0)))
         let priceFingerprint = 'unpriced'
         if (isPlan) priceFingerprint = 'plan'
@@ -1900,17 +2215,22 @@ export function createConfiguredProviderServices(
             .array(
               z.object({
                 provider: z.string(),
+                status: z.optional(z.string()),
+                context_length: z.optional(z.number().check(z.nonnegative())),
                 pricing: z.optional(
                   z.object({
                     input: z.number().check(z.nonnegative()),
                     output: z.number().check(z.nonnegative()),
                   }),
                 ),
+                supports_tools: z.optional(z.boolean()),
+                supports_structured_output: z.optional(z.boolean()),
               }),
             )
             .safeParse(native['providers'])
           priceFingerprint = JSON.stringify({
             card,
+            ...(selectedUpstream !== undefined && { upstream: selectedUpstream.upstream }),
             upstreams: upstreams.success
               ? upstreams.data.toSorted((left, right) =>
                   left.provider.localeCompare(right.provider),
@@ -1918,15 +2238,27 @@ export function createConfiguredProviderServices(
               : undefined,
           })
         }
+        const identity = record.identity
+        const requestedName =
+          typeof requested?.['name'] === 'string' ? requested['name'] : undefined
         return {
           id,
-          label: modelRef.sanitizeModelLabel(
-            typeof native['name'] === 'string' ? native['name'] : id,
+          label: rerouteScanLabel(
+            id,
+            modelRef.sanitizeModelLabel(typeof native['name'] === 'string' ? native['name'] : id),
+            requestedName,
+            rerouted?.reroute,
           ),
           toolCapable: four.toolCalling,
           vision: four.vision,
           reasoning: four.reasoning,
           context: record.limits.contextTokens,
+          ...((identity.lifecycle === 'deprecated' || identity.lifecycle === 'retired') && {
+            lifecycle: identity.lifecycle,
+          }),
+          ...(identity.retiresAt !== undefined && { retiresAt: identity.retiresAt }),
+          ...(identity.beta === true && { beta: true }),
+          ...(rerouted?.reroute !== undefined && { reroute: rerouted.reroute }),
           priceFingerprint,
           ...(!isPlan &&
             card !== undefined && {
@@ -1958,12 +2290,16 @@ export function createConfiguredProviderServices(
           ? error.message
           : refusalSentence(refusalOf(error), providerDisplayName(entry, presetFor(entry)))
       }
+      // OpenRouter's key check answers the credit balance too (`GET
+      // /api/v1/key`: `limit`, `limit_remaining`, `usage*`; the host parses
+      // it into Account & usage). The body rides along untouched.
+      let keyBody: unknown
       const outcome = await presets.runProviderKeyTest(
         presetFor(entry).keyTest,
         new URL(address).origin,
         async (origin, path) => {
           try {
-            await getJson(
+            keyBody = await getJson(
               entry,
               path,
               key,
@@ -1972,6 +2308,7 @@ export function createConfiguredProviderServices(
             )
             return { ok: true, modelCount: undefined }
           } catch (error: unknown) {
+            options.log?.warn(`Provider key test failed (${failureForLog(error)})`)
             return {
               ok: false,
               paid: false,
@@ -1992,7 +2329,12 @@ export function createConfiguredProviderServices(
           }
         },
       )
-      if (outcome.ok) return { kind: 'ok' as const, models: outcome.modelCount ?? 0 }
+      if (outcome.ok)
+        return {
+          kind: 'ok' as const,
+          models: outcome.modelCount ?? 0,
+          ...(keyBody !== undefined && { keyBody }),
+        }
       // No free check exists for this preset: testing would spend money, so
       // no request is dispatched here. The panel asks the price first.
       if (outcome.paid)

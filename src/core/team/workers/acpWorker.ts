@@ -27,9 +27,16 @@ import {
 /** @unwired M96 workerFence re-exports for ACP host consumers */
 export { AcpNativeServersError, answerAcpPermission, extractRequestPaths } from './workerFence'
 import type { WorkerPromptParts, WorkerRolePolicy, WorkerTask } from './workerTypes'
+import { EXTERNAL_PRESET_LAUNCH, type ExternalPresetId } from '../externalAgents'
 
-/** An external agent preset (D75's list). */
-export type AcpPresetId = 'claude' | 'codex' | 'gemini' | 'copilot' | 'own'
+/**
+The one name the Gemini allow-list is given: an allow-list names the servers
+that may connect, so a name that no configured server carries lets none.
+*/
+const GEMINI_NO_SERVER_NAME = 'muse-team-no-user-mcp-servers'
+
+/** An external agent preset (D75's list); the ids and launch facts are D250's leaf table. */
+export type AcpPresetId = ExternalPresetId
 
 /** A role's shape for mode choice: what the mode must hold. */
 export type AcpRoleShape = 'readOnly' | 'writePaths' | 'engineering'
@@ -49,11 +56,23 @@ export interface AcpPreset {
   /** Spawned by default with these arguments. */
   readonly defaultArgs: readonly string[]
   /**
-  The switch that starts the agent without the user's own MCP servers,
-  per preset, from step 1's capture. Absent until captured: without it a
-  worker beside a second copy of a singleton server must not start.
+  The spawn arguments that start the agent without the user's own MCP
+  servers, per preset, from step 1's capture. Absent until captured:
+  without a switch (here or in `withoutUserServersMeta`) a worker beside a
+  second copy of a singleton server must not start.
   */
   readonly withoutUserServersSwitch?: readonly string[]
+  /**
+  The `_meta` that `session/new` carries to leave out the user's own MCP
+  servers, for an agent whose switch is a session option, not an argument.
+  */
+  readonly withoutUserServersMeta?: Readonly<Record<string, unknown>>
+  /**
+  The spawn arguments that make the agent list contributor-tier models, which
+  it hides otherwise. Added only when the pool entry names a listed
+  contributor-tier model (`acpSpawnArgs`): the person's pick is the opt-in.
+  */
+  readonly contributorModelsSwitch?: readonly string[]
   /**
   The captured mode per role shape. Absent means the preset has shown no
   mode that meets the shape, so the role refuses the agent (acceptance 24).
@@ -64,46 +83,79 @@ export interface AcpPreset {
 }
 
 /**
-The preset table. Claude's and Codex's rows are the research (§4.2, §4.3:
-Claude's `default` asks before every edit, Codex's `workspace-write` is
-confined to its `cwd`); the rest wait on step 1's `initialize` records.
-@unwired M96 external agent preset table
+The preset table. Claude's and Codex's mode rows are the research (§4.2,
+§4.3: Claude's `default` asks before every edit, Codex's `workspace-write`
+is confined to its `cwd`); the rest wait on step 1's `initialize` records.
+
+The switches for leaving out the person's own MCP servers are step 1's
+captures (docs/certification/rlf-teamworkers2.md has each one's source and
+version). `claude` and `gemini` have one and `own` is our agent's own flag.
+`codex` has none: its only switch is per server (`mcp_servers.<name>.enabled
+= false`, which `-c mcp_servers={}` does not replace), and the names live in
+layered files this product does not read. `copilot` has none either: its
+`--disable-mcp-server <name>` is per server and `--additional-mcp-config`
+only adds. A preset without a switch refuses to start.
 */
 export const ACP_PRESETS: Readonly<Record<AcpPresetId, AcpPreset>> = {
   claude: {
     id: 'claude',
-    command: 'claude-agent-acp',
-    defaultArgs: ['--hide-claude-auth'],
+    command: EXTERNAL_PRESET_LAUNCH.claude.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.claude.defaultArgs,
+    // claude-agent-acp spreads `_meta.claudeCode.options` into the Claude
+    // Agent SDK's options; `strictMcpConfig` is the SDK's `--strict-mcp-config`
+    // (re-verified in 0.115.0's dist/v1/acp-agent.js:8097,8236 &
+    // dist/hide-claude-auth.js:37,48,160, 2026-12-05, RLF-UPSDK2).
+    withoutUserServersMeta: { claudeCode: { options: { strictMcpConfig: true } } },
     modes: { readOnly: 'plan', writePaths: 'default', engineering: 'default' },
     forbiddenModes: ['bypassPermissions', 'dontAsk', 'auto'],
   },
   codex: {
     id: 'codex',
-    command: 'codex-acp',
-    defaultArgs: [],
+    command: EXTERNAL_PRESET_LAUNCH.codex.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.codex.defaultArgs,
     modes: { readOnly: 'read-only', writePaths: undefined, engineering: 'workspace-write' },
     forbiddenModes: ['agent-full-access'],
   },
   gemini: {
     id: 'gemini',
-    command: 'gemini',
-    defaultArgs: ['--acp'],
+    command: EXTERNAL_PRESET_LAUNCH.gemini.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.gemini.defaultArgs,
+    // gemini-cli 0.66.0 allows only the MCP servers its allow-list names, and
+    // an empty list means no list: one name that no server carries allows none.
+    withoutUserServersSwitch: ['--allowed-mcp-server-names', GEMINI_NO_SERVER_NAME],
     modes: { readOnly: undefined, writePaths: undefined, engineering: undefined },
     forbiddenModes: [],
   },
   copilot: {
     id: 'copilot',
-    command: 'copilot',
-    defaultArgs: ['--acp'],
+    command: EXTERNAL_PRESET_LAUNCH.copilot.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.copilot.defaultArgs,
     modes: { readOnly: undefined, writePaths: undefined, engineering: undefined },
     forbiddenModes: [],
   },
+  // grok 1.0.77 (`grok agent --no-leader stdio`) exposes no CLI flag to suppress
+  // user MCP servers, so `withoutUserServersSwitch` stays absent and team worker
+  // spawn fails closed just like `codex` and `copilot`.
+  grok: {
+    id: 'grok',
+    command: EXTERNAL_PRESET_LAUNCH.grok.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.grok.defaultArgs,
+    modes: { readOnly: undefined, writePaths: undefined, engineering: undefined },
+    forbiddenModes: ['bypassPermissions', 'dontAsk', 'auto'],
+  },
+  // Our own agent's modes are its permission modes (`availablePermissionModes`,
+  // src/shared/permissionModes.ts): Plan reads and reasons only, Manual asks
+  // for every action. Accept edits, Auto and Bypass answer without asking
+  // the client, so a role never takes them.
   own: {
     id: 'own',
-    command: 'muse-spark-code-acp',
-    defaultArgs: [],
-    modes: { readOnly: undefined, writePaths: undefined, engineering: undefined },
-    forbiddenModes: [],
+    command: EXTERNAL_PRESET_LAUNCH.own.command,
+    defaultArgs: EXTERNAL_PRESET_LAUNCH.own.defaultArgs,
+    withoutUserServersSwitch: ['--no-user-mcp-servers'],
+    // The agent lists contributor-tier models only with this flag (`openHost`).
+    contributorModelsSwitch: ['--allow-contributor-models'],
+    modes: { readOnly: 'plan', writePaths: 'manual', engineering: 'manual' },
+    forbiddenModes: ['acceptEdits', 'auto', 'bypassPermissions'],
   },
 }
 
@@ -158,16 +210,17 @@ export interface AcpPermissionToolCall {
   readonly rawInput?: unknown
 }
 
-/** A permission option the agent offers. Only the once kinds reach the user. */
+/** A permission option the agent offers. Workers only ever take the once kinds. */
 export interface AcpPermissionOption {
   readonly optionId: string
   readonly kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
+  /** The agent's own words for the option, where the wire sent them. */
+  readonly name?: string | undefined
 }
 
 /**
 Picks the once option for the verdict. `allow_always` is never forwarded:
 the agent must never store an "always" the extension cannot see.
-@unwired M96 ACP once-option picker
 */
 export function pickOnceOption(
   options: readonly AcpPermissionOption[],
@@ -224,7 +277,6 @@ export interface AcpFsInput {
 Serves `fs/read_text_file` inside the working copy only. Client file
 methods enforce nothing on agents with their own tools (research §4.5);
 the confinement still binds every agent that routes through them.
-@unwired M96 ACP fs read
 */
 export async function acpFsRead(
   input: AcpFsInput,
@@ -243,51 +295,106 @@ export async function acpFsRead(
   }
 }
 
-/** Serves `fs/write_text_file`: a `read-only` role never writes, and writers stay under `write-paths`.
-@unwired M96 ACP fs write
-*/
+/** Serves `fs/write_text_file`: a `read-only` role never writes, and writers stay under `write-paths`. */
 export async function acpFsWrite(
   input: AcpFsInput,
   given: string,
   content: string,
 ): Promise<{ readonly ok: true } | { readonly error: string }> {
   try {
-    return await withWorkerFile(input, given, true, async (handle, confined) => {
-      if (!isCheckedWorkerWriteAllowed(input.role, confined))
-        return {
-          error:
-            input.role.workspaceMode === 'read-only'
-              ? 'the role is read-only'
-              : 'outside the write paths',
-        }
-      await handle.write(content)
-      return { ok: true }
-    })
-  } catch (error) {
-    // Only the fence's confinement refusal reads "outside the working
-    // copy"; a write inside the copy that fails reaches the caller.
-    if (!(error instanceof MuseWorkerFolderError)) throw error
-    return { error: 'outside the working copy' }
+    const confined = await confineWorkerPath(input, given)
+    if (confined.ok && !isCheckedWorkerWriteAllowed(input.role, confined))
+      return {
+        error:
+          input.role.workspaceMode === 'read-only'
+            ? 'the role is read-only'
+            : 'outside the write paths',
+      }
+    return await withWorkerFile(
+      input,
+      given,
+      true,
+      async (handle) => {
+        await handle.write(content)
+        return { ok: true }
+      },
+      input.role,
+    )
+  } catch (error: unknown) {
+    // The fence's confinement refusal reads "outside the working copy"; a
+    // helper or native failure inside the copy reaches the caller as its own
+    // typed sentence. Anything else is not a refusal: rethrow it.
+    if (error instanceof MuseWorkerFolderError) return { error: 'outside the working copy' }
+    if (error instanceof Error) return { error: error.message }
+    throw error
   }
 }
 
-/** The agent side the runner drives; the SDK adapter lives in lane W's `acpProcess`. */
+/** One `select` config option the agent advertises, flattened for readers. */
+export interface AcpConfigSelector {
+  readonly id: string
+  readonly category: string | undefined
+  readonly currentValue: string
+  readonly values: readonly string[]
+}
+
+/** What `initialize` answered about the agent itself. */
+export interface AcpAgentFacts {
+  readonly loadSession: boolean
+  /** MCP transports in `session/new`: HTTP where true, else a stdio bridge (D250). */
+  readonly mcpHttp: boolean
+  readonly name?: string | undefined
+  readonly version?: string | undefined
+}
+
+/**
+The agent side a driver speaks to; the SDK adapter lives in lane W's
+`acpProcess`. Lane W's worker runner and D250's external orchestrator host
+share the one connection: workers read message text, the orchestrator
+streams every update through its handler.
+*/
 export interface AcpAgentConnection {
   readonly initialize: () => Promise<{
     readonly protocolVersion: number
     readonly authMethods: readonly AuthMethod[]
+    readonly agent: AcpAgentFacts
   }>
+  /**
+  An `agent`-kind `authenticate` the agent itself offers, passed through as
+  its own flow (D250); never called for a terminal method.
+  */
+  readonly authenticate: (methodId: string) => Promise<void>
   readonly sessionNew: (params: {
     readonly cwd: string
     readonly mcpServers: readonly McpServer[]
     readonly grant: WorkerRootGrant
+    /** The preset's `withoutUserServersMeta`, sent as the request's `_meta`. */
+    readonly meta?: Readonly<Record<string, unknown>>
   }) => Promise<{
     readonly sessionId: string
     readonly advertisedModes: readonly string[]
     readonly currentMode?: string
   }>
+  /** `session/load` for an agent that advertised it: history replays as updates. */
+  readonly sessionLoad: (params: {
+    readonly sessionId: string
+    readonly cwd: string
+    readonly mcpServers: readonly McpServer[]
+    readonly grant: WorkerRootGrant
+  }) => Promise<{
+    readonly advertisedModes: readonly string[]
+    readonly currentMode?: string
+  }>
   /** `session/set_config_option`, category `mode`; throws `AcpMethodNotFoundError` when absent. */
   readonly setConfigOption: (sessionId: string, value: string) => Promise<void>
+  /** Sets one select option by id and reads the answer back; a mismatch throws. */
+  readonly setConfigValue: (
+    sessionId: string,
+    configId: string,
+    value: string,
+  ) => Promise<readonly AcpConfigSelector[]>
+  /** The session's select options as last seen (new/load answers, sets, updates). */
+  readonly configSelectors: (sessionId: string) => readonly AcpConfigSelector[]
   /** Deprecated `session/set_mode`, for agents that predate config options. */
   readonly setMode: (sessionId: string, mode: string) => Promise<void>
   /** Selects and reads back the current model; absence/mismatch is an error. */
@@ -297,13 +404,24 @@ export interface AcpAgentConnection {
     sessionId: string,
     text: string,
   ) => Promise<{ readonly stopReason: string; readonly lastMessage: string | undefined }>
+  /** `prompt` with the wire's own content blocks (text, image, resource). */
+  readonly promptBlocks: (
+    sessionId: string,
+    blocks: readonly unknown[],
+  ) => Promise<{ readonly stopReason: string }>
   readonly cancel: (sessionId: string) => Promise<void>
   readonly close: () => void
 }
 
 /** The agent's `authenticate` must not run for a terminal method (research §4.1). */
 export class AcpAuthRequiredError extends Error {
-  public constructor(readonly methods: readonly AuthMethod[]) {
+  public constructor(
+    readonly methods: readonly AuthMethod[],
+    /** The agent's `data.reason`, e.g. Claude's `claude_subscription_not_supported` (D262). */
+    readonly reason?: string,
+    /** The agent's own refusal message. */
+    readonly detail?: string,
+  ) {
     super('The external agent needs a sign-in first')
     this.name = 'AcpAuthRequiredError'
   }
@@ -353,7 +471,6 @@ working copy as `cwd` and the bridge's servers, the preset's captured mode
 for the role's shape, then the prompt. A terminal sign-in surfaces as
 `AcpAuthRequiredError` for the host's terminal flow; no vendor credential
 file is ever read.
-@unwired M96 ACP worker runner
 */
 export async function runAcpWorker(deps: AcpWorkerDeps): Promise<{
   readonly sessionId: string
@@ -377,6 +494,9 @@ export async function runAcpWorker(deps: AcpWorkerDeps): Promise<{
         cwd: folder,
         mcpServers: deps.bridgeServers,
         grant,
+        ...(deps.preset.withoutUserServersMeta !== undefined && {
+          meta: deps.preset.withoutUserServersMeta,
+        }),
       })
       if (deps.signal.aborted) {
         void deps.connection.cancel(response.sessionId).catch(() => {

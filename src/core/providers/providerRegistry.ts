@@ -14,8 +14,10 @@ import { fill } from '../../shared/l10n/text'
 import { TOKENS_PER_MILLION, UI_TEXT } from '../../shared/constants'
 import { isEffortLevel } from '../../shared/effort'
 import type { ModelCapabilityRecord } from './capabilityRecord'
-import { parseModelRef, sanitizeModelLabel } from './modelRef'
+import type { ModelReroute } from './geminiReroutes'
+import { parseModelRef, sanitizeModelLabel } from '../../shared/modelRef'
 import { reserveRequestAmount, settleUsageAmount, type ModelPricing } from './priceCard'
+import { unknownModelRefText } from '../unknownModel'
 
 export interface RegistryModel {
   readonly catalogueMissing?: boolean
@@ -25,6 +27,8 @@ export interface RegistryModel {
   readonly pricing: ModelPricing
   /** The joined capability record, when the owning lane resolved one. */
   readonly record?: ModelCapabilityRecord | undefined
+  /** A Gemini id Google serves with another model, active or future. */
+  readonly reroute?: ModelReroute | undefined
   readonly displayLabel?: string | undefined
   readonly providerLabel?: string | undefined
   readonly contextTokens?: number | undefined
@@ -48,6 +52,7 @@ export function createProviderRegistry(deps: ProviderRegistryDeps): ModelResolve
     async list() {
       const models = await deps.models()
       return models.flatMap((model) => {
+        const identity = model.record?.identity
         const policy = modelPolicyFor(model.ref, { ...model.evidence, pricing: model.pricing })
         // A model without confirmed tool calling stays listed with its
         // limit stated, never hidden without a reason (F83).
@@ -86,6 +91,15 @@ export function createProviderRegistry(deps: ProviderRegistryDeps): ModelResolve
           isPinned: model.isPinned,
           trainsOnContent: model.trainsOnContent,
           planLimitsUrl: model.planLimitsUrl,
+          // The record's lifecycle honesty rides the row for the picker
+          // (PROV-HONEST): active stays silent, and a set reroute names
+          // the serving model whether it serves already or from its day.
+          ...((identity?.lifecycle === 'deprecated' || identity?.lifecycle === 'retired') && {
+            lifecycle: identity.lifecycle,
+          }),
+          ...(identity?.retiresAt !== undefined && { retiresAt: identity.retiresAt }),
+          ...(identity?.beta === true && { beta: true }),
+          ...(model.reroute !== undefined && { reroute: model.reroute }),
           ...(agentLimit !== undefined && { agentLimit }),
           ...(pricing.kind === 'priced' && {
             inputUsdPerMTokens: pricing.card.input * TOKENS_PER_MILLION,
@@ -94,12 +108,15 @@ export function createProviderRegistry(deps: ProviderRegistryDeps): ModelResolve
         }
       })
     },
-    async resolve(ref): Promise<ResolvedModel> {
+    async resolve(ref, options): Promise<ResolvedModel> {
       const parsed = parseModelRef(ref)
       const models = await deps.models()
       const model = models.find((model) => model.ref === ref)
       if (model === undefined || parsed === undefined || parsed.providerId === 'meta') {
-        throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+        // No configured provider offers this id (bare Meta ids never
+        // resolve here): the sentence names the id as typed, the entry
+        // that was asked, and what the person can do.
+        throw new Error(unknownModelRefText(ref))
       }
       if (model.catalogueMissing === true)
         throw new UserRefusalError(
@@ -108,7 +125,8 @@ export function createProviderRegistry(deps: ProviderRegistryDeps): ModelResolve
         )
       // Selecting a model without confirmed tool calling for an agent
       // turn is refused with the same sentence its list row states (F83).
-      {
+      // A use that sends no tools (Tab completions) opts out.
+      if (options?.requireTools !== false) {
         const policy = modelPolicyFor(ref, { ...model.evidence, pricing: model.pricing })
         if (policy.tools.calling.state !== 'yes') {
           throw new Error(fill(UI_TEXT.providerModelNoToolCalling, { model: ref }))
@@ -161,17 +179,6 @@ function settleWithImages(
   reported: Parameters<typeof settleUsageAmount>[2],
 ): UsdAmount | undefined {
   const cost = settleUsageAmount(pricing.card, usage, reported)
-  if (
-    cost !== undefined &&
-    reported?.cost === undefined &&
-    reported?.costInUsdTicks === undefined &&
-    (usage.cacheWriteTokens1h ?? 0) > 0 &&
-    pricing.card.cacheWrite1h !== undefined
-  ) {
-    // P2 owns the arithmetic. Until its public module honours the 1h subset,
-    // keep the reservation as uncertain liability instead of under-settling it.
-    return undefined
-  }
   return cost === undefined ||
     reported?.cost !== undefined ||
     reported?.costInUsdTicks !== undefined

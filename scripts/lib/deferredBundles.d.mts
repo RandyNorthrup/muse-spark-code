@@ -11,6 +11,20 @@ interface DeferredBundle extends Bundle {
   readonly use?: string
 }
 
+interface SourceGraph {
+  readonly inputs: Readonly<
+    Record<
+      string,
+      {
+        readonly imports: readonly {
+          readonly path: string
+          readonly external?: boolean | undefined
+        }[]
+      }
+    >
+  >
+}
+
 export const BUNDLES: {
   readonly activation: Bundle
   readonly modelApi: Bundle
@@ -25,6 +39,7 @@ export const RESOURCE_PROCESS_SHARED: readonly string[]
 export const RESOURCE_PROCESS_BUNDLE: DeferredBundle
 export function checkDeferredBundles(
   inputsOf: (bundle: Bundle) => ReadonlyMap<string, number>,
+  metafileOf: (bundle: Bundle) => SourceGraph,
 ): string[]
 export function checkResourceBundles(
   inputsOf: (bundle: Bundle) => ReadonlyMap<string, number>,
@@ -36,6 +51,7 @@ export const sharedWire: Plugin
 export const sharedValidation: Plugin
 export const sharedRedaction: Plugin
 export const sharedVaultStore: Plugin
+export const sharedMakerContracts: Plugin
 export const deferredCohort: Plugin
 
 export const DEFERRED_OUTFILES: ReadonlyMap<string, string>

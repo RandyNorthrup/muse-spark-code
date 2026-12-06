@@ -9,24 +9,45 @@ import {
   MODEL_API_CONTEXT_WINDOW,
   MODEL_API_MAX_OUTPUT_TOKENS,
   PAID_PRICES_USD,
+  SECONDS_PER_HOUR,
   NON_BILLABLE_HTTP_REJECTIONS,
   UI_TEXT,
 } from '../../shared/constants'
 import type { LastResponse, LedgerTotals, Refusal, TokenTotals } from './execProtocol'
+import { fill } from '../../shared/l10n/text'
 
 export interface TierPrice {
   readonly input: UsdAmount
   readonly cachedInput: UsdAmount
   readonly output: UsdAmount
+  readonly longContextTier?:
+    | {
+        readonly fromTokens: number
+        readonly input: UsdAmount
+        readonly cachedInput: UsdAmount
+        readonly output: UsdAmount
+      }
+    | undefined
 }
 /**
 EXECPROV round 6: which input bound a ticket's reservation used. `exact`
 is the provider's same-body count; `bytes-after-failure` is the byte bound
-after an exact count was tried and failed. Absent is the legacy path, which
-never tried an exact count.
+after an exact count was tried and failed; `bytes-over-length` is the byte
+bound after an exact count larger than the request itself was rejected.
+Absent is the legacy path, which never tried an exact count.
 */
-export type ResponseInputBound = 'exact' | 'estimate' | 'bytes-after-failure'
+export type ResponseInputBound = 'exact' | 'estimate' | 'bytes-after-failure' | 'bytes-over-length'
+/**
+A failed exact count's redacted HTTP facts for the info line: its status
+and the envelope's `error.type`, never content. The kind is already the
+log-safe word (`wireWordForLog` at capture).
+*/
+export interface CountFailureDetail {
+  readonly status: number
+  readonly kind: string
+}
 export interface ResponseTicket {
+  readonly recordsLastResponse?: boolean
   readonly contextTokens?: number | undefined
   readonly n: number
   readonly kind: 'responses'
@@ -35,6 +56,8 @@ export interface ResponseTicket {
   readonly reserveUsd: UsdAmount
   readonly price: TierPrice
   readonly inputBound?: ResponseInputBound | undefined
+  /** The failed count's redacted facts, present only with `bytes-after-failure`. */
+  readonly countFailure?: CountFailureDetail | undefined
 }
 export interface ImageTicket {
   readonly n: number
@@ -43,6 +66,18 @@ export interface ImageTicket {
   readonly units: 1
   readonly reserveUsd: UsdAmount
 }
+/**
+One admitted batch transcription (M105): the reservation is the exact
+bounded cost the preparation computed from the file's duration upper
+bound at the voice tariff, settled from the receipt's billed seconds.
+*/
+export interface TranscriptionTicket {
+  readonly n: number
+  readonly kind: 'transcription'
+  readonly reserveUsd: UsdAmount
+}
+export type TranscriptionSettlement =
+  { kind: 'returned'; costUsd: UsdAmount } | { kind: 'refunded' } | { kind: 'unknown' }
 export type ResponseSettlement =
   | {
       kind: 'eof'
@@ -70,14 +105,19 @@ export interface SettlementResult {
   latch?: 'accounting_invalid' | 'breach'
 }
 /**
-The run's one resolved output cap: the policy cap by default, lowered by an
-explicit `--max-output-tokens` that never exceeds it. A resolved provider
-policy always replaces the cached value: the first no-arg call runs before
-model resolution, when `modelPolicyFor` has no provider evidence and can
-only see the global Model API cap, while the model bind (`wrap`, through
+The run's one resolved output cap: the model policy's maximum by default
+(D121: the provider's own limit is the only ceiling), the legacy default
+only where the record names no maximum. An explicit `--max-output-tokens`
+above a known model maximum refuses with the sentence naming that maximum;
+below it the flag lowers the cap. A resolved provider policy always
+replaces the cached value: the first no-arg call runs before model
+resolution, when `modelPolicyFor` has no provider evidence and can only
+see the global Model API cap, while the model bind (`wrap`, through
 `modelOutputMaxTokens`) and every request body carry the resolved policy.
 Caching that first global would pin an oversized cap — and its reservation
-— onto a model whose provider maximum is lower.
+— onto a model whose provider maximum is lower. Before the model resolves
+to a known maximum the flag only lowers the cached cap; the bind enforces
+the model's own limit.
 */
 export function createExecOutputCap(input: {
   readonly model: () => string | null
@@ -85,20 +125,32 @@ export function createExecOutputCap(input: {
 }): (policy?: ModelPolicy) => number {
   let resolved: number | undefined
   return (policy?: ModelPolicy): number => {
+    let maximum: number | undefined
     if (policy === undefined) {
-      resolved ??= resolveExecOutputCap(modelPolicyFor(input.model() ?? ''))
+      if (resolved === undefined) {
+        const pre = modelPolicyFor(input.model() ?? '')
+        maximum = pre.output.maxTokens
+        resolved = resolveExecOutputCap(pre)
+      }
     } else {
+      maximum = policy.output.maxTokens
       resolved = resolveExecOutputCap(policy)
     }
     const flag = input.maxOutputTokens
-    return flag === undefined ? resolved : Math.min(flag, resolved)
+    if (flag === undefined) return resolved
+    if (maximum !== undefined && flag > maximum)
+      throw new RangeError(fill(UI_TEXT.execOutputCapExceeded, { cap: String(maximum) }))
+    return Math.min(flag, resolved)
   }
 }
 
-/** Exec reserves the worst case before sending; its ceiling is a money policy. */
+/**
+Exec reserves the worst case before sending; its ceiling is the model
+policy's maximum where the record names one, else the legacy default.
+*/
 export function resolveExecOutputCap(policy?: Pick<ModelPolicy, 'output'>): number {
   const maximum = policy?.output.maxTokens
-  const cap = Math.min(MODEL_API_MAX_OUTPUT_TOKENS, maximum ?? MODEL_API_MAX_OUTPUT_TOKENS)
+  const cap = maximum ?? MODEL_API_MAX_OUTPUT_TOKENS
   if (!Number.isSafeInteger(maximum ?? cap) || cap < EXEC_MIN_OUTPUT_TOKENS)
     throw new RangeError(UI_TEXT.execRequestShape)
   return cap
@@ -113,8 +165,13 @@ export interface RunLedger {
     readonly contextTokens?: number | undefined
     readonly reserveUsd?: UsdAmount | undefined
     readonly inputBound?: ResponseInputBound | undefined
+    readonly recordsLastResponse?: boolean
+    readonly countFailure?: CountFailureDetail | undefined
   }): ResponseTicket | { refused: Refusal }
   admitImage(endpoint: 'images.generations' | 'images.edits'): ImageTicket | { refused: Refusal }
+  admitTranscription(costUsd: UsdAmount): TranscriptionTicket | { refused: Refusal }
+  /** Whether an admitted transcription reservation is still held (its POST may go). */
+  hasActiveTranscription(): boolean
   /** A preflight refusal has no attempt to settle but remains typed in the record. */
   reject(reason: Refusal): void
   /** Withdraw a ticket that never reached dispatch, including its request count. */
@@ -123,8 +180,17 @@ export interface RunLedger {
     ticket: ResponseTicket,
     outcome: ResponseSettlement,
     pricing?: { readonly costUsd: UsdAmount | undefined },
+    observe?: (outcome: LastResponse) => void,
   ): SettlementResult
   settleImage(ticket: ImageTicket, outcome: ImageSettlement): SettlementResult
+  settleTranscription(
+    ticket: TranscriptionTicket,
+    outcome: TranscriptionSettlement,
+  ): SettlementResult
+  /** A trusted engine attempt never reached dispatch: release its exact claim once. */
+  releaseUnsent(ticket: ResponseTicket): void
+  /** Repository team policy may only lower the worker allowance within the run cap. */
+  lowerWorkerCap(capUsd: UsdAmount): void
   close(): void
   readonly lastResponse: LastResponse | null
   totals(): LedgerTotals
@@ -174,13 +240,20 @@ function freezeResponseTicket(
     readonly price: TierPrice
     readonly contextTokens?: number | undefined
     readonly reserveUsd?: UsdAmount | undefined
+    readonly inputBound?: ResponseInputBound | undefined
+    readonly countFailure?: CountFailureDetail | undefined
   },
   amount: bigint,
   n: number,
 ): ResponseTicket {
   return Object.freeze({
     ...request,
-    price: Object.freeze({ ...request.price }),
+    price: Object.freeze({
+      ...request.price,
+      ...(request.price.longContextTier !== undefined && {
+        longContextTier: Object.freeze({ ...request.price.longContextTier }),
+      }),
+    }),
     kind: 'responses',
     n,
     reserveUsd: usd(amount),
@@ -238,10 +311,16 @@ function ceiling(value: bigint): bigint {
   return (value + UNIT - ONE) / UNIT
 }
 function charge(price: TierPrice, input: number, output: number, cached = 0): bigint {
+  const effective =
+    price.longContextTier !== undefined && input >= price.longContextTier.fromTokens
+      ? price.longContextTier
+      : price
+  if (effective !== price && Usd.from(effective.cachedInput).compare(Usd.from(effective.input)) > 0)
+    throw new RangeError('long-context cachedInput exceeds input')
   return ceiling(
-    BigInt(input - cached) * units(price.input) +
-      BigInt(cached) * units(price.cachedInput) +
-      BigInt(output) * units(price.output),
+    BigInt(input - cached) * units(effective.input) +
+      BigInt(cached) * units(effective.cachedInput) +
+      BigInt(output) * units(effective.output),
   )
 }
 
@@ -250,6 +329,7 @@ export function createRunLedger(input: {
   /** No request cap when the person set none. */
   maxRequests: number | undefined
   outputCap?: () => number
+  readonly concurrent?: boolean
 }): RunLedger {
   const outputCap = input.outputCap ?? (() => resolveExecOutputCap())
   const cap = units(input.capUsd)
@@ -262,8 +342,12 @@ export function createRunLedger(input: {
   let requests = 0
   let settled = ZERO
   let uncertain = ZERO
-  let active: ResponseTicket | ImageTicket | undefined
+  const active = new Map<ResponseTicket | ImageTicket | TranscriptionTicket, bigint>()
   let reserve = ZERO
+  let workerCap = cap
+  let workerReserve = ZERO
+  let workerSettled = ZERO
+  let workerUncertain = ZERO
   let isClosed = false
   let isBreach = false
   let refusal: Refusal | null = null
@@ -278,33 +362,44 @@ export function createRunLedger(input: {
   let imagesReturned = 0
   let imagesRefunded = 0
   let imagesUncertain = 0
+  let transcriptionAttempts = 0
+  let transcriptionsReturned = 0
+  let transcriptionsRefunded = 0
+  let transcriptionsUncertain = 0
+  let transcribedSeconds = 0
   let paidSettled = ZERO
   let paidUncertain = ZERO
   const refuse = (reason: Refusal) => {
     refusal = reason
     return { refused: reason }
   }
-  const admit = (amount: bigint): { refused: Refusal } | undefined => {
+  const admit = (amount: bigint, isWorker = false): { refused: Refusal } | undefined => {
     if (isClosed) return refuse('closed')
-    if (active !== undefined) throw new UserRefusalError(UI_TEXT.execRequestShape, 'request_shape')
+    if (active.size > 0 && input.concurrent !== true)
+      throw new UserRefusalError(UI_TEXT.execRequestShape, 'request_shape')
     // No cap when the person set none: `requests >= undefined` is never true.
     if (input.maxRequests !== undefined && requests >= input.maxRequests) return refuse('requests')
-    if (settled + uncertain + amount > cap) return refuse('budget')
-    reserve = amount
+    if (settled + uncertain + reserve + amount > cap) return refuse('budget')
+    if (isWorker && workerSettled + workerUncertain + workerReserve + amount > workerCap)
+      return refuse('budget')
+    reserve += amount
+    if (isWorker) workerReserve += amount
     requests += 1
     return undefined
   }
-  const take = (ticket: ResponseTicket | ImageTicket): bigint => {
-    if (active !== ticket) throw new UserRefusalError(UI_TEXT.execRequestShape, 'request_shape')
-    const amount = reserve
-    active = undefined
-    reserve = ZERO
+  const take = (ticket: ResponseTicket | ImageTicket | TranscriptionTicket): bigint => {
+    const amount = active.get(ticket)
+    if (amount === undefined) throw new UserRefusalError(UI_TEXT.execRequestShape, 'request_shape')
+    active.delete(ticket)
+    reserve -= amount
+    if (ticket.kind === 'responses' && ticket.recordsLastResponse === false) workerReserve -= amount
     return amount
   }
   const finish = (
     amount: bigint,
     priced: bigint | undefined,
     latch?: SettlementResult['latch'],
+    isWorker = false,
   ): SettlementResult => {
     if (latch !== undefined) {
       isClosed = true
@@ -312,6 +407,10 @@ export function createRunLedger(input: {
     }
     if (priced === undefined) uncertain += amount
     else settled += priced
+    if (isWorker) {
+      if (priced === undefined) workerUncertain += amount
+      else workerSettled += priced
+    }
     return {
       outcome: priced === undefined ? 'full-reservation' : 'priced',
       chargedUsd: usd(priced ?? amount),
@@ -325,25 +424,53 @@ export function createRunLedger(input: {
     admitResponse(request) {
       const quoted = quoteReservation({ ...request, outputCap: outputCap() })
       if ('refused' in quoted) return refuse(quoted.refused)
-      const rejected = admit(quoted.amount)
+      const rejected = admit(quoted.amount, request.recordsLastResponse === false)
       if (rejected !== undefined) return rejected
-      active = freezeResponseTicket(request, quoted.amount, requests)
-      lastResponse = null
-      return active
+      const ticket = freezeResponseTicket(request, quoted.amount, requests)
+      active.set(ticket, quoted.amount)
+      if (request.recordsLastResponse !== false) lastResponse = null
+      return ticket
     },
     admitImage(endpoint) {
       const amount = units(Usd.from(PAID_PRICES_USD.imageGeneration).toAmount())
       const rejected = admit(amount)
       if (rejected !== undefined) return rejected
       imageAttempts += 1
-      active = Object.freeze({
-        kind: 'image',
+      const ticket = Object.freeze({
+        kind: 'image' as const,
         endpoint,
         n: requests,
-        units: 1,
+        units: 1 as const,
         reserveUsd: usd(amount),
       })
-      return active
+      active.set(ticket, amount)
+      return ticket
+    },
+    admitTranscription(costUsd) {
+      let amount: bigint
+      try {
+        amount = units(costUsd)
+      } catch (error: unknown) {
+        // NARROW: an amount the exact arithmetic cannot hold is unpriced;
+        // anything else is not this conversion's failure.
+        if (!(error instanceof UserRefusalError)) throw error
+        return refuse('unpriced')
+      }
+      if (amount < ZERO) return refuse('unpriced')
+      const rejected = admit(amount)
+      if (rejected !== undefined) return rejected
+      transcriptionAttempts += 1
+      const ticket = Object.freeze({
+        kind: 'transcription' as const,
+        n: requests,
+        reserveUsd: usd(amount),
+      })
+      active.set(ticket, amount)
+      return ticket
+    },
+    hasActiveTranscription() {
+      for (const ticket of active.keys()) if (ticket.kind === 'transcription') return true
+      return false
     },
     reject(reason) {
       refuse(reason)
@@ -352,7 +479,7 @@ export function createRunLedger(input: {
       take(ticket)
       requests -= 1
     },
-    settleResponse(ticket, outcome, pricing) {
+    settleResponse(ticket, outcome, pricing, observe) {
       const amount = take(ticket)
       const terminal = outcome.kind === 'http' ? null : outcome.terminal
       const sample = outcome.kind === 'http' ? undefined : outcome.usage
@@ -411,8 +538,8 @@ export function createRunLedger(input: {
           tokens.reasoningTokens += u.output_tokens_details?.reasoning_tokens ?? 0
         }
       }
-      const result = finish(amount, priced, latch)
-      lastResponse = {
+      const result = finish(amount, priced, latch, ticket.recordsLastResponse === false)
+      const responseOutcome: LastResponse = {
         n: ticket.n,
         terminal,
         incompleteReason: outcome.kind === 'http' ? null : outcome.incompleteReason,
@@ -422,6 +549,8 @@ export function createRunLedger(input: {
         usage: validity,
         settlement: result.outcome,
       }
+      if (ticket.recordsLastResponse !== false) lastResponse = responseOutcome
+      observe?.(responseOutcome)
       return result
     },
     settleImage(ticket, outcome) {
@@ -449,8 +578,42 @@ export function createRunLedger(input: {
       } else paidSettled += priced
       return finish(amount, priced, latch)
     },
+    settleTranscription(ticket, outcome) {
+      const amount = take(ticket)
+      let priced: bigint | undefined
+      let latch: SettlementResult['latch']
+      if (outcome.kind === 'returned') {
+        // The receipt's billed seconds at the voice tariff, computed by
+        // the preparation (`batchCost`); a bill past the reservation
+        // is a breach, as a response past its reserve is. The seconds
+        // tally reads back off that same tariff arithmetic.
+        priced = units(outcome.costUsd)
+        if (priced > amount) latch = 'breach'
+        transcriptionsReturned += 1
+        transcribedSeconds += Number(
+          (priced * BigInt(SECONDS_PER_HOUR)) /
+            units(Usd.from(PAID_PRICES_USD.voicePerHour).toAmount()),
+        )
+      } else if (outcome.kind === 'refunded') {
+        priced = ZERO
+        transcriptionsRefunded += 1
+      }
+      if (priced === undefined) {
+        transcriptionsUncertain += 1
+        paidUncertain += amount
+      } else paidSettled += priced
+      return finish(amount, priced, latch)
+    },
     close() {
       isClosed = true
+    },
+    releaseUnsent(ticket) {
+      take(ticket)
+    },
+    lowerWorkerCap(capUsd) {
+      const lowered = units(capUsd)
+      if (lowered > workerCap) throw new Error(UI_TEXT.execNumberInvalid)
+      workerCap = lowered
     },
     get lastResponse() {
       return lastResponse === null ? null : { ...lastResponse }
@@ -471,6 +634,11 @@ export function createRunLedger(input: {
           imagesReturned,
           imagesRefunded,
           imagesUncertain,
+          transcriptionAttempts,
+          transcriptionsReturned,
+          transcriptionsRefunded,
+          transcriptionsUncertain,
+          transcribedSeconds,
           settledUsd: usd(paidSettled),
           uncertainUsd: usd(paidUncertain),
         },

@@ -19,7 +19,7 @@ import {
   useState,
 } from 'react'
 import { UI_TEXT, PALETTE_LISTBOX_ID, CONTRIBUTOR_MODEL_SUFFIX } from '../../shared/constants'
-import { effortAt, effortIndex } from '../../shared/effort'
+import { effortAt, effortIndex, isEffortLevel } from '../../shared/effort'
 import { fill } from '../../shared/l10n/text'
 import {
   type PaletteContext,
@@ -35,7 +35,7 @@ import { buildPalette } from '../../shared/paletteRegistry'
 import type { ModelOption } from '../../shared/protocol'
 import { MoneyUnavailable, useMoneyDisplay, usePriceOf } from '../money'
 import { scrollRowIntoView, wrapIndex } from '../listNavigation'
-import { EffortSlider } from './EffortSlider'
+import { catalogueSliderProps, EffortSlider } from './EffortSlider'
 import { BackIcon, CheckIcon } from './icons'
 import { ListBody } from './ListBody'
 import { PaletteList, usePaletteDismiss } from './paletteDialog'
@@ -191,16 +191,20 @@ function modelDetail(
   const { contextLimit } = model
   const price = priceText(model, formatPrice)
   const tier = modelTier(model)
+  // Lifecycle and reroute marks (PROV-HONEST): the host composes them
+  // where the record lives; the picker names them after the tier.
+  const marks = model.marks ?? []
+  const suffix = tier === undefined ? marks : [tier, ...marks]
   if (contextLimit === undefined) {
-    return appendTier(price, tier)
+    return appendMarks(price, suffix)
   }
   if (price === undefined) {
-    return appendTier(contextWindowLabel(contextLimit), tier)
+    return appendMarks(contextWindowLabel(contextLimit), suffix)
   }
   // The template names the unit itself, so the window goes in bare (M95).
-  return appendTier(
+  return appendMarks(
     fill(UI_TEXT.pickerModelDetail, { window: formatTokenWindow(contextLimit), price }),
-    tier,
+    suffix,
   )
 }
 
@@ -217,12 +221,12 @@ function modelTier(model: ModelOption): string | undefined {
     : undefined
 }
 
-/** The detail with the tier named after it, either half alone, or nothing to say. */
-function appendTier(detail: string | undefined, tier: string | undefined): string | undefined {
+/** The detail with the tier and marks named after it, each half alone, or nothing to say. */
+function appendMarks(detail: string | undefined, suffix: readonly string[]): string | undefined {
   if (detail === undefined) {
-    return tier
+    return suffix.length === 0 ? undefined : suffix.join(' · ')
   }
-  return tier === undefined ? detail : `${detail} · ${tier}`
+  return suffix.length === 0 ? detail : `${detail} · ${suffix.join(' · ')}`
 }
 
 /** One provider's models in the picker's models view, in first-seen order. */
@@ -352,6 +356,14 @@ function Widget({
                   onStep(effortIndex(widget.levels, level))
                 }
           }
+          model={catalogueSliderProps(widget.catalogue, widget.current, (tier) => {
+            // Known tiers step the row; a tier outside the vocabulary has no
+            // step on the EffortLevel-typed row.
+            if (onStep === undefined || !isEffortLevel(tier)) return
+            const index = effortIndex(widget.levels, tier)
+            if (index < 0) return
+            onStep(index)
+          })}
         />
       )
     }

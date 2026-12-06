@@ -52,6 +52,8 @@ export const STATUS_PHRASES: Readonly<Record<string, PlanMilestone['status'] | u
     'built',
   'built on `feature/m84-export`; `docs/certification/m84.md`': 'built',
   'M87 built and joined (its status below); M88 planned, nothing built': 'building',
+  "M87 built and joined (its status below); M88 sequences and bookmarks built on main (lanes 0, P, A, B, W), timed sends with resume stay M115's; evidence docs/certification/rlm88.md":
+    'building',
   "joined on `m87/int` with main at `2e341e4c`; hosted CI on the milestone PR's head and native VS Code Tasks acceptance remain open":
     'built',
   "built and joined on the integration branch `m87/l0` (`feature/m87-panel-polish`); native VS Code Tasks acceptance and hosted CI on the milestone PR's exact head remain open":
@@ -65,6 +67,10 @@ export const STATUS_PHRASES: Readonly<Record<string, PlanMilestone['status'] | u
   'lanes 0/P/C/L/H/U integrated; lane W finishing wiring and verification on `feature/m94-tab`, merged with `main-sync`':
     'building',
   'waiting for a stable API (Q-M94d)': 'waiting',
+  'lane 0 built': 'building',
+  'in progress — the M111a0 test rig (lane QA) is landed': 'building',
+  'core built': 'building',
+  'panel editor built; installed host bindings open': 'building',
   'documentation only on `feature/m100-multi-device`': 'planned',
   'folded into M55 (D36); built there (PR #43, merged 2026-09-27)': 'superseded',
   'built on `feature/m57-bundle-split` from main `2f4f669` (0.9.0); local `npm run quality` recorded in `docs/certification/m57.md`. Not pushed; no pull request yet':
@@ -76,4 +82,12 @@ export const STATUS_PHRASES: Readonly<Record<string, PlanMilestone['status'] | u
   'planned, documentation only': 'planned',
   'planned, as soon as possible': 'planned',
   'lane MSM95 complete on ms/msm95; lead certification pending': 'built',
+  'merged and connected (lane MSM100)': 'built',
+  'recovery complete on `rec/rlm95`; lead integration pending': 'built',
+  'built, pending integration': 'building',
+  'recovery (RLM110C)': 'building',
+  'the three RLM95 gaps it named and left unencoded are encoded on `rec/rlf-provlimits`; lead integration pending':
+    'built',
+  'recovery (RLF-TEAMGATE)': 'building',
+  'lane OB built': 'building',
 }

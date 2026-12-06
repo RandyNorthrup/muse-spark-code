@@ -9,7 +9,9 @@ import {
   usageLocalDay,
   type UsageRecordContext,
 } from '../../src/core/usage/journalRecord'
+import { toEpochMs } from '../../src/shared/epochMs'
 import { isValidUsage, settleUsageUsd, type PriceCard } from '../../src/core/providers/priceCard'
+import { modelPricedUsage } from '../../src/core/backends/modelapi/modelPolicy'
 import { decodeAnthropicStream } from '../../src/core/backends/modelapi/codecs/anthropic'
 import { decodeChatStream } from '../../src/core/backends/modelapi/codecs/chat'
 import { decodeGeminiStream } from '../../src/core/backends/modelapi/codecs/gemini'
@@ -19,8 +21,8 @@ import type { StreamEvent, Usage } from '../../src/core/backends/modelapi/schema
 
 const context: UsageRecordContext = {
   id: 'call-1',
-  at: 1_791_205_200_000,
-  startedAt: 1_791_205_199_000,
+  at: toEpochMs(1_791_205_200_000),
+  startedAt: toEpochMs(1_791_205_199_000),
   client: 'Zed',
   backend: 'modelApi',
   provider: 'custom',
@@ -76,6 +78,28 @@ function completed(events: StreamEvent[]): Usage {
 }
 
 describe('journal records', () => {
+  it('includes priced input images once while preserving computed and reported certainty', () => {
+    const priced = {
+      ...context,
+      kind: 'vscodeChat' as const,
+      units: { images: 2 },
+      pricing: { kind: 'priced' as const, card: { ...card, image: 0.6 } },
+    }
+    expect(createUsageRecord(usage, priced).cost).toMatchObject({
+      certainty: 'computed',
+      usd: '179.7',
+    })
+    expect(
+      createUsageRecord(usage, { ...priced, providerCostUsd: Usd.from(100).toAmount() }).cost,
+    ).toEqual({ certainty: 'reported', usd: '100' })
+    expect(
+      createUsageRecord(usage, {
+        ...priced,
+        uncertain: true,
+        retainedLiabilityUsd: Usd.from(200).toAmount(),
+      }).cost,
+    ).toMatchObject({ certainty: 'uncertain', usd: '200' })
+  })
   it('prices one-hour writes as a subset, including tier rates and invalid splits', () => {
     const billable = {
       inputTokens: 100,
@@ -95,6 +119,64 @@ describe('journal records', () => {
     expect(isValidUsage({ ...billable, cacheWriteTokens1h: 21 })).toBe(false)
     expect(settleUsageUsd(card, { ...billable, cacheWriteTokens1h: 21 })).toBeUndefined()
     expect(settleUsageUsd(card, { ...billable, cacheWriteTokens1h: NaN })).toBeUndefined()
+  })
+  it('prices twelve-hour writes as a subset, explicitly or at 2.5x input (RLPROVSYNC)', () => {
+    const billable = {
+      inputTokens: 100,
+      outputTokens: 20,
+      cachedTokens: 30,
+      cacheWriteTokens: 20,
+      cacheWriteTokens1h: 5,
+      cacheWriteTokens12h: 7,
+    }
+    // 50 fresh at 1, 30 read at 0.1, 8 short-TTL at 2, 5 1-hour at 3,
+    // 7 12-hour at the explicit 5, 20 out at 4, the 0.5 request price.
+    expect(settleUsageUsd({ ...card, cacheWrite12h: 5 }, billable)).toBe(199.5)
+    // Without an explicit rate the 12-hour subset settles at 2.5x input.
+    expect(settleUsageUsd(card, billable)).toBe(182)
+    // Two individually valid subsets that jointly exceed the written
+    // total leave the cost unknown.
+    expect(
+      settleUsageUsd(card, { ...billable, cacheWriteTokens1h: 14, cacheWriteTokens12h: 7 }),
+    ).toBeUndefined()
+    expect(isValidUsage({ ...billable, cacheWriteTokens1h: 14, cacheWriteTokens12h: 7 })).toBe(
+      false,
+    )
+  })
+  it('keeps the 12-hour subset and derives the short remainder (RLPROVSYNC)', () => {
+    expect(
+      normaliseUsage({
+        ...usage,
+        input_tokens_details: {
+          cached_tokens: 30,
+          cache_write_tokens: 20,
+          cache_write_tokens_1h: 5,
+          cache_write_tokens_12h: 7,
+        },
+      }),
+    ).toEqual({
+      input: 100,
+      output: 20,
+      cached: 30,
+      cacheWrite: 20,
+      cacheWrite1h: 5,
+      cacheWrite12h: 7,
+      cacheWrite5m: 8,
+      reasoning: 4,
+    })
+    expect(() =>
+      normaliseUsage({
+        ...usage,
+        input_tokens_details: { cache_write_tokens: 20, cache_write_tokens_12h: 21 },
+      }),
+    ).toThrow('invalidUsage')
+    // The settle path reads the same subset off the canonical usage.
+    expect(
+      modelPricedUsage({
+        ...usage,
+        input_tokens_details: { cache_write_tokens: 20, cache_write_tokens_12h: 7 },
+      }),
+    ).toMatchObject({ cacheWriteTokens: 20, cacheWriteTokens12h: 7 })
   })
   it('keeps canonical subsets and absent counters without inventing zeroes', () => {
     expect(normaliseUsage(usage)).toEqual({
@@ -219,7 +301,7 @@ describe('journal records', () => {
       certainty: 'uncertain',
       usd: '0.000125',
       source: 'meta-published',
-      date: '2026-09-26',
+      date: '2026-12-05',
     })
     expect(createUsageRecord({ output_tokens: 20 }, meta).cost.usd).toBe('0.000085')
     expect(
@@ -235,7 +317,21 @@ describe('journal records', () => {
       certainty: 'computed',
       usd: '0.00021',
       source: 'meta-published',
-      date: '2026-09-26',
+      date: '2026-12-05',
+    })
+    const wonder = { ...context, provider: 'meta', model: 'muse-wonder-1.0' }
+    expect(createUsageRecord({ input_tokens: 100, output_tokens: 20 }, wonder).cost).toEqual({
+      certainty: 'computed',
+      usd: '0.0008',
+      source: 'meta-published',
+      date: '2026-12-05',
+    })
+    const ember = { ...context, provider: 'meta', model: 'muse-ember-1.0' }
+    expect(createUsageRecord({ input_tokens: 100, output_tokens: 20 }, ember).cost).toEqual({
+      certainty: 'computed',
+      usd: '0.00002',
+      source: 'meta-published',
+      date: '2026-12-05',
     })
     expect(createUsageRecord(usage, { ...meta, model: 'future-contributor' }).cost).toEqual({
       certainty: 'unpriced',
@@ -307,7 +403,7 @@ describe('journal records', () => {
     ).toEqual({ certainty: 'uncertain', usd: '0.000616667' })
   })
   it('uses the original local day and offset and validates privacy fields', () => {
-    const at = new Date(2026, 9, 5, 23, 59).getTime()
+    const at = toEpochMs(new Date(2026, 9, 5, 23, 59).getTime())
     expect(usageLocalDay(at)).toBe('2026-10-05')
     expect(
       createUsageRecord(usage, {

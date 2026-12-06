@@ -14,22 +14,62 @@ import { browserStartupSources } from './browserKeybindings.mjs'
 import { RESOURCE_WEBVIEW_ENTRIES } from './webviewBundles.mjs'
 
 const TABLE = 'src/shared/l10n/en.ts'
+
+/**
+English groups only the Node bundles read (the terminal's and the ACP
+agent's command text). The generated reference names their commands, and a
+command word that equals a group's name ("watchdog") is not a reader of the
+group, so its prose stays out of the browser's closure. Without this the
+issue watchdog's text (RLSCHED, merged by CC-INT2) rode the shared surface
+English: 25.2 KiB against its 25 KiB cap, 23.4 KiB without it.
+*/
+const NODE_ONLY_TEXT_GROUPS = new Set(['watchdog'])
 export const UI_TEXT_REGIONS = [
   { name: 'media', output: 'dist/uiTextMedia.js', keys: /^media$/ },
   {
     name: 'runtime',
     output: 'dist/uiTextRuntime.js',
-    keys: /^(?:acp|exec|scanSecrets|reportUsage$)/,
+    // The maker tools' words (M103) are read by the hardware guard, the maker
+    // commands and the ACP approval, never at a bundle's start. M104 lane D's
+    // host-service words, the language server's and the CLI help travel with
+    // the runtime too: only the Node bundles read them. The watchdog's words
+    // are terminal command text too (the `watchdog` command and its triage),
+    // read only when that command runs, so they ride this region instead of
+    // the core fallback (RLF-TEAMFIT).
+    keys: /^(?:acp|exec|scanSecrets|watchdog$|reportUsage$|hostService$|gitWorkspaceNotRepository$|gitProgramMissing$|signOutInTerminal$|supervision$|languageServer$|referenceCliOptions$|cliHelp$|maker|hardware|approvalHardwareNote$)/,
   },
   {
     name: 'hooks',
     output: 'dist/uiTextHooks.js',
     keys: /^(?:hook|paid\w*Hook|usagePaidHook|setupHook|manualHook|plugin|extensionHook|foreignHook|agentImport)/,
   },
+  // M95c part 6's request-header strings ride the optional surfaces too,
+  // and so do the playbook's words (M116): read only once a playbook
+  // answer, note or record is shown, never at a bundle's start.
   {
     name: 'surfaces',
     output: 'dist/uiTextSurfaces.js',
-    keys: /^(?:tab|paid\w*Tab|usagePaidTab|report(?!Usage$)|whatsNew|vault$)/,
+    // First-use surfaces: Tab, reports, What's New, the vault, the judge
+    // setup wizard and its CLI steps, the Judge section, the judge's paid
+    // asks, the device and desktop surfaces (M100), the per-provider request
+    // headers editor and the playbook.
+    keys: /^(?:tab|paid\w*Tab|usagePaidTab|report(?!Usage$)|whatsNew|vault$|judgeSetupWizard$|judgeSetupCli$|judgeRecommend$|judgePanel$|paidConfirmJudge\w*|devices$|providerHeaders|playbook|fallback\w*$|presentationRolesTitle$|presentationTrafficTitle$)/,
+  },
+  // Muse Desktop's own surfaces (M111): the workbench, editor group and
+  // bottom panel words, split from surfaces at CC-INT10 so each region
+  // keeps its budget (D6).
+  {
+    name: 'desktop',
+    output: 'dist/uiTextDesktop.js',
+    keys: /^(?:desktop$|editorGroup$)/,
+  },
+  // M111 ST1 (D91.16): the desktop's system settings pages. Their own
+  // chunk: with them the surfaces chunk stood at 26.2 KiB against its
+  // 25 KiB cap, and an existing budget is never raised (D6).
+  {
+    name: 'settings',
+    output: 'dist/uiTextSettings.js',
+    keys: /^settingsSystem$/,
   },
 ]
 
@@ -113,19 +153,33 @@ export function compressedEnglish(file, isProduction, compressionQuality) {
             .filter(([, property]) => Object.hasOwn(property, 'value'))
             .map(([key, property]) => [key, property.value]),
         )
-        const packed = brotliCompressSync(JSON.stringify(data), {
-          params: { [zlibConstants.BROTLI_PARAM_QUALITY]: compressionQuality },
-        }).toString('base64')
-        const getters =
-          path.basename(file) === 'uiText.js'
-            ? UI_TEXT_REGIONS.map((region) => {
-                const keys = uiTextProperties()
-                  .filter((property) => property.region === region.name)
-                  .map((property) => property.key)
-                return `for(const key of ${JSON.stringify(keys)})Object.defineProperty(exports.EN,key,{enumerable:true,configurable:true,get(){return require('./${path.basename(region.output)}').EN[key]}});`
-              }).join('\n')
-            : ''
-        const code = `exports.EN=JSON.parse(require("node:zlib").brotliDecompressSync(Buffer.from("${packed}","base64")).toString("utf8"));\n${getters}\n`
+        // The main table also carries each region's key list inside the packed
+        // payload: as plain JSON beside the code the lists were 13 KB of the
+        // 125 KiB cap. The region files are still required by literal path.
+        const isMain = path.basename(file) === 'uiText.js'
+        const regionKeys = isMain
+          ? UI_TEXT_REGIONS.map((region) =>
+              uiTextProperties()
+                .filter((property) => property.region === region.name)
+                .map((property) => property.key),
+            )
+          : []
+        const packed = brotliCompressSync(
+          JSON.stringify(isMain ? { v: data, l: regionKeys } : data),
+          {
+            params: { [zlibConstants.BROTLI_PARAM_QUALITY]: compressionQuality },
+          },
+        ).toString('base64')
+        const unpack = `JSON.parse(require("node:zlib").brotliDecompressSync(Buffer.from("${packed}","base64")).toString("utf8"))`
+        const getters = isMain
+          ? UI_TEXT_REGIONS.map(
+              (region, index) =>
+                `for(const key of P.l[${index}])Object.defineProperty(exports.EN,key,{enumerable:true,configurable:true,get(){return require('./${path.basename(region.output)}').EN[key]}});`,
+            ).join('\n')
+          : ''
+        const code = isMain
+          ? `const P=${unpack};exports.EN=P.v;\n${getters}\n`
+          : `exports.EN=${unpack};\n`
         if (outputFile === undefined) writeFileSync(file, code)
         else outputFile.contents = Buffer.from(code)
         const output = result.metafile?.outputs[file]
@@ -202,10 +256,28 @@ keys.forEach((key,index)=>{if(readers[index]==='2')Object.defineProperty(EN,key,
 }`
 }
 
+/** Maker review carries its own values and never enumerates deferred getters. */
+function makerBrowserEnglish(build) {
+  build.onLoad({ filter: /[/\\]l10n[/\\]makerEnglish\.ts$/ }, async (args) => {
+    const { EN, L10N_BROWSER_COMPRESSION_LEVEL, L10N_BROWSER_COMPRESSION_MEMORY_LEVEL } =
+      await loadL10n(process.cwd())
+    return {
+      contents: inlineBrowserTable(
+        Object.fromEntries(Object.entries(EN).filter(([key]) => key.startsWith('maker'))),
+        L10N_BROWSER_COMPRESSION_LEVEL,
+        L10N_BROWSER_COMPRESSION_MEMORY_LEVEL,
+      ).replace('export const EN=', 'export const MAKER_EN='),
+      loader: 'js',
+      watchFiles: [args.path, TABLE],
+    }
+  })
+}
+
 /** The standalone browser fallback retains the entire canonical table. */
 export const compactBrowserEnglish = {
   name: 'compact-browser-english',
   setup(build) {
+    makerBrowserEnglish(build)
     build.onLoad({ filter: /[/\\]l10n[/\\]en\.ts$/ }, async (args) => {
       if (path.resolve(args.path) !== path.resolve(TABLE)) return
       const { EN, L10N_BROWSER_COMPRESSION_LEVEL, L10N_BROWSER_COMPRESSION_MEMORY_LEVEL } =
@@ -310,8 +382,9 @@ export function browserTextKeys(entries, english, eagerSources = new Set(), excl
     readFileSync('src/shared/reference/reference.generated.json', 'utf8'),
   )
   const collect = (value) => {
-    if (typeof value === 'string' && Object.hasOwn(english, value)) keys.add(value)
-    else if (value !== null && typeof value === 'object') {
+    if (typeof value === 'string' && Object.hasOwn(english, value)) {
+      if (!NODE_ONLY_TEXT_GROUPS.has(value)) keys.add(value)
+    } else if (value !== null && typeof value === 'object') {
       if (Object.hasOwn(value, 'cli')) keys.add('referenceCliOptions')
       if (Object.hasOwn(value, 'tip')) keys.add('paletteTips')
       for (const nested of Object.values(value)) collect(nested)
@@ -331,10 +404,24 @@ export function browserStartupRoots(entries, root = process.cwd()) {
   })
 }
 
+function deviceLimitsDeclaration(source) {
+  const tree = ts.createSourceFile('constants.ts', source, ts.ScriptTarget.Latest, true)
+  const statement = tree.statements.find(
+    (node) =>
+      ts.isVariableStatement(node) &&
+      node.declarationList.declarations.some(
+        (entry) => ts.isIdentifier(entry.name) && entry.name.text === 'DEVICE_LIMITS',
+      ),
+  )
+  if (statement === undefined) throw new Error('Missing canonical Devices limits')
+  return statement.getText(tree)
+}
+
 /** Production browser readers retain their English; complete translation checks retain their contract. */
 export const compactBrowserUiText = {
   name: 'compact-browser-ui-text',
   setup(build) {
+    makerBrowserEnglish(build)
     let data
     build.onStart(async () => {
       const { EN, L10N_BROWSER_COMPRESSION_LEVEL, L10N_BROWSER_COMPRESSION_MEMORY_LEVEL } =
@@ -351,10 +438,18 @@ export const compactBrowserUiText = {
         EN,
         new Set(),
         // M107 U–C1: chat's deferred import of the chip still loads the chip's own English,
-        // and the usage page's lazy history root installs browser-resource-english itself.
+        // and the usage page's lazy history root installs browser-resource-history-english itself.
         new Set(resourceEntries.map((entry) => path.resolve(entry))),
       ).keys
-      const resourceKeys = browserTextKeys(Object.values(RESOURCE_WEBVIEW_ENTRIES), EN).keys
+      // Each independent resource root installs only the English it reads.
+      const resourceKeys = browserTextKeys(
+        [RESOURCE_WEBVIEW_ENTRIES['dist/webview/resourceSurface.js']],
+        EN,
+      ).keys
+      const resourceHistoryKeys = browserTextKeys(
+        [RESOURCE_WEBVIEW_ENTRIES['dist/webview/resourceHistory.js']],
+        EN,
+      ).keys
       const deferredKeys = [...keys].filter((key) => !eagerKeys.has(key))
       // Help-only CLI/reference prose travels with the existing Help closure.
       // Direct readers on other surfaces stay in their current fallback region.
@@ -362,13 +457,83 @@ export const compactBrowserUiText = {
         const normal = file.replaceAll('\\', '/')
         return !normal.includes('/shared/reference/') && !normal.endsWith('/ReferencePage.tsx')
       })
+      // The reference model names its keys dynamically (the generated
+      // textKeys list), invisible to the UI_TEXT.<key> scan above. The
+      // ones no deferred load installs ride the Help closure below, or
+      // the Help page reads a throwing getter for them (makerTitle,
+      // run 41516831678's accessibility job).
+      const referenceSchemaText = readFileSync(
+        'src/shared/reference/referenceSchema.generated.ts',
+        'utf8',
+      )
+      const textKeysStart = referenceSchemaText.indexOf('export const textKeys = [')
+      const referenceTextKeys = new Set(
+        referenceSchemaText
+          .slice(textKeysStart, referenceSchemaText.indexOf('\n]', textKeysStart))
+          .matchAll(/^ {2}'([^']+)',$/gm)
+          .map((match) => match[1]),
+      )
       const helpKeys = deferredKeys.filter(
         (key) =>
           /^(?:reference|acp|exec|scanSecrets|reportUsage$)/.test(key) &&
           helpFiles.every((file) => !readFileSync(file, 'utf8').includes(`UI_TEXT.${key}`)),
       )
       // M108: account and developer English load with their optional surfaces.
-      const accountKeys = deferredKeys.filter((key) => /^(?:accounts|developer)$/.test(key))
+      // U1's role labels and pool markers travel with the team chunk too.
+      const teamKeys = deferredKeys.filter((key) =>
+        [
+          'teamEditor',
+          'teamEditorRoles',
+          'teamReportShapes',
+          'teamToolGroups',
+          'teamPoolFree',
+          'teamSetupSteps',
+          'teamToolChecklist',
+          'teamAddEntry',
+          'teamDefaultResolves',
+          'teamResetToDefault',
+          'teamAccessModes',
+          'teamAddCustomRole',
+          'teamCapPrefillDefault',
+          'teamCharterEnforced',
+          'teamDefaultEntry',
+          'teamEntryMissing',
+          'teamImportDraft',
+          'teamIntensityLevels',
+          'teamIntensityTitle',
+          'teamNotStaffed',
+          'teamOrchestratorSlot',
+          'teamPreviewFeatureTests',
+          'teamPreviewResearchLibrary',
+          'teamPreviewReviewBranch',
+          'teamPreviewSample',
+          'teamPreviewTitle',
+          'teamSuggestionAccept',
+          'teamSuggestionChange',
+          'teamSuggestionDismiss',
+          'teamTemplateDetails',
+          'teamTemplates',
+          'teamTryWithOrchestrator',
+          'teamUsageTokens',
+          // M120 lane P: the preference editor's timers, secondary roles and
+          // auto-order travel with the team chunk beside U1's own keys.
+          'teamBorrowTimersTitle',
+          'teamBorrowDemandWait',
+          'teamBorrowLookahead',
+          'teamBorrowFinishGrace',
+          'teamBorrowRecallWait',
+          'teamBorrowCooldown',
+          'teamAutoOrder',
+          'teamSecondaryMain',
+          'teamSecondaryTitle',
+          'teamSecondaryAdd',
+          'teamSecondaryRemove',
+          'teamSecondaryKeys',
+        ].includes(key),
+      )
+      const accountKeys = deferredKeys.filter((key) =>
+        /^(?:accounts|developer|providerText|acpChatGpt)$/.test(key),
+      )
       // STARTUP017: the schedule surfaces' English loads beside them; chat
       // startup paints restored settlement rows from scheduleSettlement alone.
       const scheduleKeys = deferredKeys.filter((key) => key === 'scheduleV2')
@@ -413,9 +578,12 @@ export const compactBrowserUiText = {
       // JOIN0190: the ChatGPT plan sign-in's English loads with its deferred
       // readers (the models page's provider sections), out of the shared
       // surface closure, the way the playbook's English already does.
+      // RLGROKAUTH's Grok sign-in English has the same reader and rides the
+      // same chunk (4,394 bytes of JSON that had put the shared surface
+      // closure over its 25 KiB cap).
       const chatGptKeys = deferredKeys.filter(
         (key) =>
-          (key === 'acpChatGpt' || key.startsWith('acpChatGpt.')) &&
+          ['acpChatGpt', 'acpGrok'].some((name) => key === name || key.startsWith(`${name}.`)) &&
           !helpKeys.includes(key) &&
           !accountKeys.includes(key) &&
           !scheduleKeys.includes(key) &&
@@ -446,7 +614,7 @@ export const compactBrowserUiText = {
               (file) =>
                 /[/\\]src[/\\]webview[/\\]/.test(file) &&
                 !eagerSources.has(file) &&
-                /UI_TEXT\.acpChatGpt/.test(readFileSync(file, 'utf8')),
+                /UI_TEXT\.acp(?:ChatGpt|Grok)/.test(readFileSync(file, 'utf8')),
             ),
       )
       // Each deferred runners module installs it before its body runs.
@@ -464,12 +632,37 @@ export const compactBrowserUiText = {
         (key) =>
           !helpKeys.includes(key) &&
           !accountKeys.includes(key) &&
+          !teamKeys.includes(key) &&
           !scheduleKeys.includes(key) &&
           !playbookKeys.includes(key) &&
           !chatGptKeys.includes(key) &&
           !runnersKeys.includes(key) &&
+          !key.startsWith('maker') &&
           key !== 'vault' &&
+          key !== 'devices' &&
           nonResourceKeys.has(key),
+      )
+      // Reference-named keys no other deferred load installs (the maker
+      // group above all) ride the Help closure; naming every textKey
+      // there instead put the help reference budget over by 2.3 KiB.
+      const coveredByDeferredLoad = new Set([
+        ...surfaceKeys,
+        ...accountKeys,
+        ...teamKeys,
+        ...scheduleKeys,
+        ...playbookKeys,
+        ...chatGptKeys,
+        ...runnersKeys,
+        ...helpKeys,
+      ])
+      // 'vault'/'devices' keep their own surfaces' installers (as in
+      // surfaceKeys above): the Help closure never carries them.
+      const referenceOnlyKeys = deferredKeys.filter(
+        (key) =>
+          key !== 'vault' &&
+          key !== 'devices' &&
+          referenceTextKeys.has(key) &&
+          !coveredByDeferredLoad.has(key),
       )
       const readers = new Set([...keys].filter((key) => !deferredKeys.includes(key)))
       const contract = Object.fromEntries(
@@ -497,16 +690,101 @@ export const compactBrowserUiText = {
         chatGptReaders,
         runnersKeys,
         runnersReaders,
-        helpKeys,
+        helpKeys: [...helpKeys, ...referenceOnlyKeys],
         accountKeys,
+        teamKeys,
         scheduleKeys,
         scheduleReaders,
         resourceKeys,
+        resourceHistoryKeys,
         contract,
         level: L10N_BROWSER_COMPRESSION_LEVEL,
         memoryLevel: L10N_BROWSER_COMPRESSION_MEMORY_LEVEL,
       }
     })
+    // Devices' tunables stay canonical in constants.ts, but their browser
+    // readers are all lazy. A separate module prevents esbuild from placing
+    // their whole object beside the constants chat reads on first paint.
+    const deviceLimitsNamespace = 'browser-device-limits'
+    build.onResolve({ filter: /^browser-device-limits$/ }, () => ({
+      path: deviceLimitsNamespace,
+      namespace: deviceLimitsNamespace,
+    }))
+    build.onLoad({ filter: /.*/, namespace: deviceLimitsNamespace }, () => {
+      const used = new Set()
+      for (const file of data.files) {
+        const tree = ts.createSourceFile(
+          file,
+          readFileSync(file, 'utf8'),
+          ts.ScriptTarget.Latest,
+          true,
+        )
+        const visit = (node) => {
+          if (
+            ts.isPropertyAccessExpression(node) &&
+            node.expression.getText(tree) === 'DEVICE_LIMITS'
+          )
+            used.add(node.name.text)
+          if (
+            ts.isElementAccessExpression(node) &&
+            node.expression.getText(tree) === 'DEVICE_LIMITS'
+          )
+            throw new Error(`Nonliteral browser Devices limit reader: ${file}`)
+          if (ts.isIdentifier(node) && node.text === 'DEVICE_LIMITS') {
+            const parent = node.parent
+            const importName = ts.isImportSpecifier(parent) && parent.name.text === 'DEVICE_LIMITS'
+            const declarationName = ts.isVariableDeclaration(parent) && parent.name === node
+            const literalRead = ts.isPropertyAccessExpression(parent) && parent.expression === node
+            if (!importName && !declarationName && !literalRead)
+              throw new Error(`Unsupported browser Devices limits binding: ${file}`)
+          }
+          ts.forEachChild(node, visit)
+        }
+        visit(tree)
+      }
+      const declaration = deviceLimitsDeclaration(readFileSync('src/shared/constants.ts', 'utf8'))
+      const tree = ts.createSourceFile(
+        'device-limits.ts',
+        declaration,
+        ts.ScriptTarget.Latest,
+        true,
+      )
+      const statement = tree.statements[0]
+      const initializer = ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations[0]?.initializer
+        : undefined
+      const literal =
+        initializer !== undefined && ts.isAsExpression(initializer)
+          ? initializer.expression
+          : initializer
+      if (literal === undefined || !ts.isObjectLiteralExpression(literal))
+        throw new Error('Devices limits must be a canonical literal object')
+      const properties = literal.properties.filter(
+        (property) => ts.isPropertyAssignment(property) && used.has(property.name.getText(tree)),
+      )
+      if (properties.length !== used.size) throw new Error('Unknown browser Devices limit reader')
+      return {
+        contents: `export const DEVICE_LIMITS = {${properties.map((property) => property.getText(tree)).join(',')}} as const`,
+        loader: 'ts',
+        watchFiles: ['src/shared/constants.ts', ...data.files],
+      }
+    })
+    build.onResolve({ filter: /(?:^|\/)constants$/ }, (args) => {
+      if (args.namespace === 'browser-device-constants' || args.importer === '') return
+      const source = readFileSync(args.importer, 'utf8')
+      if (!source.includes('DEVICE_LIMITS')) return
+      return { path: 'browser-device-constants', namespace: 'browser-device-constants' }
+    })
+    build.onResolve({ filter: /\.ts$/, namespace: 'browser-device-constants' }, (args) => ({
+      path: args.path,
+      namespace: 'file',
+    }))
+    build.onLoad({ filter: /.*/, namespace: 'browser-device-constants' }, () => ({
+      contents:
+        "export { DEVICE_LIMITS } from 'browser-device-limits';\n" +
+        `export * from '${path.resolve('src/shared/constants.ts').replaceAll('\\', '/')}';`,
+      loader: 'js',
+    }))
     build.onLoad({ filter: /[/\\]l10n[/\\]vaultEnglish\.ts$/ }, (args) => {
       const property = uiTextProperties().find((property) => property.key === 'vault')
       if (property === undefined) throw new Error('Missing canonical vault English')
@@ -532,11 +810,14 @@ export const compactBrowserUiText = {
       'browser-playbook-english',
       'browser-chatgpt-english',
       'browser-runners-english',
+      'browser-devices-english',
       'browser-resource-english',
+      'browser-resource-history-english',
       'browser-reference-english',
       'browser-account-english',
       'browser-schedule-english',
       'browser-playbook-english',
+      'browser-team-english',
     ]) {
       build.onResolve({ filter: /.*/, namespace }, (args) => {
         if (args.path === path.resolve(TABLE).replaceAll('\\', '/'))
@@ -550,7 +831,7 @@ export const compactBrowserUiText = {
     }))
     build.onLoad({ filter: /[/\\]l10n[/\\]deferredEnglish\.ts$/ }, () => ({
       contents:
-        "export async function loadDeferredEnglish() { await Promise.all([import('browser-surface-english'), import('browser-reference-english'), import('browser-account-english'), import('browser-schedule-english'), import('browser-playbook-english'), import('browser-chatgpt-english'), import('browser-runners-english')]) }",
+        "export async function loadDeferredEnglish() { await Promise.all([import('browser-surface-english'), import('browser-reference-english'), import('browser-account-english'), import('browser-schedule-english'), import('browser-playbook-english'), import('browser-chatgpt-english'), import('browser-runners-english'), import('browser-team-english')]) }",
       loader: 'js',
     }))
     build.onLoad({ filter: /[/\\]installTable\.ts$/ }, (args) => ({
@@ -561,6 +842,16 @@ export const compactBrowserUiText = {
       loader: 'ts',
       resolveDir: path.dirname(args.path),
       watchFiles: [args.path],
+    }))
+    build.onResolve({ filter: /^browser-team-english$/ }, () => ({
+      path: 'browser-team-english',
+      namespace: 'browser-team-english',
+    }))
+    build.onLoad({ filter: /.*/, namespace: 'browser-team-english' }, () => ({
+      contents: `import { installSurfaceEnglish } from '${path.resolve(TABLE).replaceAll('\\', '/')}';
+${inlineBrowserTable(Object.fromEntries(data.teamKeys.map((key) => [key, data.EN[key]])), data.level, data.memoryLevel)}
+installSurfaceEnglish(EN);`,
+      loader: 'js',
     }))
     build.onResolve({ filter: /^browser-surface-english$/ }, () => ({
       path: 'browser-surface-english',
@@ -617,6 +908,16 @@ installSurfaceEnglish(EN);`,
     build.onLoad({ filter: /.*/, namespace: 'browser-playbook-english' }, () => ({
       contents: `import { installSurfaceEnglish } from '${path.resolve(TABLE).replaceAll('\\', '/')}';
 ${inlineBrowserTable(Object.fromEntries(data.playbookKeys.toSorted((left, right) => (left < right ? -1 : Number(left > right))).map((key) => [key, data.EN[key]])), data.level, data.memoryLevel)}
+installSurfaceEnglish(EN);`,
+      loader: 'js',
+    }))
+    build.onResolve({ filter: /^browser-devices-english$/ }, () => ({
+      path: 'browser-devices-english',
+      namespace: 'browser-devices-english',
+    }))
+    build.onLoad({ filter: /.*/, namespace: 'browser-devices-english' }, () => ({
+      contents: `import { installSurfaceEnglish } from '${path.resolve(TABLE).replaceAll('\\', '/')}';
+${inlineBrowserTable({ devices: data.EN.devices }, data.level, data.memoryLevel)}
 installSurfaceEnglish(EN);`,
       loader: 'js',
     }))
@@ -685,15 +986,21 @@ installSurfaceEnglish(EN);`,
         watchFiles: [args.path],
       }
     })
-    build.onResolve({ filter: /^browser-resource-english$/ }, () => ({
-      path: 'browser-resource-english',
-      namespace: 'browser-resource-english',
-    }))
-    build.onLoad({ filter: /.*/, namespace: 'browser-resource-english' }, () => ({
-      contents: `import { installSurfaceEnglish } from '${path.resolve(TABLE).replaceAll('\\', '/')}';
+    // The resource controls and the resource history each install the
+    // deferred English their own root reads.
+    for (const [namespace, keys] of [
+      ['browser-resource-english', () => data.resourceKeys],
+      ['browser-resource-history-english', () => data.resourceHistoryKeys],
+    ]) {
+      build.onResolve({ filter: new RegExp(`^${namespace}$`) }, () => ({
+        path: namespace,
+        namespace,
+      }))
+      build.onLoad({ filter: /.*/, namespace }, () => ({
+        contents: `import { installSurfaceEnglish } from '${path.resolve(TABLE).replaceAll('\\', '/')}';
 ${inlineBrowserTable(
   Object.fromEntries(
-    [...data.resourceKeys]
+    [...keys()]
       .filter((key) => data.deferredKeys.includes(key))
       .toSorted((left, right) => (left < right ? -1 : Number(left > right)))
       .map((key) => [key, data.EN[key]]),
@@ -702,11 +1009,15 @@ ${inlineBrowserTable(
   data.memoryLevel,
 )}
 installSurfaceEnglish(EN);`,
-      loader: 'js',
-    }))
+        loader: 'js',
+      }))
+    }
     // Independent resource roots install deferred English before their first render.
     build.onLoad({ filter: /[/\\](?:ResourceSurface|ResourcesSection)\.tsx$/ }, (args) => ({
-      contents: "import 'browser-resource-english';\n" + readCompiledSource(args.path),
+      contents:
+        (args.path.endsWith('ResourcesSection.tsx')
+          ? "import 'browser-resource-history-english';\n"
+          : "import 'browser-resource-english';\n") + readCompiledSource(args.path),
       loader: 'tsx',
       resolveDir: path.dirname(args.path),
       watchFiles: [args.path],
@@ -723,7 +1034,7 @@ installSurfaceEnglish(EN);`,
     }))
     build.onLoad({ filter: /[/\\]paletteRegistry\.ts$/ }, (args) => ({
       contents:
-        "await Promise.all([import('browser-surface-english'), import('browser-schedule-english')]);\n" +
+        "await Promise.all([import('browser-surface-english'), import('browser-schedule-english'), import('browser-team-english')]);\n" +
         readCompiledSource(args.path),
       loader: 'ts',
       resolveDir: path.dirname(args.path),
@@ -731,6 +1042,15 @@ installSurfaceEnglish(EN);`,
     }))
     build.onLoad({ filter: /[/\\]webview[/\\].*\.tsx$/ }, (args) => {
       const source = readCompiledSource(args.path)
+      if (
+        args.path.replaceAll('\\', '/').endsWith('/webview/models/sections/agents/DevicesApp.tsx')
+      )
+        return {
+          contents: "import 'browser-devices-english';\n" + source,
+          loader: 'tsx',
+          resolveDir: path.dirname(args.path),
+          watchFiles: [args.path],
+        }
       if (!source.includes('lazy') && !source.includes('ReferencePage')) return
       const tree = ts.createSourceFile(
         args.path,
@@ -754,11 +1074,29 @@ installSurfaceEnglish(EN);`,
           )
             throw new Error(`Unsupported lazy English loader: ${args.path}`)
           const argument = node.arguments[0]
-          edits.push({
-            start: argument.getStart(tree),
-            end: argument.end,
-            source: `async () => { await ${node.expression.text === 'lazy' ? "Promise.all([import('browser-surface-english'), import('browser-account-english')])" : "import('browser-reference-english')"}; return await (${argument.getText(tree)})() }`,
-          })
+          const loadEnglish =
+            node.expression.text === 'lazy'
+              ? "Promise.all([import('browser-surface-english'), import('browser-account-english')])"
+              : "import('browser-reference-english')"
+          const guarded =
+            (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument)) &&
+            argument.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) &&
+            ts.isBlock(argument.body) &&
+            argument.body.statements.length === 1 &&
+            ts.isTryStatement(argument.body.statements[0])
+              ? argument.body.statements[0]
+              : undefined
+          if (guarded?.catchClause === undefined) {
+            edits.push({
+              start: argument.getStart(tree),
+              end: argument.end,
+              source: `async () => { await ${loadEnglish}; return await (${argument.getText(tree)})() }`,
+            })
+          } else {
+            // Keep either chunk failure inside the surface's own retry fallback.
+            const start = guarded.tryBlock.getStart(tree) + 1
+            edits.push({ start, end: start, source: `await ${loadEnglish};` })
+          }
         }
         ts.forEachChild(node, visit)
       }

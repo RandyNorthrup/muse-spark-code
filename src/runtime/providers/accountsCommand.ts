@@ -1,6 +1,10 @@
 // D88.9's terminal surface. The profile owner injects K's store and M95's
 // metadata adapter; this module never invents a providers-file envelope.
-import type { AccountStore, AccountsMetadataPort } from '../../core/providers/accounts'
+import type {
+  AccountProvider,
+  AccountStore,
+  AccountsMetadataPort,
+} from '../../core/providers/accounts'
 import {
   AccountStoreError,
   accountBindingSchema,
@@ -16,10 +20,12 @@ import { isNonTextStdin } from '../hiddenInput'
 
 import type { AccountTarget, AccountsCommand } from './accountArgs'
 export { parseAccountsCommand, type AccountTarget, type AccountsCommand } from './accountArgs'
+import { AccountPlacementError, type AccountPlacements } from '../../core/team/remotePool'
 
 export interface AccountsCommandDeps {
   readonly accounts: AccountStore
   readonly metadata: AccountsMetadataPort
+  readonly placements: AccountPlacements
   readonly print: (text: string) => void
   readonly printError: (text: string) => void
 }
@@ -27,8 +33,18 @@ export interface AccountsCommandDeps {
 export function commandError(error: unknown): string {
   // A refused revocation names its refusal: removing the sign-in never ran.
   if (isRevokeUnsupportedError(error)) return UI_TEXT.accounts.revokeUnsupported
+  // A refused pin names its two ways forward with only opaque ids.
+  if (error instanceof AccountPlacementError) return error.message
+  // The routing layer's fixed sentence (an unknown device at add time, a
+  // pin that cannot route) passes through verbatim: wrapping it would lie
+  // about a connection the terminal already has.
+  if (error instanceof Error && error.message === UI_TEXT.accounts.routeUnavailable)
+    return error.message
   if (error instanceof AccountStoreError) {
     if (error.code === 'notOffered') return UI_TEXT.accounts.notOffered
+    // The placement refusal names its two ways forward with only opaque
+    // ids, so it passes through as thrown.
+    if (error.code === 'placementConflict') return error.message
     if (error.code === 'invalidAccount' || error.code === 'invalidCredential')
       return UI_TEXT.accounts.invalidAccount
     // A refused providers file is not a connection problem: the runtime is
@@ -49,12 +65,46 @@ export function commandError(error: unknown): string {
     : UI_TEXT.accounts.unavailable
 }
 
+/** A metadata read that answered with no row for this id names the
+missing accounts entry (RLTESTDRIVE2 15). "Unknown provider" is false
+when the id is a configured provider that simply has no accounts row,
+and the connection sentence is false because the service answers for
+meta. List and auth set say this one sentence. An entry that exists,
+and a read that threw, keep their own cause. */
+function terminalAccountsFailure(
+  provider: string,
+  read: { readonly entry: AccountProvider | undefined } | undefined,
+  error: unknown,
+): string {
+  return read !== undefined &&
+    read.entry?.id !== provider &&
+    error instanceof AccountStoreError &&
+    error.code === 'unavailable'
+    ? fill(UI_TEXT.accounts.unavailableReason, {
+        reason: fill(UI_TEXT.accounts.noAccountsEntry, { provider }),
+      })
+    : commandError(error)
+}
+
+/** Prints a failed accounts command as its cause names it; the exit code for it. */
+function accountsFailed(
+  deps: Pick<AccountsCommandDeps, 'printError'>,
+  provider: string,
+  read: { readonly entry: AccountProvider | undefined } | undefined,
+  error: unknown,
+): number {
+  deps.printError(terminalAccountsFailure(provider, read, error))
+  return 1
+}
+
 export async function runAccountsCommand(
   command: AccountsCommand,
   deps: AccountsCommandDeps,
 ): Promise<number> {
+  let read: { readonly entry: AccountProvider | undefined } | undefined
   try {
     const { provider } = command
+    read = { entry: await deps.metadata.read(provider) }
     switch (command.action) {
       case 'list': {
         deps.print(JSON.stringify(await deps.accounts.list(provider)))
@@ -67,7 +117,22 @@ export async function runAccountsCommand(
         for (const row of rows) {
           order = Math.max(order, row.order + 1)
         }
-        await deps.accounts.add(provider, { ...command.account, order })
+        const addition = await deps.accounts.add(provider, { ...command.account, order })
+        // A pin the routing layer cannot place (an unknown device) refuses
+        // with nothing stored: the addition token rolls the row back, so a
+        // concurrent replacement keeps its own row and credential.
+        if (command.account.device !== undefined) {
+          try {
+            await deps.placements.pin({
+              provider,
+              account: command.account.id,
+              device: command.account.device,
+            })
+          } catch (error: unknown) {
+            await deps.accounts.remove(provider, command.account.id, addition)
+            throw error
+          }
+        }
         break
       }
       case 'remove': {
@@ -82,11 +147,23 @@ export async function runAccountsCommand(
         await deps.accounts.thresholds(provider, command.account, command.thresholds)
         break
       }
+      case 'place': {
+        // The routing layer refuses every unknown placement opaquely; the
+        // terminal names a mistyped account before asking it to pin.
+        const rows = await deps.accounts.list(command.provider)
+        if (rows.every((row) => row.id !== command.account))
+          throw new AccountStoreError('invalidAccount')
+        await deps.placements.pin({
+          provider: command.provider,
+          account: command.account,
+          device: command.device,
+        })
+        break
+      }
     }
     return 0
   } catch (error: unknown) {
-    deps.printError(commandError(error))
-    return 1
+    return accountsFailed(deps, command.provider, read, error)
   }
 }
 
@@ -97,9 +174,12 @@ export async function runAccountAuthSet(
   deps: AccountsCommandDeps & Pick<AuthCommandDeps, 'readSecret' | 'storeName' | 'confirmKeyUse'>,
 ): Promise<number> {
   const pending = { value: '' }
+  let read: { readonly entry: AccountProvider | undefined } | undefined
   try {
-    const provider = await deps.metadata.read(target.provider)
-    if (provider?.auth !== 'apiKey') throw new AccountStoreError('notOffered')
+    read = { entry: await deps.metadata.read(target.provider) }
+    const provider = read.entry
+    if (provider?.id !== target.provider) throw new AccountStoreError('unavailable')
+    if (provider.auth !== 'apiKey') throw new AccountStoreError('notOffered')
     const binding = accountBindingSchema.parse({
       provider: target.provider,
       account: target.account,
@@ -154,8 +234,7 @@ export async function runAccountAuthSet(
     deps.print(fill(UI_TEXT.acpKeyStored, { store: deps.storeName }))
     return 0
   } catch (error: unknown) {
-    deps.printError(commandError(error))
-    return 1
+    return accountsFailed(deps, target.provider, read, error)
   } finally {
     pending.value = ''
   }

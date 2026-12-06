@@ -1,6 +1,11 @@
 // M96 lane 0: the team schemas, protocol region and translated recovery
 // strings. Every test here can fail: each guards a value or shape another
 // lane builds on, with its red drill recorded in docs/certification/m96-0.md.
+import {
+  teamReportSchema,
+  teamReportStatusSchema,
+  teamReportStatuses,
+} from '../../src/shared/teamReport'
 
 import { Usd } from '../../src/shared/usd'
 import { readFileSync } from 'node:fs'
@@ -30,8 +35,7 @@ import {
   TEAM_LOAD_FREE_MEMORY_MIN,
   TEAM_LOAD_SAMPLE_MS,
   TEAM_LOAD_WINDOW_MS,
-  TEAM_MAX_CONCURRENT_COMMANDS,
-  TEAM_MAX_DEPTH,
+  TEAM_DEFAULT_MAX_DEPTH,
   TEAM_MAX_PROCESS_WORKERS,
   TEAM_META_CONTRIBUTOR_RPM,
   TEAM_META_CONTRIBUTOR_TPM,
@@ -98,11 +102,8 @@ import {
   teamLedgerTotalsRowSchema,
   teamModelSettingsSchema,
   teamPoolEntrySchema,
-  teamReportSchema,
   teamReportShapeSchema,
   teamReportShapes,
-  teamReportStatusSchema,
-  teamReportStatuses,
   teamRoleConfigSchema,
   teamRolesSaveSchema,
   teamRolesUpdateSchema,
@@ -240,7 +241,7 @@ describe('team caps, intensity and machine values', () => {
   })
 
   it('bounds delegation depth and per-role defaults (D121: no delegate count)', () => {
-    expect(TEAM_MAX_DEPTH).toBe(2)
+    expect(TEAM_DEFAULT_MAX_DEPTH).toBe(3)
     expect(TEAM_TASKS_PER_TURN_DEFAULT).toBe(6)
     expect(TEAM_TASK_MINUTES_DEFAULT).toBe(30)
     const policies: readonly TeamExhaustedPolicy[] = TEAM_EXHAUSTED_POLICIES
@@ -263,7 +264,6 @@ describe('team caps, intensity and machine values', () => {
     expect(TEAM_UNMERGED_NOTICE_DAYS).toBe(7)
     expect(TEAM_LEASE_WAIT_MS).toBe(300_000)
     expect(TEAM_LEASE_IDLE_MS).toBe(120_000)
-    expect(TEAM_MAX_CONCURRENT_COMMANDS).toBe(1)
     expect(TEAM_PROMPT_CACHE_KEY_PREFIX).toBe('muse-team')
     expect(TEAM_BRANCH_PREFIX).toBe('agents/')
     expect(TEAM_REPORT_FENCE).toBe('muse-team-report')
@@ -544,6 +544,7 @@ describe('team schemas', () => {
       'usageLimit',
       'unavailable',
       'reset',
+      'refused',
     ])
     const switched: TeamAgentSwitch = {
       roleId: 'research',

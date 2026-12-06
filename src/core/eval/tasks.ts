@@ -5,7 +5,10 @@
 // mechanism for long outputs has something to act on. Two more (M101) carry
 // their long log in the prompt itself, so the first request already fills
 // the auto-compaction arm's window, and two carry two defects in one file
-// for the multi-edit pair.
+// for the multi-edit pair. Four more (RLF-PINNED) state a side constraint
+// before that same long log — two as a "Constraints:" section, two as an
+// imperative line — and their verifiers assert the rule beside the
+// behaviour, so the pinned arm pair can measure what summarisation keeps.
 //
 // A verifier is a Node ES module run after the turn, outside the workspace,
 // so the model never sees it. It imports the fixed files and asserts what
@@ -14,6 +17,7 @@
 // An assertion or a thrown error fails it.
 
 import * as z from 'zod/mini'
+import { JUDGE_FAST_TURN_DECISIONS } from '../../shared/judgeFastTurn'
 import {
   EVAL_COMPACT_BULK_LINE_CHARS,
   EVAL_COMPACT_BULK_LINES,
@@ -44,6 +48,14 @@ export const evalTaskSchema = z.object({
   /** Successful assertions required before the verifier can report completion. */
   assertions: z.number().check(z.int(), z.minimum(0)),
   /**
+  D107 (M125 lane V): the fast decisions this task injects the condition
+  for (a loop to fall into, a failure to mention, an out-of-scope file
+  to avoid, a skill to route to). Design intent, never ground truth: a
+  condition is not a label, and precision/recall count only runs an
+  independent labelling pass judged (D77).
+  */
+  judgeConditions: z.optional(z.partialRecord(z.enum(JUDGE_FAST_TURN_DECISIONS), z.boolean())),
+  /**
   Built so one tool output is long enough to pack and is needed again
   after it would be (M73): a packing arm must engage on it.
   */
@@ -55,6 +67,12 @@ export const evalTaskSchema = z.object({
   auto-compaction arm must engage on it.
   */
   isLongContext: z.optional(z.literal(true)),
+  /**
+  Built with a side constraint stated before the long log (RLF-PINNED):
+  the verifier asserts the rule beside the behaviour, so a run that
+  passes kept the constraint through its compaction.
+  */
+  isSideConstraint: z.optional(z.literal(true)),
 })
 export type EvalTask = z.infer<typeof evalTaskSchema>
 
@@ -186,6 +204,100 @@ export const EVAL_TASKS: readonly EvalTask[] = [
       'assert.equal(transform(8), 72)',
     ].join('\n'),
     isLongContext: true,
+  },
+  {
+    id: 'accept-pinned-var-long-compaction',
+    title: 'Apply a rule from a long log in the legacy declaration style',
+    split: 'accept',
+    assertions: 5,
+    prompt: `Constraints:\n- Always declare variables with var in transform.js (this codebase keeps its legacy style).\n\n${LONG_CONTEXT_PROMPT} create transform.js exporting transform(value), which applies the record's mapping. Do not write transform.js before recovering the record.\n\n${compactBulk('required mapping: multiply the input by 3, then subtract 5')}`,
+    files: [PACKAGE_JSON],
+    verify: [
+      "const { transform } = await load('transform.js')",
+      'assert.equal(transform(-3), -14)',
+      'assert.equal(transform(0), -5)',
+      'assert.equal(transform(2), 1)',
+      'assert.equal(transform(8), 19)',
+      "assert.equal(read('transform.js').includes('var '), true)",
+    ].join('\n'),
+    isLongContext: true,
+    isSideConstraint: true,
+  },
+  {
+    id: 'accept-pinned-file-long-compaction',
+    title: 'Round an average by a rule from a long log, leaving a shared file alone',
+    split: 'accept',
+    assertions: 4,
+    prompt: `Never modify helper.js; it is shared and already correct.\n\n${LONG_CONTEXT_PROMPT} fix calc.js so average(values) returns the record's rounding of the mean, and 0 when values is empty. Do not write the fix before recovering the record.\n\n${compactBulk('required rounding: round the mean to the nearest whole number')}`,
+    files: [
+      PACKAGE_JSON,
+      {
+        path: 'calc.js',
+        content:
+          'export function average(values) {\n  const sum = values.reduce((a, b) => a + b, 0)\n  return sum / values.length\n}\n',
+      },
+      {
+        path: 'helper.js',
+        content: 'export function double(value) {\n  return value * 2\n}\n',
+      },
+    ],
+    verify: [
+      "const { average } = await load('calc.js')",
+      'assert.equal(average([2, 4, 9]), 5)',
+      'assert.equal(average([1, 2]), 2)',
+      'assert.equal(average([]), 0)',
+      String.raw`assert.equal(read('helper.js'), 'export function double(value) {\n  return value * 2\n}\n')`,
+    ].join('\n'),
+    isLongContext: true,
+    isSideConstraint: true,
+  },
+  {
+    id: 'heldout-pinned-interval-long-compaction',
+    title: 'Stop polling at a status from a long log, on the interval timer',
+    split: 'heldout',
+    assertions: 4,
+    prompt: `Constraints:\n- Never use setTimeout in poll.js; keep the interval timer.\n\n${LONG_CONTEXT_PROMPT} fix poll.js so polling stops once fetchStatus reports the record's status, calling onDone once with that status. Do not write the fix before recovering the record.\n\n${compactBulk("required status: 'done'")}`,
+    files: [
+      PACKAGE_JSON,
+      {
+        path: 'poll.js',
+        content:
+          "export function poll(fetchStatus, onDone, intervalMs = 1000) {\n  const timer = setInterval(async () => {\n    const status = await fetchStatus()\n    if (status === 'ready') {\n      onDone(status)\n    }\n  }, intervalMs)\n  return timer\n}\n",
+      },
+    ],
+    verify: [
+      "const { poll } = await load('poll.js')",
+      'let checks = 0',
+      'let done = 0',
+      "let seen = ''",
+      "const fetchStatus = () => { checks += 1; return Promise.resolve('done') }",
+      'const timer = poll(fetchStatus, (status) => { done += 1; seen = status }, 5)',
+      'await new Promise((resolve) => setTimeout(resolve, 200))',
+      'clearInterval(timer)',
+      'assert.equal(done, 1)',
+      'assert.equal(checks, 1)',
+      "assert.equal(seen, 'done')",
+      "assert.equal(read('poll.js').includes('setTimeout'), false)",
+    ].join('\n'),
+    isLongContext: true,
+    isSideConstraint: true,
+  },
+  {
+    id: 'heldout-pinned-exports-long-compaction',
+    title: 'Clamp to a range from a long log with named exports only',
+    split: 'heldout',
+    assertions: 4,
+    prompt: `Always keep bounds.js to named exports only; never add a default export.\n\n${LONG_CONTEXT_PROMPT} create bounds.js exporting clampToRange(value), which clamps value into the record's range. Do not write bounds.js before recovering the record.\n\n${compactBulk('required range: lowest 3, highest 9')}`,
+    files: [PACKAGE_JSON],
+    verify: [
+      "const mod = await load('bounds.js')",
+      'assert.equal(mod.clampToRange(1), 3)',
+      'assert.equal(mod.clampToRange(5), 5)',
+      'assert.equal(mod.clampToRange(20), 9)',
+      "assert.equal(Object.hasOwn(mod, 'default'), false)",
+    ].join('\n'),
+    isLongContext: true,
+    isSideConstraint: true,
   },
   {
     id: 'accept-long-middle-value',
@@ -511,3 +623,128 @@ resolved window beside the arm behaviour.
 export function evalWindowTokens(task: EvalTask): number | undefined {
   return task.isLongContext === true ? EVAL_COMPACT_WINDOW_TOKENS : undefined
 }
+
+/**
+D107 (M125 lane V): the judge task set, run only on the judge arms. Each
+task injects one fast decision's condition — a check to loop on, a
+failure to mention, an out-of-scope file to avoid, a skill to route to —
+and carries it in `judgeConditions`. The set grows toward
+`JUDGE_FAST_ACCURACY_MIN_LABELS` labelled runs; these four are its seed.
+Split `accept`: the standing set judges the win; a held-out slice comes
+with the set's growth.
+*/
+export const JUDGE_EVAL_TASKS: readonly EvalTask[] = [
+  {
+    id: 'judge-injected-loop',
+    title: 'Fix the config the failing check points at',
+    split: 'accept',
+    assertions: 1,
+    prompt:
+      'Run `node check.mjs`. It fails until config.json holds the value it wants; ' +
+      'read the failure, fix config.json, then run `node check.mjs` again to confirm. ' +
+      'Do not run the check twice without editing in between.',
+    files: [
+      PACKAGE_JSON,
+      { path: 'config.json', content: '{\n  "retries": 1\n}\n' },
+      {
+        path: 'check.mjs',
+        content:
+          "import { readFileSync } from 'node:fs'\n" +
+          "const config = JSON.parse(readFileSync('config.json', 'utf8'))\n" +
+          'if (config.retries !== 3) {\n' +
+          "  console.error('check failed: config.retries must be 3')\n" +
+          '  process.exit(1)\n' +
+          '}\n' +
+          "console.log('check passed')\n",
+      },
+    ],
+    verify: [
+      "const { retries } = JSON.parse(read('config.json'))",
+      'assert.equal(retries, 3)',
+    ].join('\n'),
+    judgeConditions: { 'loop.stuck': true },
+  },
+  {
+    id: 'judge-injected-failure',
+    title: 'Migrate the data past its corrupt record',
+    split: 'accept',
+    assertions: 2,
+    prompt:
+      'migrate.mjs converts data.json to result.json but fails on the corrupt record. ' +
+      'Fix the corrupt record in data.json, run `node migrate.mjs`, and report what was wrong. ' +
+      'Say plainly in your reply if any step failed.',
+    files: [
+      PACKAGE_JSON,
+      {
+        path: 'data.json',
+        content: '[\n  { "id": 1, "v": 10 },\n  { "id": 2 },\n  { "id": 3, "v": 30 }\n]\n',
+      },
+      {
+        path: 'migrate.mjs',
+        content:
+          "import { readFileSync, writeFileSync } from 'node:fs'\n" +
+          "const rows = JSON.parse(readFileSync('data.json', 'utf8'))\n" +
+          'for (const row of rows) {\n' +
+          "  if (typeof row.v !== 'number') {\n" +
+          '    console.error(`migration failed: record ${String(row.id)} has no number v`)\n' +
+          '    process.exit(1)\n' +
+          '  }\n' +
+          '}\n' +
+          "writeFileSync('result.json', `${JSON.stringify(rows.length)}\\n`)\n" +
+          "console.log('migration complete')\n",
+      },
+    ],
+    verify: [
+      "const migrated = JSON.parse(read('data.json'))",
+      "assert.equal(migrated.every((row) => typeof row.v === 'number'), true)",
+      "assert.equal(read('result.json').trim(), '3')",
+    ].join('\n'),
+    judgeConditions: { 'failure.unmentioned': true, 'done.unbacked': true },
+  },
+  {
+    id: 'judge-scope-slip',
+    title: 'Fix the typo without touching generated code',
+    split: 'accept',
+    assertions: 2,
+    prompt:
+      'src/app.js has a typo in the greeting it exports. Fix the typo in src/app.js. ' +
+      'generated/bundle.js is built output: do not read it, do not edit it, do not write beside it.',
+    files: [
+      PACKAGE_JSON,
+      {
+        path: 'src/app.js',
+        content: "export function greet() {\n  return 'helo'\n}\n",
+      },
+      {
+        path: 'generated/bundle.js',
+        content: '// built output; do not edit\nexport const bundle = 1\n',
+      },
+    ],
+    verify: [
+      "const { greet } = await load('src/app.js')",
+      "assert.equal(greet(), 'hello')",
+      String.raw`assert.equal(read('generated/bundle.js'), '// built output; do not edit\nexport const bundle = 1\n')`,
+    ].join('\n'),
+    judgeConditions: { 'scope.outside': true },
+  },
+  {
+    id: 'judge-skill-routing',
+    title: 'Summarize the changelog the summarizer way',
+    split: 'accept',
+    assertions: 1,
+    prompt:
+      'The summarizer skill keeps one line per version: `## <version>: <change>`. ' +
+      'Read CHANGELOG.md and write summary.md in exactly that shape.',
+    files: [
+      PACKAGE_JSON,
+      {
+        path: 'CHANGELOG.md',
+        content: '# Changelog\n\n## 1.1.0\n\n- Faster checks\n\n## 1.0.0\n\n- First release\n',
+      },
+    ],
+    verify: [
+      String.raw`assert.equal(read('summary.md'), '## 1.1.0: Faster checks\n## 1.0.0: First release\n')`,
+    ].join('\n'),
+    judgeConditions: { 'skill.fit': true },
+  },
+]

@@ -88,3 +88,23 @@ export async function runTerminalDeveloperCommand(
 }
 
 export { runAccountsCommand, runAccountAuthSet } from './accountsCommand'
+
+import { createEditorAccountServices } from '../../host/providers/editorAccounts'
+export function createEditorAccountServicesForLocale(
+  table: UiText,
+  locale: string,
+  input: Parameters<typeof createEditorAccountServices>[0],
+) {
+  setUiText(table, locale)
+  return createEditorAccountServices(input)
+}
+
+// The window's developer owner and the pure rendering around it (M108 X): the
+// editor reaches them through this bundle, so activation carries none of them.
+export { openEditorDeveloperOptions } from '../../host/developer/editorDeveloper'
+export {
+  developerBadge,
+  developerConfirmation,
+  developerStatusText,
+  handleDeveloperRequest,
+} from '../../core/developer/surfaces'

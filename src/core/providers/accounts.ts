@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 // Shared account operations for the panel, native bridges, ACP and headless.
 // M95 owns providers.json's envelope/atomic I/O. Only its accounts field is
 // written here; secrets and vendor responses have separate injected ports.
 import {
+  accountDeviceSchema,
   accountIdSchema,
   accountSchema,
   accountThresholdsSchema,
@@ -9,6 +11,7 @@ import {
   type AccountThresholds,
 } from '../../shared/accounts'
 import { ACCOUNT_DEFAULT_ID, UI_TEXT } from '../../shared/constants'
+import { fill } from '../../shared/l10n/text'
 import { accountPolicyFor } from './accountPolicy'
 import {
   accountBindingSchema,
@@ -32,6 +35,7 @@ export interface AccountProvider {
 }
 export interface AccountsMetadataPort {
   read(provider: string): Promise<AccountProvider | undefined>
+  readNow?(provider: string): AccountProvider | undefined
   /** Atomically replace only accounts, preserving the rest of providers.json. */
   writeAccounts(provider: string, accounts: readonly Account[]): Promise<void>
 }
@@ -47,12 +51,42 @@ export class AccountStore {
   public constructor(
     private readonly metadata: AccountsMetadataPort,
     private readonly credentials: AccountCredentialVault,
+    private readonly placement?: {
+      /** This client's own device id (M100's when paired; a stable local id otherwise). */
+      readonly localDevice: () => string
+      /** D88 placement (a): one account of a provider per device unless off. */
+      readonly isOnePerDevice: () => boolean
+    },
   ) {}
+
+  /** A row without a pin reads as this machine (legacy rows predate placement). */
+  private effectiveDevice(row: Pick<Account, 'device'>): string {
+    return row.device ?? this.placement?.localDevice() ?? ''
+  }
+
+  private assertPlacement(provider: string, pool: readonly Account[], row: Account): void {
+    if (this.placement?.isOnePerDevice() !== true) return
+    const device = this.effectiveDevice(row)
+    if (pool.some((other) => other.id !== row.id && this.effectiveDevice(other) === device)) {
+      throw new AccountStoreError(
+        'placementConflict',
+        fill(UI_TEXT.accounts.placementConflict, { provider, device }),
+        { placement: { provider, device } },
+      )
+    }
+  }
 
   private async provider(id: string): Promise<AccountProvider> {
     if (!accountIdSchema.safeParse(id).success) throw new AccountStoreError('invalidAccount')
     const provider = await this.metadata.read(id)
-    if (provider?.id !== id) throw new AccountStoreError('unavailable')
+    // No accounts entry for this provider: the runtime is on the account
+    // service, so the refusal names the missing entry (RLTESTDRIVE2 15)
+    // instead of the connection sentence. ACP and the panel map by code
+    // and keep their fixed sentences; the terminal names this cause.
+    if (provider?.id !== id)
+      throw new AccountStoreError('unavailable', 'unavailable', {
+        cause: new Error(fill(UI_TEXT.accounts.noAccountsEntry, { provider: id })),
+      })
     return provider
   }
 
@@ -112,6 +146,7 @@ export class AccountStore {
       const entry = await this.provider(provider)
       this.assertCredentialsOffered(entry)
       const pool = providersAccountsSchema.parse([...this.pool(entry), value])
+      this.assertPlacement(provider, pool, value)
       await this.metadata.writeAccounts(provider, pool)
       const addition = Symbol()
       AccountStore.additions.set(accountSecretKey(provider, value.id), addition)
@@ -119,11 +154,35 @@ export class AccountStore {
     })
   }
 
+  /**
+  Pin an account to a device (D88 placement (a)); re-pinning replaces the
+  previous pin. The one-per-device rule is enforced here, inside the
+  mutation queue, so a concurrent add cannot slip a second row onto the
+  same device between the routing layer's check and this write.
+  */
+  public async pin(provider: string, account: string, device: string): Promise<void> {
+    const placement = accountDeviceSchema.parse(device)
+    await this.mutate(async () => {
+      const pool = this.pool(await this.provider(provider))
+      const row = pool.find((entry) => entry.id === account)
+      if (row === undefined) throw new AccountStoreError('invalidAccount')
+      const next = { ...row, device: placement }
+      this.assertPlacement(provider, pool, next)
+      await this.metadata.writeAccounts(
+        provider,
+        pool.map((entry) => (entry.id === account ? next : entry)),
+      )
+    })
+  }
+
   public async update(provider: string, value: Account): Promise<void> {
     await this.mutate(async () => {
-      const account = accountSchema.parse(value)
+      const parsed = accountSchema.parse(value)
       const pool = this.pool(await this.provider(provider))
-      if (pool.every((row) => row.id !== account.id)) throw new AccountStoreError('invalidAccount')
+      const previous = pool.find((row) => row.id === parsed.id)
+      if (previous === undefined) throw new AccountStoreError('invalidAccount')
+      const account = { ...parsed, credentialRevision: previous.credentialRevision }
+      this.assertPlacement(provider, pool, account)
       await this.metadata.writeAccounts(
         provider,
         pool.map((row) => (row.id === account.id ? account : row)),
@@ -172,7 +231,17 @@ export class AccountStore {
       const entry = await this.provider(provider)
       this.assertCredentialsOffered(entry)
       const binding = this.binding(entry, account)
-      await this.credentials.write(binding, boundCredential(record, binding))
+      const validated =
+        this.credentials.validate?.(binding, record) ?? boundCredential(record, binding)
+      const key = accountSecretKey(provider, account)
+      AccountStore.generations.set(key, (AccountStore.generations.get(key) ?? 0) + 1)
+      await this.metadata.writeAccounts(
+        provider,
+        this.pool(entry).map((row) =>
+          row.id === account ? { ...row, credentialRevision: randomUUID() } : row,
+        ),
+      )
+      await this.credentials.write(binding, validated)
     })
   }
 
@@ -230,7 +299,11 @@ export class AccountStore {
     provider: string,
     account: string,
     requestUrl: string,
-    use: (binding: AccountBinding, credential: AccountCredential | undefined) => Promise<T>,
+    use: (
+      binding: AccountBinding,
+      credential: AccountCredential | undefined,
+      isCurrent: (() => boolean) & { readonly revision: string | undefined },
+    ) => Promise<T>,
   ): Promise<T> {
     if (
       !accountIdSchema.safeParse(provider).success ||
@@ -244,6 +317,7 @@ export class AccountStore {
     if (entry.auth !== 'none') this.assertCredentialsOffered(entry)
     const binding = this.binding(entry, account)
     if (new URL(requestUrl).origin !== binding.origin) throw new AccountStoreError('originMismatch')
+    const revision = this.pool(entry).find((row) => row.id === account)?.credentialRevision
     const stored = entry.auth === 'none' ? undefined : await this.credentials.read(binding)
     if (stored === undefined && entry.auth !== 'none') throw new AccountStoreError('unavailable')
     const credential = stored === undefined ? undefined : boundCredential(stored, binding)
@@ -253,11 +327,37 @@ export class AccountStore {
     }
     if (current.auth !== 'none') this.assertCredentialsOffered(current)
     const currentBinding = this.binding(current, account)
-    if (currentBinding.origin !== binding.origin || current.auth !== entry.auth) {
+    if (
+      currentBinding.origin !== binding.origin ||
+      current.auth !== entry.auth ||
+      this.pool(current).find((row) => row.id === account)?.credentialRevision !== revision
+    ) {
       throw new AccountStoreError('originMismatch')
     }
     // No await between the final fence and dispatch: removal linearizes here.
-    return await use(binding, credential)
+    return await use(
+      binding,
+      credential,
+      Object.assign(
+        () => {
+          if (
+            generation !== (AccountStore.generations.get(key) ?? 0) ||
+            AccountStore.removing.has(key)
+          )
+            return false
+          if (this.metadata.readNow === undefined) return true
+          const live = this.metadata.readNow(provider)
+          return (
+            live?.auth === entry.auth &&
+            live.origin === binding.origin &&
+            live.policyProvider === entry.policyProvider &&
+            live.product === entry.product &&
+            this.pool(live).some((row) => row.id === account && row.credentialRevision === revision)
+          )
+        },
+        { revision },
+      ),
+    )
   }
 }
 

@@ -1186,7 +1186,8 @@ describe('file lease: waiting and takeover (M123 LOCKLIB)', () => {
     beforeMove.resume()
     const outcome = await bOutcome
     expect(outcome).toBeInstanceOf(LeaseBusyError)
-    expect((outcome as LeaseBusyError).cause).toBe(refused)
+    if (!(outcome instanceof LeaseBusyError)) throw new Error('expected LeaseBusyError')
+    expect(outcome.cause).toBe(refused)
     // A's instance survives aside, whole: never unlinked unproven.
     const aside = await asideNames(path.dirname(lockPath))
     expect(aside).toHaveLength(1)

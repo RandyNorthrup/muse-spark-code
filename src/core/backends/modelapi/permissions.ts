@@ -28,13 +28,31 @@
 // An MCP server's tool (M50, PLAN.md D42) is arbitrary code: it asks like a
 // shell command, "always allow in this session" included, and Plan refuses
 // it. A tool its server marks read-only (`annotations.readOnlyHint`) runs
-// without a card in Auto, as Muse Code runs it under on-request approvals
-// (its 1.2.1 changelog), and asks in Plan instead of being refused.
+// without a card in Auto and asks in Plan instead of being refused — but
+// only while its definition is pinned and unchanged under the launch
+// identity the person accepted (SEC-MCP-PIN/HINT): the MCP specification
+// says a client MUST NOT trust a hint from an untrusted server, so an
+// unpinned or drifted tool's hint is ignored (Auto asks, Plan refuses).
+// The caller carries that settled fact as `isPinnedReadOnly`; the engine
+// itself reads no pins.
 //
 // A memory write (M49, D41: `add_memory`, `edit_memory`) is an edit, never
 // a protected one, although the project's notes sit under `.agents`: the
 // tools write only Markdown notes under a memory root, so Manual asks, Auto
-// and Edit automatically write, and Plan refuses, as for any edit.
+// and Edit automatically write, and Plan refuses, as for any edit. One
+// exception (SEC-DEFAULT-DENY, D263): in Auto, a memory write in a turn
+// that read the web or an MCP result (`isUntrustedMemory`, set by the
+// host while its switch is on) asks, showing the exact text; no session
+// rule or reviewer answers it.
+//
+// A sensitive read (D263: `isSensitiveRead`, the small set in constants
+// beside `PROTECTED_FILE_NAMES`, or the person's own globs) asks before
+// its contents go to the model: in Manual and Auto like an edit that
+// prompts, in Plan as an ask instead of a silent read, and in Bypass it
+// runs as today. Its session rule is keyed on the file (`command`), so
+// "always allow in this session" answers that file only, never the tool;
+// nothing else settles it — no hook allow, no Auto reviewer. A profile's
+// deny-read refuses such a file outright before it can ask.
 //
 // A shell command meets the policy (M78, PLAN.md D49; permissionPolicy.ts):
 //
@@ -65,13 +83,19 @@
 import type { ApprovalChoice } from '../../../shared/agentEvents'
 import { UI_TEXT } from '../../../shared/constants'
 import type { ApprovalMode } from '../../../shared/permissionModes'
+import { isSensitiveReadPath } from '../../protectedPaths'
 import { countSecretMatches } from '../../redact'
-import { type CommandRule, isEvaluator, judgeCommand } from './commandRules'
+import { hardwareAction, isHardwareStop } from '../../maker/guard/hardwareCommands'
+import { isHardwareWorkspace, isPositivelyHardwareWorkspace } from '../../maker/guard/shellPolicy'
+import type { HardwareContext } from '../../maker/guard/httpCommands'
+import { isDeviceAction, isPhysicalTool } from '../../maker/guard/actionClass'
+import type { CommandRule } from './commandRules'
+import { commandShape, isEvaluator, judgeCommand } from './modelApiShellEntry'
 import type { PermissionPolicy } from './permissionPolicy'
-import { commandShape, type ShellDialect } from './shellSyntax'
+import type { GuardDialect } from '../../maker/guard/shellParse'
 
 export type ToolClass =
-  'read' | 'edit' | 'shell' | 'interactive' | 'paid' | 'mcp' | 'spawn' | 'network'
+  'read' | 'edit' | 'shell' | 'interactive' | 'paid' | 'mcp' | 'spawn' | 'network' | 'device'
 
 export type PermissionVerdict = 'allow' | 'ask' | 'deny'
 
@@ -90,17 +114,21 @@ export function isKnownChoice(choiceId: string): boolean {
   return KNOWN_CHOICE_IDS.has(choiceId)
 }
 
-/** An MCP server's tool: a shell command's rules, eased for one its server marks read-only. */
-function mcpVerdict(mode: ApprovalMode, isReadOnly: boolean): PermissionVerdict {
+/**
+An MCP server's tool: a shell command's rules, eased only for a read-only
+claim its pin earns (SEC-MCP-HINT): `isPinnedReadOnly` already says both
+the server claims read-only and the claimed definition is the pinned one.
+*/
+function mcpVerdict(mode: ApprovalMode, isPinnedReadOnly: boolean): PermissionVerdict {
   switch (mode) {
     case 'allowAll': {
       return 'allow'
     }
     case 'onRequest': {
-      return isReadOnly ? 'allow' : 'ask'
+      return isPinnedReadOnly ? 'allow' : 'ask'
     }
     case 'denyUnmatched': {
-      return isReadOnly ? 'ask' : 'deny'
+      return isPinnedReadOnly ? 'ask' : 'deny'
     }
     case 'promptUnmatched': {
       return 'ask'
@@ -124,18 +152,25 @@ function networkVerdict(mode: ApprovalMode): PermissionVerdict {
   }
 }
 
-/** What the mode says about a tool of this class, before session rules. */
+/**
+What the mode says about a tool of this class, before session rules. For
+an MCP tool, `isReadOnly` is the server's claim and `isPinnedReadOnly`
+says the claimed definition is pinned and unchanged; the claim eases the
+verdict only with both (SEC-MCP-HINT), so a caller that cannot say pinned
+gets no easing.
+*/
 export function verdictFor(
   mode: ApprovalMode,
   toolClass: ToolClass,
   isProtected = false,
   isReadOnly = false,
+  isPinnedReadOnly = false,
 ): PermissionVerdict {
-  if (toolClass === 'paid') {
+  if (toolClass === 'device' || toolClass === 'paid') {
     return mode === 'denyUnmatched' ? 'deny' : 'ask'
   }
   if (toolClass === 'mcp') {
-    return mcpVerdict(mode, isReadOnly)
+    return mcpVerdict(mode, isReadOnly && isPinnedReadOnly)
   }
   if (toolClass === 'spawn') {
     return mode === 'denyUnmatched' ? 'deny' : 'ask'
@@ -211,11 +246,33 @@ export interface PermissionQuery {
   */
   readonly command?: string | undefined
   /** The shell the command is for (M78); bash when not said. */
-  readonly dialect?: ShellDialect | undefined
+  readonly dialect?: GuardDialect | undefined
   /** An edit whose target is a protected path (D24). */
   readonly isProtected?: boolean
-  /** An MCP tool its server marks read-only (M50). */
+  /**
+  A read of a sensitive file (D263), judged by the host on the canonical
+  path under the policy in force; `command` carries that file's name, as
+  its session rule and its card say.
+  */
+  readonly isSensitiveRead?: boolean
+  /**
+  A memory write in a turn that read the web or an MCP result, while the
+  person's switch is on (D263); only Auto changes for it.
+  */
+  readonly isUntrustedMemory?: boolean
+  /** An MCP tool its server marks read-only (M50): the server's claim alone. */
   readonly isReadOnly?: boolean
+  /**
+  An MCP tool whose read-only claim its pin earns (SEC-MCP-HINT): its
+  definition is pinned and unchanged under the launch identity the person
+  accepted. Only this eases the verdict; the claim alone never does.
+  */
+  readonly isPinnedReadOnly?: boolean
+  /** A host-owned physical MCP marking; never an MCP annotation or argument. */
+  readonly isPhysical?: boolean
+  /** Child/worker/candidate/remote/headless callers cannot operate devices. */
+  readonly isUnattended?: boolean
+  readonly hardware?: HardwareContext | undefined
 }
 
 /** What settled a shell command's verdict beyond the mode (M78, M92e). */
@@ -227,6 +284,11 @@ export type SettledBy =
   | 'complexCommand'
   /** M92e (PLAN.md D71): the command holds a detected secret, so it always asks. */
   | 'secretDetected'
+  | 'hardwareDetected'
+  /** D263: the file is sensitive, so reading it to the model asks first. */
+  | 'sensitiveRead'
+  /** D263: a memory write after a web or MCP result in its turn, in Auto. */
+  | 'untrustedMemory'
 
 /** The verdict on a call, and what the card and the Auto reviewer may do about an ask. */
 export interface PermissionJudgement {
@@ -250,7 +312,10 @@ export const NO_POLICY: PermissionPolicy = {
     isDenyAll: false,
     extraRoots: [],
     isDenied: () => false,
+    sensitiveGlobs: null,
+    isSensitive: (paths) => paths.some((path) => isSensitiveReadPath(path)),
   },
+  memoryAfterUntrustedAsk: true,
   problems: [],
 }
 
@@ -286,13 +351,46 @@ export class PermissionEngine {
     query: PermissionQuery & { readonly command: string },
     policy: PermissionPolicy,
   ): PermissionJudgement {
-    const { decision, rule } = judgeCommand(
-      policy.commandRules,
-      query.command,
-      query.dialect ?? 'bash',
+    const policyDialect = query.dialect === 'cmd' ? 'bash' : (query.dialect ?? 'bash')
+    if (
+      isHardwareStop(query.command, query.dialect, query.hardware) &&
+      countSecretMatches(query.command, []) === 0
     )
+      return settled('allow', 'hardwareDetected')
+    const action = hardwareAction(query.command, query.dialect, query.hardware)
+    // An unknown inventory cannot support an actuation binding, so a
+    // device action (opaque commands included, by hardwareAction) and
+    // every shell of a proven hardware workspace refuse here. Ordinary
+    // commands the table clears are judged by the mode below: unknown
+    // evidence alone never refuses ordinary work.
+    if (
+      query.hardware?.isInventoryKnown === false &&
+      (isDeviceAction(action) || isPositivelyHardwareWorkspace(query.hardware))
+    )
+      return settled('deny', 'hardwareDetected')
+    const { decision, rule } = judgeCommand(policy.commandRules, query.command, policyDialect)
     if (decision === 'forbid') {
       return settled('deny', 'forbidRule', rule)
+    }
+    if (isPositivelyHardwareWorkspace(query.hardware)) {
+      return settled(
+        query.isUnattended === true ||
+          query.hardware?.isUnattended === true ||
+          this.mode === 'allowAll'
+          ? 'deny'
+          : 'ask',
+        'hardwareDetected',
+        rule,
+      )
+    }
+    if (isDeviceAction(action)) {
+      return settled(
+        action === 'refused' || query.isUnattended === true || this.mode === 'denyUnmatched'
+          ? 'deny'
+          : 'ask',
+        'hardwareDetected',
+        rule,
+      )
     }
     if (byMode === 'deny') {
       return settled(byMode)
@@ -319,12 +417,11 @@ export class PermissionEngine {
     if (this.allowed.has(ruleKey(query.toolName, query.command))) {
       return settled('allow')
     }
-    const dialect = query.dialect ?? 'bash'
-    const shape = commandShape(query.command, dialect)
+    const shape = commandShape(query.command, policyDialect)
     if (
       !shape.isPlain ||
       shape.commands.length !== 1 ||
-      isEvaluator(shape.commands[0] ?? [], dialect)
+      isEvaluator(shape.commands[0] ?? [], policyDialect)
     ) {
       return {
         verdict: 'ask',
@@ -333,7 +430,9 @@ export class PermissionEngine {
         hasSessionChoice: true,
       }
     }
-    return unsettledAsk(this.mode === REVIEWED_MODE)
+    return unsettledAsk(
+      this.mode === REVIEWED_MODE && !isPositivelyHardwareWorkspace(query.hardware),
+    )
   }
 
   public setMode(mode: ApprovalMode): void {
@@ -354,19 +453,96 @@ export class PermissionEngine {
   }
 
   /**
+  Drops a session rule (SEC-MCP-PIN): a tool whose definition drifted from
+  its pin loses every "always allow in this session" the person gave the
+  old text, so accepting the new text never resurrects it.
+  */
+  public forgetForSession(toolName: string, command?: string): void {
+    this.allowed.delete(ruleKey(toolName, command))
+  }
+
+  /**
+  A card's "allow once" decision (D263): Auto asks once per file per
+  session for a sensitive read, so the approval answers that file's later
+  reads too. Every other mode and call keeps "once" to this call.
+  */
+  public allowedOnce(query: PermissionQuery): void {
+    if (
+      query.isSensitiveRead === true &&
+      query.command !== undefined &&
+      this.mode === REVIEWED_MODE
+    )
+      this.allowed.add(ruleKey(query.toolName, query.command))
+  }
+
+  /**
   Whether the user chose "always allow" for this call on a card in this
   session, whatever the mode says: what widens a browser check beyond
   loopback when no card is shown (M81), since Bypass alone never does.
   */
   public isAllowedForSession(query: PermissionQuery): boolean {
-    return this.allowed.has(ruleKey(query.toolName, query.command))
+    return (
+      !(query.toolClass === 'shell' && isPositivelyHardwareWorkspace(query.hardware)) &&
+      this.allowed.has(ruleKey(query.toolName, query.command))
+    )
   }
 
   public judge(query: PermissionQuery, policy: PermissionPolicy = NO_POLICY): PermissionJudgement {
+    if (
+      query.toolClass === 'shell' &&
+      query.command === undefined &&
+      isHardwareWorkspace(query.hardware)
+    )
+      return settled('deny', 'hardwareDetected')
+    if (query.toolName === 'machine_stop' && query.toolClass === 'device')
+      return settled('allow', 'hardwareDetected')
+    if (
+      query.toolClass === 'device' ||
+      query.isPhysical === true ||
+      isPhysicalTool(query.toolName)
+    ) {
+      return settled(
+        query.isUnattended === true ||
+          query.hardware?.isUnattended === true ||
+          this.mode === 'denyUnmatched'
+          ? 'deny'
+          : 'ask',
+        'hardwareDetected',
+      )
+    }
+    // D263: a sensitive read asks in every mode but Bypass (Plan asks
+    // rather than reading silently), keyed on the file in `command`. A
+    // session grant for that exact file answers it; the tool's, never.
+    if (query.isSensitiveRead === true && query.toolClass === 'read') {
+      if (this.mode === 'allowAll') {
+        return settled('allow')
+      }
+      return query.command !== undefined && this.allowed.has(ruleKey(query.toolName, query.command))
+        ? settled('allow')
+        : {
+            ...settled('ask', 'sensitiveRead'),
+            hasSessionChoice: query.command !== undefined,
+          }
+    }
+    // D263: in Auto a memory write after untrusted results asks; every
+    // other mode keeps the edit's own word below.
+    if (
+      query.isUntrustedMemory === true &&
+      query.toolClass === 'edit' &&
+      this.mode === REVIEWED_MODE
+    ) {
+      return settled('ask', 'untrustedMemory')
+    }
     const isProtected = query.isProtected === true
     const isMcp = query.toolClass === 'mcp'
     const isShell = query.toolClass === 'shell'
-    const byMode = verdictFor(this.mode, query.toolClass, isProtected, query.isReadOnly === true)
+    const byMode = verdictFor(
+      this.mode,
+      query.toolClass,
+      isProtected,
+      query.isReadOnly === true,
+      query.isPinnedReadOnly === true,
+    )
     if (
       isMcp &&
       byMode !== 'deny' &&

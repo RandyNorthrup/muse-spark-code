@@ -8,9 +8,11 @@
 import path from 'node:path'
 import { realpathSync } from 'node:fs'
 import { isCredentialVariable, withoutCredentials } from './credentialEnvironment'
+import { isHostOnlyVariable } from './hostVariables'
 import { vaultFenceEnvironment, type VaultFenceOptions } from './vault/exec/fence'
 import {
   HOOK_FORBIDDEN_ENV_NAMES,
+  RUNTIME_MAKER_AGENT_SHELL,
   WINDOWS_POWERSHELL_RELATIVE_PATH,
   WINDOWS_PSMODULEPATH_SEGMENTS,
   WINDOWS_PSMODULEPATH_VARIABLE,
@@ -206,6 +208,8 @@ export function buildChildEnvironment(input: ChildEnvironmentInput): GuardedChil
   for (const variable of input.extraVariables) {
     setEnvironmentVariable(env, input.platform, variable.name, variable.value)
   }
+  // Muse Code's shell descendants, including subagents, never start person-only maker commands.
+  setEnvironmentVariable(env, input.platform, RUNTIME_MAKER_AGENT_SHELL, '1')
   if (input.accountHome !== undefined) {
     input.accountHome.assertCurrent()
   }
@@ -482,13 +486,14 @@ export function sanitizePathForWorkspace(probe: WorkspacePathSanitizeProbe): str
   const kept: string[] = []
   for (const entry of entries) {
     const trimmed = entry.trim()
-    if (trimmed === '' || !p.isAbsolute(trimmed)) {
-      continue
-    }
     // The original entry is resolved as itself: a forward-slash UNC or
     // verbatim spelling of the workspace must compare as the workspace, not
     // as a drive-rewritten path that no longer names it.
-    if (isSameOrInsideDirectory(probe.platform, root, resolveForCompare(probe.realpath, trimmed))) {
+    if (
+      trimmed === '' ||
+      !p.isAbsolute(trimmed) ||
+      isSameOrInsideDirectory(probe.platform, root, resolveForCompare(probe.realpath, trimmed))
+    ) {
       continue
     }
     // A rooted `\foo` or `/foo` entry is drive-relative: the child resolves
@@ -699,18 +704,6 @@ const WINDOWS_HOOK_ENV_NAMES = [
   'ProgramData',
 ] as const
 
-// The variables VS Code's terminal strips from the extension host's
-// environment before a shell sees it (`sanitizeProcessEnvironment`,
-// microsoft/vscode src/vs/base/common/processes.ts): Electron's switches
-// (`ELECTRON_RUN_AS_NODE` turns a `code` command into plain Node), the
-// window's IPC handles, and the Snap and GDK loader paths.
-const HOST_ONLY_VARIABLES: readonly RegExp[] = [
-  /^ELECTRON_.+$/,
-  /^VSCODE_(?!(?:PORTABLE|SHELL_LOGIN|ENV_REPLACE|ENV_APPEND|ENV_PREPEND)$).+$/,
-  /^SNAP(?:|_.*)$/,
-  /^GDK_PIXBUF_.+$/,
-]
-
 /** The shell tool's environment, without host plumbing or unapproved credentials. */
 export function shellEnvironment(
   env: NodeJS.ProcessEnv,
@@ -724,7 +717,10 @@ export function shellEnvironment(
   const kept: NodeJS.ProcessEnv = {}
   const entries = Object.entries(withoutCredentials(env, passNames, platform))
   for (const [key, value] of entries) {
-    if (HOST_ONLY_VARIABLES.every((pattern) => !pattern.test(key))) {
+    // One list for every child's environment (`core/hostVariables`, the names
+    // VS Code's own terminal strips): matched without regard to case on
+    // Windows, where a mixed-case spelling names the same variable.
+    if (!isHostOnlyVariable(key, platform)) {
       kept[key] = value
     }
   }
@@ -1017,5 +1013,53 @@ export function windowsPowerShell(
   return {
     file: path.win32.join(systemRoot, WINDOWS_POWERSHELL_RELATIVE_PATH),
     env: noWorkspaceChildEnvironment('win32', env, realpathSync),
+  }
+}
+
+/**
+The compiled job helper (`MuseSparkJob-<digest>.exe`) run as a program of its
+own, for every call into the job type but the shell tool's: the resource
+governor's tree reads, job holder and created-path registry, the team
+workers' file commands and process launches, the playbook's contained job and
+its end by name, and the legacy shell stop. The shell tool's PowerShell loads
+the same file as the type a command joins its job with; a call that only
+needs the type costs one native start (about 40 ms) where a Windows
+PowerShell start costs 200 ms and more, seconds on a busy machine. The helper
+is a digest-named file the build put in the extension's storage: the path
+must be absolute.
+
+The environment given is `SystemRoot`, the guard's
+`NoDefaultCurrentDirectoryInExePath=1` and `PATH` present and empty: no
+credential, no module path, no folder to look a name up in. Node's process
+start on Windows (libuv) copies, from this process, each of `HOMEDRIVE`,
+`HOMEPATH`, `LOGONSERVER`, `PATH`, `SYSTEMDRIVE`, `TEMP`, `USERDOMAIN`,
+`USERNAME`, `USERPROFILE` and `WINDIR` that the given environment lacks: a
+variable can be emptied but not left out, so `PATH` is given empty and
+arrives empty, and the other nine arrive with this process's values (none is
+a credential). The working folder is the helper's own folder (`cwd`, which
+every caller passes), never this process's or the workspace: whatever the
+payload works in reaches the helper as an argument. So neither Windows'
+program lookup nor its DLL search (CreateProcess and the loader both read the
+current folder and `PATH`) can reach a folder anyone but the product writes;
+the helper itself starts only fully qualified programs and restricts its own
+later DLL loads to its folder and System32 (MuseSparkJob.cs).
+test/unit/jobHostNative.test.ts reads the set and the folder back.
+*/
+export function windowsJobHost(
+  assemblyPath: string,
+  systemRoot: string,
+): {
+  readonly file: string
+  readonly env: GuardedChildEnv
+  readonly cwd: string
+} {
+  if (!path.win32.isAbsolute(assemblyPath) || !path.win32.isAbsolute(systemRoot))
+    throw new Error('Resource helper paths must be absolute')
+  const guarded = noWorkspaceChildEnvironment('win32', { SystemRoot: systemRoot }, realpathSync)
+  return {
+    file: assemblyPath,
+    // The guard deletes a PATH with nothing left; this one is empty on purpose.
+    env: brandGuarded({ ...guarded, PATH: '' }),
+    cwd: path.win32.dirname(assemblyPath),
   }
 }

@@ -11,12 +11,12 @@ import {
   readProvidersFile,
   writeProvidersFileAtomic,
 } from './providersFile'
-import { listedPresets, PRESETS, PLAN_KEY_PRESETS } from './presets'
+import { listedPlanKeyPresets, listedPresets, PRESETS, PLAN_KEY_PRESETS } from './presets'
 import { checkEndpointUrl } from './endpointPolicy'
 import { createPkcePair } from './pkce'
 import { UI_TEXT } from '../../shared/constants'
 import { fill } from '../../shared/l10n/text'
-import { parseModelRef } from './modelRef'
+import { parseModelRef } from '../../shared/modelRef'
 
 /** What the name servers answer when a name does not resolve (c-ares codes). */
 const UNRESOLVED_ADDRESS_CODES: ReadonlySet<string> = new Set([
@@ -154,7 +154,8 @@ export function createModelsPanelSeam(options: {
   for (const preset of [
     ...listedPresets(),
     ...PRESETS.filter((row) => row.id === 'custom'),
-    ...PLAN_KEY_PRESETS,
+    // Plan keys join the panel only once their own capture is recorded.
+    ...listedPlanKeyPresets(),
   ]) {
     const origin = preset.origin.kind === 'fixed' ? preset.origin.origin : ''
     let kind: PresetInfo['kind'] = preset.category === 'custom' ? 'cloud' : preset.category
@@ -168,6 +169,7 @@ export function createModelsPanelSeam(options: {
       format: preset.format,
       auth: preset.auth,
       keyHint: preset.keyHint,
+      ...(preset.privacyNote !== undefined && { privacyNote: preset.privacyNote }),
       keyPage: preset.keyPage ?? '',
       freeTest: preset.keyTest.kind === 'models-list' ? 'modelsList' : 'none',
       localProbes:

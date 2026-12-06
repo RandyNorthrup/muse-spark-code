@@ -9,6 +9,7 @@ import { constants, realpathSync, rmSync, rmdirSync } from 'node:fs'
 import { chmod, lstat, mkdtemp, open, realpath, rm, rmdir } from 'node:fs/promises'
 import { withoutCredentials, withoutKeyringRoutes } from './credentialVariables'
 import { isStoreErrorCode } from '../host/backend/storeErrors'
+import { isOwnerOnlyAcl } from '../core/fs/ownerOnlyAcl'
 import { IDE_MCP_TOKEN_BYTES, UI_TEXT } from '../shared/constants'
 
 const FILE_MODE = constants.S_IRUSR | constants.S_IWUSR
@@ -49,13 +50,17 @@ export interface TokenAclReceipt {
   readonly windows?: z.infer<typeof windowsReceiptSchema>
 }
 
-// Get-Acl reads the Windows security descriptor. Remove inherited and explicit
-// grants, install only the current SID, then read the effective DACL again.
-// Only the path is encoded into the fixed script; no bearer reaches this child.
+// The CLR reads and writes the Windows security descriptor, through the calls
+// Get-Acl and Set-Acl make. The cmdlets live in Microsoft.PowerShell.Security,
+// whose load on first use made each start about 0.2 s longer on a quiet PC and
+// over 15 s once on a hosted runner (CIFIX017W2, as windowsTrustedPath.ts).
+// Remove inherited and explicit grants, install only the current SID, then
+// read the effective DACL again. Only the path is encoded into the fixed
+// script; no bearer reaches this child.
 const WINDOWS_ACL_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl = Get-Acl -LiteralPath $inputPath.path
+if ($inputPath.directory) { $acl = [System.IO.Directory]::GetAccessControl($inputPath.path) } else { $acl = [System.IO.File]::GetAccessControl($inputPath.path) }
 $acl.SetAccessRuleProtection($true, $false)
 foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) { [void]$acl.RemoveAccessRuleSpecific($rule) }
 $acl.SetOwner($sid)
@@ -63,8 +68,7 @@ $inheritance = [System.Security.AccessControl.InheritanceFlags]::None
 if ($inputPath.directory) { $inheritance = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' }
 $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inheritance, [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
 $acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $inputPath.path -AclObject $acl
-$verified = Get-Acl -LiteralPath $inputPath.path
+if ($inputPath.directory) { [System.IO.Directory]::SetAccessControl($inputPath.path, $acl); $verified = [System.IO.Directory]::GetAccessControl($inputPath.path) } else { [System.IO.File]::SetAccessControl($inputPath.path, $acl); $verified = [System.IO.File]::GetAccessControl($inputPath.path) }
 $rules = @($verified.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { @{ sid = $_.IdentityReference.Value; inherited = $_.IsInherited; allow = $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow; fullControl = $_.FileSystemRights -eq [System.Security.AccessControl.FileSystemRights]::FullControl } })
 @{ ownerSid = $verified.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; currentSid = $sid.Value; protected = $verified.AreAccessRulesProtected; rules = $rules } | ConvertTo-Json -Compress -Depth 4
 `
@@ -94,6 +98,8 @@ export async function runWindowsAclScript(
   ).toString('base64')
   const script = `$inputPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json
 ${body}`
+  // Inline `-EncodedCommand`, no script file: the execution policy does not
+  // gate it, so this probe does not use the shared Bypass list.
   const stdout = await runProgram(
     executable.file,
     [
@@ -161,15 +167,7 @@ export async function secureOwnerOnly(
     )
     if (!parsed.success) throw new Error('EOWNER_ONLY')
     const receipt = parsed.data
-    if (
-      !receipt.protected ||
-      receipt.ownerSid !== receipt.currentSid ||
-      receipt.rules.some(
-        (rule) =>
-          rule.sid !== receipt.currentSid || rule.inherited || !rule.allow || !rule.fullControl,
-      )
-    )
-      throw new Error('EOWNER_ONLY')
+    if (!isOwnerOnlyAcl(receipt)) throw new Error('EOWNER_ONLY')
     return { platform: 'win32', ownerOnly: true, windows: receipt }
   }
   const mode = isDirectory ? DIRECTORY_MODE : FILE_MODE
@@ -191,8 +189,12 @@ export async function secureOwnerOnly(
 }
 
 /** One private directory and one exclusive write per start; no reusable token. */
-export async function createTokenFile(parent: string, acl?: TokenWindowsAcl) {
-  const directory = await mkdtemp(path.join(await realpath(parent), 'muse-token-'))
+export async function createTokenFile(
+  parent: string,
+  acl?: TokenWindowsAcl,
+  prefix = 'muse-token-',
+) {
+  const directory = await mkdtemp(path.join(await realpath(parent), prefix))
   const file = path.join(directory, 'bearer')
   let isRemoved = false
   async function remove() {

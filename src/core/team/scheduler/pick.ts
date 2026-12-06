@@ -1,8 +1,9 @@
 import { isResourceSlotAvailable, type TeamCapacityPort } from './slots'
+import { isDependencySatisfied } from './dependencies'
+import { stealPolicy, type StolenPolicy } from './steal'
+import type { RoleDefinition } from '../roles'
 
-/** Input is M96c's already eligible, fairly ordered local work; keep that order.
-@unwired M96c scheduler ready-work picker
-*/
+/** Input is M96c's already eligible, fairly ordered local work; keep that order. */
 export function pickResourceReady<T extends { readonly kind: 'worker' | 'check' }>(
   ordered: readonly T[],
   capacity: TeamCapacityPort,
@@ -18,6 +19,11 @@ import {
 } from '../../../shared/constants'
 import type { TeamBoardTask } from '../../../shared/team'
 import { criticalPaths } from './criticalPath'
+import { selectTeamEntry } from '../selection'
+import type { TeamSelectionSnapshot, TeamSelection } from '../teamPool'
+import { TEAM_TASKS_PER_TURN_DEFAULT } from '../../../shared/constants'
+import type { TeamSkip } from '../../../shared/teamPreference'
+import { isSameTeamModel } from '../sameModel'
 
 type Priority = TeamBoardTask['priority']
 const priorities: readonly Priority[] = ['low', 'normal', 'high', 'urgent']
@@ -33,8 +39,19 @@ export interface SchedulerEntry {
   eligible(task: TeamBoardTask): boolean
 }
 export interface PickContext {
+  /** The person's machine-resource governor (M107): picks keep their fair
+  order, but only resource-ready work starts. Absent, nothing is gated. */
+  capacity?: TeamCapacityPort | undefined
+  /** Lane W supplies the installed facts; absent keeps D75 ranking unchanged. */
+  selection?(task: TeamBoardTask): TeamSelectionSnapshot
+  selected?(task: TeamBoardTask, selection: TeamSelection): void
   now: number
   entries: readonly SchedulerEntry[]
+  /**
+  Role policies for cross-role steals (M96d): absent, unknown roles
+  and refused meets all keep M96c's same-role behaviour.
+  */
+  roles?: (roleId: string) => RoleDefinition | undefined
   canStart(task: TeamBoardTask, entry: SchedulerEntry): boolean
   estimatedTokens(task: TeamBoardTask): number
   minutes(task: TeamBoardTask): number
@@ -54,6 +71,24 @@ export interface ScoredPick {
   fit: number
   score: number
   starved: boolean
+  /** The stolen policy both roles admit; undefined runs the task's own role. */
+  stolenPolicy: StolenPolicy | undefined
+}
+
+/** A steal the task lists and both roles admit, or undefined for own-role work. */
+function stealForTask(
+  task: TeamBoardTask,
+  roleId: string,
+  context: PickContext,
+): StolenPolicy | undefined {
+  if (task.alt_roles?.includes(roleId) !== true) return undefined
+  const roles = context.roles
+  if (roles === undefined) return undefined
+  const from = roles(task.roleId)
+  const to = roles(roleId)
+  if (from === undefined || to === undefined) return undefined
+  const stolen = stealPolicy(task, from, to)
+  return stolen.ok ? stolen.policy : undefined
 }
 
 /** Recomputed from live waiters; inherited priority disappears with the wait. */
@@ -81,12 +116,7 @@ export function inheritedPriorities(
       (task.depends_on ?? [])
         .filter((edge) => {
           const dependency = tasks.find((item) => item.id === edge.task)
-          return (
-            dependency &&
-            (edge.on === 'merged'
-              ? dependency.state !== 'merged'
-              : !['done', 'merged'].includes(dependency.state))
-          )
+          return dependency && !isDependencySatisfied(edge.on, dependency.state)
         })
         .map((edge) => ({ waiter: task.id, holder: edge.task })),
     ),
@@ -124,10 +154,65 @@ export class TaskPicker {
     const ranked: ScoredPick[] = []
     for (const task of tasks) {
       if (task.state !== 'ready' || task.held) continue
+      const snapshot = context.selection?.(task)
+      let preferredId: string | undefined
+      if (snapshot?.preference !== undefined) {
+        const availability = snapshot.availability
+        if (availability === undefined) throw new Error('team:availabilityMissing')
+        const selection = selectTeamEntry(
+          { roleId: task.roleId, entries: [], policy: 'queue', continueOnNext: false },
+          {
+            ...snapshot,
+            nowMs: context.now,
+            availability: {
+              probe: (candidate, nowMs) => {
+                const live = availability.probe(candidate, nowMs)
+                if (!live.available) return live
+                const entry = context.entries.find(
+                  (item) => item.id === candidate.id && item.roleId === task.roleId,
+                )
+                const last =
+                  entry === undefined ? undefined : this.processStarts.get(entry.agentProfileId)
+                let reason: TeamSkip['reason'] | undefined
+                const agent = candidate.agent
+                const profileId = agent?.agentId ?? snapshot.defaultAgent.key
+                const modelId = agent?.model ?? snapshot.defaultAgent.modelId
+                const kind = agent?.kind ?? snapshot.defaultAgent.kind
+                if (entry === undefined) reason = 'nodeOffline'
+                else if (
+                  entry.agentProfileId !== profileId ||
+                  !isSameTeamModel(entry.modelId, modelId) ||
+                  entry.kind !== kind
+                )
+                  reason = 'unhealthy'
+                else if (!entry.eligible(task)) reason = 'conditions'
+                else if (!context.canStart(task, entry)) reason = 'notAdmitted'
+                else if (
+                  last !== undefined &&
+                  entry.kind !== 'engine' &&
+                  nowMs - last < TEAM_START_STAGGER_MS
+                )
+                  reason = 'coolingDown'
+                return reason === undefined
+                  ? live
+                  : { available: false, skip: { candidateId: candidate.id, reason } }
+              },
+            },
+          },
+          TEAM_TASKS_PER_TURN_DEFAULT,
+        )
+        context.selected?.(task, selection)
+        if (selection.kind !== 'selected') continue
+        preferredId = selection.entry.id
+      }
       for (const entry of context.entries) {
         const last = this.processStarts.get(entry.agentProfileId)
+        // A listed, admitted steal competes below its own role's lanes.
+        const stolen =
+          entry.roleId === task.roleId ? undefined : stealForTask(task, entry.roleId, context)
         if (
-          entry.roleId !== task.roleId ||
+          (stolen === undefined && entry.roleId !== task.roleId) ||
+          (preferredId !== undefined && entry.id !== preferredId) ||
           !entry.eligible(task) ||
           !context.canStart(task, entry) ||
           (last !== undefined &&
@@ -138,7 +223,8 @@ export class TaskPicker {
         const fit =
           entry.poolFit *
           (entry.remainingDayTokens >= context.estimatedTokens(task) ? 1 : 1 / 2) *
-          (context.landingOverlap(task) ? 1 / 2 : 1)
+          (context.landingOverlap(task) ? 1 / 2 : 1) *
+          (stolen === undefined ? 1 : 1 / 2)
         if (!(fit > 0 && fit <= 1)) continue
         const priorityWeight = TEAM_PRIORITY_WEIGHTS[inherited.get(task.id) ?? task.priority]
         const criticalPathFactor = longest > 0 ? 1 + (paths.get(task.id) ?? 0) / longest : 1
@@ -152,6 +238,7 @@ export class TaskPicker {
           starved:
             context.now - (task.readyAt ?? context.now) >=
               (context.starvationMs ?? TEAM_STARVATION_MS) && context.youngerStarted(task),
+          stolenPolicy: stolen,
         })
       }
     }
@@ -169,8 +256,13 @@ export class TaskPicker {
 
   pick(tasks: readonly TeamBoardTask[], context: PickContext): ScoredPick | undefined {
     const ranked = this.rank(tasks, context)
+    // The governor join (M107): fair order stands, but a pick the machine
+    // cannot resource right now waits for the next sweep instead of starting.
+    const isReady = (item: ScoredPick): boolean =>
+      context.capacity === undefined ||
+      pickResourceReady([{ ...item, kind: 'worker' as const }], context.capacity) !== undefined
     const starved = ranked.find((item) => item.starved)
-    if (starved) return starved
+    if (starved && isReady(starved)) return starved
     const sessions = new Set(ranked.map((item) => item.task.parentSessionId))
     let chosen: string | undefined
     let best = -Infinity
@@ -192,6 +284,12 @@ export class TaskPicker {
     this.credits.set(chosen, best - total)
     for (const session of this.credits.keys())
       if (!sessions.has(session)) this.credits.delete(session)
-    return ranked.find((item) => item.task.parentSessionId === chosen)
+    const sessionPicks = ranked.filter((item) => item.task.parentSessionId === chosen)
+    return context.capacity === undefined
+      ? sessionPicks[0]
+      : pickResourceReady(
+          sessionPicks.map((item) => ({ ...item, kind: 'worker' as const })),
+          context.capacity,
+        )
   }
 }

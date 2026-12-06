@@ -293,9 +293,12 @@ function batchAnswers(): BlobAnswers {
   return new BlobAnswers([], ignoreWrite, () => new Error('unreadable answers'))
 }
 
-function batchOptions(signal?: AbortSignal): Parameters<typeof runBatchChild>[2] {
+function batchOptions(
+  signal?: AbortSignal,
+  deadlineMs = 10_000,
+): Parameters<typeof runBatchChild>[2] {
   return {
-    deadlineMs: 10_000,
+    deadlineMs,
     killGraceMs: 2000,
     drainGraceMs: 2000,
     platform: process.platform,
@@ -330,6 +333,36 @@ describe('runBatchChild', () => {
     const pending = runBatchChild(child, batchAnswers(), batchOptions(abort.signal))
     abort.abort()
     await expect(pending).rejects.toThrow()
+  })
+
+  it('fails with the launcher refusal instead of an unreadable batch', async () => {
+    const child = spawn(process.execPath, ['-e', ''], { stdio: 'pipe' })
+    const refusal = new Error('refused at Windows GO for the test batch')
+    await expect(
+      runBatchChild(child, batchAnswers(), {
+        ...batchOptions(),
+        outcome: () => Promise.reject(refusal),
+      }),
+    ).rejects.toThrow('refused at Windows GO for the test batch')
+  })
+
+  // Safety limit (D121 clarification, RLF-SAFELIMITS): a batch child
+  // slower than its own deadline ends the checkout with words instead of
+  // running until Cancel, while a child inside its deadline runs free.
+  it('ends a batch child slower than its own deadline with words', async () => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'pipe',
+    })
+    await expect(
+      runBatchChild(child, batchAnswers(), batchOptions(undefined, 500)),
+    ).rejects.toThrow(UI_TEXT.openPullRequestUnreadable)
+  })
+
+  it('runs a batch child inside its deadline to its end', async () => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)'], {
+      stdio: 'pipe',
+    })
+    await expect(runBatchChild(child, batchAnswers(), batchOptions())).resolves.toBeUndefined()
   })
 })
 

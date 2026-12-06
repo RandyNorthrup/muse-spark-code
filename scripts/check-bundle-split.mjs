@@ -97,6 +97,7 @@ import { createRequire } from 'node:module'
 import {
   BUNDLES,
   SUBSCRIPTION_ONLY,
+  SUBSCRIPTION_COMMANDS_ONLY,
   DEFERRED,
   ON_FIRST_USE,
   DEFERRED_ONLY,
@@ -106,9 +107,17 @@ import {
   HOOK_RUNTIME_ONLY,
   PLUGIN_HOOKS_ONLY,
   MODEL_API_TOOLS_ONLY,
+  MODEL_API_FILE_RANGE_ONLY,
   MODEL_API_VERIFY_ONLY,
   MODEL_API_IMAGE_ONLY,
+  MODEL_API_B1_ONLY,
+  MODEL_API_TOOL_RUN_ONLY,
+  MODEL_API_FAST_ONLY,
+  MODEL_API_SHELL_ONLY,
   MODEL_API_BOUNDARY_SOURCES,
+  TOOL_EDIT_SOURCE,
+  TOOL_EDIT_OWNER,
+  TOOL_EDIT_READERS,
   EXEC_GUARD_BUNDLE,
   checkDeferredBundles,
   checkResourceBundles,
@@ -126,11 +135,119 @@ import {
   DEFERRED_WEBVIEW_SURFACES,
   webviewStartupOutputs,
   webviewTeamOutputs,
+  portableWebviewBudgetGroups,
 } from './lib/webviewBundles.mjs'
 import { UI_TEXT_REGIONS } from './lib/uiTextRegions.mjs'
 
 const MODEL_API_DIR = 'src/core/backends/modelapi'
 const ENTRY = 'src/host/backend/modelApiEntry.ts'
+const JUDGE = { output: 'dist/judgeP2.js', metafile: 'dist/meta/judgeP2.json' }
+const JUDGE_ONLY = [
+  'src/runtime/judge/judgeEntry.ts',
+  'src/core/judge/calibration/apply.ts',
+  'src/core/judge/calibration/fit.ts',
+  'src/core/judge/calibration/report.ts',
+  'src/core/judge/calibration/schema.ts',
+  'src/core/judge/sampling.ts',
+  'src/core/judge/contrastive.ts',
+  'src/runtime/judge/commands.ts',
+  'src/runtime/judge/mcp.ts',
+]
+const JUDGE_CHILDREN = [
+  {
+    output: 'dist/judgeSources.js',
+    metafile: 'dist/meta/judgeSources.json',
+    files: [
+      'src/runtime/judge/judgeSourcesEntry.ts',
+      'src/core/judge/routing.ts',
+      'src/core/judge/providers/run.ts',
+      'src/core/judge/providers/decide.ts',
+      'src/core/judge/providers/decode.ts',
+      'src/core/judge/systemone/source.ts',
+      'src/core/judge/systemone/wire.ts',
+      'src/core/judge/systemone/policy.ts',
+      'src/core/judge/systemone/side.ts',
+      'src/core/judge/sides.ts',
+    ],
+  },
+  {
+    output: 'dist/judgeLocal.js',
+    metafile: 'dist/meta/judgeLocal.json',
+    files: [
+      'src/runtime/judge/judgeLocalEntry.ts',
+      'src/runtime/judge/localHelper.ts',
+      'src/host/judge/local.ts',
+      'src/core/judge/local/darwinPeer.ts',
+      'src/core/judge/local/executable.ts',
+      'src/core/judge/local/linuxPeer.ts',
+      'src/core/judge/local/linuxVolume.ts',
+      'src/core/judge/local/model.ts',
+      'src/core/judge/local/posixPeer.ts',
+      'src/core/judge/local/recommendations.ts',
+      'src/core/judge/local/snapshot.ts',
+      'src/core/judge/local/source.ts',
+      'src/core/judge/local/transport.ts',
+      'src/core/judge/local/windowsPeer.ts',
+      'src/core/judge/local/wire.ts',
+    ],
+  },
+  {
+    output: 'dist/judgeUses.js',
+    metafile: 'dist/meta/judgeUses.json',
+    files: [
+      'src/runtime/judge/judgeUsesEntry.ts',
+      'src/host/judge/uses.ts',
+      'src/core/judge/uses/advice.ts',
+      'src/core/judge/uses/definitions.ts',
+      'src/core/judge/uses/fences.ts',
+    ],
+  },
+  {
+    output: 'dist/judgeLint.js',
+    metafile: 'dist/meta/judgeLint.json',
+    files: [
+      'src/runtime/judge/judgeLintEntry.ts',
+      'src/runtime/judge/lint.ts',
+      'src/host/judge/lint.ts',
+      'src/core/judge/lint/cache.ts',
+      'src/core/judge/lint/config.ts',
+      'src/core/judge/lint/context.ts',
+      'src/core/judge/lint/evals.ts',
+      'src/core/judge/lint/evaluate.ts',
+      'src/core/judge/lint/formats.ts',
+      'src/core/judge/lint/report.ts',
+      'src/core/judge/lint/rules.ts',
+      'src/core/judge/lint/syntax.ts',
+      'src/core/judge/lint/units.ts',
+    ],
+  },
+  {
+    output: 'dist/judgeHook.js',
+    metafile: 'dist/meta/judgeHook.json',
+    files: ['src/runtime/judge/judgeHookEntry.ts', 'src/runtime/judge/hook.ts'],
+  },
+  {
+    // M98P2F: the authenticated serve factory and its token file, out of
+    // the judge parent bundle into their own explicit-action child.
+    // RLM98P2: the shared token lifecycle stays shared with companion voice
+    // on main, so only the judge wrapper below is exclusive to this child.
+    output: 'dist/judgeServe.js',
+    metafile: 'dist/meta/judgeServe.json',
+    files: [
+      'src/runtime/judge/judgeServeEntry.ts',
+      'src/runtime/judge/serve.ts',
+      'src/runtime/judge/tokenFile.ts',
+    ],
+  },
+  {
+    // M125 lane W: the scan/setup/remove text steps, out of the judge
+    // parent bundle into their own explicit-action child. The flow and
+    // H's modules stay shared with the wizard's host controller.
+    output: 'dist/judgeSetup.js',
+    metafile: 'dist/meta/judgeSetup.json',
+    files: ['src/runtime/judge/judgeSetupEntry.ts', 'src/runtime/judge/setupCli.ts'],
+  },
+]
 // M91 lane W: the adapters for hooks imported in another agent's format (lane
 // P's contracts and engine), dist/foreignHooks.js, loaded the first time a
 // session holding one runs a hook.
@@ -153,7 +270,11 @@ const TYPES_ONLY = new Set(['hookFormats/contract.ts'])
 // (lane M2) ship no production construction yet; the video/audio upload
 // binding (U6c, A-PAID follow-ups) lands them in dist/modelApi.js. Until
 // then no bundle carries them (PLAN.md M105, lane W).
-const UNBUNDLED = new Set(['hookFormats/clineDiscover.ts', 'files.ts'])
+// M110r lane Y1: resumeFromCut's core (turnResilience.ts beside it) is
+// proven by unit tests and the Y4 fault scenarios; its seams into the
+// turn loop, compaction and usage land with their owners' review (PLAN.md
+// M110, lane Y1's Touches column). Until then no bundle carries it.
+const UNBUNDLED = new Set(['hookFormats/clineDiscover.ts', 'files.ts', 'resume.ts'])
 
 // The backend's files the activation bundle may carry, each with its reason.
 const ACTIVATION_ALLOWED = new Map([
@@ -161,13 +282,34 @@ const ACTIVATION_ALLOWED = new Map([
     'autoCompactionAdmission.ts',
     'shared paid admission bound by panel and runtime managers (M101)',
   ],
+  [
+    'billingRoute.ts',
+    'the frozen credential route and stable sign-in identity shared by activation and Model API (D216)',
+  ],
   ['schemas.ts', 'shared boundary schemas used by activation and ACP'],
   // imageGeneration.ts loads with the image chunk on the backend's first
   // image call (MODEL_API_IMAGE_ONLY); activation keeps its own copy for
   // the `ide` image tools (M44), whose MODEL_TEXT keys it reads.
   ['imageToolDefinitions.ts', "the IDE server's image tools on Muse Code (M44)"],
   ['sessionStore.ts', "the stored-session format the window's session store reads (D14)"],
+  [
+    'modelApiError.ts',
+    'the request-error shapes the ACP agent, providers and report read without requiring the backend bundle (D6)',
+  ],
   ['goalRecord.ts', "a stored session's goal (D14, M45)"],
+  // C-M95-SUB: the subscription key source. Activation reads it for the
+  // opt-in readiness gate; the runtime engine (serve) and the headless
+  // preflight read it for the --subscription opt-in; dist/modelApi.js never
+  // carries it (the manager receives the credential instead of importing
+  // the source).
+  [
+    'subscriptionKey.ts',
+    'the subscription key source activation reads for the opt-in readiness gate (C-M95-SUB)',
+  ],
+  // SEC-MCP-PIN: the canonical tool text and its hidden-character escaping.
+  // Activation reads the escaping for the MCP servers view's review
+  // document; the pool's lazy bundles carry their own copy for the pins.
+  ['mcp/toolText.ts', "the MCP servers view's tool-text review at activation (SEC-MCP-PIN)"],
 ])
 
 // The files that load only with the backend: the host, its tools, hooks,
@@ -196,10 +338,10 @@ const LAZY_ONLY = [
   'previewFields.ts',
   // M78: command policy and the paid, read-only Auto reviewer load with the backend.
   'autoReviewer.ts',
-  'commandRules.ts',
+  'mediaBudget.ts',
+  // commandRules.ts and shellSyntax.ts load with dist/modelApiShell.js (MODEL_API_SHELL_ONLY).
   'globLimits.ts',
   'permissionPolicy.ts',
-  'shellSyntax.ts',
   // M67: the code intelligence tools' Model API side (reads and the rename's write).
   'glob.ts',
   'goals.ts',
@@ -207,10 +349,8 @@ const LAZY_ONLY = [
   'hookNames.ts',
 
   'extensionHooks.ts',
-  'instructions.ts',
   // M97: the native `legal_scan` tool's Model API side (read-only, like the
   // code intelligence reads above): offered only with lane S's scanner.
-  'mediaBudget.ts',
   'memoryTools.ts',
   // MODELAPIDIET: the hook call fields load with dist/modelApiTools.js (MODEL_API_TOOLS_ONLY).
   // M95-I: policy stays out of activation/ACP; the provider/reviewer bundles also read it.
@@ -222,8 +362,14 @@ const LAZY_ONLY = [
   // TOOLCAP: the one tool-result bound every result passes before the conversation.
   'toolResultBound.ts',
   'autoCompact.ts',
+  // RLF-PACKCACHE: cited primary-source provider compaction defaults.
+  'compactionDefaults.ts',
+  // RLF-PINNED: the stated side constraints re-sent verbatim after a compaction's summary.
+  'constraintPins.ts',
   'permissions.ts',
   'promptCache.ts',
+  // 4-H4: every request's definition and rules token meters.
+  'requestMeters.ts',
   // The built-in Reviewer's prompt and tool list (M70).
   'reviewer.ts',
   // A playback's instructions and refusal (D203): the Model API backend's no-tools turn.
@@ -250,8 +396,8 @@ const LAZY_ONLY = [
 // metafiles hundreds of times, which made one run take seconds.
 const metafiles = new Map()
 
-/** The bundle's source files and the bytes each contributed, from its metafile. */
-function inputsOf({ output, metafile }) {
+/** Read the full graph, including re-exports that contribute no output bytes. */
+function metafileOf({ metafile }) {
   if (!existsSync(metafile)) {
     throw new Error(`${metafile} is missing: run "node scripts/build.mjs --production" first`)
   }
@@ -260,6 +406,12 @@ function inputsOf({ output, metafile }) {
     parsed = JSON.parse(readFileSync(metafile, 'utf8'))
     metafiles.set(metafile, parsed)
   }
+  return parsed
+}
+
+/** The bundle's source files and the bytes each contributed, from its metafile. */
+function inputsOf({ output, metafile }) {
+  const parsed = metafileOf({ metafile })
   const bundle = Object.entries(parsed.outputs).find(
     ([file]) => file.replaceAll('\\', '/') === output,
   )?.[1]
@@ -282,7 +434,31 @@ function backendFiles() {
 }
 
 const problems = []
-const EXTRA_ONLY = new Set(['modelApiHooksEntry.ts', 'modelApiMcpEntry.ts'])
+/**
+Reports every problem, then exits 1. `console.error` line by line outruns a reader
+that has fallen behind, and on POSIX `process.exit` drops what a pipe has not taken
+yet: run 41578891657's report said 230 problems and stopped at the 197th. So the
+report is one write, and the exit waits until it has gone.
+*/
+async function reportProblemsAndExit() {
+  const lines = [
+    `bundle split: ${String(problems.length)} problem(s); see PLAN.md D6 and M57`,
+    ...problems.map((problem) => `  ${problem}`),
+  ]
+  await new Promise((resolve) => {
+    process.stderr.write(`${lines.join('\n')}\n`, resolve)
+  })
+  process.exit(1)
+}
+const EXTRA_ONLY = new Set([
+  'modelApiHooksEntry.ts',
+  'modelApiMcpEntry.ts',
+  'modelApiAcpEntry.ts',
+  // D6 (SPLIT_PARTS): each loads beside the backend, in dist/modelApiInstructions.js.
+  'modelApiInstructionsEntry.ts',
+  'instructions.ts',
+  'mcp/mcpHeadersEntry.ts',
+])
 const CONFIGURED_ONLY = ['authSource.ts', 'providerClient.ts']
 const PROVIDER_ONLY = []
 const onDisk = new Set(backendFiles())
@@ -304,8 +480,13 @@ for (const name of onDisk) {
     Number(HOOK_RUNTIME_ONLY.includes(name)) +
     Number(PLUGIN_HOOKS_ONLY.includes(name)) +
     Number(MODEL_API_TOOLS_ONLY.includes(name)) +
+    Number(MODEL_API_FILE_RANGE_ONLY.includes(name)) +
     Number(MODEL_API_VERIFY_ONLY.includes(name)) +
     Number(MODEL_API_IMAGE_ONLY.includes(name)) +
+    Number(MODEL_API_B1_ONLY.includes(name)) +
+    Number(MODEL_API_TOOL_RUN_ONLY.includes(name)) +
+    Number(MODEL_API_FAST_ONLY.includes(name)) +
+    Number(MODEL_API_SHELL_ONLY.includes(name)) +
     Number(TYPES_ONLY.has(name)) +
     Number(UNBUNDLED.has(name))
   if (lists !== 1) {
@@ -327,8 +508,13 @@ for (const name of [
   ...HOOK_RUNTIME_ONLY,
   ...PLUGIN_HOOKS_ONLY,
   ...MODEL_API_TOOLS_ONLY,
+  ...MODEL_API_FILE_RANGE_ONLY,
   ...MODEL_API_VERIFY_ONLY,
   ...MODEL_API_IMAGE_ONLY,
+  ...MODEL_API_B1_ONLY,
+  ...MODEL_API_TOOL_RUN_ONLY,
+  ...MODEL_API_FAST_ONLY,
+  ...MODEL_API_SHELL_ONLY,
   ...TYPES_ONLY,
   ...UNBUNDLED,
 ]) {
@@ -338,6 +524,15 @@ for (const name of [
 }
 
 const activation = inputsOf(BUNDLES.activation)
+// D216: the frozen route belongs to the engine, never the tiny headless preflight.
+const headlessRouteInputs = inputsOf({
+  output: 'dist/headless.js',
+  metafile: 'dist/meta-acp/headless.json',
+})
+if (headlessRouteInputs.has(`${MODEL_API_DIR}/billingRoute.ts`))
+  problems.push(
+    'dist/headless.js carries the billing route; keep it out of the headless preflight (D216)',
+  )
 // M118: prompt/share implementations load with their first action, never
 // activation. Type-only imports contribute no runtime bytes.
 for (const file of ['src/shared/prompts.ts', 'src/shared/share.ts']) {
@@ -378,12 +573,30 @@ for (const source of [
     if (inputsOf(bundle).has(source))
       problems.push(`${bundle.output} carries lazy connector implementation ${source}`)
 }
+// M124 remote (D240): the HTTPS endpoint and its OAuth server load only on
+// `mcp serve-http` and `mcp client`; neither the stdio connector nor any
+// other bundle carries them.
+const CONNECTOR_REMOTE = {
+  output: 'dist/connectorRemote.js',
+  metafile: 'dist/meta/connectorRemote.json',
+}
+for (const source of [
+  'src/runtime/connector/remoteEntry.ts',
+  'src/runtime/connector/http.ts',
+  'src/runtime/connector/oauth/server.ts',
+]) {
+  if (!inputsOf(CONNECTOR_REMOTE).has(source))
+    problems.push(`${CONNECTOR_REMOTE.output} no longer carries ${source}`)
+  for (const bundle of [BUNDLES.activation, BUNDLES.acp, BUNDLES.modelApi, CONNECTOR])
+    if (inputsOf(bundle).has(source))
+      problems.push(`${bundle.output} carries lazy remote connector implementation ${source}`)
+}
 const promptInputs = inputsOf(PROMPTS)
 for (const source of [
-  'src/host/prompts/promptEntry.ts',
+  'src/host/vscode/prompts/promptEntry.ts',
   'src/core/prompts/promptStore.ts',
   'src/core/sharing/chatShare.ts',
-  'src/host/prompts/chatSharing.ts',
+  'src/host/vscode/prompts/chatSharing.ts',
 ]) {
   if (!promptInputs.has(source)) problems.push(`${PROMPTS.output} no longer carries ${source}`)
   for (const bundle of [BUNDLES.activation, BUNDLES.modelApi, BUNDLES.acp]) {
@@ -432,6 +645,10 @@ for (const bundle of [BUNDLES.activation, BUNDLES.acp]) {
     problems.push(`${bundle.output} carries the Model API session's model text`)
   }
 }
+// M117 (D6): the estimate's fleet loads with the estimate, never at activation.
+for (const file of ['src/host/estimator/fleetBinding.ts', 'src/host/estimator/localFleet.ts'])
+  if (inputsOf(BUNDLES.activation).has(file))
+    problems.push(`${BUNDLES.activation.output} carries ${file}, which loads only with an estimate`)
 for (const bundle of DEFERRED) {
   const inputs = inputsOf(bundle)
   for (const file of bundle.files) {
@@ -516,11 +733,34 @@ if (!planReader.has(PLAN_READER.module)) {
   problems.push(`${PLAN_READER.output} no longer carries ${PLAN_READER.module}`)
 }
 
+// M125's Set Up Local Judge wizard driver (D107 lane W): the host
+// requires it on the first wizard open. The activation bundle carries
+// neither its entry nor the setup flows; the driver's bundle carries
+// the controller.
+const JUDGE_SETUP_DRIVER = {
+  output: 'dist/judgeSetupDriver.js',
+  metafile: 'dist/meta/judgeSetupDriver.json',
+  entry: 'src/host/judgeSetup/judgeSetupDriver.ts',
+  module: 'src/core/judge/setup/controller.ts',
+}
+const judgeSetupDriver = inputsOf(JUDGE_SETUP_DRIVER)
+for (const file of [JUDGE_SETUP_DRIVER.entry, JUDGE_SETUP_DRIVER.module]) {
+  if (activation.has(file)) {
+    problems.push(
+      `${BUNDLES.activation.output} carries ${file}, which loads only on the first wizard open`,
+    )
+  }
+}
+if (!judgeSetupDriver.has(JUDGE_SETUP_DRIVER.module)) {
+  problems.push(`${JUDGE_SETUP_DRIVER.output} no longer carries ${JUDGE_SETUP_DRIVER.module}`)
+}
+
 const PAGE_WORKER = { output: 'dist/pageWorker.js', metafile: 'dist/meta/pageWorker.json' }
 // What loads only on the page converter's worker, by path prefix.
 const CONVERTER_ONLY = [
   'node_modules/parse5/',
-  'node_modules/entities/',
+  // parse5 8.1's entities 9 nests under it while unicorn 77 holds top-level entities 8.
+  'node_modules/parse5/node_modules/entities/',
   'node_modules/html-encoding-sniffer/',
   'node_modules/@exodus/bytes/',
   'src/core/web/htmlToMarkdown.ts',
@@ -553,6 +793,66 @@ const CHECKPOINT_ONLY = [
   'src/host/checkpoints/writeRecorder.ts',
 ]
 const checkpointStore = inputsOf(CHECKPOINT_STORE)
+const HARDWARE_GUARD = { output: 'dist/hardwareGuard.js', metafile: 'dist/meta/hardwareGuard.json' }
+const hardwareGuard = inputsOf(HARDWARE_GUARD)
+const HARDWARE_SHELL = { output: 'dist/hardwareShell.js', metafile: 'dist/meta/hardwareShell.json' }
+const hardwareShell = inputsOf(HARDWARE_SHELL)
+const HOST_HARDWARE_TEXT = [
+  'approvalHardwareNote',
+  'hardwareShellNote',
+  'hardwareProgramWarning',
+  'hardwareConnectWarning',
+  'hardwareActuateWarning',
+  'hardwareRefused',
+  'hardwareUnattended',
+  'hardwareExpired',
+  'hardwareBypassNotice',
+]
+const browserFiles = readdirSync('src/webview', { recursive: true })
+for (const name of browserFiles) {
+  const file = `src/webview/${name}`
+  if (!/\.[cm]?[jt]sx?$/.test(file)) continue
+  const source = readFileSync(file, 'utf8')
+  if (HOST_HARDWARE_TEXT.some((key) => source.includes(key)))
+    problems.push(`${file} reads host-only hardware text omitted from browser fallback`)
+}
+for (const file of [
+  'src/core/maker/guardEntry.ts',
+  'src/core/maker/ports.ts',
+  'src/core/maker/sessionGuard.ts',
+  'src/core/maker/guardSecrets.ts',
+  'src/core/maker/guard/actionClass.ts',
+  'src/core/agent/approvalHardware.ts',
+  'src/core/agent/approvalRules.ts',
+  'src/core/agent/approvalSecrets.ts',
+]) {
+  if (!hardwareGuard.has(file)) problems.push(`${HARDWARE_GUARD.output} no longer carries ${file}`)
+  for (const [output, inputs] of [...loaders, [BUNDLES.modelApi.output, modelApi]]) {
+    if (inputs.has(file))
+      problems.push(
+        `${output} carries ${file}, which loads only on the first hardware classification`,
+      )
+  }
+}
+for (const file of [
+  'src/core/maker/shellEntry.ts',
+  'src/core/maker/guard/shellParse.ts',
+  'src/core/maker/guard/shellPolicy.ts',
+  'src/core/maker/guard/hardwareCommands.ts',
+  'src/core/maker/guard/httpCommands.ts',
+]) {
+  if (!hardwareShell.has(file)) problems.push(`${HARDWARE_SHELL.output} no longer carries ${file}`)
+  for (const [output, inputs] of [
+    ...loaders,
+    [BUNDLES.modelApi.output, modelApi],
+    [HARDWARE_GUARD.output, hardwareGuard],
+  ])
+    if (inputs.has(file)) problems.push(`${output} eagerly carries first-use shell module ${file}`)
+}
+// FIXM103DIET: the shell reads hasHardwareEvidence only; the shared constants
+// reach it through hardwareContext's detection code and must stay out.
+for (const file of ['src/shared/constants.ts', 'src/shared/browserCheckConstants.ts'])
+  if (hardwareShell.has(file)) problems.push(`${HARDWARE_SHELL.output} carries unused ${file}`)
 const REVIEW = { output: 'dist/review.js', metafile: 'dist/meta/review.json' }
 // The English fallback is shared; installed-language state stays in each bundle.
 const UI_TEXT = { output: 'dist/uiText.js', metafile: 'dist/meta/uiText.json' }
@@ -683,10 +983,15 @@ for (const bundle of [
   BUNDLES.modelApi,
   BUNDLES.acp,
   CHECKPOINT_STORE,
+  HARDWARE_GUARD,
+  HARDWARE_SHELL,
   PROMPTS,
   SHARING_RUNTIME,
   CONNECTOR,
+  CONNECTOR_REMOTE,
   REVIEW,
+  JUDGE,
+  ...JUDGE_CHILDREN,
   ...DEFERRED,
   AGENT_IMPORT,
   CONVERSATION_GIT,
@@ -742,7 +1047,7 @@ for (const file of REVIEW_ONLY) {
 // loads on the first vault command. Only types and the loader
 // (vaultPanelBundle.ts) stay at activation.
 const VAULT = { output: 'dist/vault.js', metafile: 'dist/meta/vault.json' }
-const VAULT_ONLY = ['src/host/vault/vaultPanelEntry.ts', 'src/host/vault/vaultPanelHost.ts']
+const VAULT_ONLY = ['src/host/vscode/vault/vaultPanelEntry.ts', 'src/host/vault/vaultPanelHost.ts']
 // RVAPP-CM1091D5 BYTES: the vault's explicit-action code (the native editor,
 // the write-only crypto, the action dialogs) loads on the first action that
 // needs it as dist/vaultActions.js. The fault class moved to its own small
@@ -750,7 +1055,7 @@ const VAULT_ONLY = ['src/host/vault/vaultPanelEntry.ts', 'src/host/vault/vaultPa
 const VAULT_ACTIONS = { output: 'dist/vaultActions.js', metafile: 'dist/meta/vaultActions.json' }
 const VAULT_ACTIONS_ONLY = [
   'src/host/vault/vaultActionsEntry.ts',
-  'src/host/vault/vaultActionDialogs.ts',
+  'src/host/vscode/vault/vaultActionDialogs.ts',
   'src/host/vault/vaultNativeEditor.ts',
   'src/core/vault/crypto.ts',
 ]
@@ -849,8 +1154,8 @@ if (vault.has('src/core/vault/migrate/ports.ts')) {
 // refusal is the marker) or the consent's question (its one reader).
 const MEDIA_HOST = { output: 'dist/mediaHost.js', metafile: 'dist/meta/mediaHost.json' }
 const mediaHost = inputsOf(MEDIA_HOST)
-if (activation.has('src/host/media/mediaHostEntry.ts'))
-  problems.push(`${BUNDLES.activation.output} carries src/host/media/mediaHostEntry.ts`)
+if (activation.has('src/host/vscode/media/mediaHostEntry.ts'))
+  problems.push(`${BUNDLES.activation.output} carries src/host/vscode/media/mediaHostEntry.ts`)
 for (const file of ['src/core/media/attachedMedia.ts', 'src/core/media/contributorConsent.ts'])
   if (!mediaHost.has(file)) problems.push(`${MEDIA_HOST.output} no longer carries ${file}`)
 const activationText = readFileSync(BUNDLES.activation.output, 'utf8')
@@ -890,7 +1195,7 @@ for (const file of VAULT_MIGRATION_ONLY) {
 // M83: the import from other agents loads on the first import.
 const IMPORT_ONLY = [
   'src/host/agentImportEntry.ts',
-  'src/host/agentImportHost.ts',
+  'src/host/vscode/agentImportHost.ts',
   'src/host/commands/agentImportCommands.ts',
   'src/host/importIo.ts',
   'src/core/import/agentImport.ts',
@@ -938,9 +1243,9 @@ for (const prefix of IMPORT_ONLY) {
 const GIT_ONLY = [
   'src/host/git/conversationGit.ts',
   'src/host/git/conversationGitEntry.ts',
-  'src/host/git/gitWindow.ts',
-  'src/host/git/gitExtension.ts',
-  'src/host/git/githubSession.ts',
+  'src/host/vscode/git/gitWindow.ts',
+  'src/host/vscode/git/gitExtension.ts',
+  'src/host/vscode/git/githubSession.ts',
   'src/host/git/nativeGitBundle.ts',
   'src/host/git/nativeRepository.ts',
   'src/core/git/githubSignIn.ts',
@@ -996,6 +1301,7 @@ for (const file of MODEL_API_SESSIONS_ONLY) {
 // conversation Git bundle keeps its checked loader and the route's types.
 const NATIVE_GIT_ONLY = [
   'src/runtime/panel/git/nativeGitEntry.ts',
+  'src/runtime/panel/git/panelGit.ts',
   'src/runtime/panel/git/adapter.ts',
   'src/runtime/panel/git/service.ts',
   'src/runtime/panel/git/transaction.ts',
@@ -1054,8 +1360,9 @@ for (const file of RULES_FILE_ONLY) {
 // loader, its offer and its types only.
 const BUNDLED_SKILLS_ONLY = [
   'src/host/skills/bundledSkillsEntry.ts',
-  'src/host/skills/bundledSkillsInstall.ts',
+  'src/core/skills/bundledSkillsInstall.ts',
   'src/host/skills/bundledSkillsCommands.ts',
+  'src/core/context/baseAgentToolset.ts',
 ]
 const bundledSkills = inputsOf(BUNDLED_SKILLS)
 for (const file of BUNDLED_SKILLS_ONLY) {
@@ -1121,7 +1428,7 @@ for (const file of readdirSync('src/core/tab')) {
   if (file.endsWith('.ts') && !tabFiles.includes(`src/core/tab/${file}`))
     problems.push(`src/core/tab/${file} is absent from the deferred Tab inventory`)
 }
-problems.push(...checkDeferredBundles(inputsOf))
+problems.push(...checkDeferredBundles(inputsOf, metafileOf))
 
 // ACTDIET: ACP shares the journal before session initialization or report reading.
 const acpMeta = JSON.parse(readFileSync(BUNDLES.acp.metafile, 'utf8'))
@@ -1222,20 +1529,53 @@ for (const directory of ['dist/meta', 'dist/meta-acp']) {
           (input.startsWith('src/core/providers/') &&
             !(
               output === 'dist/providerPolicy.js' &&
-              ['credentialRecord.ts', 'modelRef.ts', 'endpointPolicy.ts'].some(
+              ['credentialRecord.ts', 'endpointPolicy.ts'].some(
                 (file) => input === `src/core/providers/${file}`,
               )
             ) &&
+            // RLM95B (2026-10-22): the editor-chat provider validates the
+            // editor's model ref with the shared parse, like providerPolicy.
+            // The ref must not fork validation, and the bundle must not wait
+            // on the providers bundle: the tiny module rides along.
+            !(output === 'dist/editorChat.js' && input === 'src/core/providers/modelRef.ts') &&
+            // RLF-M95B2 (2026-10-23): the provider's pure conversion moved
+            // beside the ref parse so unit tests drive the real code. It
+            // rides only in the editor-chat bundle, like the parse.
+            !(output === 'dist/editorChat.js' && input === 'src/core/providers/editorChat.ts') &&
             !(output === BUNDLES.subscriptions.output && SUBSCRIPTION_ONLY.includes(input)) &&
+            !(
+              output === 'dist/subscriptionCommands.js' &&
+              SUBSCRIPTION_COMMANDS_ONLY.includes(input)
+            ) &&
             !(
               input === 'src/core/providers/configured.ts' && output === BUNDLES.configured.output
             ) &&
-            // D89.14 lane M: the migration codecs parse the installed
-            // provider records, so the migration chunk carries their
-            // schemas beside the engine.
+            // RLF-GEMPRIVACY (2026-11-02): the Gemini reroute table and
+            // its pure apply function have one runtime importer,
+            // configured.ts, so they ride where it rides; the scan
+            // path they serve lives in this bundle.
             !(
-              output === VAULT_MIGRATION.output &&
-              ['modelRef.ts', 'accountCredentialRecord.ts'].some(
+              output === BUNDLES.configured.output &&
+              ['geminiReroutes.ts', 'geminiReroutes.json'].some(
+                (file) => input === `src/core/providers/${file}`,
+              )
+            ) &&
+            // D89.14 lane M / RLF-M109: the migration codecs parse the
+            // installed provider records, so both migration chunks (the
+            // window's and the runtime's) carry their schemas beside the
+            // engine; the runtime chunk also reads the person's
+            // providers file through its real reader to list what
+            // migrates, and that reader carries the capability record.
+            !(
+              (output === 'dist/vaultRuntimeMigration.js' || output === VAULT_MIGRATION.output) &&
+              (input === 'src/core/providers/subscriptions/chatgptRecord.ts' ||
+                ['modelRef.ts', 'accountCredentialRecord.ts'].some(
+                  (file) => input === `src/core/providers/${file}`,
+                ))
+            ) &&
+            !(
+              output === 'dist/vaultRuntimeMigration.js' &&
+              ['providersFile.ts', 'capabilityRecord.ts'].some(
                 (file) => input === `src/core/providers/${file}`,
               )
             ) &&
@@ -1244,6 +1584,9 @@ for (const directory of ['dist/meta', 'dist/meta-acp']) {
             // through its store, whose static record import carries the card.
             // Reporting never prices; the bytes ride the journal machinery.
             !(input === 'src/core/providers/priceCard.ts' && output === 'dist/reportInputs.js') &&
+            // RLUSAGE: the usage export encoders read the same journal
+            // store schemas; the export never prices either.
+            !(input === 'src/core/providers/priceCard.ts' && output === 'dist/usageExport.js') &&
             !(
               input === 'src/core/providers/keyInspection.ts' &&
               (output === 'dist/modelsPanel.js' || output === 'dist/runtimeAccounts.js')
@@ -1272,7 +1615,6 @@ for (const directory of ['dist/meta', 'dist/meta-acp']) {
 // declared; every other shipped bundle, lazily loaded ones included, must
 // not carry it (the review of the diet, P2-2: a lazy bundle that read one key
 // of another lazy bundle's block would carry the whole block).
-const CONSTANTS = 'src/shared/constants.ts'
 /** Every JavaScript bundle the production build ships, from its metafiles. */
 function shippedBundles() {
   return ['dist/meta', 'dist/meta-acp'].flatMap((dir) =>
@@ -1298,7 +1640,12 @@ function shippedBundles() {
   )
 }
 const SHIPPED = shippedBundles()
-problems.push(...checkResourceBundles(inputsOf, SHIPPED))
+const resourceProblems = checkResourceBundles(inputsOf, SHIPPED)
+problems.push(...resourceProblems)
+// Refuse an invalid boundary before the expensive source-reader scans. All
+// successful runs still execute every check below, with the same thresholds.
+if (resourceProblems.length > 0) await reportProblemsAndExit()
+const CONSTANTS = 'src/shared/constants.ts'
 // The chat ESM graph carries the review template in a shared chunk. Models
 // is a separate graph and may also use constants, but never this template.
 // textOf(main) checks every chunk in its graph; require its actual reader.
@@ -1311,8 +1658,167 @@ const webviewReview = SHIPPED.filter(
       'src/webview/components/ReviewPane.tsx',
     ),
 )
+// M110-N: ordinary ACP and every editor keep only a checked lazy loader.
+const NODE_SERVICE = { output: 'dist/node.js', metafile: 'dist/meta-acp/node.json' }
+const nodeService = inputsOf(NODE_SERVICE)
+const nodeRequired = [
+  'main',
+  'state',
+  'service',
+  'supervisor',
+  'keyStore',
+  'toolHost',
+  'gitRunner',
+  'binding',
+  'stop',
+  'listener',
+]
+for (const name of nodeRequired) {
+  const input = `src/runtime/node/${name}.ts`
+  if (!nodeService.has(input)) problems.push(`${NODE_SERVICE.output} no longer carries ${input}`)
+}
+// M110t TP2 (RLM110B): the pack index verifier is the node service's own
+// lazy chunk (packs/verifyBundle.ts loads it on the first pack fetch), so it
+// may carry exactly the verifier and nothing else of the node service.
+const NODE_SERVICE_CHUNKS = new Map([
+  [
+    'dist/packsVerify.js',
+    new Set(['src/runtime/node/packs/verify.ts', 'src/runtime/node/packs/verifyEntry.ts']),
+  ],
+  // M110os RLF-MUSESETUP: the first-boot setup server is the node
+  // service's own lazy chunk (firstBoot/setupEntry.ts, loaded when the
+  // first boot runs it), so it may carry exactly the setup and nothing
+  // else of the node service.
+  [
+    'dist/nodeSetup.js',
+    new Set([
+      'src/runtime/node/firstBoot/disks.ts',
+      'src/runtime/node/firstBoot/installMuseCode.ts',
+      'src/runtime/node/firstBoot/pages.ts',
+      'src/runtime/node/firstBoot/schemas.ts',
+      'src/runtime/node/firstBoot/seed.ts',
+      'src/runtime/node/firstBoot/server.ts',
+      'src/runtime/node/firstBoot/setupCode.ts',
+      'src/runtime/node/firstBoot/setupEntry.ts',
+      'src/runtime/node/firstBoot/setupStore.ts',
+      'src/runtime/node/ownerStore.ts',
+    ]),
+  ],
+])
+// RLF-NODESERVE: `serve` is its own lazy bundle (the listener's method port,
+// the web pages' methods and the serve composition), and it requires the
+// auth bundle beside it. node.js keeps only the checked loaders: every other
+// command stays small, and no bundle carries the verifier by accident.
+const NODE_SERVE = { output: 'dist/nodeServe.js', metafile: 'dist/meta-acp/nodeServe.json' }
+const nodeServe = inputsOf(NODE_SERVE)
+const nodeServeRequired = [
+  'serveEntry',
+  'serve',
+  'listener',
+  'listenerGuard',
+  'listenerMethods',
+  'listenerSocket',
+  'service',
+  'web/files',
+  'web/terminal',
+  'web/dashboard',
+]
+for (const name of nodeServeRequired) {
+  const input = `src/runtime/node/${name}.ts`
+  if (!nodeServe.has(input)) problems.push(`${NODE_SERVE.output} no longer carries ${input}`)
+}
+for (const input of ['src/runtime/node/serve.ts', 'src/runtime/node/serveEntry.ts']) {
+  if (nodeService.has(input))
+    problems.push(`${NODE_SERVICE.output} carries the lazy serve: ${input}`)
+}
+const NODE_AUTH = { output: 'dist/nodeAuth.js', metafile: 'dist/meta-acp/nodeAuth.json' }
+const nodeAuth = inputsOf(NODE_AUTH)
+const nodeAuthRequired = [
+  'auth/entry',
+  'auth/service',
+  'auth/sessions',
+  'auth/passkeys',
+  'auth/challenges',
+  'auth/methods',
+  'tls/certificate',
+]
+for (const name of nodeAuthRequired) {
+  const input = `src/runtime/node/${name}.ts`
+  if (!nodeAuth.has(input)) problems.push(`${NODE_AUTH.output} no longer carries ${input}`)
+}
+for (const [bundle, inputs] of [
+  [NODE_SERVICE, nodeService],
+  [NODE_SERVE, nodeServe],
+]) {
+  for (const input of inputs.keys()) {
+    if (input.startsWith('src/runtime/node/auth/') || input.startsWith('src/runtime/node/tls/'))
+      problems.push(`${bundle.output} carries the lazy auth bundle: ${input}`)
+  }
+}
+// The lazy auth bundle carries exactly auth, issuance, and the four small
+// node modules they stand on (typed errors, transactions, private files,
+// the committed-pair reader serve shares so issuance is not duplicated).
+const NODE_AUTH_SHARED = new Set([
+  'src/runtime/node/listenerGuard.ts',
+  'src/runtime/node/transactions.ts',
+  'src/runtime/node/privateFiles.ts',
+  'src/runtime/node/committedPair.ts',
+])
+for (const bundle of SHIPPED) {
+  if (bundle.output === NODE_SERVICE.output || bundle.output === NODE_SERVE.output) continue
+  const allowed = NODE_SERVICE_CHUNKS.get(bundle.output) ?? new Set()
+  for (const input of inputsOf(bundle).keys()) {
+    if (input === 'src/runtime/node/bundle.ts' || !input.startsWith('src/runtime/node/')) continue
+    // The lazy auth bundle carries exactly auth, issuance and the small modules they stand on.
+    if (
+      bundle.output === NODE_AUTH.output &&
+      (input.startsWith('src/runtime/node/auth/') ||
+        input.startsWith('src/runtime/node/tls/') ||
+        NODE_AUTH_SHARED.has(input))
+    )
+      continue
+    if (!allowed.has(input))
+      problems.push(`${bundle.output} carries the isolated node service: ${input}`)
+  }
+}
 if (webviewReview.length !== 1) {
   problems.push('exactly one webview graph must carry ReviewPane')
+}
+// The shared parser exposes conversion lazily; no other shipped bundle may
+// carry the converter or its entry, even if a caller only lists tools.
+for (const file of ['src/host/validationSchemaEntry.ts']) {
+  for (const bundle of SHIPPED) {
+    if (bundle.output !== 'dist/validationSchema.js' && inputsOf(bundle).has(file))
+      problems.push(`${bundle.output} carries ${file}, which loads only for JSON Schema conversion`)
+  }
+  if (
+    !inputsOf({
+      output: 'dist/validationSchema.js',
+      metafile: 'dist/meta/validationSchema.json',
+    }).has(file)
+  )
+    problems.push(`dist/validationSchema.js no longer carries ${file}`)
+}
+
+// Phase-2 implementations belong only to the explicit-action factory. This
+// includes every other lazy bundle, so an accidental import cannot hide there.
+const judge = inputsOf(JUDGE)
+for (const file of JUDGE_ONLY) {
+  if (!judge.has(file)) problems.push(`${JUDGE.output} no longer carries ${file}`)
+  for (const bundle of SHIPPED) {
+    if (bundle.output !== JUDGE.output && inputsOf(bundle).has(file)) {
+      problems.push(`${bundle.output} carries ${file}, which belongs to the lazy judge bundle`)
+    }
+  }
+}
+for (const child of JUDGE_CHILDREN) {
+  for (const file of child.files) {
+    if (!inputsOf(child).has(file)) problems.push(`${child.output} no longer carries ${file}`)
+    for (const bundle of SHIPPED) {
+      if (bundle.output !== child.output && inputsOf(bundle).has(file))
+        problems.push(`${bundle.output} carries ${file}, which belongs to ${child.output}`)
+    }
+  }
 }
 /** The shipped bundle that `output` names; a missing one is a problem. */
 function shipped(output) {
@@ -1337,9 +1843,55 @@ const TEXT_BLOCKS = [
     readers: ['dist/modelApi.js', 'dist/modelApiMcp.js', 'dist/mcpPool.js'],
   },
   {
+    block: 'TEAM_TRY_MODEL_TEXT',
+    sentinels: ['teamTryPlanningInstructions'],
+    readers: ['dist/teamPanel.js'],
+  },
+  {
     block: 'TEAM_MODEL_TEXT',
     sentinels: ['toolTheRoleToRunEG'],
-    readers: ['dist/team.js', 'dist/teamScheduler.js'],
+    // M120CAP: the scheduler reads team.js's teamTools, so it no longer carries the block.
+    readers: [
+      'dist/team.js',
+      'dist/teamHost.js',
+      'dist/teamPanel.js',
+      'dist/teamEngine.js',
+      'dist/teamProcess.js',
+    ],
+  },
+  // CC-INT9: the process workers' words, read by the process workers' bundle
+  // alone (RLF-TEAMWORKERS): the Roles panel's bundle does not carry them.
+  {
+    block: 'TEAM_PROCESS_MODEL_TEXT',
+    sentinels: ['hostExternalNoSwitch', 'hostMuseNotFound'],
+    readers: ['dist/teamProcess.js'],
+  },
+  // D250: the team MCP server's instructions, read by the server's own bundle
+  // (RLF-TEAMFIT moved the server out of dist/teamHost.js).
+  {
+    block: 'TEAM_MCP_MODEL_TEXT',
+    sentinels: ['mcpInstructions'],
+    readers: ['dist/teamMcp.js'],
+  },
+  // M116 (D218): the team runner's playbook refusals, worded by the team
+  // service alone.
+  {
+    block: 'TEAM_PLAYBOOK_MODEL_TEXT',
+    sentinels: ['hostPlaybookBriefInvalid'],
+    readers: ['dist/teamHost.js'],
+  },
+  {
+    block: 'TEAM_HANDOFF_MODEL_TEXT',
+    sentinels: ['handoffDataOpen'],
+    // RLF-TEAMCORE: the stall handoff's three strings, split from
+    // TEAM_MODEL_TEXT so the window scheduler's bundle carries only them.
+    // D261: the team service words a refused task's handoff with them too.
+    readers: [
+      'dist/teamWindow.js',
+      'dist/teamEngine.js',
+      'dist/teamProcess.js',
+      'dist/teamHost.js',
+    ],
   },
   {
     block: 'TEAM_BOOTSTRAP_MODEL_TEXT',
@@ -1351,8 +1903,39 @@ const TEXT_BLOCKS = [
     sentinels: ['legalScanRestrictedMode', 'headerPolicyDescription'],
     readers: ['dist/modelApiBoundaries.js'],
   },
+  {
+    block: 'TOOLCHAINS_MODEL_TEXT',
+    sentinels: ['toolchainsContextLine', 'noToolchains'],
+    // The native toolchains tool (M110t TA) plugs into the backend's tool
+    // registry, instructions and dispatch, which the backend, its code-intel
+    // sidecar, its verify sidecar and its tool-run chunk each bundle.
+    readers: [
+      'dist/modelApi.js',
+      'dist/modelApiInstructions.js',
+      'dist/modelApiCodeIntel.js',
+      'dist/modelApiVerify.js',
+      'dist/modelApiToolRun.js',
+    ],
+  },
   // M96 workers are not wired into a shipped bundle yet: forbid their text everywhere.
-  { block: 'WORKER_MODEL_TEXT', sentinels: ['boundedExcerpt'], readers: [] },
+  // C-M96-3: the engine workers' prompt assembly loads with the team host.
+  {
+    block: 'WORKER_MODEL_TEXT',
+    sentinels: ['boundedExcerpt'],
+    readers: ['dist/teamEngine.js', 'dist/teamFileIo.js', 'dist/teamProcess.js'],
+  },
+  {
+    block: 'DEVICE_MODEL_TEXT',
+    sentinels: ['deviceTaskContext', 'deviceApprovalWait'],
+    readers: ['dist/devices.js'],
+  },
+  // RLF-DEVICES: the maker executors' loader words; only dist/devices.js
+  // (the loader) reads them, never the maker bundle itself.
+  {
+    block: 'MAKER_MODEL_TEXT',
+    sentinels: ['makerBundleUnavailable'],
+    readers: ['dist/devices.js'],
+  },
   {
     block: 'QUESTION_MODEL_TEXT',
     sentinels: ['deferredClarification'],
@@ -1366,6 +1949,22 @@ const TEXT_BLOCKS = [
     readers: ['dist/conversation.js', 'dist/runtimeQuestions.js'],
   },
   {
+    block: 'MAKER_HOST_MODEL_TEXT',
+    sentinels: ['deviceList', 'serialWrite', 'machineStop'],
+    readers: ['dist/makerHost.js'],
+  },
+  {
+    block: 'RUNTIME_MAKER_MODEL_TEXT',
+    sentinels: [
+      'runtimeMakerStatus',
+      'runtimeMakerSend',
+      'runtimeMakerStop',
+      'runtimeMakerPorts',
+      'runtimeMakerSerial',
+    ],
+    readers: ['dist/runtimeMaker.js'],
+  },
+  {
     block: 'CONVERSATION_MODEL_TEXT',
     sentinels: ['planBriefRequest', 'replyContextLead'],
     readers: [
@@ -1373,6 +1972,7 @@ const TEXT_BLOCKS = [
       SHARING_RUNTIME.output,
       // M124's prompt share preview reuses M118's share contract with it.
       CONNECTOR.output,
+      CONNECTOR_REMOTE.output,
       'dist/conversation.js',
       // CONVBUDGET: the session-transfer flows read the export redactions.
       'dist/conversationTransfer.js',
@@ -1386,13 +1986,21 @@ const TEXT_BLOCKS = [
   {
     block: 'TAB_MODEL_TEXT',
     sentinels: ['tabSystem', 'tabUserTemplate'],
-    readers: ['dist/tab.js'],
+    // M104 lane H: the language server sends the same Tab request.
+    readers: ['dist/tab.js', 'dist/lsp.js'],
   },
   {
     block: 'HOOK_MODEL_TEXT',
     sentinels: ['hookPromptRole', 'hookAgentRole', 'hookAnswer'],
     // Lane H's prompt and agent handlers run from the hook runtime (M91).
     readers: ['dist/hookRuntime.js'],
+  },
+  {
+    block: 'WATCHDOG_MODEL_TEXT',
+    sentinels: ['triageWho', 'triageDescription', 'triageHandBack'],
+    // M115w: only the watchdog bundle reads the triage charter, for the
+    // CLI's evidence verb and the agent's turn; the engine never carries it.
+    readers: ['dist/acpWatchdog.js'],
   },
   {
     block: 'LEGAL_EXPLANATION_MODEL_TEXT',
@@ -1406,12 +2014,25 @@ const TEXT_BLOCKS = [
     sentinels: ['compactionPrompt', 'goalUnfinishedExists', 'verifyAccessRefused'],
     // The verify chunk reads two skip/outcome keys of this block, so it
     // carries the block whole (one object is carried whole, D6).
+    // RLM95: productionMedia read only the media omission sentences, now
+    // MEDIA_MODEL_TEXT's own block below.
     readers: [
+      'dist/modelApiInstructions.js',
       BUNDLES.modelApi.output,
       'dist/mcpPool.js',
       'dist/modelApiMcp.js',
       'dist/modelApiVerify.js',
-      'dist/productionMedia.js',
+      // The byte-range execution reads the refusal and window keys of this
+      // block, so it carries the block whole (one object is carried whole, D6).
+      'dist/modelApiFileRange.js',
+      'dist/modelApiAcp.js',
+      // The file and shell tools' execution reads its refusal keys, so the
+      // tool-run chunk carries the block whole too.
+      'dist/modelApiToolRun.js',
+      // RLF-TEAMWORKERS3: a worker's `run_checks` (the bridge's lane O function)
+      // answers in this block's own sentences, so the process-worker bundle
+      // carries it whole (18.5 KiB).
+      'dist/teamProcess.js',
     ],
   },
   // The verify loop's own words (M68): the loop, its ledger and the
@@ -1421,6 +2042,14 @@ const TEXT_BLOCKS = [
     block: 'VERIFY_MODEL_TEXT',
     sentinels: ['verifyChecksHeading', 'verifyUncheckedCodeLoading'],
     readers: ['dist/modelApiVerify.js'],
+  },
+  // RLM95: media omission sentences, split out of MODEL_API_MODEL_TEXT.
+  // Both the Model API budget and the providers-bundle codecs read them,
+  // so neither bundle carries the other's whole block.
+  {
+    block: 'MEDIA_MODEL_TEXT',
+    sentinels: ['mediaLeftOut', 'imageLeftOut'],
+    readers: [BUNDLES.modelApi.output, BUNDLES.providers.output, 'dist/productionMedia.js'],
   },
   // The packing store's own words (M73): the placeholder, the recalled
   // pages and the background-note lead read through the lazy tools chunk.
@@ -1489,6 +2118,14 @@ const TEXT_BLOCKS = [
     sentinels: ['playbookReviewInstructions'],
     readers: ['dist/bundledSkills.js'],
   },
+  // C-M116-6: what a model reads when the playbook does not admit the
+  // subagent work it asked for. The window's lazy bundle words it for both
+  // backends; neither the conversation nor the Model API bundle carries it.
+  {
+    block: 'PLAYBOOK_REFUSAL_MODEL_TEXT',
+    sentinels: ['playbookWorkRefused', 'playbookWorkUnavailable'],
+    readers: ['dist/playbook.js'],
+  },
   {
     block: 'REVIEW_COMMENT_MODEL_TEXT',
     sentinels: ['reviewRemovedLine'],
@@ -1530,13 +2167,27 @@ const TEXT_BLOCKS = [
   {
     block: 'JUDGE_MODEL_TEXT',
     sentinels: ['judgeSystemInstruction', 'judgeStandaloneTurn'],
-    readers: ['dist/judge.js'],
+    readers: ['dist/judge.js', 'dist/judgeSources.js'],
+  },
+  {
+    block: 'JUDGE_PROVIDER_MODEL_TEXT',
+    sentinels: ['singleTokenInstruction'],
+    readers: ['dist/judgeSources.js'],
+  },
+  // M125 lanes M/C: the fast judge's harness notes. The backends read
+  // them through the shared application layer (the Model API backend
+  // through its lazy fast chunk); the runtime engine embeds both backends,
+  // so it carries the block too.
+  {
+    block: 'FAST_PATH_MODEL_TEXT',
+    sentinels: ['fastLoopRepeat', 'fastDoneBacked'],
+    readers: ['dist/modelApiFast.js', 'dist/museCode.js', 'dist/runtimeEngine.js'],
   },
   // M124: what another agent's model reads from the connector, `mcp` only.
   {
     block: 'CONNECTOR_MODEL_TEXT',
     sentinels: ['reasonNoFleetStore', 'reasonScheduleGrant'],
-    readers: [CONNECTOR.output],
+    readers: [CONNECTOR.output, CONNECTOR_REMOTE.output],
   },
 ].map((entry) => ({
   ...entry,
@@ -1608,7 +2259,25 @@ for (const { block, sentinels, readers, others } of TEXT_BLOCKS) {
 }
 // Every model text block beside MODEL_TEXT is guarded: a new one needs an
 // entry above (or is FILE_REFUSAL_MODEL_TEXT, pinned below).
-const guarded = new Set([...TEXT_BLOCKS.map(({ block }) => block), FILE_REFUSAL.block])
+// The Xcode host is packaged independently. Its generator carries the whole native
+// block; it must never ride into any JavaScript bundle shipped by this build.
+const nativeModelBlock = 'XCODE_MODEL_TEXT'
+const nativeReader = 'hosts/xcode/Scripts/nativeTables.ts'
+if (!readFileSync(nativeReader, 'utf8').includes(nativeModelBlock)) {
+  problems.push(`${nativeReader} no longer reads ${nativeModelBlock}`)
+}
+for (const key of blockKeys(nativeModelBlock)) {
+  for (const { output } of SHIPPED) {
+    if (new RegExp(`[{,]${key}:`).test(textOf(output))) {
+      problems.push(`${output} carries ${nativeModelBlock}, which only ${nativeReader} reads`)
+    }
+  }
+}
+const guarded = new Set([
+  ...TEXT_BLOCKS.map(({ block }) => block),
+  FILE_REFUSAL.block,
+  nativeModelBlock,
+])
 for (const [, block] of constantsSource.matchAll(/^export const (\w+_MODEL_TEXT) = \{/gm)) {
   if (!guarded.has(block)) {
     problems.push(
@@ -1693,6 +2362,31 @@ webviewMeta.outputs = Object.fromEntries(
   ]),
 )
 const eagerWebview = new Set(webviewStartupOutputs(webviewMeta))
+// M103 U: only makerEntry's lazy loader may be eager. Guard every UI helper,
+// including future files, rather than relying solely on the named entry list.
+for (const [file, output] of Object.entries(webviewMeta.outputs)) {
+  if (eagerWebview.has(file)) {
+    for (const source of Object.keys(output.inputs)) {
+      if (
+        source.replaceAll('\\', '/').startsWith('src/webview/maker/') ||
+        source.replaceAll('\\', '/').startsWith('src/core/maker/') ||
+        source.includes('maker-validation:') ||
+        source.replaceAll('\\', '/').endsWith('l10n/makerEnglish.ts')
+      )
+        problems.push(`Maker UI must stay deferred: ${source}`)
+    }
+  }
+}
+const makerPreviewMeta = JSON.parse(readFileSync('dist/meta/makerPreview.json', 'utf8'))
+for (const source of Object.keys(makerPreviewMeta.inputs)) {
+  if (
+    source.startsWith('src/core/') ||
+    source.startsWith('src/host/') ||
+    source.startsWith('src/shared/l10n/') ||
+    source.startsWith('node_modules/react')
+  )
+    problems.push(`Maker preview must stay portable and independent: ${source}`)
+}
 for (const file of eagerWebview) {
   const sources = Object.keys(webviewMeta.outputs[file].inputs)
   for (const source of sources) {
@@ -1717,6 +2411,44 @@ for (const file of Object.keys(RESOURCE_WEBVIEW_ENTRIES)) visitWebview(file)
 
 visitWebview('dist/webview/reportingPage.js')
 visitWebview('dist/webview/reportingDestinations.js')
+
+// M104 lane D: VS Code's graph never carries the portable bridges,
+// fallbacks or entries; the portable graph keeps its fallback and
+// presentation surfaces out of its startup closure.
+const portableOnlySources = new Set([
+  'src/webview/portable.tsx',
+  'src/webview/bridges/companion.ts',
+  'src/webview/bridges/companionUi.ts',
+  'src/webview/bridges/moduleLoader.ts',
+  'src/webview/bridges/native.ts',
+  'src/webview/bridges/select.ts',
+  'src/webview/whatsNew/portable.ts',
+])
+for (const [file, output] of Object.entries(webviewMeta.outputs)) {
+  for (const source of Object.keys(output.inputs)) {
+    if (
+      portableOnlySources.has(source) ||
+      source.startsWith('src/webview/fallbacks/') ||
+      source.startsWith('src/webview/presentation/')
+    )
+      problems.push(`VS Code's webview carries portable-only source ${source} in ${file}`)
+  }
+}
+const portableMeta = JSON.parse(readFileSync('dist/meta/portable.json', 'utf8'))
+const [portableStartupGroup] = portableWebviewBudgetGroups(portableMeta)
+for (const file of portableStartupGroup.outputs) {
+  const output = portableMeta.outputs[file]
+  if (output === undefined) continue
+  const sources = Object.keys(output.inputs ?? {})
+  for (const source of sources) {
+    const normal = source.replaceAll('\\', '/')
+    if (
+      normal.startsWith('src/webview/fallbacks/') ||
+      normal.startsWith('src/webview/presentation/')
+    )
+      problems.push(`Portable startup carries deferred surface ${normal} in ${file}`)
+  }
+}
 const deferredWebviewSources = [
   ...DEFERRED_WEBVIEW_SURFACES.map((surface) => `src/webview/components/${surface}.tsx`),
   ...ADDITIONAL_WEBVIEW_BUDGETS.flatMap(({ entries }) => entries),
@@ -1758,6 +2490,7 @@ for (const [page, entry] of [
   ['modelsWebview', 'dist/webview/models.js'],
   ['usageWebview', 'dist/webview/usage.js'],
   ['whatsNewPage', 'dist/webview/whatsNew.js'],
+  ['judgeSetupWebview', 'dist/webview/judgeSetup.js'],
 ]) {
   const meta = JSON.parse(readFileSync(`dist/meta/${page}.json`, 'utf8'))
   const reachable = new Set()
@@ -1826,6 +2559,7 @@ const nodeMetafiles = readdirSync('dist/meta')
         'webview.json',
         'whatsNewPage.json',
         'referencePage.json',
+        'makerPreview.json',
         'modelsWebview.json',
         'usageWebview.json',
         'voiceCompanionWebview.json',
@@ -1833,6 +2567,11 @@ const nodeMetafiles = readdirSync('dist/meta')
         'resourceHistory.json',
         'reportingPageWebview.json',
         'reportingDestinationsWebview.json',
+        'judgeSetupWebview.json',
+        'developerOptionsWebview.json',
+        // M104 lane D: the portable browser graph bundles its own parser,
+        // as every webview graph above does.
+        'portable.json',
       ].includes(name),
   )
   .map((name) => `dist/meta/${name}`)
@@ -1840,16 +2579,28 @@ nodeMetafiles.push(
   'dist/meta-acp/acp.json',
   'dist/meta-acp/acpQuestions.json',
   'dist/meta-acp/runtimeQuestions.json',
+  'dist/meta-acp/node.json',
 )
 // INT0170: classic zod stays out of the Node bundles that read zod/mini from
 // dist/validation.js. CONSENT017's paidConsent.ts imported 'zod', and
 // dist/extension.js carried 444 KiB of it with its `navigator` sniff
 // (extension.ts -> host/paid/paidHost.ts -> core/paid/paidConsent.ts).
 // dist/structuredSchema.js shares zod/v4/core by design; the ACP engine
-// carries the ACP SDK's classic zod (englishZodLocales trims its locales).
+// carries the ACP SDK's classic zod (englishZodLocales trims its locales),
+// and so does the external orchestrator's bundle (D250): it is the ACP
+// client of an outside agent, loads on the first external pick only, and
+// its wire schemas are the SDK's own.
 const CLASSIC_ZOD_CARRIERS = new Set([
   'dist/meta/structuredSchema.json',
   'dist/meta/runtimeEngine.json',
+  // RLF-TEAMWORKERS: the external-agent workers' ACP client (the same SDK
+  // the ACP engine carries) imports classic zod; it loads only on the first
+  // external task.
+  'dist/meta/teamProcess.json',
+  'dist/meta/externalOrchestrator.json',
+  // RLM98P2: JSON Schema conversion loads only on explicit MCP tool listing;
+  // its entry re-exports toJSONSchema from zod/v4/core by design.
+  'dist/meta/validationSchema.json',
 ])
 /** A zod module other than zod/mini's own; zod/mini's core comes from validation.js. */
 function isClassicZod(input) {
@@ -1953,6 +2704,35 @@ for (const { output, metafile } of SHIPPED) {
     }
   }
 }
+// The file tools' edit helpers ride the chunk that runs the file tools,
+// never the boundary activation loads: that chunk carries them, and the
+// byte-range execution, loaded only from it, reads them there with no copy
+// of its own.
+const metafileFor = (output) => `dist/meta/${path.basename(output, '.js')}.json`
+if (
+  !inputsOf({ output: TOOL_EDIT_OWNER, metafile: metafileFor(TOOL_EDIT_OWNER) }).has(
+    TOOL_EDIT_SOURCE,
+  )
+)
+  problems.push(`${TOOL_EDIT_OWNER} no longer carries ${TOOL_EDIT_SOURCE}`)
+if (boundaryInputs.has(TOOL_EDIT_SOURCE))
+  problems.push(`${boundaryOutput} carries ${TOOL_EDIT_SOURCE}, which activation never runs`)
+for (const reader of TOOL_EDIT_READERS) {
+  const bundle = { output: reader, metafile: metafileFor(reader) }
+  const details = Object.entries(metafileOf(bundle).outputs).find(
+    ([file]) => file.replaceAll('\\', '/') === reader,
+  )?.[1]
+  if (
+    !details?.imports.some(
+      ({ path: imported }) => imported === `./${path.basename(TOOL_EDIT_OWNER)}`,
+    )
+  )
+    problems.push(`${reader} no longer reads ${TOOL_EDIT_SOURCE} from ${TOOL_EDIT_OWNER}`)
+  if (inputsOf(bundle).has(TOOL_EDIT_SOURCE))
+    problems.push(
+      `${reader} carries its own copy of ${TOOL_EDIT_SOURCE}, read from ${TOOL_EDIT_OWNER}`,
+    )
+}
 
 if (
   inputsOf({ output: 'dist/modelsPanel.js', metafile: 'dist/meta/modelsPanel.json' }).has(
@@ -1983,13 +2763,7 @@ const crossBundle = siblingExportProblems(
 // (scripts/lib/bundleExports.mjs holds the two lists and the reasons).
 for (const failure of crossBundleFailures(crossBundle, CROSS_BUNDLE_TARGETS, COMPUTED_LOADS))
   problems.push(`dist: ${failure}`)
-if (problems.length > 0) {
-  console.error(`bundle split: ${String(problems.length)} problem(s); see PLAN.md D6 and M57`)
-  for (const problem of problems) {
-    console.error(`  ${problem}`)
-  }
-  process.exit(1)
-}
+if (problems.length > 0) await reportProblemsAndExit()
 const BYTES_PER_KIB = 1024
 const carried = [...activation]
   .filter(([input]) => input.startsWith(`${MODEL_API_DIR}/`))
@@ -2047,6 +2821,7 @@ console.log('ok   webview: optional surfaces and highlighting load only in guard
 console.log(
   `ok   ${CONVERSATION_GIT.output}: carries the Git adapter and the window's ${String(GIT_ONLY.length - 2)} git and pull request files; activation keeps its checked loader`,
 )
+console.log(`ok   ${JUDGE.output}: B/D/CS/G load only on an explicit judge action`)
 for (const bundle of DEFERRED) console.log(`ok   ${bundle.output}: loads only on its first action`)
 for (const bundle of ON_FIRST_USE) {
   console.log(`ok   ${bundle.output}: loads only on ${bundle.use}, never at activation`)

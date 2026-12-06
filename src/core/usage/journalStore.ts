@@ -37,7 +37,9 @@ import {
   type UsageRecord,
   type UsageLimitSnapshot,
 } from '../../shared/usageJournal'
-import { createUsageRecord, usageLocalDay, type UsageRecordContext } from './journalRecord'
+import type { EpochMs } from '../../shared/epochMs'
+import { tryCreateUsageRecord, usageLocalDay, type UsageRecordContext } from './journalRecord'
+import { acquireJournalLock } from './journalLock'
 import type { Usage } from '../backends/modelapi/schemas'
 import { emptyUsageMeasurements, type UsageAggregateRow } from './aggregate'
 import { Usd } from '../../shared/usd'
@@ -136,6 +138,8 @@ function rollupRowSchemaWith<C extends typeof usageCostSchema | typeof usageLega
     durationMs: z.optional(usageAmountSchema),
     firstTokenMs: z.optional(usageAmountSchema),
     packedAvoided: z.optional(usageCountSchema),
+    definitionTokens: z.optional(usageCountSchema),
+    rulesTokens: z.optional(usageCountSchema),
     retries: usageCountSchema,
     rateLimited: usageCountSchema,
     latencyHistogram: histogramSchema,
@@ -282,9 +286,14 @@ export interface UsageJournalRead {
 export interface UsageJournalOptions {
   readonly writerId: string
   readonly isEnabled: () => boolean
-  readonly now: () => number
-  /** A fixed diagnostic code, never error text, paths or record content. */
-  readonly onWriteError: (code: 'usageWriteFailed') => void
+  readonly now: () => EpochMs
+  /**
+  A fixed diagnostic code, never error text, paths or record content. The
+  failure travels with it; the log names it through usageFailureForLog.
+  */
+  readonly onWriteError: (code: 'usageWriteFailed', error: unknown) => void
+  /** Waits between lock attempts; absent, real timers wait. */
+  readonly sleep?: (ms: number) => Promise<void>
 }
 function isNewer(value: unknown): boolean {
   const version = versionSchema.safeParse(value)
@@ -333,6 +342,8 @@ export function toAggregateRow(row: UsageRollupRow): UsageAggregateRow {
       ...(row.durationMs !== undefined && { durationMs: row.durationMs }),
       ...(row.firstTokenMs !== undefined && { firstTokenMs: row.firstTokenMs }),
       ...(row.packedAvoided !== undefined && { packedAvoided: row.packedAvoided }),
+      ...(row.definitionTokens !== undefined && { definitionTokens: row.definitionTokens }),
+      ...(row.rulesTokens !== undefined && { rulesTokens: row.rulesTokens }),
     },
   }
 }
@@ -377,6 +388,7 @@ export function rollupUsageRecords(records: readonly UsageRecord[]): UsageRollup
       'cacheWrite',
       'cacheWrite5m',
       'cacheWrite1h',
+      'cacheWrite12h',
       'output',
       'reasoning',
     ] as const) {
@@ -410,6 +422,8 @@ export function rollupUsageRecords(records: readonly UsageRecord[]): UsageRollup
     row.durationMs = sum(row.durationMs, record.durationMs)
     row.firstTokenMs = sum(row.firstTokenMs, record.firstTokenMs)
     row.packedAvoided = sum(row.packedAvoided, record.packedAvoided)
+    row.definitionTokens = sum(row.definitionTokens, record.definitionTokens)
+    row.rulesTokens = sum(row.rulesTokens, record.rulesTokens)
     row.retries += record.retries ?? 0
     row.rateLimited += record.rateLimited === true ? 1 : 0
     if (record.durationMs !== undefined) {
@@ -454,11 +468,11 @@ export class UsageJournalStore {
   ) {
     usageIdSchema.parse(options.writerId)
   }
-  private logWriteError(): void {
+  private report(error: unknown): void {
     if (writeDiagnosticState.hasLogged) return
     writeDiagnosticState.hasLogged = true
     try {
-      this.options.onWriteError('usageWriteFailed')
+      this.options.onWriteError('usageWriteFailed', error)
     } catch {
       /* Diagnostics cannot fail a model call. */
     }
@@ -467,9 +481,9 @@ export class UsageJournalStore {
     try {
       await previous
       if (this.options.isEnabled()) await this.fs.append(file, line)
-    } catch {
+    } catch (error) {
       // Diagnostics cannot fail a model call: the once-only write error stands in.
-      this.logWriteError()
+      this.report(error)
     }
   }
   private async readFile(file: string): Promise<FileCache> {
@@ -659,27 +673,32 @@ export class UsageJournalStore {
         inexactRecords,
     }
   }
-  /** Keeps normalisation, settlement and validation inside the non-failing tap. */
+  /** A record that fails validation is reported as data; the tap never throws into a model call. */
   public noteUsage(usage: Partial<Usage> | undefined, context: UsageRecordContext): void {
-    try {
-      if (!this.options.isEnabled()) return
-      this.append(createUsageRecord(usage, context))
-    } catch {
-      // Diagnostics cannot fail a model call: the once-only write error stands in.
-      this.logWriteError()
+    if (!this.options.isEnabled()) return
+    const built = tryCreateUsageRecord(usage, context)
+    if ('cause' in built) {
+      this.report(built.cause)
+      return
     }
+    this.append(built.record)
   }
   /** Fire-and-forget at the model boundary. flush() is for shutdown/tests. */
   public append(input: unknown): void {
+    if (!this.options.isEnabled()) return
+    const parsed = usageJournalEntrySchema.safeParse(input)
+    if (!parsed.success) {
+      this.report(parsed.error)
+      return
+    }
+    const entry = parsed.data
     try {
-      if (!this.options.isEnabled()) return
-      const entry = usageJournalEntrySchema.parse(input)
       const file = `${DAYS_ROOT}/${entry.day}/${this.options.writerId}.jsonl`
       const line = `${JSON.stringify(entry)}\n`
       this.queue = this.write(this.queue, file, line)
-    } catch {
+    } catch (error) {
       // Diagnostics cannot fail a model call: the once-only write error stands in.
-      this.logWriteError()
+      this.report(error)
     }
   }
   public async flush(): Promise<void> {
@@ -691,7 +710,12 @@ export class UsageJournalStore {
     // bytes gathered across generations; retry once, including a raced parse.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const lock = await this.fs.acquireLock(LOCK_FILE, USAGE_ROLLUP_LOCK_STALE_MS)
+        const lock = await acquireJournalLock(
+          this.fs,
+          LOCK_FILE,
+          USAGE_ROLLUP_LOCK_STALE_MS,
+          this.options.sleep,
+        )
         if (lock === undefined) throw new Error('usageLocked')
         try {
           const snapshot = await this.readSnapshot()
@@ -726,7 +750,12 @@ export class UsageJournalStore {
   public async retain(historyDays: number | null = null): Promise<boolean> {
     if (historyDays !== null) z.int().check(z.gte(USAGE_HISTORY_DAY_MIN)).parse(historyDays)
     await this.flush()
-    const lock = await this.fs.acquireLock(LOCK_FILE, USAGE_ROLLUP_LOCK_STALE_MS)
+    const lock = await acquireJournalLock(
+      this.fs,
+      LOCK_FILE,
+      USAGE_ROLLUP_LOCK_STALE_MS,
+      this.options.sleep,
+    )
     if (lock === undefined) return false
     try {
       const stored = await this.readRollups()
@@ -806,7 +835,12 @@ export class UsageJournalStore {
   /** The service owns count-and-confirm; this method has no path argument. */
   public async reset(): Promise<void> {
     await this.flush()
-    const lock = await this.fs.acquireLock(LOCK_FILE, USAGE_ROLLUP_LOCK_STALE_MS)
+    const lock = await acquireJournalLock(
+      this.fs,
+      LOCK_FILE,
+      USAGE_ROLLUP_LOCK_STALE_MS,
+      this.options.sleep,
+    )
     if (lock === undefined) throw new Error('usageLocked')
     try {
       if (!(await lock.isHeld())) throw new Error('usageLockLost')

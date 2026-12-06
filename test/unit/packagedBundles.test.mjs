@@ -25,10 +25,10 @@ import { removeFolder } from './helpers/temporaryFolders'
 // 27–42 s. The copy still stands on the real packed product; only the
 // build moved out of the hook's deadline.
 const PRODUCTION_SETUP_TIMEOUT_MS = 60_000
-// Six runs of the registry command over that build, four of them complete:
-// each reads every source that can load a file and inventories the VSIX
-// (3.2 s a run on the Kubuntu rig).
-const REGISTRY_COMMAND_RUNS_TIMEOUT_MS = 180_000
+// Seven runs of the registry command over that build, five of them
+// complete: each reads every source that can load a file and inventories
+// the VSIX (3.2 s a run on the Kubuntu rig, 24 s on the Windows rig).
+const REGISTRY_COMMAND_RUNS_TIMEOUT_MS = 210_000
 // Removing the complete build copy after the run deletes thousands of
 // files; on a loaded machine that alone passes the 10 s hook default
 // with every case green, so the removal carries its own named budget.
@@ -166,7 +166,24 @@ beforeAll(async () => {
     ...[...acp].filter((file) => isChunk(file)),
     ...registryAcp,
   ])
+  // The node's bundles load each other and the shared chunks by file name;
+  // the container image and the installer lay out exactly the files that
+  // closure names, or the node cannot start (RLF-NODESERVE).
+  const nodeRuntime = reachableChunks(
+    outputs,
+    new Set(['dist/node.js', 'dist/nodeServe.js', 'dist/nodeAuth.js']),
+  )
+  const containerFiles = new Set(
+    JSON.parse(readFileSync(path.join(root, 'deploy/container/policy.json'), 'utf8')).runtimeFiles,
+  )
+  const installFiles = new Set(
+    readFileSync(path.join(root, 'deploy/install/layout.sh'), 'utf8')
+      .matchAll(/package\/(dist\/[A-Za-z]+\.js)/gu)
+      .map((match) => match[1]),
+  )
   fixture.missing = {
+    nodeContainer: absent(nodeRuntime, containerFiles),
+    nodeInstall: absent(nodeRuntime, installFiles),
     VSIX: absent(reachableChunks(outputs, vscodeRoots), vsix),
     ACP: absent(reachableChunks(outputs, acpRoots), acp),
     registryVsix: absent(registryVsix, vsix),
@@ -196,6 +213,12 @@ beforeAll(() => {
   const committed = readFileSync(registry, 'utf8')
   command.committed = committed.replaceAll('\r\n', '\n')
   command.current = registryCommand(script, '--check')
+  // The VSIX carrying a bundle only the agent loads: the agent's media
+  // port allowlisted back into .vscodeignore (cc-vsixsize).
+  const ignore = path.join(folder, '.vscodeignore')
+  writeFileSync(ignore, `${readFileSync(ignore, 'utf8')}!dist/runtimeMedia.js\n`)
+  command.agentOnly = registryCommand(script, '--check')
+  cpSync(path.join(root, '.vscodeignore'), ignore)
   // A row edited by hand: the file no longer says what the build gives.
   writeFileSync(
     registry,
@@ -238,6 +261,10 @@ it('ships every reachable production chunk in the VSIX and ACP package', () => {
   expect(fixture.missing).toMatchObject({ VSIX: [], ACP: [] })
 })
 
+it('lays every file the node bundles load into the container image and the installed node', () => {
+  expect(fixture.missing).toMatchObject({ nodeContainer: [], nodeInstall: [] })
+})
+
 it('ships every registry bundle in the packages that load it (RVMODELAPIDIETB P2)', () => {
   expect(fixture.missing).toMatchObject({ registryVsix: [], registryAcp: [] })
 })
@@ -258,6 +285,13 @@ it('fails the registry command on a stale file and names the row', () => {
   expect(command.stale.output).toContain(`lazy registry: ${REGISTRY} row modelApiTools.js says`)
   expect(command.stale.output).toContain("symbol: 'ModelApiSession.elsewhere'")
   expect(command.stale.output).toContain("symbol: 'ModelApiSession.toolAssist'")
+})
+
+it('fails the registry command when the VSIX carries a bundle only the agent loads', () => {
+  expect(command.agentOnly.status, command.agentOnly.output).toBe(1)
+  expect(command.agentOnly.output).toContain(
+    'lazy registry: the VSIX carries runtimeMedia.js, which only the agent loads',
+  )
 })
 
 it('writes the registry the repository commits', () => {

@@ -143,7 +143,7 @@ const relativeGlob = text.check(
       !value.split(/[\\/]/).includes('..'),
   ),
 )
-export const scheduleGrantRuleSchema = z.discriminatedUnion('kind', [
+const scheduleGrantRuleSchema = z.discriminatedUnion('kind', [
   z.strictObject({ id: identifier, kind: z.literal('command'), prefix: text }),
   z.strictObject({ id: identifier, kind: z.literal('tool'), name: text }),
   z.strictObject({
@@ -157,7 +157,7 @@ export type ScheduleGrantRule = z.infer<typeof scheduleGrantRuleSchema>
 
 // M113 owns execution and destination verification. Future cloud/SMS kinds
 // remain typed as unavailable capabilities, with no production sender here.
-export const scheduleReportDestinationSchema = z.discriminatedUnion('kind', [
+const scheduleReportDestinationSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     id: identifier,
     kind: z.literal('save'),
@@ -245,7 +245,7 @@ export const schedulePaidConsentSchema = z
     runId: z.optional(runId),
   })
   .check(z.refine((consent) => consent.runId === undefined || consent.scope === 'once'))
-export const scheduleCreatorSchema = z.discriminatedUnion('kind', [
+const scheduleCreatorSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('user') }),
   z.strictObject({
     kind: z.literal('agent'),
@@ -364,7 +364,7 @@ export const scheduleGrantAuditSchema = z.strictObject({
 })
 
 // M113 Q's application-level settlement, not a provider wire response.
-export const scheduleReportOutcomeSchema = z.discriminatedUnion('status', [
+const scheduleReportOutcomeSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('delivered'), attempts: z.int().check(z.gte(0)) }),
   z.strictObject({
     status: z.literal('deferred'),
@@ -400,6 +400,7 @@ export const scheduleFireRecordSchema = z.strictObject({
   report: z.optional(scheduleReportResultsSchema),
 })
 export type ScheduleFireRecord = z.infer<typeof scheduleFireRecordSchema>
+export type ScheduleReportResults = z.infer<typeof scheduleReportResultsSchema>
 
 export function noScheduleCost(): ScheduleFireRecord['cost'] {
   return scheduleFireRecordSchema.shape.cost.parse({
@@ -409,21 +410,40 @@ export function noScheduleCost(): ScheduleFireRecord['cost'] {
   })
 }
 
+/**
+One call's stop (D121, RLF-NOLIMITS): no attempt count, deadline or other
+bound of ours ends a store wait — the call runs until it settles or this
+signal aborts, and an abort throws the signal's reason. A call without one
+waits on its owner's bound stop only.
+*/
+export interface ScheduleCallOptions {
+  readonly signal?: AbortSignal
+}
+
+/** Either stop ends the wait: the owner's bound one, the call's one, or neither. */
+export function eitherSignal(
+  first: AbortSignal | undefined,
+  second: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (first === undefined) return second
+  return second === undefined ? first : AbortSignal.any([first, second])
+}
+
 export interface ScheduleStoreV2 {
   /** In-process edits retire authority before their durable write awaits. */
   authorityGeneration?(workspaceKey: string, scheduleId: string): number
   /** New ids start at revision zero and are never reused after removal. */
-  create(schedule: ScheduleV2): Promise<void>
-  list(workspaceKey: string): Promise<readonly ScheduleV2[]>
+  create(schedule: ScheduleV2, options?: ScheduleCallOptions): Promise<void>
+  list(workspaceKey: string, options?: ScheduleCallOptions): Promise<readonly ScheduleV2[]>
   /** Atomic compare-and-swap against schedule.revision; success increments it.
   False means missing or stale. Re-read and merge intent before retrying;
   never replay a stale authority snapshot against a fresh revision. */
-  update(schedule: ScheduleV2): Promise<boolean>
-  remove(workspaceKey: string, scheduleId: string): Promise<boolean>
+  update(schedule: ScheduleV2, options?: ScheduleCallOptions): Promise<boolean>
+  remove(workspaceKey: string, scheduleId: string, options?: ScheduleCallOptions): Promise<boolean>
   /** Atomic, durable, never rolled back after a crash or refusal. */
-  claim(runId: string): Promise<boolean>
-  record(fire: ScheduleFireRecord): Promise<void>
-  fires(workspaceKey: string): Promise<readonly ScheduleFireRecord[]>
+  claim(runId: string, options?: ScheduleCallOptions): Promise<boolean>
+  record(fire: ScheduleFireRecord, options?: ScheduleCallOptions): Promise<void>
+  fires(workspaceKey: string, options?: ScheduleCallOptions): Promise<readonly ScheduleFireRecord[]>
 }
 /** Complete, run-scoped final settlement, parsed with scheduleFireRecordSchema. */
 export type ScheduleDeliveryResult = ScheduleFireRecord
@@ -561,14 +581,14 @@ export function scheduleViewV2Of(schedule: ScheduleV2): z.infer<typeof scheduleV
   const { migration: _migration, paidConsent: _paidConsent, ...view } = schedule
   return scheduleViewV2Schema.parse(view)
 }
-export const scheduleTimelineEntrySchema = z.strictObject({
+const scheduleTimelineEntrySchema = z.strictObject({
   scheduleId: identifier,
   atMs: timestamp,
   target: scheduleTargetSchema,
   collisionIds: z.array(identifier),
   creator: scheduleCreatorSchema,
 })
-export const scheduleTimelineRangeSchema = z.union(
+const scheduleTimelineRangeSchema = z.union(
   SCHEDULE_TIMELINE_HOURS.map((hours) => z.literal(hours)),
 )
 
@@ -660,7 +680,11 @@ export const scheduleRequestSchema = z.discriminatedUnion('method', [
     range: scheduleHistoryRangeSchema,
   }),
   z.strictObject({
-    method: z.enum(['schedules/backgroundStatus', 'schedules/backgroundRemove']),
+    method: z.enum([
+      'schedules/backgroundStatus',
+      'schedules/backgroundRemove',
+      'schedules/backgroundMaintain',
+    ]),
   }),
 ])
 export type ScheduleRequest = z.infer<typeof scheduleRequestSchema>

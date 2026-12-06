@@ -5,7 +5,7 @@ import { webviewKey } from '../../shared/keybindings'
 import { type KeyboardEvent, useState } from 'react'
 import { UI_TEXT } from '../../shared/constants'
 import { plural } from '../../shared/l10n/text'
-import { BoardIcon, HistoryIcon, NewConversationIcon } from './icons'
+import { BoardIcon, HistoryIcon, ListsIcon, NewConversationIcon, StarIcon } from './icons'
 
 export interface HeaderProps {
   readonly title: string
@@ -16,6 +16,8 @@ export interface HeaderProps {
   readonly onOpenHistory?: (() => void) | undefined
   /** The session board (M77); undefined while the shell is connecting. */
   readonly onOpenBoard?: (() => void) | undefined
+  /** The session lists (M127); undefined while the shell is connecting. */
+  readonly onOpenSessionLists?: (() => void) | undefined
   /** Present once a session exists: the title becomes editable. */
   readonly onRename?: ((name: string) => void) | undefined
   /** The agents pill (M14): shown once a subagent exists in this conversation. */
@@ -33,6 +35,11 @@ export interface HeaderProps {
   readonly onOpenSideChat?: (() => void) | undefined
   /** M118: opens the lazy share dialog; the host supplies the current session. */
   readonly onShare?: (() => void) | undefined
+  /** M88: the open conversation's bookmark; the star shows with the toggle. */
+  readonly isBookmarked?: boolean
+  readonly onToggleBookmark?: (() => void) | undefined
+  /** M108 X: the host's localized Developer mode badge text while unlocked. */
+  readonly developerBadge?: string | null
 }
 
 /** The pill's words: the agents, the running background tasks, the team tasks, or each (M14, M46, M96). */
@@ -109,6 +116,7 @@ export function Header({
   onNewConversation,
   onOpenHistory,
   onOpenBoard,
+  onOpenSessionLists,
   onRename,
   agentCount = 0,
   runningAgentCount = 0,
@@ -118,6 +126,9 @@ export function Header({
   onOpenAgents,
   onOpenSideChat,
   onShare,
+  isBookmarked = false,
+  onToggleBookmark,
+  developerBadge = null,
 }: HeaderProps) {
   const isPillShown = agentCount > 0 || runningTaskCount > 0 || teamTaskCount > 0
   const isAnyRunning = runningAgentCount > 0 || runningTaskCount > 0 || runningTeamTaskCount > 0
@@ -145,6 +156,11 @@ export function Header({
         )}
         {isFocusView ? <span className="badge">{UI_TEXT.focusViewBadge}</span> : null}
         {isSideChat ? <span className="badge">{UI_TEXT.sideChatTitle}</span> : null}
+        {developerBadge === null ? null : (
+          <span className="badge" role="status">
+            {developerBadge}
+          </span>
+        )}
         {onOpenSideChat === undefined ? null : (
           <button type="button" className="agents-pill" onClick={onOpenSideChat}>
             {UI_TEXT.openSideChat}
@@ -159,6 +175,18 @@ export function Header({
             {pillLabel(agentCount, runningTaskCount, teamTaskCount)}
           </button>
         ) : null}
+        {onToggleBookmark === undefined ? null : (
+          <button
+            type="button"
+            className="icon-button"
+            title={UI_TEXT.bookmarkCurrentTitle}
+            aria-label={UI_TEXT.bookmarkCurrentTitle}
+            aria-pressed={isBookmarked}
+            onClick={onToggleBookmark}
+          >
+            <StarIcon filled={isBookmarked} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-button"
@@ -187,6 +215,19 @@ export function Header({
           onClick={onOpenBoard}
         >
           <BoardIcon />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          title={UI_TEXT.sessionListsTitle}
+          aria-label={UI_TEXT.sessionListsTitle}
+          disabled={onOpenSessionLists === undefined}
+          onMouseDown={(event) => {
+            event.preventDefault()
+          }}
+          onClick={onOpenSessionLists}
+        >
+          <ListsIcon />
         </button>
         <button
           type="button"

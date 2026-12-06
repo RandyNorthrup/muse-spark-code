@@ -99,13 +99,17 @@ export function formatPercent(percent: number, maximumFractionDigits = 0): strin
 // Decimal sizes, as Intl's byte units are named (kB, MB).
 const BYTES_PER_KILOBYTE = 1000
 const BYTES_PER_MEGABYTE = BYTES_PER_KILOBYTE * BYTES_PER_KILOBYTE
+const BYTES_PER_GIGABYTE = BYTES_PER_MEGABYTE * BYTES_PER_KILOBYTE
 const SIZE_FRACTION_DIGITS = 1
 
-/** A size as the language writes one, in the largest unit below it: 512 byte / 48.2 kB / 5.2 MB. */
+/** A size as the language writes one, in the largest unit below it: 512 byte / 48.2 kB / 5.2 MB / 5.2 GB. */
 export function formatBytes(bytes: number): string {
   let unit = 'byte'
   let value = bytes
-  if (bytes >= BYTES_PER_MEGABYTE) {
+  if (bytes >= BYTES_PER_GIGABYTE) {
+    unit = 'gigabyte'
+    value = bytes / BYTES_PER_GIGABYTE
+  } else if (bytes >= BYTES_PER_MEGABYTE) {
     unit = 'megabyte'
     value = bytes / BYTES_PER_MEGABYTE
   } else if (bytes >= BYTES_PER_KILOBYTE) {
@@ -122,13 +126,27 @@ export function formatBytes(bytes: number): string {
 
 export type DurationUnit = 'second' | 'minute' | 'hour' | 'day'
 
-/** A localized duration or byte count in narrow units. */
-export function formatUnit(value: number, unit: DurationUnit | 'byte'): string {
+/** A localized amount in one unit, using the locale's short unit label. */
+export function formatUnit(
+  value: number,
+  unit: DurationUnit | 'celsius' | 'meter-per-minute' | 'byte',
+): string {
   return numberFormat(`unit:${unit}`, {
     style: 'unit',
     unit,
     unitDisplay: 'narrow',
   }).format(value)
+}
+
+const MS_PER_SECOND = 1000
+const SECONDS_PER_MINUTE = 60
+
+/** "45s", "1m 30s", in the display language's narrow units. */
+export function formatDurationMs(durationMs: number): string {
+  const totalSeconds = Math.round(durationMs / MS_PER_SECOND)
+  const minutes = Math.floor(totalSeconds / SECONDS_PER_MINUTE)
+  const seconds = formatUnit(totalSeconds % SECONDS_PER_MINUTE, 'second')
+  return minutes === 0 ? seconds : `${formatUnit(minutes, 'minute')} ${seconds}`
 }
 
 /** "5 min. ago", "yesterday": a signed amount of time relative to now. */
@@ -139,6 +157,30 @@ export function formatRelativeTime(value: number, unit: Intl.RelativeTimeFormatU
 /** A calendar date in the display language. */
 export function formatDate(epochMs: number): string {
   return current.dates.format(epochMs)
+}
+
+/**
+A provider's announced day for a person (a shutdown or reroute date). A
+`YYYY-MM-DD` calendar day renders as that day in every timezone (a bare
+UTC-midnight parse would read as the day before west of Greenwich);
+anything else parses as an instant; an unparseable value reads as it
+came, never blank.
+*/
+export function formatProviderDate(value: string): string {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (day !== null) {
+    // A match always carries its three groups; an out-of-range day fails
+    // the round trip below and reads as it came.
+    const year = Number(day[1])
+    const month = Number(day[2])
+    const date = Number(day[3])
+    const at = new Date(year, month - 1, date)
+    return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === date
+      ? formatDate(at.getTime())
+      : value
+  }
+  const at = Date.parse(value)
+  return Number.isFinite(at) ? formatDate(at) : value
 }
 
 /** A local calendar date and time in the installed language. */
@@ -251,6 +293,7 @@ export function backendLabel(kind: BackendKind): string {
   const labels: Readonly<Record<BackendKind, string>> = {
     museCode: UI_TEXT.backendMuseCode,
     modelApi: UI_TEXT.backendModelApi,
+    external: UI_TEXT.backendExternal,
   }
   return labels[kind]
 }

@@ -9,7 +9,6 @@ import {
   THINKING_OFF_EFFORT,
   EXEC_DEFAULT_MODE,
   EXEC_DEFAULT_OUTPUT,
-  MODEL_API_MAX_OUTPUT_TOKENS,
   EXEC_MODES,
   EXEC_OUTPUTS,
   EXEC_PROMPT_MAX_BYTES,
@@ -25,6 +24,7 @@ import {
   UI_TEXT,
 } from '../../shared/constants'
 import { fill, formatNumber, plural } from '../../shared/l10n/text'
+import { listModelsRemedy, unknownProviderModelText } from '../../core/unknownModel'
 import { modelRef } from '../../host/backend/providerPolicyEntry'
 const { isProviderId, parseModelRef } = modelRef
 import type { ServeOptions } from '../cliArgs'
@@ -34,10 +34,11 @@ import type { PaidUseRequest } from '../../shared/paid'
 
 /** No remaining run budget in the ledger's units: headless compaction needs some. */
 const NO_REMAINING_UNITS = 0n
+import { teamExecAdmission } from '../../acp/teamAdmission'
 
 export type ExecMode = 'plan' | 'acceptEdits'
 export type ExecOutput = 'text' | 'json' | 'jsonl'
-export type ExecPaidFeature = 'imageGeneration' | 'autoCompaction'
+export type ExecPaidFeature = 'imageGeneration' | 'autoCompaction' | 'voice'
 export type PromptSource =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'file'; readonly path: string }
@@ -57,6 +58,10 @@ export interface ExecOptions {
   */
   readonly provider: string | undefined
   readonly model: string | undefined
+  /** M96b: explicit opt-in to bounded, in-process headless engine teams. */
+  readonly team: boolean
+  /** D261: a refused team task moves to its role's next candidate (`--team` only). */
+  readonly refusalFallback: boolean
   /**
   The requested tier, or `none` for Thinking off (lane REASONSHAPESR2:
   the terminal agent can be told to send none; the record decides what
@@ -75,10 +80,14 @@ export interface ExecOptions {
   readonly maxRequests: number | undefined
   /** TOOLCAP: raise the per-tool-result byte guard for this run only. */
   readonly maxToolOutputBytes: number | undefined
+  /** 4-H4: MCP definition-token defer threshold for this run; 0 never defers. */
+  readonly mcpDeferTokens: number | undefined
+  readonly mcpAlwaysLoad: readonly string[] | undefined
   /**
-  Optional lowering limit for the run's output cap (round 5): absent is
-  the policy cap; present never exceeds it (larger values are refused at
-  parsing). Carried into the request's output limit and its reservation.
+  Optional output cap for the run (round 5): absent is the model policy's
+  maximum; a present value above it refuses where the model is known,
+  naming that maximum. Carried into the request's output limit and its
+  reservation.
   */
   readonly maxOutputTokens?: number | undefined
   /** No deadline of ours without `--timeout`: the run ends with the turn, the person, or the provider. */
@@ -87,6 +96,8 @@ export interface ExecOptions {
   readonly failOnDenial: boolean
   readonly ephemeral: boolean
   readonly keyFromStdin: boolean
+  /** C-M95-SUB: the Muse Code subscription pays for this run. Model API only. */
+  readonly subscription: boolean
   /** Local unattended vault grants only; CI's stdin-key lane remains vault-free. */
   readonly vault: boolean
   readonly museBinary: string
@@ -98,12 +109,16 @@ export interface ExecOptions {
 const BOOLEAN_OPTIONS = new Set([
   'allow-contributor-models',
   'fast',
+  'team',
+  'refusal-fallback',
   'image-generation',
+  'muse-voice',
   'auto-compaction',
   'no-auto-compaction',
   'fail-on-denial',
   'ephemeral',
   'key-stdin',
+  'subscription',
   'vault',
   'verbose',
   'trust-workspace',
@@ -124,6 +139,7 @@ const STRING_OPTIONS = new Set([
   'max-budget-usd',
   'max-requests',
   'max-tool-output-bytes',
+  'mcp-defer-tokens',
   'max-output-tokens',
   'timeout',
   'muse-binary',
@@ -131,6 +147,8 @@ const STRING_OPTIONS = new Set([
   'provider',
   'account',
 ])
+/** The options that may repeat; each value is a string. */
+const REPEATED_OPTIONS = new Set(['untrusted-file', 'mcp-always-load'])
 const DECIMAL_BUDGET = /^[0-9]+(?:\.[0-9]{1,6})?$/
 const INTEGER = /^[0-9]+$/
 
@@ -203,12 +221,12 @@ export function parseExec(
   | { readonly ok: false; readonly reason: string } {
   for (const [name, value] of Object.entries(values)) {
     const isKnown =
-      BOOLEAN_OPTIONS.has(name) || STRING_OPTIONS.has(name) || name === 'untrusted-file'
+      BOOLEAN_OPTIONS.has(name) || STRING_OPTIONS.has(name) || REPEATED_OPTIONS.has(name)
     const isValid =
       value === undefined ||
       (BOOLEAN_OPTIONS.has(name) && typeof value === 'boolean') ||
       (STRING_OPTIONS.has(name) && typeof value === 'string') ||
-      (name === 'untrusted-file' &&
+      (REPEATED_OPTIONS.has(name) &&
         Array.isArray(value) &&
         value.every((item: unknown) => typeof item === 'string'))
     if (!isKnown || !isValid)
@@ -283,24 +301,20 @@ export function parseExec(
           TOOL_RESULT_MIN_BYTES,
           Number.MAX_SAFE_INTEGER,
         )
-  // An absent flag keeps the policy cap; a present one only lowers it. The
-  // parse-time ceiling is the absolute cap every policy cap sits at or
-  // below; a larger value is refused here with its own sentence. The floor
-  // stays 1 here: the selected model's own provider minimum applies later,
-  // at admission and at the send (a configured provider's minimum with its
+  // An absent flag keeps the policy cap; a present one rides to the run's
+  // output cap, where the selected model's own maximum is the only ceiling
+  // (D121): a value above it refuses there with the sentence naming that
+  // maximum, so a Meta run takes up to its model's documented maximum and
+  // a configured provider's lower maximum still binds. The floor stays 1
+  // here: the selected model's own provider minimum applies later, at
+  // admission and at the send (a configured provider's minimum with its
   // sentence, Meta's 16 through its own path), so a provider that permits
   // fewer than 16 output tokens can be capped at 1 through 15.
   const rawMaxOutput = values['max-output-tokens']
   const maxOutputTokens =
-    rawMaxOutput === undefined
-      ? undefined
-      : integer(rawMaxOutput, MODEL_API_MAX_OUTPUT_TOKENS, 1, Number.MAX_SAFE_INTEGER)
+    rawMaxOutput === undefined ? undefined : integer(rawMaxOutput, 0, 1, Number.MAX_SAFE_INTEGER)
   if (rawMaxOutput !== undefined && maxOutputTokens === undefined)
     return invalid(fill(UI_TEXT.execLimitInvalid, { flag: '--max-output-tokens' }))
-  if (maxOutputTokens !== undefined && maxOutputTokens > MODEL_API_MAX_OUTPUT_TOKENS)
-    return invalid(
-      fill(UI_TEXT.execOutputCapExceeded, { cap: String(MODEL_API_MAX_OUTPUT_TOKENS) }),
-    )
   const budgetUsd = budgetUnits(values['max-budget-usd'])
   // TOOLCAP: a present-but-below-floor guard is refused with its translated
   // sentence (the same words capRefusalReason renders where the window is
@@ -318,6 +332,21 @@ export function parseExec(
       fill(UI_TEXT.toolResultCapBelowFloor, { floor: formatNumber(TOOL_RESULT_MIN_BYTES) }),
     )
   if (maxToolOutputBytes === undefined) return invalid(UI_TEXT.execNumberInvalid)
+  // 4-H4: absent keeps the setting default; 0 never defers (D121).
+  const mcpDeferTokens = integer(
+    values['mcp-defer-tokens'],
+    SETTING_DEFAULTS.modelApiMcpDeferTokens,
+    0,
+    Number.MAX_SAFE_INTEGER,
+  )
+  if (mcpDeferTokens === undefined)
+    return invalid(fill(UI_TEXT.execLimitInvalid, { flag: '--mcp-defer-tokens' }))
+  const alwaysLoadValues = values['mcp-always-load']
+  const mcpAlwaysLoad = Array.isArray(alwaysLoadValues)
+    ? alwaysLoadValues.filter((name: unknown): name is string => typeof name === 'string')
+    : []
+  if (mcpAlwaysLoad.some((name) => name.trim() === ''))
+    return invalid(fill(UI_TEXT.execServerNameEmpty, { flag: '--mcp-always-load' }))
   if (timeout === undefined && values['timeout'] !== undefined)
     return invalid(fill(UI_TEXT.execLimitInvalid, { flag: '--timeout' }))
   if (maxRequests === undefined && values['max-requests'] !== undefined)
@@ -338,13 +367,18 @@ export function parseExec(
       .map((key) => `--${key}`)
       .join(', ')
   const modelApiOnly = given([
+    'team',
     'max-budget-usd',
     'max-requests',
     'max-tool-output-bytes',
+    'mcp-defer-tokens',
+    'mcp-always-load',
     'max-output-tokens',
     'ephemeral',
     'key-stdin',
+    'subscription',
     'image-generation',
+    'muse-voice',
     'auto-compaction',
     'output-schema',
     'output-schema-outside',
@@ -354,8 +388,12 @@ export function parseExec(
   const museCodeOnly = given(['muse-binary', 'shell-sandbox'])
   if (backend === 'modelApi' && museCodeOnly !== '')
     return invalid(fill(UI_TEXT.execMuseCodeOnly, { options: museCodeOnly }))
+  if (values['key-stdin'] === true && values['subscription'] === true)
+    return invalid(UI_TEXT.execSubscriptionStdin)
   if (mode !== 'acceptEdits' && values['image-generation'] === true)
     return invalid(UI_TEXT.execPaidNeedsEdits)
+  if (mode !== 'acceptEdits' && values['muse-voice'] === true)
+    return invalid(UI_TEXT.execVoiceNeedsEdits)
   const files = values['untrusted-file']
   const untrustedFiles = Array.isArray(files)
     ? files.filter((file: unknown): file is string => typeof file === 'string')
@@ -369,9 +407,11 @@ export function parseExec(
   if (typeof promptFile === 'string' && promptFile !== '')
     prompt = { kind: 'file', path: promptFile }
   else if (positionals[0] === '-') prompt = { kind: 'stdin' }
-  else if (positionals[0] !== undefined && positionals[0] !== '')
+  else if (positionals[0] === undefined || positionals[0] === '') {
+    return invalid(UI_TEXT.execPromptMissing)
+  } else {
     prompt = { kind: 'text', text: positionals[0] }
-  else return invalid(UI_TEXT.execPromptMissing)
+  }
   if (prompt.kind === 'stdin' && values['key-stdin'] === true)
     return invalid(UI_TEXT.execStdinTwice)
   if (prompt.kind === 'text' && Buffer.byteLength(prompt.text) > EXEC_PROMPT_MAX_BYTES)
@@ -387,8 +427,19 @@ export function parseExec(
   }
   const rawModel = stringValue('model')
   const model = qualifyProviderModel(provider, rawModel)
-  if (rawModel !== undefined && model === undefined) {
-    return invalid(UI_TEXT.execUnknownModel)
+  if (provider !== undefined && rawModel !== undefined && model === undefined) {
+    // --model names no model on --provider: unparsable, or naming another
+    // provider. The sentence names both, and the command listing the entry.
+    return invalid(unknownProviderModelText(rawModel, provider, listModelsRemedy()))
+  }
+  // Team admission follows the prompt, provider and hard-budget checks.
+  // D227: no availability switch stands before it; the two-model rule at
+  // run start refuses a team run without a second runnable model.
+  if (values['team'] === true) {
+    const admission = teamExecAdmission({ mode, backend })
+    if (!admission.ok) return invalid(admission.reason)
+  } else if (values['refusal-fallback'] === true) {
+    return invalid(UI_TEXT.execRefusalFallbackNeedsTeam)
   }
   return {
     ok: true,
@@ -396,6 +447,8 @@ export function parseExec(
       ...(typeof values['account'] === 'string' && { account: values['account'] }),
       ...(values['account-pool'] === true && { accountPool: true }),
       backend,
+      team: values['team'] === true,
+      refusalFallback: values['refusal-fallback'] === true,
       cwd: stringValue('cwd'),
       prompt,
       untrustedFiles,
@@ -411,15 +464,19 @@ export function parseExec(
       budgetUsd,
       maxRequests: backend === 'modelApi' ? maxRequests : undefined,
       maxToolOutputBytes: backend === 'modelApi' ? maxToolOutputBytes : undefined,
+      mcpDeferTokens: backend === 'modelApi' ? mcpDeferTokens : undefined,
+      mcpAlwaysLoad: backend === 'modelApi' ? mcpAlwaysLoad : undefined,
       ...(backend === 'modelApi' && maxOutputTokens !== undefined && { maxOutputTokens }),
       timeoutMs: timeout === undefined ? undefined : timeout * MILLISECONDS_PER_SECOND,
       paidFeatures: [
         ...(values['image-generation'] === true ? (['imageGeneration'] as const) : []),
+        ...(values['muse-voice'] === true ? (['voice'] as const) : []),
         ...(values['auto-compaction'] === true ? (['autoCompaction'] as const) : []),
       ],
       failOnDenial: values['fail-on-denial'] === true,
       ephemeral: values['ephemeral'] === true,
       keyFromStdin: values['key-stdin'] === true,
+      subscription: values['subscription'] === true,
       vault: values['vault'] === true,
       museBinary: stringValue('muse-binary') ?? SETTING_DEFAULTS.museBinaryPath,
       shellSandbox,
@@ -434,7 +491,9 @@ export function parseExec(
 /**
 Headless paid-use admission for one feature: nobody can be asked, so
 image generation needs its flag, acceptEdits and an affordable hard run
-budget, and automatic compaction needs its flag and any remaining run
+budget; batch transcription (voice) needs its flag and acceptEdits, and
+its exact bounded cost is admitted against the run ledger at reserve;
+and automatic compaction needs its flag and any remaining run
 budget (no `--max-budget-usd` means no ledger, so no compaction). Pure,
 so the run and its tests decide identically.
 */
@@ -447,14 +506,18 @@ export function isHeadlessPaidUseAllowed(
 ): boolean {
   if (requiresAsking || isAborted) return false
   const remaining = Usd.from(remainingUsd).units(EXEC_USD_DECIMALS)
-  const isAdmitted =
-    request.feature === 'autoCompaction'
-      ? options.paidFeatures.includes('autoCompaction') && remaining > NO_REMAINING_UNITS
+  const isVoiceOrImageAdmitted =
+    request.feature === 'voice'
+      ? options.paidFeatures.includes('voice') &&
+        options.mode === 'acceptEdits' &&
+        remaining > NO_REMAINING_UNITS
       : request.feature === 'imageGeneration' &&
         options.paidFeatures.includes('imageGeneration') &&
         options.mode === 'acceptEdits' &&
         remaining >= Usd.from(PAID_PRICES_USD.imageGeneration).units(EXEC_USD_DECIMALS)
-  return isAdmitted
+  return request.feature === 'autoCompaction'
+    ? options.paidFeatures.includes('autoCompaction') && remaining > NO_REMAINING_UNITS
+    : isVoiceOrImageAdmitted
 }
 
 export function serveOptionsFor(options: ExecOptions): ServeOptions {
@@ -469,5 +532,8 @@ export function serveOptionsFor(options: ExecOptions): ServeOptions {
     isVerbose: options.isVerbose,
     autoCompaction: options.autoCompaction,
     maxToolOutputBytes: options.maxToolOutputBytes,
+    mcpDeferTokens: options.mcpDeferTokens,
+    mcpAlwaysLoad: options.mcpAlwaysLoad,
+    ...(options.subscription && { subscription: true }),
   }
 }

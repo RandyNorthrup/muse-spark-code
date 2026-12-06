@@ -5,7 +5,11 @@
 // and `blocked` carries the questions that need the user.
 
 import * as z from 'zod/mini'
-import { parseReviewFindings, type ReviewFinding } from '../../../shared/reviewFindings'
+import {
+  parseReviewFindings,
+  reviewFindingSchema,
+  type ReviewFinding,
+} from '../../../shared/reviewFindings'
 import { WORKER_UNSTRUCTURED_SUMMARY_MAX_CHARS } from '../../../shared/constants'
 import { WORKER_REPORT_FENCE, WORKER_REVIEW_FENCE } from './workerTypes'
 
@@ -21,6 +25,7 @@ const reportSchema = z
     sources: z.optional(z.array(z.string())),
     questions: z.optional(z.array(z.string().check(z.refine(hasVisibleText)))),
     next: z.optional(z.string()),
+    findings: z.optional(z.array(reviewFindingSchema)),
   })
   .check(z.refine((report) => report.status !== 'blocked' || (report.questions?.length ?? 0) > 0))
 
@@ -51,6 +56,11 @@ const STOP_OUTCOMES: ReadonlyMap<string, 'capped' | 'refused' | 'cancelled'> = n
   ['refusal', 'refused'],
   ['cancelled', 'cancelled'],
 ])
+
+/** D261: the worker's turn ended on the provider's `refusal` stop. */
+export function isRefusedReport(outcome: WorkerReportOutcome): boolean {
+  return !outcome.ok && outcome.status === 'refused'
+}
 
 /** Only a completed turn may substantiate a structured report. Unknown stops fail closed. */
 export function reportForStop(text: string, stopReason: string): WorkerReportOutcome {

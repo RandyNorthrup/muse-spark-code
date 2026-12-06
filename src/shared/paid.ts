@@ -45,6 +45,8 @@ export const paidQuoteSchema = /* @__PURE__ */ (() =>
   z.object({
     id: z.string().check(z.minLength(1)),
     feature: z.literal('webSearch'),
+    payerKind: z.optional(z.enum(['payAsYouGo', 'museCodePlan'])),
+    modelTokenBilling: z.optional(z.string()),
     conversationId: z.optional(z.string()),
     maxCalls: z.optional(z.int().check(z.positive())),
     provider: z.string().check(z.minLength(1)),
@@ -61,6 +63,8 @@ export function freezePaidQuote(quote: PaidQuote): PaidQuote {
 export function isSamePaidQuote(left: PaidQuote, right: PaidQuote): boolean {
   return (
     left.id === right.id &&
+    left.payerKind === right.payerKind &&
+    left.modelTokenBilling === right.modelTokenBilling &&
     left.provider === right.provider &&
     left.model === right.model &&
     left.modelRevision === right.modelRevision &&
@@ -142,12 +146,18 @@ export interface SubagentUsage {
   readonly cachedTokens: number
   readonly cacheWriteTokens?: number | undefined
   readonly cacheWriteTokens1h?: number | undefined
+  readonly cacheWriteTokens12h?: number | undefined
   /** A resolved provider receipt; legacy Meta observers keep their existing fields. */
   readonly costUsd?: UsdAmount | undefined
 }
 
 /** One key-billed team task the popup names (M96 lane A, PLAN.md D75). */
 export interface TeamWorkerConfirmation {
+  readonly rates?: {
+    readonly input: number
+    readonly output: number
+    readonly cachedInput?: number
+  }
   /** Missing means Meta; other key-billed providers use the unknown-price path. */
   readonly provider?: string
   /** The adapter's tariff identity; changing it asks again even for the same model. */
@@ -259,9 +269,19 @@ export type PaidUseRequest =
       readonly modelId: string
       readonly dailyBudgetUsd: UsdAmount
     }
-  | { readonly feature: 'judge'; readonly modelId: string; readonly dailyBudgetUsd: UsdAmount }
+  | {
+      readonly feature: 'judge'
+      readonly modelId: string
+      readonly dailyBudgetUsd: UsdAmount
+      readonly embedding?: { readonly worstCaseUsd: UsdAmount }
+      /** An experimental SystemOne judge route: its per-request ceiling and recipient. */
+      readonly systemOne?: { readonly worstCaseUsd: UsdAmount; readonly recipient: string }
+    }
   | {
       readonly feature: 'webSearch'
+      /** A subscription search response also bills its model tokens to the pasted key. */
+      readonly paidModelId?: string | undefined
+      readonly payerKind?: 'payAsYouGo' | 'museCodePlan' | undefined
       readonly priceUsd: UsdAmount
       readonly quote?: PaidQuote
       readonly quoteNotice?: PaidQuoteNotice
@@ -324,6 +344,8 @@ export type PaidUseRequest =
       readonly feature: 'tab'
       readonly modelId: string
       readonly budgetUsd: UsdAmount
+      /** A bring-your-own model's provider card (M95c part 7), quoted instead of Meta's tiers. */
+      readonly byo?: TabByoQuote | undefined
     }
   | {
       /** M91 prompt/agent hook handlers (D70): one paid model call per hook run. */
@@ -335,6 +357,24 @@ export type PaidUseRequest =
       readonly modelId: string
       readonly dailyBudgetUsd?: UsdAmount | undefined
     }
+
+/**
+What D48's Tab question quotes for a bring-your-own model (M95c part 7):
+the provider, and its per-token rates (USD) on a priced card; a plan or
+local model bills nothing per token.
+*/
+export interface TabByoQuote {
+  readonly provider: string
+  readonly kind: 'priced' | 'plan' | 'local'
+  readonly rates?:
+    | {
+        readonly input: number
+        readonly cached: number
+        readonly output: number
+        readonly request: number
+      }
+    | undefined
+}
 
 export { paidFeatureName, usablePaidFeatures } from './paidBoundary'
 
@@ -379,6 +419,8 @@ function tokenRatesByTier(): string {
   return [
     `${MODEL_API_PRICED_MODELS.standard.join(', ')}: ${tokenRatePrice('standard')}`,
     `${MODEL_API_PRICED_MODELS.contributor.join(', ')}: ${tokenRatePrice('contributor')}`,
+    `${MODEL_API_PRICED_MODELS.wonder.join(', ')}: ${tokenRatePrice('wonder')}`,
+    `${MODEL_API_PRICED_MODELS.ember.join(', ')}: ${tokenRatePrice('ember')}`,
   ].join('\n')
 }
 

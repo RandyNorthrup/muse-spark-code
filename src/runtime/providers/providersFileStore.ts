@@ -44,9 +44,17 @@ refuse here instead of throwing a raw schema error from the store later. */
 function storedProviderOf(key: string, value: unknown): AccountProvider | undefined {
   const entry = providerOf(value)
   if (entry?.id !== key) return undefined
-  return entry.accounts !== undefined && !accountPoolSchema.safeParse(entry.accounts).success
-    ? undefined
-    : entry
+  if (
+    key === 'meta' &&
+    (entry.policyProvider !== 'meta' ||
+      entry.product !== 'model-api' ||
+      entry.auth !== 'apiKey' ||
+      entry.origin !== new URL(MODEL_API_BASE_URL).origin)
+  )
+    return undefined
+  return entry.accounts === undefined || accountPoolSchema.safeParse(entry.accounts).success
+    ? entry
+    : undefined
 }
 
 /** The built-in entry: every field is already pinned in-repo (the key names
@@ -98,22 +106,29 @@ export class FileAccountsMetadata implements AccountsMetadataPort {
     if (raw === undefined) return { exists: true, envelope, providers: {} }
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
       throw new AccountStoreError('invalidProvidersFile')
-    const providers: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(raw)) providers[key] = value
+    const providers: Record<string, unknown> = Object.fromEntries(Object.entries(raw))
     return { exists: true, envelope, providers }
   }
 
   public read(provider: string): Promise<AccountProvider | undefined> {
-    if (!accountIdSchema.safeParse(provider).success) return Promise.resolve(undefined)
+    return Promise.resolve(this.readNow(provider))
+  }
+
+  /** Configured provider ids (placement reads pins across all of them). */
+  public listProviders(): readonly string[] {
+    return Object.keys(this.load().providers)
+  }
+
+  public readNow(provider: string): AccountProvider | undefined {
+    if (!accountIdSchema.safeParse(provider).success) return undefined
     const loaded = this.load()
     const value = loaded.providers[provider]
     // The built-in Meta entry serves a missing file only: once the user has
     // a file, an absent row is unconfigured and a malformed row refuses.
-    if (value === undefined)
-      return Promise.resolve(loaded.exists ? undefined : builtInProvider(provider))
+    if (value === undefined) return loaded.exists ? undefined : builtInProvider(provider)
     const entry = storedProviderOf(provider, value)
     if (entry === undefined) throw new AccountStoreError('invalidProvidersFile')
-    return Promise.resolve(entry)
+    return entry
   }
 
   public writeAccounts(provider: string, accounts: readonly Account[]): Promise<void> {

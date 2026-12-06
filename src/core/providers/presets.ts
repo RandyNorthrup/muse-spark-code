@@ -10,7 +10,7 @@
 // capture is recorded (`wireCapture`, AGENTS.md rule 13); the captures are
 // in `docs/certification/m95-captures.md`. Pure data plus pure helpers.
 
-import { PROVIDER_RETRY_HTTP_STATUS, ZAI_KEY_PATTERN } from '../../shared/constants'
+import { HTTP_STATUS, PROVIDER_RETRY_HTTP_STATUS, ZAI_KEY_PATTERN } from '../../shared/constants'
 import { fill, UI_TEXT } from '../../shared/l10n/text'
 import {
   PROVIDER_RETRY_LIMITS,
@@ -86,7 +86,13 @@ export type KeyProbeOutcome =
       /** The listed ids, where the check read a models list (F85). */
       readonly modelIds?: readonly string[] | undefined
     }
-  | { readonly ok: false; readonly paid: boolean; readonly reason: string }
+  | {
+      readonly ok: false
+      readonly paid: boolean
+      readonly reason: string
+      /** The HTTP status the provider answered with, where it answered at all. */
+      readonly status?: number | undefined
+    }
 
 /** The same free-check contract for panel and CLI; callbacks own pinned I/O. */
 export async function runProviderKeyTest(
@@ -109,6 +115,18 @@ export async function runProviderKeyTest(
 
 /** Where a scan reads models, windows and prices. */
 export type ListPriceSource = 'list' | 'catalogue' | 'user' | 'none-local'
+
+/**
+What a provider's own API offers about spend (PROVSPEND, 2026-10-12; shapes
+from the providers' documented report APIs, UNVERIFIED against a live
+account until the lead's capture): `none` (no account spend endpoint found:
+Gemini, Groq, Mistral, Together, Fireworks, Hugging Face, Z.ai, xAI, Azure
+and every local/custom server), `key-usage` (the inference key reads its
+own usage: OpenRouter `GET /api/v1/key`), `balance` (the inference key
+reads a balance: DeepSeek `GET /user/balance`), `admin-report` (a separate
+admin key reads organisation reports: Anthropic, OpenAI).
+*/
+export type ProviderSpendCapability = 'none' | 'key-usage' | 'balance' | 'admin-report'
 
 export interface ModelsListSpec {
   readonly path: string
@@ -347,8 +365,12 @@ export interface ProviderPreset {
   readonly keyShape: KeyShape
   /** Where the key comes from, beside the key field (never a key's characters). */
   readonly keyHint: string
+  /** One honest sentence about what the provider keeps, shown where the key is entered. */
+  readonly privacyNote?: string | undefined
   readonly keyTest: KeyTest
   readonly modelsList: ModelsListSpec
+  /** What the provider's own API offers about spend (one capability per preset). */
+  readonly spend: ProviderSpendCapability
   readonly quirks: Partial<FormatQuirks>
   /**
   Doc-cited per-model reasoning facts the pinned catalogue snapshot
@@ -460,6 +482,7 @@ export function customQuirksFor(
 const OPENAI_PRESET: ProviderPreset = {
   id: 'openai',
   label: 'OpenAI',
+  spend: 'admin-report',
   get description() {
     return UI_TEXT.providerText.descriptions.openai
   },
@@ -477,8 +500,12 @@ const OPENAI_PRESET: ProviderPreset = {
   keyTest: { kind: 'models-list' },
   modelsList: { path: '/v1/models', priceSource: 'catalogue' },
   quirks: {
-    // OpenAI's documented retryable envelope error, past the format's statuses.
-    retry: { ...RETRY_TABLES.responses, errorKinds: ['server_error'] },
+    // OpenAI's documented retryable envelope errors, past the format's
+    // statuses: `server_error` (OPENAI-G20), and the 503 overload code
+    // `server_is_overloaded` (D228; developers.openai.com/api/docs/guides/
+    // error-codes, read 2026-10-23: "The requested model is temporarily
+    // overloaded ... wait ... before retrying").
+    retry: { ...RETRY_TABLES.responses, errorKinds: ['server_error', 'server_is_overloaded'] },
     // OpenAI's constrained decoding takes strict tool schemas.
     supportsStrictTools: true,
     // Lane RETRYLIMITS review: OpenAI's API docs name no count ("limit
@@ -496,6 +523,7 @@ const OPENAI_PRESET: ProviderPreset = {
 const AZURE_PRESET: ProviderPreset = {
   id: 'azure',
   label: 'Azure OpenAI',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.azure
   },
@@ -528,6 +556,8 @@ const AZURE_PRESET: ProviderPreset = {
 const XAI_PRESET: ProviderPreset = {
   id: 'xai',
   label: 'xAI',
+  // Per-request cost rides the response; xAI documents no billing endpoint.
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.xai
   },
@@ -552,32 +582,36 @@ const XAI_PRESET: ProviderPreset = {
     // a 1 s base doubling per try, with no documented maximum wait.
     retryLimits: { maxRetries: 4, baseMs: 1000 },
   },
-  // grok-4.5 takes `xhigh` (requests with it are treated as `high`) though
-  // the pinned catalogue lists only low/medium/high (lane REASONSHAPESR2,
-  // XAI-G01: `docs.x.ai/developers/model-capabilities/text/reasoning`,
-  // read 2026-10-13). The live list wins where it speaks; XAI-LIST
-  // settles the dated catalogue against it.
-  reasoningFacts: [
-    {
-      modelId: 'grok-4.5',
-      docUrl: 'https://docs.x.ai/developers/model-capabilities/text/reasoning',
-      readOn: '2026-10-13',
-      fields: {
-        reasoning: {
-          effortLevels: {
-            state: 'yes',
-            value: ['low', 'medium', 'high', 'xhigh'],
-          },
+  // The reasoning page documents low/medium/high/`xhigh` for grok-4.5
+  // through grok-4.7 with a `high` default, and that `xhigh` on 4.5 is
+  // treated as `high` (lane REASONSHAPESR2, XAI-G01:
+  // `docs.x.ai/developers/model-capabilities/text/reasoning`, read
+  // 2026-10-22). The pinned catalogue carries the levels; the facts
+  // repeat them as the dated backstop and carry the default the
+  // catalogue lacks, so a switched model selects `high` instead of the
+  // last level. The live list wins where it speaks; XAI-LIST settles
+  // the dated catalogue against it.
+  reasoningFacts: ['grok-4.5', 'grok-4.6', 'grok-4.7'].map((modelId): PresetReasoningFacts => ({
+    modelId,
+    docUrl: 'https://docs.x.ai/developers/model-capabilities/text/reasoning',
+    readOn: '2026-10-22',
+    fields: {
+      reasoning: {
+        effortLevels: {
+          state: 'yes',
+          value: ['low', 'medium', 'high', 'xhigh'],
         },
+        defaultEffort: 'high',
       },
     },
-  ],
+  })),
   wireCapture: true,
 }
 
 const ANTHROPIC_PRESET: ProviderPreset = {
   id: 'anthropic',
   label: 'Anthropic',
+  spend: 'admin-report',
   get description() {
     return UI_TEXT.providerText.descriptions.anthropic
   },
@@ -601,10 +635,12 @@ const ANTHROPIC_PRESET: ProviderPreset = {
   // 2026-10-13; GAPANTH-G02): the four models below answer 400 to
   // `thinking: {type: "disabled"}` (Sonnet 5.5 takes `between_tools`
   // instead), while Opus 5 and Haiku 5.5 take `disabled` at high effort
-  // or below. The pinned catalogue carries no toggle for these rows, so
-  // without the facts Thinking off would send nothing and thinking
-  // would stay on, billed. Re-check on each catalogue sync; the live
-  // list wins where it speaks.
+  // or below. The Models API reports both toggles per model since
+  // 2026-10-15 (`capabilities.thinking.types.disabled`,
+  // `between_tools`; the live list wins where it speaks), but the
+  // pinned catalogue carries no toggle for these rows, so without the
+  // facts file-based entries would send nothing for Thinking off and
+  // thinking would stay on, billed. Re-check on each catalogue sync.
   reasoningFacts: [
     {
       modelId: 'claude-opus-5',
@@ -702,6 +738,7 @@ const ANTHROPIC_PRESET: ProviderPreset = {
 const GEMINI_PRESET: ProviderPreset = {
   id: 'gemini',
   label: 'Google Gemini',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.gemini
   },
@@ -716,6 +753,9 @@ const GEMINI_PRESET: ProviderPreset = {
   get keyHint() {
     return fill(UI_TEXT.providerText.hints.site, { site: 'AI Studio' })
   },
+  get privacyNote() {
+    return UI_TEXT.providerText.privacyNotes.geminiStore
+  },
   keyTest: { kind: 'models-list' },
   modelsList: { path: '/v1beta/models', windowField: 'inputTokenLimit', priceSource: 'catalogue' },
   quirks: {},
@@ -725,6 +765,7 @@ const GEMINI_PRESET: ProviderPreset = {
 const OPENROUTER_PRESET: ProviderPreset = {
   id: 'openrouter',
   label: 'OpenRouter',
+  spend: 'key-usage',
   get description() {
     return UI_TEXT.providerText.descriptions.openrouter
   },
@@ -768,6 +809,7 @@ const OPENROUTER_PRESET: ProviderPreset = {
 const GROQ_PRESET: ProviderPreset = {
   id: 'groq',
   label: 'Groq',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.groq
   },
@@ -785,7 +827,10 @@ const GROQ_PRESET: ProviderPreset = {
   modelsList: { path: '/openai/v1/models', windowField: 'context_window', priceSource: 'list' },
   quirks: {
     outputCapParam: 'max_completion_tokens',
-    cachedUsageFields: [],
+    // Groq reports `cached_tokens` in usage (console.groq.com/docs/
+    // prompt-caching, read 2026-10-12); the chat codec reads the
+    // OpenAI-compatible `prompt_tokens_details.cached_tokens` path.
+    cachedUsageFields: ['prompt_tokens_details.cached_tokens'],
     // `reasoning_format` (`console.groq.com/docs/reasoning`, read
     // 2026-10-12): `parsed` keeps reasoning in its dedicated field, which
     // tool calling and JSON mode require. Never beside `include_reasoning`.
@@ -797,6 +842,7 @@ const GROQ_PRESET: ProviderPreset = {
 const DEEPSEEK_PRESET: ProviderPreset = {
   id: 'deepseek',
   label: 'DeepSeek',
+  spend: 'balance',
   get description() {
     return UI_TEXT.providerText.descriptions.deepseek
   },
@@ -837,15 +883,13 @@ const DEEPSEEK_PRESET: ProviderPreset = {
   // for the DeepSeek models; the pinned catalogue lists only
   // `[low, high, max]`. Until it carries the fact, the record takes
   // the documented names here (deepseek-flash VERIFIED as named by
-  // DS-XHIGH/DS-ULTRA; the other three UNVERIFIED until captured).
-  // Re-check on each catalogue sync; prefer the catalogue the moment
-  // it carries the fact.
-  reasoningFacts: [
-    'deepseek-flash',
-    'deepseek-v4-flash',
-    'deepseek-v4-pro',
-    'deepseek-v4-flash-vision-exp',
-  ].map((modelId): PresetReasoningFacts => ({
+  // DS-XHIGH/DS-ULTRA; deepseek-v4-pro UNVERIFIED until captured).
+  // `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` are retired
+  // (api-docs.deepseek.com, read 2026-10-22: served by
+  // DeepSeek-V4.1-Flash-1017 under the Flash price), so they carry no
+  // facts. Re-check on each catalogue sync; prefer the catalogue the
+  // moment it carries the fact.
+  reasoningFacts: ['deepseek-flash', 'deepseek-v4-pro'].map((modelId): PresetReasoningFacts => ({
     modelId,
     docUrl: 'https://api-docs.deepseek.com/guides/thinking_mode',
     readOn: '2026-10-13',
@@ -864,6 +908,7 @@ const DEEPSEEK_PRESET: ProviderPreset = {
 const MISTRAL_PRESET: ProviderPreset = {
   id: 'mistral',
   label: 'Mistral',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.mistral
   },
@@ -894,8 +939,71 @@ export interface PlanKeyPreset extends ProviderPreset {
   readonly limitsUrl: string
 }
 
+/** MiniMax M Plan (platform.minimax.io/docs/m-plan/faq, 2026-10-11). */
+const MINIMAX_PLAN_PRESET: PlanKeyPreset = {
+  id: 'minimax-plan',
+  label: 'MiniMax',
+  get description() {
+    return UI_TEXT.providerText.descriptions.minimaxPlan
+  },
+  category: 'cloud',
+  format: 'chat',
+  // OpenAI-compatible at `/v1`; the Subscription Key works in third-party
+  // tools. The usage page, not the list, states the limits.
+  origin: { kind: 'fixed', origin: 'https://api.minimax.io' },
+  auth: 'apiKey',
+  authHeader: 'bearer',
+  // The plan FAQ points key management at the console's plan page.
+  keyPage: 'https://platform.minimax.io/console/plan',
+  docsUrl: 'https://platform.minimax.io/docs/m-plan/faq',
+  keyShape: { kind: 'any', minLength: 16 },
+  get keyHint() {
+    return fill(UI_TEXT.providerText.hints.site, { site: 'platform.minimax.io' })
+  },
+  keyTest: { kind: 'models-list' },
+  modelsList: { path: '/v1/models', priceSource: 'catalogue' },
+  spend: 'none',
+  quirks: {},
+  // No capture yet: defined but unlisted (rule 13).
+  wireCapture: false,
+  pricing: { kind: 'plan' },
+  limitsUrl: 'https://platform.minimax.io/console/usage',
+}
+
+/** Alibaba Model Studio Coding Plan (alibabacloud.com/help/en/model-studio, 2026-10-11). */
+const ALIBABA_PLAN_PRESET: PlanKeyPreset = {
+  id: 'alibaba-plan',
+  label: 'Alibaba',
+  get description() {
+    return UI_TEXT.providerText.descriptions.alibabaPlan
+  },
+  category: 'cloud',
+  format: 'chat',
+  // The Coding Plan's OpenAI base with its dedicated key; 6,000 requests
+  // per 5 hours, no token view. Host-only: `/v1` lives in the paths below,
+  // or the pin rejects every request and the URLs double to `/v1/v1/…`.
+  origin: { kind: 'fixed', origin: 'https://coding-intl.dashscope.aliyuncs.com' },
+  auth: 'apiKey',
+  authHeader: 'bearer',
+  keyPage: 'https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/coding-plan',
+  keyShape: { kind: 'any', minLength: 16 },
+  get keyHint() {
+    return fill(UI_TEXT.providerText.hints.site, { site: 'modelstudio.console.alibabacloud.com' })
+  },
+  keyTest: { kind: 'models-list' },
+  modelsList: { path: '/v1/models', priceSource: 'catalogue' },
+  spend: 'none',
+  quirks: {},
+  // No capture yet: defined but unlisted (rule 13).
+  wireCapture: false,
+  pricing: { kind: 'plan' },
+  limitsUrl: 'https://www.alibabacloud.com/help/en/model-studio/coding-plan-faq',
+}
+
 /** Mistral uses the captured API endpoint and the same keys for plan credits. */
 export const PLAN_KEY_PRESETS: readonly PlanKeyPreset[] = [
+  MINIMAX_PLAN_PRESET,
+  ALIBABA_PLAN_PRESET,
   {
     id: 'mistral-plan',
     get label() {
@@ -915,6 +1023,7 @@ export const PLAN_KEY_PRESETS: readonly PlanKeyPreset[] = [
       return MISTRAL_PRESET.keyHint
     },
     keyTest: MISTRAL_PRESET.keyTest,
+    spend: MISTRAL_PRESET.spend,
     modelsList: MISTRAL_PRESET.modelsList,
     quirks: MISTRAL_PRESET.quirks,
     wireCapture: MISTRAL_PRESET.wireCapture,
@@ -928,9 +1037,15 @@ export function planKeyPresetById(id: string): PlanKeyPreset | undefined {
   return PLAN_KEY_PRESETS.find((preset) => preset.id === id)
 }
 
+/** The plan-key presets the panel lists: captured wires only (rule 13). */
+export function listedPlanKeyPresets(): PlanKeyPreset[] {
+  return PLAN_KEY_PRESETS.filter((preset) => preset.wireCapture)
+}
+
 const TOGETHER_PRESET: ProviderPreset = {
   id: 'together',
   label: 'Together',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.together
   },
@@ -984,6 +1099,7 @@ const TOGETHER_PRESET: ProviderPreset = {
 const FIREWORKS_PRESET: ProviderPreset = {
   id: 'fireworks',
   label: 'Fireworks',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.fireworks
   },
@@ -1013,6 +1129,7 @@ const FIREWORKS_PRESET: ProviderPreset = {
 const HUGGINGFACE_PRESET: ProviderPreset = {
   id: 'huggingface',
   label: 'Hugging Face',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.huggingface
   },
@@ -1039,6 +1156,7 @@ const HUGGINGFACE_PRESET: ProviderPreset = {
 const ZAI_PRESET: ProviderPreset = {
   id: 'zai',
   label: 'Z.ai',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.zai
   },
@@ -1085,9 +1203,63 @@ const ZAI_PRESET: ProviderPreset = {
   wireCapture: true,
 }
 
+const MOONSHOT_PRESET: ProviderPreset = {
+  id: 'moonshot',
+  label: 'Moonshot',
+  get description() {
+    return UI_TEXT.providerText.descriptions.moonshot
+  },
+  category: 'cloud',
+  format: 'chat',
+  // Kimi Open Platform (platform.kimi.ai/docs/api, 2026-10-11):
+  // OpenAI Chat Completions at `/v1`, Bearer, `/v1/models` list.
+  origin: { kind: 'fixed', origin: 'https://api.moonshot.ai' },
+  auth: 'apiKey',
+  authHeader: 'bearer',
+  keyPage: 'https://platform.kimi.ai/console/api-keys',
+  docsUrl: 'https://platform.kimi.ai/docs/api',
+  keyShape: { kind: 'any', minLength: 16 },
+  get keyHint() {
+    return fill(UI_TEXT.providerText.hints.site, { site: 'platform.kimi.ai' })
+  },
+  keyTest: { kind: 'models-list' },
+  modelsList: { path: '/v1/models', priceSource: 'catalogue' },
+  spend: 'none',
+  quirks: {},
+  wireCapture: false,
+}
+
+const OLLAMA_CLOUD_PRESET: ProviderPreset = {
+  id: 'ollama-cloud',
+  label: 'Ollama Cloud',
+  get description() {
+    return UI_TEXT.providerText.descriptions.ollamaCloud
+  },
+  category: 'cloud',
+  format: 'chat',
+  // docs.ollama.com/api/authentication (2026-10-11): direct cloud
+  // inference at `https://ollama.com/v1`, Bearer, keys at /settings/keys.
+  origin: { kind: 'fixed', origin: 'https://ollama.com' },
+  auth: 'apiKey',
+  authHeader: 'bearer',
+  keyPage: 'https://ollama.com/settings/keys',
+  docsUrl: 'https://docs.ollama.com',
+  keyShape: { kind: 'any', minLength: 16 },
+  get keyHint() {
+    return fill(UI_TEXT.providerText.hints.site, { site: 'ollama.com' })
+  },
+  keyTest: { kind: 'models-list' },
+  // Provisional until the lead's capture: the OpenAI-compat shim's list.
+  modelsList: { path: '/v1/models', priceSource: 'catalogue' },
+  spend: 'none',
+  quirks: {},
+  wireCapture: false,
+}
+
 const OLLAMA_PRESET: ProviderPreset = {
   id: 'ollama',
   label: 'Ollama',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.ollama
   },
@@ -1107,6 +1279,7 @@ const OLLAMA_PRESET: ProviderPreset = {
 const LMSTUDIO_PRESET: ProviderPreset = {
   id: 'lmstudio',
   label: 'LM Studio',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.lmstudio
   },
@@ -1135,6 +1308,7 @@ const LMSTUDIO_PRESET: ProviderPreset = {
 const VLLM_PRESET: ProviderPreset = {
   id: 'vllm',
   label: 'vLLM',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.vllm
   },
@@ -1159,6 +1333,7 @@ const VLLM_PRESET: ProviderPreset = {
 const LLAMACPP_PRESET: ProviderPreset = {
   id: 'llamacpp',
   label: 'llama.cpp',
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.llamacpp
   },
@@ -1194,6 +1369,7 @@ const CUSTOM_PRESET: ProviderPreset = {
   get label() {
     return UI_TEXT.providerText.labels.custom
   },
+  spend: 'none',
   get description() {
     return UI_TEXT.providerText.descriptions.custom
   },
@@ -1229,6 +1405,8 @@ export const PRESETS: readonly ProviderPreset[] = [
   FIREWORKS_PRESET,
   HUGGINGFACE_PRESET,
   ZAI_PRESET,
+  MOONSHOT_PRESET,
+  OLLAMA_CLOUD_PRESET,
   OLLAMA_PRESET,
   LMSTUDIO_PRESET,
   VLLM_PRESET,
@@ -1286,6 +1464,38 @@ export function wireModelFor(
   const deployment = entry.deployment
   if (deployment === undefined || deployment === '') throw new Error(UI_TEXT.actionFailed)
   return deployment
+}
+
+/**
+The end-user identifier on the wire for an entry (xAI's
+`safety_identifier`, docs.x.ai release notes September 2026, read
+2026-10-22): the person's own id from their xAI entry, so xAI
+attributes a policy violation to it rather than to the API key. Only
+xAI entries send it (OC5's setting shape); every other preset, and an
+xAI entry without one, sends nothing.
+*/
+export function safetyIdentifierFor(entry: {
+  readonly preset: string
+  readonly safetyIdentifier?: string | undefined
+}): string | undefined {
+  return entry.preset === 'xai' ? entry.safetyIdentifier : undefined
+}
+
+/**
+The Responses turn path under a preset's address. Every preset posts to
+`/v1/responses` except Azure, whose address already ends in `/openai/v1`.
+*/
+export function responsesTurnPath(preset: ProviderPreset): string {
+  return preset.origin.kind === 'azure-resource' ? '/responses' : '/v1/responses'
+}
+
+/**
+An Azure resource answers 404 for a deployment that is not there: refuse
+it in plain words. Anything else stays generic. A 404 is in no retry
+table, so the refusal is never retried.
+*/
+export function azureDeploymentRefusal(status: number): string | undefined {
+  return status === HTTP_STATUS.notFound ? UI_TEXT.azureDeploymentInvalid : undefined
 }
 
 // --- OpenRouter as a first-class provider (D74) ---
@@ -1411,4 +1621,57 @@ export function openRouterTokenRequestBody(options: {
       code_challenge_method: 'S256',
     },
   }
+}
+
+// --- SystemOne service presets (M98 phase 2 lane C) ---
+//
+// These are not chat presets and are not members of PRESETS, so the models
+// panel does not list them. OpenRouter Jev reuses the OpenRouter key already
+// in M95's store. Direct TypeSafe names that store's `typesafe` slot; this
+// file does not open a second store. Cloudflare Clef is absent until its own
+// counted capture. Both routes stay opt-in and untested: a smoke capture is
+// not product certification, and neither route is auto-selected.
+
+export interface SystemOneServicePreset {
+  readonly id: string
+  /** M95 credential id the host reads. Never a key. */
+  readonly keyProviderId: string
+  readonly origin: string
+  readonly path: string
+  /** The endpoint itself was called and the common wire recorded. */
+  readonly wireCapture: boolean
+  readonly captureId: string
+  readonly tested: false
+  readonly optIn: true
+  readonly autoSelectable: false
+}
+
+export const SYSTEMONE_SERVICE_PRESETS: readonly SystemOneServicePreset[] = [
+  Object.freeze({
+    id: 'openrouter-jev',
+    keyProviderId: 'openrouter',
+    origin: 'https://openrouter.ai',
+    path: '/api/v1/systemone',
+    wireCapture: true,
+    captureId: 'docs/certification/m98-research.md#openrouter-systemone',
+    tested: false,
+    optIn: true,
+    autoSelectable: false,
+  }),
+  Object.freeze({
+    id: 'typesafe-jev',
+    keyProviderId: 'typesafe',
+    origin: 'https://api.typesafe.ai',
+    path: '/v1/systemone',
+    wireCapture: false,
+    captureId: 'https://docs.typesafe.ai/api',
+    tested: false,
+    optIn: true,
+    autoSelectable: false,
+  }),
+]
+
+/** The SystemOne route with this id, or undefined. Clef is never present. */
+export function systemOnePresetById(id: string): SystemOneServicePreset | undefined {
+  return SYSTEMONE_SERVICE_PRESETS.find((preset) => preset.id === id)
 }

@@ -8,7 +8,10 @@ import {
   type CapabilityOverrides,
   type CapabilityEvidence,
 } from '../../src/core/providers/capabilities'
-import { nativeCapabilityEvidence } from '../../src/core/providers/modelMetadata'
+import {
+  nativeCapabilityEvidence,
+  parseNativeModelsList,
+} from '../../src/core/providers/modelMetadata'
 import { capturedCapabilities } from '../../src/core/providers/capturedCapabilities'
 import { providersFileSchema, readProvidersFile } from '../../src/core/providers/providersFile'
 import {
@@ -26,12 +29,8 @@ import type { CreateResponseBody } from '../../src/core/backends/modelapi/schema
 import { AttachmentStore } from '../../src/core/attachments'
 import { MediaBudget } from '../../src/core/backends/modelapi/mediaBudget'
 import { pdfFixture } from './helpers/pdfFixture'
+import { identity, record, source, yes } from './helpers/userCapabilities'
 
-const identity = { provider: 'custom-id', nativeModel: 'native', format: 'chat' as const }
-const source = { kind: 'user' as const }
-const yes = <T>(value: T) => ({ state: 'yes' as const, value, source })
-const record = (fields: CapabilityOverrides = {}) =>
-  resolveModelCapabilities(identity, [{ source, fields }])
 const body: CreateResponseBody = {
   model: 'muse-spark-1.3',
   input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'fixture' }] }],
@@ -276,6 +275,93 @@ describe('RVM95N joined regressions', () => {
   )
 })
 
+describe('Anthropic Models API thinking toggles and lifecycle', () => {
+  it('takes the thinking off-switch from the live list over preset facts', () => {
+    // The Models API reports both Thinking-off toggles per model
+    // (`capabilities.thinking.types.disabled` since 2026-10-05,
+    // `between_tools` since 2026-10-15;
+    // platform.claude.com/docs/en/api/models/list): the live row below
+    // follows that documented shape. Where the live list speaks it wins
+    // over the preset facts, so Sonnet 5.5's live `between_tools` rides
+    // the request even against a preset fact claiming otherwise.
+    const live = nativeCapabilityEvidence(
+      'anthropic',
+      {
+        id: 'claude-sonnet-5-5',
+        lifecycle: 'active',
+        deprecated_at: null,
+        retires_at: null,
+        capabilities: {
+          thinking: {
+            supported: true,
+            types: {
+              disabled: { supported: false },
+              between_tools: { supported: true },
+            },
+          },
+        },
+      },
+      { kind: 'models-list', ref: 'test' },
+    )
+    const resolved = resolveModelCapabilities(
+      { provider: 'anthropic', nativeModel: 'claude-sonnet-5-5', format: 'anthropic' },
+      [
+        {
+          source: { kind: 'preset', ref: 'test' },
+          fields: {
+            reasoning: {
+              canDisable: { state: 'yes', value: true },
+              offSwitch: 'disabled',
+            },
+          },
+        },
+        live,
+      ],
+    )
+    expect(resolved.reasoning.canDisable).toMatchObject({ state: 'no' })
+    expect(resolved.reasoning.offSwitch).toBe('between_tools')
+    expect(
+      encodeAnthropicRequest(body, {
+        model: 'claude-sonnet-5-5',
+        maxTokens: 4096,
+        effort: 'none',
+        capabilityRecord: resolved,
+      }).body,
+    ).toMatchObject({ thinking: { type: 'between_tools' } })
+  })
+
+  it("carries a deprecated model's retirement date on the record identity", () => {
+    // Sonnet 4.5: deprecated 2026-09-30, retires 2026-11-30
+    // (platform.claude.com release notes; research AC3). The live row
+    // follows the Models API shape; the record keeps the lifecycle
+    // beside the served version.
+    const resolved = resolveModelCapabilities(
+      {
+        provider: 'anthropic',
+        nativeModel: 'claude-sonnet-4-5-20250929',
+        format: 'anthropic',
+      },
+      [
+        nativeCapabilityEvidence(
+          'anthropic',
+          {
+            id: 'claude-sonnet-4-5-20250929',
+            lifecycle: 'deprecated',
+            deprecated_at: '2026-09-30T00:00:00Z',
+            retires_at: '2026-11-30T00:00:00Z',
+          },
+          { kind: 'models-list', ref: 'test' },
+        ),
+      ],
+    )
+    expect(resolved.identity).toMatchObject({
+      lifecycle: 'deprecated',
+      deprecatedAt: '2026-09-30T00:00:00Z',
+      retiresAt: '2026-11-30T00:00:00Z',
+    })
+  })
+})
+
 describe('normalized capability record', () => {
   it('unknown never proves tools, reasoning, images or parallel calls', () => {
     const unknown = resolveModelCapabilities(identity)
@@ -499,9 +585,16 @@ describe('normalized capability record', () => {
     expect(meta.output.maxTokens).toBe(131_072)
     // Lead live capture 2026-10-10: max_output_tokens below 16 is a 400.
     expect(meta.output.minTokens).toBe(16)
-    expect(capabilityEffortLevels(metaCapabilityRecord('muse-spark-1.3-contributor'))).toEqual(
-      capabilityEffortLevels(meta),
-    )
+    // Contributor serves through xhigh only: no `max` (dev.meta.ai/docs/
+    // reasoning), so its record differs from the base row it used to
+    // inherit by prefix.
+    expect(capabilityEffortLevels(metaCapabilityRecord('muse-spark-1.3-contributor'))).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ])
     expect(capabilityEffortLevels(metaCapabilityRecord('muse-spark-1.2'))).toEqual([
       'minimal',
       'low',
@@ -521,8 +614,9 @@ describe('normalized capability record', () => {
       value: { maxBytes: 50_000_000, maxPages: 50, maxCount: 50 },
       source: { ref: 'https://dev.meta.ai/docs/file-handling' },
     })
-    // Lane REASONSHAPES: `ultra` is Muse Code's client-side top tier,
-    // mapped to the highest served tier at send time.
+    // Lane REASONSHAPES: `ultra` is Muse Code's client-side top tier, so
+    // the Model API record ends at `max`; a stored `ultra` still maps to
+    // `max` at send time.
     expect(capabilityEffortLevels(meta)).toEqual([
       'minimal',
       'low',
@@ -530,7 +624,6 @@ describe('normalized capability record', () => {
       'high',
       'xhigh',
       'max',
-      'ultra',
     ])
   })
 })
@@ -766,4 +859,144 @@ it('names the minimum when merged provider evidence has inconsistent output boun
       { source, fields: { output: { maxTokens: 15 } } },
     ]),
   ).toThrow('Output cap must be at least 16 tokens.')
+})
+
+const generationIdentity = (nativeModel: string) => ({
+  provider: 'gemini',
+  nativeModel,
+  format: 'gemini' as const,
+})
+const generationToolBody: CreateResponseBody = {
+  ...body,
+  // Thinking off: these cases pin the tool-schema shape, not thinking,
+  // and an unknown-modes record refuses any named effort.
+  reasoning: { effort: 'none', summary: 'auto' },
+  tools: [
+    {
+      type: 'function',
+      name: 'read_file',
+      description: 'Read a file',
+      parameters: { type: 'object', properties: { path: { type: 'string' } } },
+      strict: false,
+    },
+  ],
+}
+function declarationsOf(nativeModel: string, fields: CapabilityOverrides): unknown[] {
+  const resolved = resolveModelCapabilities(generationIdentity(nativeModel), [{ source, fields }])
+  const tools = encodeGeminiRequest(generationToolBody, nativeModel, resolved).body['tools']
+  if (!Array.isArray(tools) || tools.length !== 1)
+    throw new TypeError('Expected one native tools entry')
+  const first: unknown = tools[0]
+  if (typeof first !== 'object' || first === null || !('functionDeclarations' in first))
+    throw new TypeError('Expected function declarations')
+  const declarations: unknown = first.functionDeclarations
+  if (!Array.isArray(declarations)) throw new TypeError('Expected a declarations array')
+  return declarations
+}
+
+describe('M101-GENERATION-RECORD: the catalog carries the Gemini generation', () => {
+  it('keeps a person-affirmed generation with its provenance', () => {
+    const resolved = resolveModelCapabilities(generationIdentity('custom-flash-deploy'), [
+      { source, fields: { generation: 3 } },
+    ])
+    expect(resolved.generation).toBe(3)
+    expect(resolved.sources['generation']).toMatchObject({ kind: 'user' })
+  })
+
+  it('reads documented generations from the recorded models list, exact ids only', () => {
+    expect(capturedCapabilities('gemini', 'gemini-2.5-flash').generation).toBe(2)
+    expect(capturedCapabilities('gemini', 'gemini-2.5-pro').generation).toBe(2)
+    expect(capturedCapabilities('gemini', 'gemini-3.5-flash-lite').generation).toBe(3)
+    expect(capturedCapabilities('gemini', 'gemini-9-hologram').generation).toBeUndefined()
+  })
+
+  it('sends full tool schemas for a record generation the id never names', () => {
+    const declarations = declarationsOf('custom-flash-deploy', { generation: 3 })
+    expect(declarations[0]).toHaveProperty('parametersJsonSchema')
+    expect(declarations[0]).not.toHaveProperty('parameters')
+  })
+
+  it('keeps the subset for a record generation below 3 whatever the id says', () => {
+    const declarations = declarationsOf('gemini-3.5-flash-lite', { generation: 2 })
+    expect(declarations[0]).toHaveProperty('parameters')
+    expect(declarations[0]).not.toHaveProperty('parametersJsonSchema')
+  })
+
+  it('falls back to the id heuristic only while the record stays silent', () => {
+    const subset = declarationsOf('gemini-2.5-flash', {})
+    expect(subset[0]).toHaveProperty('parameters')
+    const full = declarationsOf('gemini-3.5-flash-lite', {})
+    expect(full[0]).toHaveProperty('parametersJsonSchema')
+  })
+})
+
+describe('PROV-HONEST lifecycle honesty', () => {
+  it('leaves the record silent on the recorded OpenAI row (shutdown_date null)', () => {
+    // docs/certification/m95-captures/openai/01-models-list.json (captured
+    // 2026-10-04): the recorded row carries shutdown_date: null, so nothing
+    // is announced and the record stays silent.
+    const [row] = parseNativeModelsList(samples('openai'))
+    expect(row).toMatchObject({ id: 'gpt-5.6-luna' })
+    const resolved = resolveModelCapabilities(
+      { provider: 'openai', nativeModel: 'gpt-5.6-luna', format: 'responses' },
+      [nativeCapabilityEvidence('openai', row, { kind: 'models-list', ref: 'test' })],
+    )
+    expect(resolved.identity.lifecycle).toBeUndefined()
+    expect(resolved.identity.retiresAt).toBeUndefined()
+  })
+
+  it('reads an announced OpenAI shutdown day as deprecated with its date', () => {
+    // gpt-4o-2024-08-06 shuts down 2027-01-14, and an announced model
+    // "immediately becomes deprecated" (developers.openai.com/api/docs/deprecations,
+    // read 2026-11-02). The row follows the list's documented shape.
+    const resolved = resolveModelCapabilities(
+      { provider: 'openai', nativeModel: 'gpt-4o-2024-08-06', format: 'responses' },
+      [
+        nativeCapabilityEvidence(
+          'openai',
+          { id: 'gpt-4o-2024-08-06', shutdown_date: '2027-01-14' },
+          { kind: 'models-list', ref: 'test' },
+        ),
+      ],
+    )
+    expect(resolved.identity).toMatchObject({ lifecycle: 'deprecated', retiresAt: '2027-01-14' })
+  })
+
+  it('reads the sealed snapshot status word into lifecycle and beta', () => {
+    // vendor/models-dev/snapshot.json (sealed 2026-12-05): gpt-5 carries
+    // status deprecated (o3-mini left models.dev after 2026-11-02) and
+    // deepseek-v4-1-flash-1017 status beta. A re-sync that moves either word
+    // fails here first, by design.
+    const deprecated = resolveModelCapabilities(
+      { provider: 'openai', nativeModel: 'gpt-5', format: 'responses' },
+      [
+        nativeCapabilityEvidence('openai', catalogueModel('openai', 'gpt-5'), {
+          kind: 'catalogue',
+        }),
+      ],
+    )
+    expect(deprecated.identity.lifecycle).toBe('deprecated')
+    expect(deprecated.identity.beta).toBeUndefined()
+    const beta = resolveModelCapabilities(
+      { provider: 'mistral', nativeModel: 'deepseek-v4-1-flash-1017', format: 'chat' },
+      [
+        nativeCapabilityEvidence('mistral', catalogueModel('mistral', 'deepseek-v4-1-flash-1017'), {
+          kind: 'catalogue',
+        }),
+      ],
+    )
+    expect(beta.identity.lifecycle).toBeUndefined()
+    expect(beta.identity.beta).toBe(true)
+  })
+
+  it('opts every Gemini request out of provider storage', () => {
+    // store: false rides the native body top-level, beside the
+    // generation config (aistudio.google.com/api-reference/generate-content/stream-generate-content,
+    // read 2026-11-02); the canonical body carries store: false always.
+    const encoded = encodeGeminiRequest(body, 'gemini-2.5-flash')
+    expect(encoded.body['store']).toBe(false)
+    // The plain-text body carries nothing else: contents, the opt-out,
+    // and the generation config, in that order.
+    expect(Object.keys(encoded.body)).toEqual(['contents', 'store', 'generationConfig'])
+  })
 })

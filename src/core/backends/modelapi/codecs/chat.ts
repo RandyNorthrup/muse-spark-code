@@ -1,4 +1,3 @@
-import { UserRefusalError } from '../../../../shared/refusal'
 import { Usd, type UsdAmount } from '../../../../shared/usd'
 // The Chat Completions wire codec (PLAN.md D74, M95 lane H): the shared
 // implementation behind every `chat` preset (OpenRouter, Groq, DeepSeek,
@@ -131,6 +130,20 @@ export interface ChatPresetQuirks {
   readonly canDisable?: boolean | undefined
   /** Send `prompt_cache_key` (Mistral, Fireworks in the captures). */
   readonly sendCacheKey: boolean
+  /**
+  Also send `prompt_cache_isolation_key` with the same stable key, where
+  the API documents it (Fireworks' chat-completions reference, read
+  2026-10-12: "Isolation key for prompt caching to separate cache
+  entries"). Gated on the same capability record as `sendCacheKey`.
+  */
+  readonly sendCacheIsolationKey?: boolean | undefined
+  /**
+  Append the Hugging Face router's documented model-id suffix
+  (`model:upstream`, `:cheapest`, `:fastest`, `:preferred`;
+  huggingface.co/docs/inference-providers, read 2026-10-12). Absent sends
+  the bare model id exactly as before.
+  */
+  readonly upstreamSuffix?: string | undefined
   /** Send `stream_options: {include_usage: true}` (every capture). */
   readonly includeUsage: boolean
   /** Send Z.ai's `tool_stream: true`, which fragments tool arguments. */
@@ -256,7 +269,8 @@ export interface ChatFunctionTool {
 The native request body, built in this fixed key order: model, messages,
 tools, tool_choice, parallel_tool_calls, stream, stream_options, the
 output cap, provider, reasoning, reasoning_effort, thinking,
-reasoning_format, response_format, prompt_cache_key, tool_stream.
+reasoning_format, response_format, prompt_cache_key,
+prompt_cache_isolation_key, tool_stream.
 */
 export interface ChatCompletionRequest {
   readonly model: string
@@ -269,6 +283,7 @@ export interface ChatCompletionRequest {
   readonly max_tokens?: number | undefined
   readonly max_completion_tokens?: number | undefined
   readonly prompt_cache_key?: string | undefined
+  readonly prompt_cache_isolation_key?: string | undefined
   readonly tool_stream?: true | undefined
   readonly provider?:
     | {
@@ -355,11 +370,11 @@ export function readChatReasoning(
     return undefined
   }
   const result = chatReasoningEnvelopeSchema.safeParse(parsed)
-  return !result.success ||
-    result.data.chat.provider !== providerId ||
-    result.data.chat.model !== model
-    ? undefined
-    : result.data.chat
+  return result.success &&
+    result.data.chat.provider === providerId &&
+    result.data.chat.model === model
+    ? result.data.chat
+    : undefined
 }
 
 const chatReasoningEnvelopeSchema = z.object({
@@ -388,7 +403,8 @@ function textOfParts(parts: readonly InputContentPart[], model: string): string 
       if (part.type === 'input_video') {
         throw new ChatCodecError(fill(UI_TEXT.media.videoUnknown, { model }))
       }
-      throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+      // A part the chat route cannot carry names its kind, never a model id.
+      throw new Error(fill(UI_TEXT.chatPartNotSupported, { kind: part.type }))
     })
     .join('')
 }
@@ -403,9 +419,10 @@ function contentOfParts(
   }
   // M105 lane V R2 (RVCM1054 finding 1, same class): the vision check skips
   // a video part, so `chatBlockFor` below refuses it with its own typed
-  // reason instead of the generic unknown-model error.
+  // reason instead of the generic unknown-model error. Any other part here
+  // includes an image: without vision the turn names the part, not a model.
   if (vision === undefined && parts.every((part) => part.type !== 'input_video')) {
-    throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+    throw new Error(fill(UI_TEXT.chatPartNotSupported, { kind: 'input_image' }))
   }
   const hasVision = vision ?? false
   // M101 lane P1 (BYO item 1): images ride as the image-omitted placeholder
@@ -444,7 +461,8 @@ function chatBlockFor(
         : { type: 'text', text: cleanWireText(part.text) }
     }
     default: {
-      throw new UserRefusalError(UI_TEXT.execUnknownModel, 'unknown_model')
+      // A part the chat route cannot carry names its kind, never a model id.
+      throw new Error(fill(UI_TEXT.chatPartNotSupported, { kind: part.type }))
     }
   }
 }
@@ -569,11 +587,7 @@ export function encodeChatRequest(
         }
         if (quirks.toolResultName) {
           const name = callNames.get(item.call_id)
-          if (name === undefined) {
-            messages.push(toolMessage)
-          } else {
-            messages.push({ ...toolMessage, name })
-          }
+          messages.push(name === undefined ? toolMessage : { ...toolMessage, name })
         } else {
           messages.push(toolMessage)
         }
@@ -649,7 +663,7 @@ export function encodeChatRequest(
   // A request without tools carries no tool_choice on the wire, in any
   // profile: Meta takes auto only, and a choice without tools is refused.
   const request: ChatCompletionRequest = {
-    model,
+    model: quirks.upstreamSuffix === undefined ? model : `${model}:${quirks.upstreamSuffix}`,
     messages: markBreakpoints(
       messages,
       options?.cacheBreakpoints ?? 'none',
@@ -672,6 +686,10 @@ export function encodeChatRequest(
     ...(quirks.routing !== undefined && { provider: nativeRouting(quirks.routing) }),
     ...nativeReasoning(body, quirks),
     ...(quirks.sendCacheKey && { prompt_cache_key: body.prompt_cache_key }),
+    ...(quirks.sendCacheKey &&
+      quirks.sendCacheIsolationKey === true && {
+        prompt_cache_isolation_key: body.prompt_cache_key,
+      }),
     ...(quirks.toolStream && { tool_stream: true as const }),
   }
   return { headers: quirks.extraHeaders ?? [], body: request }
@@ -1531,11 +1549,7 @@ export class ChatStreamDecoder {
       events.push({ type: 'response.failed', response })
       return this.finished(events, response)
     }
-    if (
-      this.finishReason !== 'stop' &&
-      this.finishReason !== 'tool_calls' &&
-      this.finishReason !== 'eos'
-    ) {
+    if (!['stop', 'tool_calls', 'eos'].includes(this.finishReason)) {
       const response: ResponseObject = {
         ...base,
         status: 'incomplete',

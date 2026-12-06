@@ -1,11 +1,9 @@
 import { UI_TEXT } from '../../shared/constants'
-import { isRunContextOf } from './runIdentity'
-import { scheduleEventSchema, type ScheduleEvent } from '../../shared/scheduleEvents'
+import { wireWordForLog, type CoreLogger } from '../logging'
+import { parseDeliveryCall } from './deliveryRequest'
+import type { ScheduleEvent } from '../../shared/scheduleEvents'
 import {
   scheduleV2Schema,
-  scheduleRunContextSchema,
-  scheduleFireRecordSchema,
-  noScheduleCost,
   scheduleReportResultsSchema,
   scheduleGrantAuditSchema,
   scheduleDraftSchema,
@@ -31,6 +29,10 @@ export interface ScheduleReportPort {
     context: ScheduleRunContext,
     asOf: string,
   ): Promise<unknown>
+  /** Absent means available. A production binding reports its M113
+  backend here; the runner refuses with the reason before any audit. */
+  availability?():
+    { readonly available: true } | { readonly available: false; readonly reason: string }
 }
 
 export interface ScheduleReportDeliveryPort {
@@ -46,11 +48,12 @@ export interface ScheduleReportDeps {
   readonly store: ScheduleStoreV2
   readonly reports: ScheduleReportPort
   readonly audit: (entry: ReturnType<typeof scheduleGrantAuditSchema.parse>) => Promise<void>
+  /** Failures the person gets as fixed sentences keep their kind here. */
+  readonly log: CoreLogger
   readonly now: () => number
 }
 
 /** S calls this after the ordinary permanent claim and per-target admission.
-@unwired M115 schedule report action runner
 No second scheduler, prompt turn, interactive question or money reservation. */
 export class ScheduleReportActionRunner implements ScheduleReportDeliveryPort {
   constructor(private readonly deps: ScheduleReportDeps) {}
@@ -71,44 +74,29 @@ export class ScheduleReportActionRunner implements ScheduleReportDeliveryPort {
     occurrenceMs: number,
     event?: ScheduleEvent,
   ): Promise<ScheduleDeliveryResult> {
-    const s = scheduleV2Schema.parse(schedule)
-    const c = scheduleRunContextSchema.parse(context)
-    if (
-      s.action.kind !== 'report' ||
-      !Number.isSafeInteger(occurrenceMs) ||
-      occurrenceMs < 0 ||
-      !Number.isFinite(new Date(occurrenceMs).getTime()) ||
-      !isRunContextOf(s, c)
-    )
-      throw new Error(UI_TEXT.scheduleV2.runtime.invalidRequest)
-    const e = event === undefined ? undefined : scheduleEventSchema.parse(event)
-    const settle = (
-      outcome: ScheduleDeliveryResult['outcome'],
-      reason?: string,
-      report?: ReturnType<typeof scheduleReportResultsSchema.parse>,
-    ): ScheduleDeliveryResult =>
-      scheduleFireRecordSchema.parse({
-        runId: c.runId,
-        scheduleId: s.id,
-        workspaceKey: s.workspaceKey,
-        occurrenceMs,
-        observedAtMs: this.deps.now(),
-        target: s.target,
-        delivery: s.delivery,
-        outcome,
-        ...(reason !== undefined && { reason }),
-        refusedActions: [],
-        cost: noScheduleCost(),
-        ...(e !== undefined && { event: e }),
-        ...(report !== undefined && { report }),
-      })
+    const {
+      schedule: s,
+      context: c,
+      settle,
+    } = parseDeliveryCall({
+      schedule,
+      context,
+      occurrenceMs,
+      ...(event !== undefined && { event }),
+      action: 'report',
+      now: this.deps.now,
+    })
     try {
-      if (!(await this.isCurrent(s)))
-        return settle('refused', UI_TEXT.scheduleV2.reportAction.grantRequired)
-      if (s.action.destinations.some((item) => !s.grant.destinationIds.includes(item.id)))
+      if (
+        !(await this.isCurrent(s)) ||
+        s.action.destinations.some((item) => !s.grant.destinationIds.includes(item.id))
+      )
         return settle('refused', UI_TEXT.scheduleV2.reportAction.grantRequired)
       if (s.action.destinations.some((item) => item.kind === 'cloud' || item.kind === 'sms'))
         return settle('refused', UI_TEXT.scheduleV2.messages.plannedDestination)
+      const availability = this.deps.reports.availability?.()
+      if (availability !== undefined && !availability.available)
+        return settle('refused', availability.reason)
       // Audit the admitted use before dispatch; no destination arguments or content.
       for (const destination of s.action.destinations)
         await this.deps.audit(
@@ -143,8 +131,11 @@ export class ScheduleReportActionRunner implements ScheduleReportDeliveryPort {
       return results.some((item) => item.status === 'deferred')
         ? settle('skipped', UI_TEXT.scheduleV2.messages.openWhenBack, report.data)
         : settle('ran', undefined, report.data)
-    } catch {
-      // Report/provider errors may contain paths, recipients or credentials.
+    } catch (error: unknown) {
+      if (!(error instanceof Error)) throw error
+      // Report/provider errors may contain paths, recipients or
+      // credentials: the record keeps the kind, never the words.
+      this.deps.log.warn(`The schedule report run failed: ${wireWordForLog(error.name)}`)
       return settle('failed', UI_TEXT.scheduleV2.reportAction.failed)
     }
   }
@@ -155,16 +146,20 @@ roots and verified recipients), consent, caps, depth and creator lifetime.
 Tool arguments never provide the creator, consent or rescheduling permission. */
 export interface ScheduleReportAgentPort {
   /** Resolve complete targets under the creator's canonical roots and verified
-  recipient/post permissions. Matching an opaque id alone is insufficient. */
-  destinationsAllowed(action: ScheduleReportAction): Promise<boolean>
+  recipient/post permissions. Matching an opaque id alone is insufficient. A
+  reasoned refusal names the fixed sentence the tool reports. */
+  destinationsAllowed(
+    action: ScheduleReportAction,
+  ): Promise<boolean | { readonly allowed: false; readonly reason: string }>
   admit(draft: ScheduleDraft): Promise<unknown>
 }
 
-/** @unwired M115 schedule report tool */
+/** The schedule report tool. */
 export function scheduleReportTool(
   port: ScheduleReportAgentPort,
   noEscalation: ScheduleNoEscalation,
   creatorGrant: () => ScheduleGrant,
+  log: CoreLogger,
 ) {
   return {
     name: 'schedule_report',
@@ -176,8 +171,10 @@ export function scheduleReportTool(
         const action = parsed.data.action
         if (action.kind !== 'report')
           return { kind: 'refused', reason: UI_TEXT.scheduleV2.runtime.invalidRequest }
-        if (!(await port.destinationsAllowed(action)))
+        const verdict = await port.destinationsAllowed(action)
+        if (verdict === false)
           return { kind: 'refused', reason: UI_TEXT.scheduleV2.reportAction.grantRequired }
+        if (typeof verdict === 'object') return { kind: 'refused', reason: verdict.reason }
         const draft = parsed.data
         const creator = creatorGrant()
         const bounded = noEscalation.bounded(draft.grant, creator)
@@ -202,7 +199,11 @@ export function scheduleReportTool(
           (response.data.kind === 'accepted' || response.data.kind === 'refused')
           ? response.data
           : { kind: 'refused', reason: UI_TEXT.scheduleV2.runtime.invalidResponse }
-      } catch {
+      } catch (error: unknown) {
+        if (!(error instanceof Error)) throw error
+        // Admission and port errors may name paths or recipients: the
+        // record keeps the kind, never the words.
+        log.warn(`The schedule report tool failed: ${wireWordForLog(error.name)}`)
         return { kind: 'refused', reason: UI_TEXT.scheduleV2.runtime.unavailable }
       }
     },

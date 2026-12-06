@@ -283,8 +283,8 @@ function isConfinedWriteGlob(pattern: string): boolean {
   }
 }
 
-/** One inclusion proof, shared by project validation and the permission meet. */
-function isWritePathSubsetOf(
+/** One inclusion proof, shared by project validation, the permission meet and steals. */
+export function isWritePathSubsetOf(
   project: readonly string[] | undefined,
   shadow: readonly string[] | undefined,
 ): boolean {
@@ -703,9 +703,7 @@ function resolveSnapshotRole(snapshot: RoleSnapshot, id: string): ResolvedRole |
   return Object.freeze({ ...met.role, workspace, delegates, tools: toolset.tools, toolset })
 }
 
-/** Capture every input first. Any failure invalidates the whole catalogue.
-@unwired M96 role catalogue loader
-*/
+/** Capture every input first. Any failure invalidates the whole catalogue. */
 export async function loadRoles(
   deps: AgentsLoaderDeps,
   roots: readonly AgentRoot[],

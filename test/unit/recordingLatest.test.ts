@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { findLatestRecording, isWithinRecordingRoot } from '../../src/core/media/record/linux'
+import { findLatestRecording, isWithinRecordingRoot } from '../../src/core/media/record/latest'
 import { ebmlFixture, videoFixture, wavFixture } from './helpers/media/fixtures'
 import { withPowerShell7ModulePath } from './helpers/powerShell7'
 import { createMediaSourceOpen } from '../../src/host/media/mediaProviders'
@@ -88,6 +88,13 @@ describe('M105 W recording temp gate', () => {
     ['/ws/clip.mp4', '/tmp/muse-screen', false],
     [String.raw`C:\rec\muse-screen\clip.mp4`, String.raw`C:\rec\muse-screen`, true],
     [String.raw`C:\rec\muse-screen-evil\clip.mp4`, String.raw`C:\rec\muse-screen`, false],
+    // `..` is collapsed before the prefix check. A spelling that starts with
+    // the root and then leaves it is not a recorder file.
+    ['/tmp/muse-screen/../../etc/passwd', '/tmp/muse-screen', false],
+    ['/tmp/muse-screen/nested/../clip.mp4', '/tmp/muse-screen', true],
+    ['/tmp/muse-screen/../muse-screen/clip.mp4', '/tmp/muse-screen', true],
+    [String.raw`C:\rec\muse-screen\..\..\secret.mp4`, String.raw`C:\rec\muse-screen`, false],
+    [String.raw`C:\rec\muse-screen\nested\..\clip.mp4`, String.raw`C:\rec\muse-screen`, true],
   ])('admits %s under %s only on the directory boundary', (given, root, expected) => {
     expect(isRecordingTempPath(root, given)).toBe(expected)
   })
@@ -560,6 +567,115 @@ describe('M105 W media source opener', () => {
     // Gone before any handle exists refuses; only a held handle reads unreadable.
     expect(
       await open({ name: 'gone.mp4', fsPath: path.join(ws, 'gone.mp4'), relativePath: 'gone.mp4' }),
+    ).toBeUndefined()
+    // A path that only spells the recording root, then leaves it with `..`,
+    // is not opened. path.join would collapse this, so the token keeps the
+    // dots the way an absolute MHP pathToken arrives.
+    const secretDir = await temp()
+    const secret = path.join(secretDir, 'secret.mp4')
+    await writeFile(secret, videoFixture())
+    const escaped = `${tempRoot}/../${path.basename(secretDir)}/secret.mp4`
+    expect(
+      await open({ name: 'secret.mp4', fsPath: escaped, relativePath: undefined }),
+    ).toBeUndefined()
+    // A `..` that stays inside still opens, and it opens the collapsed path:
+    // a symlink hop must not choose a different file than the spelling.
+    const viaDots = `${tempRoot}/preview/../preview/clip.mp4`
+    const dotted = await open({ name: 'clip.mp4', fsPath: viaDots, relativePath: undefined })
+    expect(dotted?.source.sizeBytes).toBe(videoFixture().length)
+    await dotted?.close()
+    const sandbox = await temp()
+    const outsideDir = path.join(sandbox, 'out')
+    const evil = path.join(sandbox, 'preview', 'clip.mp4')
+    await mkdir(path.dirname(evil), { recursive: true })
+    await mkdir(outsideDir, { recursive: true })
+    await writeFile(evil, Buffer.concat([videoFixture(), Buffer.from([0])]))
+    let didLink = true
+    try {
+      await symlink(outsideDir, path.join(tempRoot, 'hop'))
+    } catch {
+      didLink = false
+    }
+    if (!didLink) return
+    const viaHop = `${tempRoot}/hop/../preview/clip.mp4`
+    const hopped = await open({ name: 'clip.mp4', fsPath: viaHop, relativePath: undefined })
+    expect(hopped?.source.sizeBytes).toBe(videoFixture().length)
+    await hopped?.close()
+  })
+
+  // RVHOSTS2's open P3. A spelling inside the root says nothing about where a
+  // link under it goes. A junction needs no privilege on Windows; the type is
+  // ignored everywhere else, where this is a plain symlink.
+  it('refuses a recording whose folder leads out through a link', async () => {
+    const tempRoot = await temp()
+    const outside = await temp()
+    await writeFile(path.join(outside, 'secret.mp4'), videoFixture())
+    const open = createMediaSourceOpen({
+      canonicalRelativePath: confine(await temp()),
+      recordingTempRoot: tempRoot,
+    })
+    await symlink(outside, path.join(tempRoot, 'hop'), 'junction')
+    expect(
+      await open({
+        name: 'secret.mp4',
+        fsPath: path.join(tempRoot, 'hop', 'secret.mp4'),
+        relativePath: undefined,
+      }),
+    ).toBeUndefined()
+    // Two folders down is the same walk.
+    await mkdir(path.join(tempRoot, 'a'))
+    await symlink(outside, path.join(tempRoot, 'a', 'hop'), 'junction')
+    expect(
+      await open({
+        name: 'secret.mp4',
+        fsPath: path.join(tempRoot, 'a', 'hop', 'secret.mp4'),
+        relativePath: undefined,
+      }),
+    ).toBeUndefined()
+  })
+
+  it('opens through a folder link that stays inside, and a final link stays refused', async () => {
+    const tempRoot = await temp()
+    const clip = path.join(tempRoot, 'preview', 'clip.mp4')
+    await mkdir(path.dirname(clip))
+    await writeFile(clip, videoFixture())
+    const open = createMediaSourceOpen({
+      canonicalRelativePath: confine(await temp()),
+      recordingTempRoot: tempRoot,
+    })
+    await symlink(path.dirname(clip), path.join(tempRoot, 'alias'), 'junction')
+    const opened = await open({
+      name: 'clip.mp4',
+      fsPath: path.join(tempRoot, 'alias', 'clip.mp4'),
+      relativePath: undefined,
+    })
+    expect(opened?.source.sizeBytes).toBe(videoFixture().length)
+    await opened?.close()
+    // A final file link needs a privilege Windows may not grant, so a junction
+    // to the folder stands in the final name's place: lstat sees a link either way.
+    await symlink(path.dirname(clip), path.join(tempRoot, 'final.mp4'), 'junction')
+    expect(
+      await open({
+        name: 'final.mp4',
+        fsPath: path.join(tempRoot, 'final.mp4'),
+        relativePath: undefined,
+      }),
+    ).toBeUndefined()
+  })
+
+  it('refuses without a word when the recording root is not there', async () => {
+    const parent = await temp()
+    const tempRoot = path.join(parent, 'not-made-yet')
+    const open = createMediaSourceOpen({
+      canonicalRelativePath: confine(await temp()),
+      recordingTempRoot: tempRoot,
+    })
+    expect(
+      await open({
+        name: 'clip.mp4',
+        fsPath: path.join(tempRoot, 'clip.mp4'),
+        relativePath: undefined,
+      }),
     ).toBeUndefined()
   })
 

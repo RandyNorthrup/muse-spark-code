@@ -1,63 +1,16 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { onTestFinished, describe, expect, it } from 'vitest'
-import {
-  publishTaskRef,
-  TeamGitError,
-  TeamWorkspaceError,
-  type TeamGit,
-} from '../../src/core/team/teamWorkspaces'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { publishTaskRef, TeamWorkspaceError } from '../../src/core/team/teamWorkspaces'
+import { TeamGitError } from '../../src/core/team/teamGit'
 import { teamAgentsRef } from '../../src/core/team/refFence'
+import { realTeamGit as realGit, scratchTeamRepo } from './helpers/realTeamGit'
 
 const BRANCH = 'agents/engineering/task-1'
 
-/** The real git binary behind the `TeamGit` contract. */
-const realGitImpl: TeamGit = (args, cwd) => {
-  try {
-    const out = execFileSync('git', [...args], { cwd, encoding: 'buffer' })
-    return Promise.resolve(new Uint8Array(out))
-  } catch (error) {
-    const status =
-      typeof error === 'object' &&
-      error !== null &&
-      'status' in error &&
-      typeof error.status === 'number'
-        ? error.status
-        : 128
-    const stderr =
-      typeof error === 'object' && error !== null && 'stderr' in error ? String(error.stderr) : ''
-    return Promise.reject(new TeamGitError(status, stderr, args.join(' ')))
-  }
-}
-
-function realGit(): TeamGit {
-  return realGitImpl
-}
-
 function scratchRepo(): string {
-  const root = mkdtempSync(path.join(tmpdir(), 'm116w-ref-'))
-  onTestFinished(() => {
-    rmSync(root, { recursive: true, force: true })
-  })
-  execFileSync('git', ['init', '-b', 'main'], { cwd: root })
-  execFileSync(
-    'git',
-    [
-      '-c',
-      'user.name=Test',
-      '-c',
-      'user.email=test@example.invalid',
-      'commit',
-      '--allow-empty',
-      '-m',
-      'base',
-    ],
-    {
-      cwd: root,
-    },
-  )
+  const root = scratchTeamRepo('m116w-ref-')
   mkdirSync(path.join(root, 'clone'), { recursive: true })
   return root
 }
@@ -69,7 +22,7 @@ describe('task ref reads over real git', () => {
     // The ref genuinely does not resolve (git exits 1): the publish reads
     // it absent and refuses the compare with true words.
     await expect(
-      publishTaskRef(realGit(), root, root, BRANCH, agentsRef, 'a'.repeat(40)),
+      publishTaskRef(realGit, root, root, BRANCH, agentsRef, 'a'.repeat(40)),
     ).rejects.toMatchObject({ name: 'TeamWorkspaceError', code: 'refMoved' })
   })
 
@@ -83,10 +36,10 @@ describe('task ref reads over real git', () => {
     // caller as the git failure. Reverting the exit-code narrowing reports
     // this as refMoved to "(absent)" instead.
     await expect(
-      publishTaskRef(realGit(), root, root, BRANCH, agentsRef, 'a'.repeat(40)),
+      publishTaskRef(realGit, root, root, BRANCH, agentsRef, 'a'.repeat(40)),
     ).rejects.toBeInstanceOf(TeamGitError)
     await expect(
-      publishTaskRef(realGit(), root, root, BRANCH, agentsRef, 'a'.repeat(40)),
+      publishTaskRef(realGit, root, root, BRANCH, agentsRef, 'a'.repeat(40)),
     ).rejects.not.toBeInstanceOf(TeamWorkspaceError)
   })
 })

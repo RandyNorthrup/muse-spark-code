@@ -1,10 +1,17 @@
 # build output
 dist/
 *.vsix
+# OS1 image composer outputs (os/build.py writes images, manifests and
+# qualification clones here; receipts land in docs/certification/).
+/out/
+# Rust target dirs (M111 desktop crates)
+desktop/crates/*/target/
 # The macOS dictation helper, compiled by CI's macOS job (native/darwin/build.sh)
 native/darwin/muse-dictate
 native/darwin/muse-dictate-*
 native/darwin/muse-vault-peer*
+native/darwin/muse-local-judge-peer
+native/darwin/muse-local-judge-peer-*
 
 # dependencies
 node_modules/
@@ -34,3 +41,15 @@ test/harness/l10n/
 
 # Linux created-path helpers, compiled from the reviewed native source.
 native/linux/
+
+# Rust build output (M111 desktop harness)
+test/desktop/harness/virtual-input/target/
+test/desktop/harness/electron-fixture/node_modules/
+# Rust workspace build output (M111 lane CP); the lockfile stays tracked.
+desktop/target/
+# The standalone otel crate's build output (M111 lane OB); its lockfile stays tracked.
+desktop/crates/otel/target/
+
+# Conformance runs write these beside each host (M104).
+hosts/*/conformance-observations.json
+hosts/*/conformance-contract.json

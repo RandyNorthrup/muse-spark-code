@@ -47,12 +47,26 @@ const ALLOW_LIST = new Map([
     'src/core/backends/modelapi/ModelApiHost.ts:compactedThrough',
     'the last completed compaction row bounds compaction in transcript order',
   ],
+  [
+    'src/core/backends/modelapi/ModelApiHost.ts:adoptLastCompactionCard',
+    "an item's own status: an unpin updates the transcript's last finished compaction card",
+  ],
   // The judge stream's wire response status proves a response exists; an
   // incomplete stream throws instead of judging, and the collected text
   // returns only through usableReply (src/host/judge/museCodeSameJudge.ts).
   [
     'src/core/backends/modelapi/ModelApiHost.ts:judgeConnection',
     'the judge stream completeness check: without a completed response it throws instead of judging',
+  ],
+  // RVCM1082B split the judge send in two; both halves keep the same
+  // presence check with the same throw-instead-of-judging contract.
+  [
+    'src/core/backends/modelapi/ModelApiHost.ts:judgeDirectSend',
+    'the direct judge send completeness check: without a completed response it throws instead of judging',
+  ],
+  [
+    'src/core/backends/modelapi/ModelApiHost.ts:judgeLeasedSend',
+    'the leased judge send completeness check: without a completed response it throws instead of judging',
   ],
   // The codecs translate the wire's own statuses into stream events and
   // enforce the hosted-search invariant; none takes a reply as an answer.
@@ -114,11 +128,24 @@ const ALLOW_LIST = new Map([
     'src/core/agent/agentEvidence.ts:finishedAgentEvidence',
     'evidence classifies unfinished todo items for the final check',
   ],
+  // The external orchestrator (D250) follows the agent's own tool-call
+  // updates: a completed or failed tool-call ITEM closes its item. The turn's
+  // end is the agent's `stopReason`, never read here.
+  [
+    'src/host/team/externalOrchestrator.ts:onToolCall',
+    'a completed or failed tool-call item status closes its item, never a turn reply',
+  ],
   // The playbook review collects per-item texts; the decision over them
   // goes through usableReply in settle.
   [
     'src/core/orchestration/panelPlaybook.ts:observe',
     'collects per-item review texts; settle consumes them only through usableReply',
+  ],
+  // The window forwards the same per-item observations to its worker, whose
+  // panelPlaybook settles the review only through usableReply.
+  [
+    'src/host/playbook/playbookWindow.ts:reviewEvent',
+    'forwards per-item review observations; settle consumes the review only through usableReply',
   ],
   // The handoff trigger starts the brief read on completion; the brief
   // itself is taken only through usableReply in finishHandoff. The message
@@ -130,6 +157,24 @@ const ALLOW_LIST = new Map([
   [
     'src/host/conversation/conversationController.ts:holdForMessageDisplay',
     'an item display gate: the message-display hold reads an item status',
+  ],
+  // A team card (M96 lane U2) is shown as started or completed from the
+  // card item's own status; no turn and no reply is read.
+  [
+    'src/host/conversation/conversationController.ts:showTeamCard',
+    "an item display gate: a team card's own status picks its started/completed event",
+  ],
+  // The same card in an ACP session: a completed card closes its tool call.
+  [
+    'src/acp/acpTeamEntry.ts:showCard',
+    "an item display gate: a team card's own status closes its ACP tool call",
+  ],
+  // The prompt sequence runner (M88) only decides whether to send the next
+  // step when a turn ends: it never reads the reply, so there is no reply
+  // to gate. A turn that did not complete ends the run.
+  [
+    'src/core/prompts/promptSequence.ts:sequenceTurnSettled',
+    "step progression on a turn's end: the run never reads the reply; a turn that did not complete ends it",
   ],
   // Verbatim wire-terminal display (PLAN.md D36): completed — including a
   // capped turn, which the wire types completed — reads "finished". The
@@ -174,7 +219,7 @@ const ALLOW_LIST = new Map([
     'a deleted session disposes its record once deletion completes',
   ],
   [
-    'src/core/backends/musecode/MuseCodeHost.ts:onTerminal',
+    'src/core/backends/musecode/approvalModesEntry.ts:onTerminal',
     'the deletion handshake validates the completed-or-failed terminal event',
   ],
   // Transcript export suffixes an item with its own status, never a reply.
@@ -280,6 +325,27 @@ const ALLOW_LIST = new Map([
   [
     'src/webview/usage/UsageApp.tsx:receive',
     'the usage panel notices its own export/delete message outcome',
+  ],
+  // RLM95B: the editor-chat provider's own outcome union decides only
+  // whether the finished stream throws the refusal. The reply (if any)
+  // already streamed to the editor progressively through the vscode.lm
+  // progress callback, and no reply text is taken as a result here.
+  [
+    'src/host/vscode/models/lmProvider.ts:provideLanguageModelChatResponse',
+    'the editor-chat provider refuses failed/cancelled streams; the streamed reply is progressive, never taken as a result',
+  ],
+  // The judge hook preflights its own synthesized caution/neutral outputs
+  // through the hook parsers: hook-protocol answer statuses, never a turn
+  // reply (no turn, no cap, no reply to gate).
+  [
+    'src/runtime/judge/hook.ts:<top>',
+    'the hook preflight reads hook-answer statuses over its own synthesized outputs',
+  ],
+  // The first-boot setup reads its own code-acceptance reason: an
+  // already-completed setup shows the done page, never a turn reply.
+  [
+    'src/runtime/node/firstBoot/server.ts:handleRequest',
+    'the setup server shows the done page for its own already-completed acceptance reason',
   ],
 ])
 
@@ -410,7 +476,7 @@ const NON_FUNCTION_NAMES = new Set([
 
 /** A name that never owns a read: keywords, or nothing found. */
 function cleanName(name) {
-  return name !== null && name !== undefined && !NON_FUNCTION_NAMES.has(name) ? name : null
+  return name === null || name === undefined || NON_FUNCTION_NAMES.has(name) ? null : name
 }
 
 /** The nearest named frame's name: an unnamed block (an `if`, a literal, a callback without a name) belongs to the function around it. */

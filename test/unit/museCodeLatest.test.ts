@@ -10,21 +10,38 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { TurnModelRetryScheduledParams } from '@muse-code/sdk/dist/src/msp.js'
 import {
-  backgroundTaskListResultSchema,
+  EXPECTED_SCHEMA_FINGERPRINT,
+  checkServedFingerprint,
+} from '@muse-code/sdk/dist/src/fingerprint.js'
+import {
+  claimLeaveSettlement,
   claimRecapSettlement,
-  hookListResultSchema,
   modelListResultSchema,
+  toModelSummary,
+} from '../../src/core/backends/musecode/MuseCodeHost'
+import {
+  backgroundTaskListResultSchema,
+  computerUseSettingsResultSchema,
+  hookListResultSchema,
   pluginListResultSchema,
+  sessionLeaveResultSchema,
   skillImportResultSchema,
   skillListResultSchema,
+  skillSetActivationResultSchema,
   toBackgroundTaskSummary,
   toForeignSkillImport,
-  toModelSummary,
   toSessionHookRow,
   toSessionPluginRow,
   toSkillSummary,
-} from '../../src/core/backends/musecode/MuseCodeHost'
-import { mapNotification, UNKNOWN_METHOD } from '../../src/core/backends/musecode/mapNotification'
+  workflowControlResultSchema,
+} from '../../src/core/backends/musecode/approvalModesEntry'
+import {
+  BranchObservationFilter,
+  branchObservationOf,
+  mapNotification,
+  UNKNOWN_METHOD,
+} from '../../src/core/backends/musecode/mapNotification'
+import { sessionClosedSchema } from '../../src/core/backends/musecode/sessionRecords'
 import {
   acquireHookProcessSlot,
   dispatchHooks,
@@ -35,6 +52,7 @@ import { readSettings, type SettingsSource } from '../../src/host/settings'
 import { warningLogger } from './helpers/collectingLogger'
 import {
   HOOK_MAX_RUNNING_COMMANDS,
+  MSP_KNOWN_SCHEMA_FINGERPRINTS,
   SETTING_DEFAULTS,
   SUBAGENT_CAPACITY,
   museCodeLoadedSessionCeiling,
@@ -152,6 +170,17 @@ describe('recorded initialize', () => {
     // Requested but not granted by this host: rename stays behind the
     // platform gate, never assumed from the request.
     expect(init.grantedCapabilities).not.toContain('sessionRename')
+  })
+  it('knows the 1.4.7 schema the harvest lanes served, so its start is no warning', () => {
+    // Recorded 2026-10-30 from the pinned 1.4.7-R6101.1 binary over the echo
+    // provider (provenance.json `harvest147`); the same fingerprint is the
+    // `served` half of the mismatch warning in 156 harvest lane logs.
+    const init = fixture('initialize-1.4.7.json') as {
+      serverInfo: { version: string }
+      schema: { fingerprint: string }
+    }
+    expect(init.serverInfo.version).toBe('1.4.7')
+    expect(MSP_KNOWN_SCHEMA_FINGERPRINTS[init.schema.fingerprint]).toBe('1.4.7-R6101.1')
   })
 })
 
@@ -306,6 +335,34 @@ describe('new notifications', () => {
       event: { type: 'backendNotice', level: 'info', text: UI_TEXT.sessionBranchChanged },
     })
   })
+  it('shows a branch once per change, not once per observation', () => {
+    // The two recorded frames observe the same branch at sequences 4 and 12:
+    // the second is no change, so a person is told once (RLF-HARVEST: lane
+    // finals repeated "branch changed" for the branch they already named).
+    const frames = fixture('note-session-branchChanged-1.4.9.json') as Record<string, unknown>[]
+    const filter = new BranchObservationFilter()
+    const shown = frames.filter((params) => {
+      const observation = branchObservationOf({ method: 'session/branchChanged', params })
+      return (
+        observation !== undefined && filter.shouldShow(observation.sessionId, observation.branch)
+      )
+    })
+    expect(shown).toHaveLength(1)
+    const id = (frames[0] as { sessionId: string }).sessionId
+    expect(filter.shouldShow(id, 'other-branch')).toBe(true)
+    expect(filter.shouldShow(id, 'other-branch')).toBe(false)
+    expect(filter.shouldShow(id, null)).toBe(true)
+    expect(filter.shouldShow(id, null)).toBe(false)
+    expect(filter.shouldShow('another-session', null)).toBe(true)
+    filter.forget(id)
+    expect(filter.shouldShow(id, null)).toBe(true)
+    expect(
+      branchObservationOf({ method: 'turn/started', params: { sessionId: id } }),
+    ).toBeUndefined()
+    expect(
+      branchObservationOf({ method: 'session/branchChanged', params: { sessionId: id } }),
+    ).toBeUndefined()
+  })
   it('shows view-health moves with the served word', () => {
     expect(
       mapNotification({
@@ -338,14 +395,20 @@ describe('new notifications', () => {
       },
     })
   })
-  it('says why the turn indicator keeps spinning', () => {
+  it('says why the turn indicator keeps spinning, naming who blocks it', () => {
+    // The recorded frame is held open by `goal-reminder`, not by checks:
+    // the notice names the blockers the wire sent (RLF-HARVEST).
     for (const params of fixture('note-turn-foregroundCompleted-1.4.9.json') as Record<
       string,
       unknown
     >[]) {
       expect(mapNotification({ method: 'turn/foregroundCompleted', params })).toEqual({
         sessionId: (params as { sessionId: string }).sessionId,
-        event: { type: 'backendNotice', level: 'info', text: UI_TEXT.turnForegroundCompleted },
+        event: {
+          type: 'backendNotice',
+          level: 'info',
+          text: `${UI_TEXT.turnForegroundCompleted} (goal-reminder)`,
+        },
       })
     }
   })
@@ -355,6 +418,29 @@ describe('new notifications', () => {
     expect(mapNotification({ method: 'computerUseSetup/changed', params: { state: {} } })).toBe(
       UNKNOWN_METHOD,
     )
+  })
+  it('reads the 1.4.11 leave handshake as served', () => {
+    // M127 wraps `session/leave`: its terminal `session/leaveCompleted`
+    // settles the waiter by commandId and reads as a notice naming the
+    // outcome as served; a `session/closed` broadcast for a released leave
+    // still parses, and the reason reads as served.
+    expect(
+      mapNotification({
+        method: 'session/leaveCompleted',
+        params: { sessionId, commandId: 'c1', outcome: 'released' },
+      }),
+    ).toEqual({
+      sessionId,
+      event: {
+        type: 'backendNotice',
+        level: 'info',
+        text: `${UI_TEXT.sessionLeaveCompleted} (released)`,
+      },
+    })
+    expect(sessionClosedSchema.parse({ sessionId, reason: 'leave' })).toEqual({
+      sessionId,
+      reason: 'leave',
+    })
   })
 })
 
@@ -729,6 +815,149 @@ describe('recap, computer-use and workflow shapes', () => {
   })
 })
 
+describe('session leave, skill activation, workflow controls (1.4.11)', () => {
+  it('pairs the recorded leave ack with its released settlement by commandId', () => {
+    const ack = fixture('session-leave-1.4.11.json') as {
+      result: { commandId: string; status: string }
+    }
+    expect(sessionLeaveResultSchema.parse(ack.result)).toMatchObject({ status: 'accepted' })
+    const settlements = fixture('note-session-leaveCompleted-1.4.11.json') as {
+      commandId: string
+      outcome: string
+      sessionId: string
+    }[]
+    expect(settlements).toHaveLength(1)
+    expect(settlements[0]!.commandId).toBe(ack.result.commandId)
+    expect(settlements[0]!).toMatchObject({ outcome: 'released' })
+  })
+
+  it('settles a requested handoff by commandId and leaves the rest unclaimed', () => {
+    const settlements = fixture('note-session-leaveCompleted-1.4.11.json') as {
+      commandId: string
+      outcome: string
+      sessionId: string
+    }[]
+    const pending = new Map<
+      string,
+      { readonly sessionId: string; readonly settle: (leave: unknown) => void }
+    >()
+    let settled: unknown
+    pending.set(settlements[0]!.commandId, {
+      sessionId: settlements[0]!.sessionId,
+      settle: (leave) => {
+        settled = leave
+      },
+    })
+    expect(claimLeaveSettlement(pending, settlements[0]!)).toEqual({ outcome: 'released' })
+    expect(settled).toEqual({ outcome: 'released' })
+    expect(pending.size).toBe(0)
+    // A late settlement past the wait, or one nobody asked for, stays
+    // unclaimed for the notice mapping.
+    expect(claimLeaveSettlement(pending, settlements[0]!)).toBeUndefined()
+  })
+
+  it('shows the recorded unload with its served reason', () => {
+    for (const params of fixture('note-session-closed-1.4.11.json') as Record<string, unknown>[]) {
+      expect(mapNotification({ method: 'session/closed', params })).toEqual({
+        sessionId: (params as { sessionId: string }).sessionId,
+        event: {
+          type: 'backendNotice',
+          level: 'info',
+          text: `${UI_TEXT.sessionClosed} (leave)`,
+        },
+      })
+    }
+  })
+
+  it('shows an unrequested handoff settlement as it came', () => {
+    // Requested handoffs resolve the waiter in dispatchHostEvent and never
+    // reach here; the recorded released echo settlement does.
+    for (const params of fixture('note-session-leaveCompleted-1.4.11.json') as Record<
+      string,
+      unknown
+    >[]) {
+      expect(mapNotification({ method: 'session/leaveCompleted', params })).toEqual({
+        sessionId: (params as { sessionId: string }).sessionId,
+        event: {
+          type: 'backendNotice',
+          level: 'info',
+          text: `${UI_TEXT.sessionLeaveCompleted} (released)`,
+        },
+      })
+    }
+  })
+
+  it('reads the recorded activation receipt with what it replaced', () => {
+    const frame = fixture('skill-setActivation-1.4.11.json') as { result: unknown }
+    expect(skillSetActivationResultSchema.parse(frame.result)).toEqual({
+      activation: 'off',
+      commandId: (frame.result as { commandId: string }).commandId,
+      previous: 'on',
+      scope: 'bundled',
+      selector: 'grill',
+      status: 'accepted',
+    })
+  })
+
+  it('refuses an unknown skill selector with the documented kind', () => {
+    const frame = fixture('skill-setActivation-unknown-1.4.11.json') as {
+      error: { code: number; data: { kind: string; selector: string } }
+    }
+    expect(frame.error).toMatchObject({
+      code: -32_032,
+      data: { kind: 'skillNotFound', selector: 'no-such-skill' },
+    })
+  })
+
+  it.each([
+    'workflow-pause-1.4.11.json',
+    'workflow-cancel-1.4.11.json',
+    'workflow-childControl-1.4.11.json',
+  ] as const)('refuses an unknown run in %s with the documented kind', (name) => {
+    const frame = fixture(name) as {
+      error: { code: number; data: { kind: string; reason: string } }
+    }
+    expect(frame.error).toMatchObject({
+      code: -32_030,
+      data: { kind: 'commandRejected', reason: 'missing_run' },
+    })
+  })
+
+  it('reads the shared control ack per the CLI schema', () => {
+    // No workflow runs on the echo provider without a model turn; the
+    // shape below is the binary's own WorkflowControlResult contract
+    // from the same-day schema export: a bare {commandId, status} ack.
+    expect(workflowControlResultSchema.parse({ commandId: 'c1', status: 'accepted' })).toEqual({
+      commandId: 'c1',
+      status: 'accepted',
+    })
+  })
+
+  it.each(['computerUseSettings-read-1.4.11.json', 'computerUseSetup-read-1.4.11.json'] as const)(
+    'refuses the computer-use read in %s on a host without it',
+    (name) => {
+      const frame = fixture(name) as { error: { code: number; data: { kind: string } } }
+      expect(frame.error).toMatchObject({
+        code: -32_033,
+        data: { kind: 'computerUseUnavailable' },
+      })
+    },
+  )
+
+  it('reads the settings answer per the CLI schema', () => {
+    // Unobservable on this Windows host (the read is refused above); the
+    // shape below is the binary's own ComputerUseSettings contract from
+    // the same-day schema export.
+    expect(
+      computerUseSettingsResultSchema.parse({
+        blockedApps: [{ bundleId: 'com.example', locked: false }],
+        computerControl: 'ask',
+        screenshots: 'ask',
+      }),
+    ).toMatchObject({ computerControl: 'ask', screenshots: 'ask' })
+  })
+})
+
 describe('hook and subagent setting defaults', () => {
   it('ships no limit of our own (D121)', () => {
     expect(SETTING_DEFAULTS.hooksMaxStopContinuations).toBe(0)
@@ -757,5 +986,66 @@ describe('hook and subagent setting defaults', () => {
     expect(
       readSettings(settingSource({ hooksMaxStopContinuations: 3 }), log).hooksMaxStopContinuations,
     ).toBe(3)
+  })
+})
+
+// RLF-UPSDK2 (M127 currency, 2026-12-05; supersedes RLF-UPSDK 1.4.14): the SDK
+// rides 1.4.25 (published 2026-11-21; `EXPECTED_SCHEMA_FINGERPRINT` read from
+// the published tarball's `dist/src/fingerprint.stamped.d.ts`, compatibility
+// epoch 0). Captured 1.4.14-R7309.1 (`initialize-1.4.14.json`) moves into
+// `MSP_KNOWN_SCHEMA_FINGERPRINTS` beside 1.4.11 so 1.4.14 hosts resolve to the
+// named-build info line rather than an unknown mismatch warning.
+describe('schema fingerprint at SDK 1.4.25 (RLF-UPSDK2)', () => {
+  const SDK_1_4_25_FINGERPRINT =
+    'sha256:6bf518067b065a503ea7d4f081a44fc056b532cf4b362a1894024863b25fb2aa'
+  const SDK_1_4_14_FINGERPRINT =
+    'sha256:c94c3d1f2f51e6424074b9ec43eac3eedcf532d3dcd77351ec1383a87d3049c6'
+  const SDK_1_4_12_FINGERPRINT =
+    'sha256:cfdb6d2525601b9bac76584ccb0610ab3a5539b5e4f51141f079b99b39fcb4e0'
+
+  it('pins the 1.4.25 schema, so a 1.4.25 host is silent', () => {
+    expect(EXPECTED_SCHEMA_FINGERPRINT).toBe(SDK_1_4_25_FINGERPRINT)
+    expect(checkServedFingerprint(SDK_1_4_25_FINGERPRINT)).toBeUndefined()
+  })
+
+  it('keeps the captured 1.4.14-R7309.1 CLI on the named-build info line', () => {
+    // Recorded 2026-11-02 from muse-bin-1.4.14-R7309.1 over the echo
+    // provider (provenance.json `upsdk1414`); 0 model attempts.
+    const init = fixture('initialize-1.4.14.json') as {
+      serverInfo: { version: string }
+      schema: { fingerprint: string }
+      sessionDurability: string
+    }
+    expect(init.serverInfo.version).toBe('1.4.14')
+    expect(init.schema.fingerprint).toBe(SDK_1_4_14_FINGERPRINT)
+    expect(MSP_KNOWN_SCHEMA_FINGERPRINTS[init.schema.fingerprint]).toBe('1.4.14-R7309.1')
+    const warning = checkServedFingerprint(init.schema.fingerprint)
+    expect(warning?.served).toBe(SDK_1_4_14_FINGERPRINT)
+    expect(warning?.pinned).toBe(SDK_1_4_25_FINGERPRINT)
+    expect(init.sessionDurability).toBe('ephemeral')
+  })
+
+  it('moved off the uncaptured 1.4.12 pin, whose hosts keep warning', () => {
+    const warning = checkServedFingerprint(SDK_1_4_12_FINGERPRINT)
+    expect(warning?.served).toBe(SDK_1_4_12_FINGERPRINT)
+    expect(warning?.pinned).toBe(SDK_1_4_25_FINGERPRINT)
+    expect(MSP_KNOWN_SCHEMA_FINGERPRINTS[SDK_1_4_12_FINGERPRINT]).toBeUndefined()
+  })
+
+  it('needs no known-build name of its own while it is the pin', () => {
+    expect(MSP_KNOWN_SCHEMA_FINGERPRINTS[EXPECTED_SCHEMA_FINGERPRINT]).toBeUndefined()
+  })
+
+  it('keeps the 1.4.11 host on the named-build info line, not the warning', () => {
+    const entry = Object.entries(MSP_KNOWN_SCHEMA_FINGERPRINTS).find(([, name]) =>
+      name.startsWith('1.4.11-'),
+    )
+    if (entry === undefined) {
+      throw new Error('MSP_KNOWN_SCHEMA_FINGERPRINTS names no 1.4.11 build')
+    }
+    const [served] = entry
+    const warning = checkServedFingerprint(served)
+    expect(warning?.served).toBe(served)
+    expect(warning?.pinned).toBe(EXPECTED_SCHEMA_FINGERPRINT)
   })
 })

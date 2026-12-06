@@ -1,8 +1,8 @@
 {
   "source": "https://models.dev/api.json",
   "upstream": "https://github.com/anomalyco/models.dev",
-  "fetchedAt": "2026-10-17",
-  "downloadSha256": "dae7c0c79d38964b123dd0cc8c64a4520d6d61816950f9ca8928bbbeab79dd85",
+  "fetchedAt": "2026-12-05",
+  "downloadSha256": "304061881f0ccae863a8a2c898ba8d725666d1b88cd719109009ee1d4f6c5ccb",
   "providers": [
     "anthropic",
     "azure",
@@ -12,6 +12,8 @@
     "groq",
     "huggingface",
     "mistral",
+    "moonshotai",
+    "ollama-cloud",
     "openai",
     "openrouter",
     "togetherai",
@@ -25,7 +27,7 @@
     },
     {
       "path": "snapshot.json",
-      "sha256": "f6239a24b78f5306680b35e6b1c8f79bca0eaa8b53e6a25be1e5152c23d9cad7"
+      "sha256": "1eec2653060933be67f0ef4dc47e22f8f270aee71a44addcfae6dd02a0a0cdb6"
     }
   ]
 }

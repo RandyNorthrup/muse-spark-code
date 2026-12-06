@@ -1,5 +1,6 @@
 import type { RecordedCall, UsageRecording } from '../usage/recording'
 import type { UsageRecord } from '../../shared/usageJournal'
+import { epochNow } from '../../shared/epochMs'
 import {
   PAID_USE_REGISTRY,
   type SearchSettlement,
@@ -290,7 +291,7 @@ export function recordPaidUse(
     provider: 'meta',
     model: feature === 'imageGeneration' ? MODEL_API_IMAGE_MODEL : otherModel,
     kind: feature === 'webSearch' ? 'search' : otherKind,
-    startedAt: Date.now(),
+    startedAt: epochNow(),
     outcome: 'completed',
     units: feature === 'webSearch' ? { searches: units } : otherUnits,
     ...context,
@@ -495,7 +496,17 @@ export class PaidUsage {
 
   /** One paid judge receipt, apart from main-thread tokens; unmatched receipts do nothing. */
   public addJudgeUsage(modelId: string, usage: SubagentUsage): void {
-    const cost = reviewerCost(modelId, usage)
+    this.addJudgeReceipt(usage, reviewerCost(modelId, usage))
+  }
+
+  /**
+  One paid judge receipt already priced by its own source (a separate
+  judge's settled cost at its route's rates), apart from main-thread tokens.
+  */
+  public addJudgeReceipt(
+    usage: Pick<SubagentUsage, 'inputTokens' | 'outputTokens'>,
+    cost: UsdAmount,
+  ): void {
     const unknown = this.tally.judgeUnknownRequests ?? 0
     if (unknown === 0) return
     this.tally = {
@@ -673,7 +684,7 @@ export class PaidUsage {
 }
 
 /** Validate counts separately from the exact provider receipt. */
-function isValidTaskUsage(usage: SubagentUsage, shouldRequireIntegers = true): boolean {
+export function isValidTaskUsage(usage: SubagentUsage, shouldRequireIntegers = true): boolean {
   const { costUsd, ...tokens } = usage
   return (
     Object.values(tokens).every(

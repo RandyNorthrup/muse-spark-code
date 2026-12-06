@@ -1,8 +1,13 @@
-import type { UsdAmount } from '../../shared/usd'
+import type { TeamPaidPort } from './teamHostService'
+import type { TeamToolContext } from './teamSeams'
+import { Usd, type UsdAmount } from '../../shared/usd'
 // Paid team pricing and grant scopes load with the team runtime (M96, D6).
 import {
+  MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION,
   MODEL_API_PRICES_PER_MILLION,
   MODEL_API_PRICE_DECIMALS,
+  TEAM_MODEL_TEXT,
+  TOKENS_PER_MILLION,
   UI_TEXT,
 } from '../../shared/constants'
 import { fill, formatNumber } from '../../shared/l10n/text'
@@ -12,6 +17,7 @@ import {
   type TeamWorkerConfirmation,
   type PaidUseRequest,
 } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
 import type { PaidUseConsentDeps } from '../paid/paidConsent'
 
 type TeamUseRequest = Extract<PaidUseRequest, { readonly feature: 'teamWorkers' }>
@@ -81,22 +87,36 @@ export function teamWorkerPrice(
 ): string {
   const lines = tasks.map((task) => {
     const tier = teamWorkerPaidTier(task)
-    const scope = [task.provider ?? 'meta', task.priceTier ?? tier]
+    const scope = [
+      task.provider ?? 'meta',
+      task.priceTier ?? (task.rates === undefined ? tier : JSON.stringify(task.rates)),
+    ]
       .filter((part) => part !== undefined)
       .join(', ')
-    const rates =
-      tier === undefined
+    const tariff =
+      task.rates ?? (tier === undefined ? undefined : MODEL_API_PRICES_PER_MILLION[tier])
+    const longContext =
+      tier !== undefined && task.rates === undefined
+        ? MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION[tier]
+        : undefined
+    const baseRates =
+      tariff === undefined
         ? fill(UI_TEXT.paidTeamWorkerUnpriced, { tokens: formatNumber(task.taskCeilingTokens) })
         : fill(UI_TEXT.paidTeamWorkerRates, {
             model: task.modelId,
-            input: formatUsd(MODEL_API_PRICES_PER_MILLION[tier].input, MODEL_API_PRICE_DECIMALS),
-            cached: formatUsd(
-              MODEL_API_PRICES_PER_MILLION[tier].cachedInput,
-              MODEL_API_PRICE_DECIMALS,
-            ),
-            output: formatUsd(MODEL_API_PRICES_PER_MILLION[tier].output, MODEL_API_PRICE_DECIMALS),
+            input: formatUsd(tariff.input, MODEL_API_PRICE_DECIMALS),
+            cached: formatUsd(tariff.cachedInput ?? tariff.input, MODEL_API_PRICE_DECIMALS),
+            output: formatUsd(tariff.output, MODEL_API_PRICE_DECIMALS),
             tokens: formatNumber(task.taskCeilingTokens),
           })
+    const rates =
+      longContext === undefined
+        ? baseRates
+        : `${baseRates} ${fill(UI_TEXT.paidProviderPriceTier, {
+            threshold: formatNumber(longContext.fromTokens),
+            input: formatUsd(longContext.input, MODEL_API_PRICE_DECIMALS),
+            output: formatUsd(longContext.output, MODEL_API_PRICE_DECIMALS),
+          })}`
     return fill(UI_TEXT.paidTeamWorkerLine, {
       role: task.role,
       model: `${task.modelId} (${scope})`,
@@ -130,8 +150,78 @@ export function teamWorkerScopes(tasks: readonly TeamWorkerConfirmation[]): read
     return JSON.stringify([
       task.provider ?? 'meta',
       task.modelId,
-      task.priceTier ?? tier ?? 'unpriced',
-      tier === undefined ? null : MODEL_API_PRICES_PER_MILLION[tier],
+      task.priceTier ??
+        (task.rates === undefined ? tier : JSON.stringify(task.rates)) ??
+        'unpriced',
+      tier === undefined ? null : metaTierPrice(tier),
     ])
   })
+}
+
+/** Both dispatch paths use the same pre-consent cancellation boundary. */
+export async function hasTeamTaskConsent(
+  paid: TeamPaidPort,
+  confirmations: readonly TeamWorkerConfirmation[],
+  context: TeamToolContext,
+): Promise<boolean> {
+  context.signal.throwIfAborted()
+  return confirmations.length === 0 || (await paid.allowKeyTasks(confirmations, undefined, context))
+}
+
+/**
+The quoted ceiling of key-billed tasks in USD (C-M115-8): each task's
+token ceiling at the dearest of its input and output rates, from the
+same prices the popup quotes. Undefined when any task cannot be quoted
+(no task token ceiling, or neither quoted rates nor a verified tier):
+an unquotable task never runs on a schedule's cap.
+*/
+export function quoteKeyTasksUsd(
+  confirmations: readonly TeamWorkerConfirmation[],
+): UsdAmount | undefined {
+  let total = Usd.from(0)
+  for (const task of confirmations) {
+    if (!Number.isSafeInteger(task.taskCeilingTokens) || task.taskCeilingTokens <= 0)
+      return undefined
+    const tier = teamWorkerPaidTier(task)
+    const tariff =
+      task.rates ?? (tier === undefined ? undefined : MODEL_API_PRICES_PER_MILLION[tier])
+    if (tariff === undefined) return undefined
+    // Exact: the ceiling at the dearest rate, one power-of-ten division
+    // at the end (M121, as the preview's costOf).
+    const longContext =
+      tier !== undefined && task.rates === undefined
+        ? MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION[tier]
+        : undefined
+    const candidates = [
+      tariff.input,
+      tariff.output,
+      tariff.cachedInput ?? tariff.input,
+      ...(longContext !== undefined && task.taskCeilingTokens >= longContext.fromTokens
+        ? [longContext.input, longContext.output, longContext.cachedInput]
+        : []),
+    ]
+    let dearest = Usd.from(0)
+    for (const rate of candidates) {
+      const priced = Usd.from(rate)
+      if (priced.compare(dearest) > 0) dearest = priced
+    }
+    total = total.add(dearest.times(task.taskCeilingTokens))
+  }
+  return total.divide(TOKENS_PER_MILLION).toAmount()
+}
+
+/**
+Both dispatch paths refuse key-paid work the same way: no consent, no
+dispatch, and a close, abort or trust lapse while confirming stops too.
+Returns the refusal text, or undefined when the quoted spend may start.
+*/
+export async function refuseKeySpend(
+  paid: TeamPaidPort,
+  confirmations: readonly TeamWorkerConfirmation[],
+  context: TeamToolContext,
+  isStopped: () => boolean,
+): Promise<string | undefined> {
+  if (!(await hasTeamTaskConsent(paid, confirmations, context)))
+    return TEAM_MODEL_TEXT.hostPaidDeclined
+  return isStopped() ? TEAM_MODEL_TEXT.hostStopped : undefined
 }

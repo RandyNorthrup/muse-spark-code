@@ -70,10 +70,12 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      # Intentionally omit `cache: npm` when checking out caller-supplied
+      # `inputs.ref` so this workflow never writes to the repository's npm cache
+      # (CodeQL actions/cache-poisoning/poisonable-step).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: npm
       - run: npm ci
       - run: npm run package:acp
         env:

@@ -11,7 +11,7 @@ import { formatUsd } from '../../shared/l10n/exactUsd'
 import { modelLimitsSchema } from '../../shared/providerRouting'
 import type { PickItem } from '../commands/pickItem'
 import type { PresetInfo, ProviderEntry, ProviderModelRow } from '../providers/providerPorts'
-import type { ProvidersHost } from '../providers/providersHost'
+import type { ProvidersHost } from '../vscode/providers/providersHost'
 import { scannedLocalModelLimits, type WizardDraft } from '../providers/wizardSave'
 import { type SessionBudgetConfig } from './sessionBudget'
 
@@ -185,7 +185,10 @@ export async function runAddProviderQuickPick(
   let wasKeyKept = false
   try {
     if (preset.auth !== 'none') {
-      if (preset.id === 'openrouter' && preset.connectLabel !== undefined) {
+      if (
+        (preset.id === 'openrouter' || preset.id === 'huggingface') &&
+        preset.connectLabel !== undefined
+      ) {
         const method = await ui.pickOne(
           [
             { id: 'connect', label: preset.connectLabel },
@@ -198,7 +201,10 @@ export async function runAddProviderQuickPick(
           return undefined
         }
         if (method === 'connect') {
-          const connection = await providers.connectOpenRouter(deps.isRemote)
+          const connection =
+            preset.id === 'huggingface'
+              ? await providers.connectHuggingFace(deps.isRemote)
+              : await providers.connectOpenRouter(deps.isRemote)
           if (connection === undefined) {
             return undefined
           }
@@ -247,11 +253,11 @@ export async function runAddProviderQuickPick(
         ui.showError(fill(UI_TEXT.providerTestFailed, { detail: tested.detail }))
         return undefined
       }
-      if (tested.kind === 'paid') {
-        ui.showNotice(fill(UI_TEXT.providerTestPaid, { cost: tested.cost }))
-      } else {
-        ui.showNotice(plural(UI_TEXT.providerKeyWorks, tested.models))
-      }
+      ui.showNotice(
+        tested.kind === 'paid'
+          ? fill(UI_TEXT.providerTestPaid, { cost: tested.cost })
+          : plural(UI_TEXT.providerKeyWorks, tested.models),
+      )
     }
     // The models: the scan fills the table, the suggestion ticks the default.
     const scanned = await providers.scanDraft(entry, credential)

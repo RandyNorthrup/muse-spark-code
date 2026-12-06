@@ -24,8 +24,10 @@ import {
   formatStoredProviderSecret,
   isStoreUnavailable,
   parseStoredProviderSecret,
+  providerAdminSecretAccount,
   providerSecretAccount,
 } from './keyStore'
+import type { ProviderPreset } from '../core/providers/presets'
 
 export interface AuthCommandDeps {
   readonly secrets: SecretStore
@@ -143,7 +145,14 @@ export async function authStatusAll(
     }
     const label = labelFor(entry.id)
     if (value === undefined || value === '') {
-      deps.print(fill(UI_TEXT.providerKeyAbsent, { provider: label }))
+      // One truth from both (RLTESTDRIVE item 7): a ChatGPT entry with
+      // no stored grant reads as not signed in, as `providers status
+      // chatgpt` says, not as a missing API key.
+      deps.print(
+        entry.id === 'chatgpt'
+          ? UI_TEXT.acpChatGpt.states['signed-out']
+          : fill(UI_TEXT.providerKeyAbsent, { provider: label }),
+      )
       continue
     }
     let parsed: unknown
@@ -155,6 +164,22 @@ export async function authStatusAll(
       parsed = undefined
     }
     const record = parsed === undefined ? undefined : parseStoredProviderSecret(parsed)
+    if (record === undefined && entry.id === 'chatgpt') {
+      // A ChatGPT sign-in is a subscription grant, not an API-key
+      // envelope: read it as the grant, with `providers status chatgpt`'s
+      // verdict and remedy, through the subscriptions entry (D207).
+      const { chatGptGrantStatus, chatGptRecordSchema } =
+        await import('../host/backend/subscriptionsEntry')
+      const grant = chatGptRecordSchema.safeParse(parsed)
+      if (!grant.success) {
+        deps.printError(UI_TEXT.acpChatGpt.grantUnreadable)
+        hasFailure = true
+        continue
+      }
+      deps.print(UI_TEXT.acpChatGpt.states[chatGptGrantStatus(grant.data, Date.now())])
+      hasAnyKey = true
+      continue
+    }
     if (record === undefined) {
       deps.printError(fill(UI_TEXT.providerSecretUnreadable, { provider: label }))
       hasFailure = true
@@ -208,6 +233,7 @@ export async function authSetProvider(
   providerId: string,
   /** The runner's own user file (never a repository file). */
   readUserFile: () => Promise<ProvidersFileRead>,
+  options?: { readonly admin?: boolean | undefined },
 ): Promise<number> {
   const { keyTargetFor } = await import('./providersCommands')
   const target = await keyTargetFor(readUserFile, providerId)
@@ -219,6 +245,9 @@ export async function authSetProvider(
   if (preset.auth !== 'apiKey') {
     deps.printError(fill(UI_TEXT.providerNotConfigured, { provider: providerId }))
     return EXIT_FAILED
+  }
+  if (options?.admin === true) {
+    return await authSetProviderAdmin(deps, providerId, preset, origin)
   }
   const { presets, setUiText } = await import('../host/backend/providersEntry')
   // Any non-blank key is stored for the provider to judge; a value that
@@ -256,7 +285,25 @@ export async function authSetProvider(
     }
   }
   const account = providerAccount(deps, providerId)
-  if (account === undefined) return EXIT_FAILED
+  return account === undefined
+    ? EXIT_FAILED
+    : await storeProviderSecret(
+        deps,
+        account,
+        origin,
+        candidate,
+        fill(UI_TEXT.providerKeyStored, { provider: providerId, store: deps.storeName }),
+      )
+}
+
+/** Stores a provider key envelope and reports it, with one failure path. */
+async function storeProviderSecret(
+  deps: AuthCommandDeps,
+  account: string,
+  origin: string,
+  candidate: string,
+  storedLine: string,
+): Promise<number> {
   try {
     await deps.secrets.store(
       account,
@@ -268,8 +315,48 @@ export async function authSetProvider(
   } catch (error: unknown) {
     return unavailable(deps, error)
   }
-  deps.print(fill(UI_TEXT.providerKeyStored, { provider: providerId, store: deps.storeName }))
+  deps.print(storedLine)
   return EXIT_OK
+}
+
+/**
+`auth set --provider <id> --admin`: the admin report key comes from
+standard input only, like every other key. The surface says in one
+sentence what the key can read before it is stored; the key lands under
+its own store name and is used for nothing but read-only report
+requests. Only `admin-report` presets take one.
+*/
+async function authSetProviderAdmin(
+  deps: AuthCommandDeps,
+  providerId: string,
+  preset: ProviderPreset,
+  origin: string,
+): Promise<number> {
+  if (preset.spend !== 'admin-report') {
+    deps.printError(UI_TEXT.accounts.spendUnsupported)
+    return EXIT_FAILED
+  }
+  deps.print(UI_TEXT.accounts.spendAdminExplains)
+  const typed = await deps.readSecret(
+    fill(UI_TEXT.accounts.spendAdminPrompt, { provider: providerId }),
+  )
+  const candidate = typed.trim()
+  if (candidate === '') {
+    deps.printError(UI_TEXT.providerKeyNotStored)
+    return EXIT_FAILED
+  }
+  const account = providerAdminSecretAccount(providerId)
+  if (account === undefined) {
+    deps.printError(fill(UI_TEXT.providerUnknown, { provider: providerId }))
+    return EXIT_FAILED
+  }
+  return await storeProviderSecret(
+    deps,
+    account,
+    origin,
+    candidate,
+    fill(UI_TEXT.accounts.spendAdminStored, { provider: providerId, store: deps.storeName }),
+  )
 }
 
 /** The validated account, with one consistent refusal for every auth command. */
@@ -280,13 +367,47 @@ function providerAccount(deps: AuthCommandDeps, providerId: string): string | un
   return account
 }
 
+/**
+The store account an auth command reads: the admin name with `--admin`,
+else the inference one. An admin name for a non-provider refuses here.
+*/
+function commandAccount(
+  deps: AuthCommandDeps,
+  providerId: string,
+  isAdmin: boolean,
+): string | undefined {
+  const account = isAdmin
+    ? providerAdminSecretAccount(providerId)
+    : providerAccount(deps, providerId)
+  if (account === undefined && isAdmin)
+    deps.printError(fill(UI_TEXT.providerUnknown, { provider: providerId }))
+  return account
+}
+
 /** `auth status --provider <id>`: the stored key's bound origin, never the key. */
 export async function authStatusProvider(
   deps: AuthCommandDeps,
   providerId: string,
+  options?: { readonly admin?: boolean | undefined },
+): Promise<number>
+export async function authStatusProvider(
+  deps: AuthCommandDeps,
+  providerId: string,
   readUserFile?: () => Promise<ProvidersFileRead>,
+  options?: { readonly admin?: boolean | undefined },
+): Promise<number>
+export async function authStatusProvider(
+  deps: AuthCommandDeps,
+  providerId: string,
+  readUserFileOrOptions?:
+    (() => Promise<ProvidersFileRead>) | { readonly admin?: boolean | undefined },
+  options: { readonly admin?: boolean | undefined } = {},
 ): Promise<number> {
-  const account = providerAccount(deps, providerId)
+  const readUserFile =
+    typeof readUserFileOrOptions === 'function' ? readUserFileOrOptions : undefined
+  const isAdmin =
+    (typeof readUserFileOrOptions === 'function' ? options : readUserFileOrOptions)?.admin === true
+  const account = commandAccount(deps, providerId, isAdmin)
   if (account === undefined) return EXIT_FAILED
   // D6: the stored-key sentence names the provider's label, never its bare id.
   let label = providerId
@@ -304,7 +425,9 @@ export async function authStatusProvider(
     return storeDown(deps, error) ?? unavailable(deps, error)
   }
   if (stored === undefined || stored === '') {
-    deps.print(fill(UI_TEXT.providerKeyAbsent, { provider: label }))
+    if (isAdmin) deps.print(fill(UI_TEXT.accounts.spendAdminMissing, { provider: label }))
+    else if (providerId === 'chatgpt') deps.print(UI_TEXT.acpChatGpt.states['signed-out'])
+    else deps.print(fill(UI_TEXT.providerKeyAbsent, { provider: label }))
     return EXIT_FAILED
   }
   let value: unknown
@@ -316,6 +439,21 @@ export async function authStatusProvider(
     value = undefined
   }
   const parsed = value === undefined ? undefined : parseStoredProviderSecret(value)
+  if (parsed === undefined && providerId === 'chatgpt') {
+    // As the file loop above: a ChatGPT sign-in is a subscription
+    // grant, read with `providers status chatgpt`'s verdict and remedy.
+    const { chatGptGrantStatus, chatGptRecordSchema } =
+      await import('../host/backend/subscriptionsEntry')
+    const grant = chatGptRecordSchema.safeParse(value)
+    if (!grant.success) {
+      deps.printError(UI_TEXT.acpChatGpt.grantUnreadable)
+      return EXIT_FAILED
+    }
+    // A stored grant is a completed sign-in even expired: its token
+    // refreshes on use, as `providers status chatgpt` agrees (exit 0).
+    deps.print(UI_TEXT.acpChatGpt.states[chatGptGrantStatus(grant.data, Date.now())])
+    return EXIT_OK
+  }
   if (parsed === undefined) {
     deps.printError(fill(UI_TEXT.providerSecretUnreadable, { provider: label }))
     return EXIT_FAILED
@@ -334,13 +472,18 @@ export async function authStatusProvider(
 export async function authClearProvider(
   deps: AuthCommandDeps,
   providerId: string,
+  options: { readonly admin?: boolean | undefined } = {},
 ): Promise<number> {
-  const account = providerAccount(deps, providerId)
+  const account = commandAccount(deps, providerId, options.admin === true)
   if (account === undefined) return EXIT_FAILED
   try {
     await deps.secrets.delete(account)
   } catch (error: unknown) {
     return unavailable(deps, error)
+  }
+  if (options.admin === true) {
+    deps.print(fill(UI_TEXT.accounts.spendAdminCleared, { provider: providerId }))
+    return EXIT_OK
   }
   deps.print(fill(UI_TEXT.providerKeyCleared, { provider: providerId }))
   return EXIT_OK

@@ -27,6 +27,8 @@ import { legacyUsdSchema } from './usdSchema'
 // import from `vscode`, Node, or the DOM.
 
 import * as z from 'zod/mini'
+import { teamPanelSliceSchema, teamAgentsSliceSchema, teamPanelMessageSchema } from './teamPanel'
+import { judgePanelSnapshotSchema } from './judgePanelSchema'
 
 /** Positive safe whole-token counts shared by manual entry and the strict panel wire. */
 const contextWindowSchema = z.int().check(z.positive())
@@ -34,12 +36,22 @@ const panelModelLimitsSchema = z
   .strictObject({ contextTokens: contextWindowSchema, outputTokens: contextWindowSchema })
   .check(z.refine((limits) => limits.outputTokens <= limits.contextTokens))
 
+// One immutable boundary schema keeps the Models first-use bundle within its cap.
+const optionalBoolean = z.optional(z.boolean())
+
 /**
 The panel's sections; M96 registers `roles` and `agents` beside these.
-`vault` (C-M109-1 P1) is offered only while the host holds a vault
-binding (`vaultOffered`); the webview hides its navigation otherwise.
+`vault` (C-M109-1 P1) is always present (RLTESTDRIVE 10); without a host
+binding (`vaultOffered`) its section shows the failure's reason.
 */
-export const modelsPanelSectionSchema = z.enum(['providers', 'models', 'vault'])
+export const modelsPanelSectionSchema = z.enum([
+  'providers',
+  'models',
+  'roles',
+  'agents',
+  'vault',
+  'judge',
+])
 export type ModelsPanelSection = z.infer<typeof modelsPanelSectionSchema>
 
 /** The add-provider wizard's steps, in order (mirrors lane P's `WizardStep`). */
@@ -167,6 +179,8 @@ One Models-table row: the host's filtered, sorted rows with their badges
 (lane P's `filterModels`, `sortModels` and `badgesFor` run host-side).
 */
 export const modelRowSchema = z.strictObject({
+  /** Undefined when the host has no native provider API. */
+  editorChat: optionalBoolean,
   /** The qualified reference (`<providerId>/<modelId>`). */
   ref: z.string(),
   providerId: z.string(),
@@ -182,10 +196,10 @@ export const modelRowSchema = z.strictObject({
   outputPerMillion: z.optional(z.number()),
   cachedPerMillion: z.optional(z.number()),
   freeOrLocal: z.boolean(),
-  recommended: z.optional(z.boolean()),
-  serverless: z.optional(z.boolean()),
+  recommended: optionalBoolean,
+  serverless: optionalBoolean,
   /** New since the last scan (from the scan diff). */
-  isNew: z.optional(z.boolean()),
+  isNew: optionalBoolean,
   /** Offered in the composer's picker. */
   ticked: z.boolean(),
   pinned: z.boolean(),
@@ -197,6 +211,8 @@ export const modelRowSchema = z.strictObject({
     cheapestCapable: z.boolean(),
     largestContext: z.boolean(),
     isNew: z.boolean(),
+    deprecated: z.boolean(),
+    beta: z.boolean(),
   }),
 })
 export type ModelRow = z.infer<typeof modelRowSchema>
@@ -204,15 +220,15 @@ export type ModelRow = z.infer<typeof modelRowSchema>
 /** Every filter the table offers, each alone or combined (mirrors lane P's `ModelFilter`). */
 export const modelFilterSchema = z.strictObject({
   search: z.optional(z.string()),
-  toolCalling: z.optional(z.boolean()),
-  vision: z.optional(z.boolean()),
-  reasoning: z.optional(z.boolean()),
+  toolCalling: optionalBoolean,
+  vision: optionalBoolean,
+  reasoning: optionalBoolean,
   contextMin: z.optional(z.number()),
   contextMax: z.optional(z.number()),
   maxInputPerMillion: z.optional(z.number()),
   maxOutputPerMillion: z.optional(z.number()),
   maxCachedPerMillion: z.optional(z.number()),
-  freeOrLocal: z.optional(z.boolean()),
+  freeOrLocal: optionalBoolean,
   providerId: z.optional(z.string()),
   family: z.optional(z.string()),
 })
@@ -231,7 +247,7 @@ export const scanStateSchema = z.strictObject({
   status: z.enum(['idle', 'scanning', 'done', 'failed']),
   scannedAtMs: z.optional(z.number()),
   /** A cached scan older than `PROVIDER_SCAN_STALE_MS` (lane P's rule). */
-  stale: z.optional(z.boolean()),
+  stale: optionalBoolean,
   newCount: z.optional(z.number()),
   removedCount: z.optional(z.number()),
   repricedCount: z.optional(z.number()),
@@ -278,6 +294,7 @@ const endpointFields = {
   address: z.optional(z.string()),
   azureResource: z.optional(z.string()),
   deployment: z.optional(z.string()),
+  safetyIdentifier: z.optional(z.string()),
   loopbackPort: z.optional(z.number()),
   customFormat: z.optional(customFormatSchema),
 }
@@ -386,6 +403,8 @@ export type ImportPreview = z.infer<typeof importPreviewSchema>
 
 /** The host-owned state the panel renders. */
 export const modelsPanelStateSchema = z.strictObject({
+  roles: z.optional(teamPanelSliceSchema),
+  agents: z.optional(teamAgentsSliceSchema),
   presets: z.array(presetCardSchema),
   providers: z.array(providerStateSchema),
   /** The Models rows after the host applied `filter` and `sort`. */
@@ -429,28 +448,57 @@ export const modelsPanelStateSchema = z.strictObject({
   importPreview: z.optional(importPreviewSchema),
   /** A transient host confirmation (an export done, a save applied). */
   notice: z.optional(z.string()),
-  subscriptionsAvailable: z.optional(z.boolean()),
-  copilotAvailable: z.optional(z.boolean()),
+  subscriptionsAvailable: optionalBoolean,
+  copilotAvailable: optionalBoolean,
   /**
   True while the host holds the vault binding (C-M109-1 P1): the broker
-  is composed and the vault section is mounted. Absent or false keeps
-  the section hidden and the vault refusing, as 0.17.0 does.
+  is composed and live states follow. Absent or false leaves the tab
+  present with the binding failure's reason (RLTESTDRIVE 10), never
+  hidden and never connecting for ever.
   */
-  vaultOffered: z.optional(z.boolean()),
+  vaultOffered: optionalBoolean,
   /** True in a remote window: ChatGPT sign-in is refused there. */
-  remoteWindow: z.optional(z.boolean()),
+  remoteWindow: optionalBoolean,
   /** True where the workspace is confidential: Copilot is hidden and refused. */
-  confidentialWorkspace: z.optional(z.boolean()),
+  confidentialWorkspace: optionalBoolean,
+  /** The Judge section. Absent only on a host that has not reported one yet. */
+  judge: z.optional(judgePanelSnapshotSchema),
+  /**
+  D107 (M125 lane W): the local-judge setup the Judge section manages.
+  Absent while the host has not read the registration yet. An install
+  always names its model.
+  */
+  judgeSetup: z.optional(
+    z.union([
+      z.strictObject({ isInstalled: z.literal(false) }),
+      z.strictObject({
+        isInstalled: z.literal(true),
+        model: z.string().check(z.minLength(1)),
+      }),
+    ]),
+  ),
 })
 export type ModelsPanelState = z.infer<typeof modelsPanelStateSchema>
+
+/**
+D107 (M125 lane W): the Judge section's setup slice from the host's
+read. An install without a model reads as not installed: the
+section manages only what names itself.
+*/
+export function judgeSetupSlice(
+  isInstalled: boolean,
+  model: string | undefined,
+): ModelsPanelState['judgeSetup'] {
+  return !isInstalled || model === undefined ? { isInstalled: false } : { isInstalled: true, model }
+}
 
 /** The wizard's editable fields (every key optional; absent leaves it). */
 export const prefillFieldsSchema = z.strictObject({
   ...endpointFields,
   privacy: z.optional(openRouterPrivacySchema),
   providerOrder: z.optional(z.array(z.string())),
-  allowFallbacks: z.optional(z.boolean()),
-  privateConfirmed: z.optional(z.boolean()),
+  allowFallbacks: optionalBoolean,
+  privateConfirmed: optionalBoolean,
   defaultModel: z.optional(z.string()),
   sessionBudgetUsd: z.optional(legacyUsdSchema),
   /** A custom server's per-model limits (replaces the draft's set). */
@@ -458,15 +506,15 @@ export const prefillFieldsSchema = z.strictObject({
 })
 export type PrefillFields = z.infer<typeof prefillFieldsSchema>
 
-/** Which ticked set a `models/tick` updates: the wizard's draft or a saved provider. */
+/** The wizard draft, saved provider picker, or machine-owned editor-chat opt-in. */
 export const tickScopeSchema = z.strictObject({
-  scope: z.enum(['wizard', 'provider']),
+  scope: z.enum(['wizard', 'provider', 'editorChat']),
   providerId: z.optional(z.string()),
 })
 export type TickScope = z.infer<typeof tickScopeSchema>
 
 /** What the panel posts to the host. */
-export const panelToHostMessageSchema = z.discriminatedUnion('type', [
+const providerPanelMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('models/contextWindow'),
     scope: tickScopeSchema,
@@ -474,6 +522,7 @@ export const panelToHostMessageSchema = z.discriminatedUnion('type', [
     contextTokens: contextWindowSchema,
   }),
   z.strictObject({ type: z.literal('modelsPanel/ready') }),
+  z.strictObject({ type: z.literal('modelAccounts/ready') }),
   // The shared shape with protocol.ts: http(s) opens in the browser
   // through the host, anything else is refused there.
   z.strictObject({ type: z.literal('openExternal'), url: z.string() }),
@@ -503,7 +552,7 @@ export const panelToHostMessageSchema = z.discriminatedUnion('type', [
   // reusing the saved registration.
   z.strictObject({
     type: z.literal('providers/connectSubscription'),
-    providerId: z.enum(['chatgpt', 'copilot']),
+    providerId: z.enum(['chatgpt', 'copilot', 'grok']),
     isNewAccount: z.optional(z.literal(true)),
   }),
   // Without a provider it tests the wizard's draft; with one it tests
@@ -531,6 +580,9 @@ export const panelToHostMessageSchema = z.discriminatedUnion('type', [
     providerId: z.optional(z.string()),
   }),
   z.strictObject({ type: z.literal('providers/remove'), providerId: z.string() }),
+  // M95c part 6: the saved provider's custom request headers, managed in
+  // the editor's own pickers so no value ever crosses postMessage.
+  z.strictObject({ type: z.literal('providers/headers'), providerId: z.string() }),
   z.strictObject({ type: z.literal('providers/undoRemove'), providerId: z.string() }),
   z.strictObject({ type: z.literal('providers/scanLocal') }),
   z.strictObject({ type: z.literal('providers/export'), providerId: z.optional(z.string()) }),
@@ -575,6 +627,20 @@ export const panelToHostMessageSchema = z.discriminatedUnion('type', [
     usd: z.optional(legacyUsdSchema),
     expectedUsd: z.optional(legacyUsdSchema),
   }),
+  // The Judge section's first-charge button. The host ignores it unless the
+  // current snapshot says a paid source still needs consent.
+  z.strictObject({ type: z.literal('judge/askConsent') }),
+  // D107 (M125 lane W): the Judge section's setup buttons. Open reveals
+  // the wizard at its scan step; change reveals it and runs the scan so
+  // it lands on the recommendation; remove asks natively, then deletes
+  // only what setup added.
+  z.strictObject({ type: z.literal('judge/setupOpen') }),
+  z.strictObject({ type: z.literal('judge/setupChange') }),
+  z.strictObject({ type: z.literal('judge/setupRemove') }),
+])
+export const panelToHostMessageSchema = z.union([
+  providerPanelMessageSchema,
+  teamPanelMessageSchema,
 ])
 export type PanelToHostMessage = z.infer<typeof panelToHostMessageSchema>
 
@@ -856,7 +922,7 @@ export const trafficMessageSchema = z.discriminatedUnion('type', [
     recoveryId: id,
     expected: trafficSliceSchema.shape.recovery.def.element,
     action: recoveryAction,
-    includeEdits: z.optional(z.boolean()),
+    includeEdits: optionalBoolean,
   }),
   z.strictObject({
     type: z.literal('traffic/conflict'),

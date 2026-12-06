@@ -38,6 +38,7 @@
 //   through `toolExtras`, keyed by call id. Unknown SSE event types are
 //   tolerated; malformed known frames throw.
 
+import { Buffer } from 'node:buffer'
 import * as z from 'zod/mini'
 import {
   nativeModelMetadataSchema,
@@ -45,13 +46,17 @@ import {
 } from '../../../providers/modelMetadata'
 import type { ModelCapabilityRecord } from '../../../providers/capabilityRecord'
 import { capturedCapabilities } from '../../../providers/capturedCapabilities'
+import { readImageInfo } from '../../../imageDimensions'
 
 import {
+  ANTHROPIC_MANY_IMAGES_MAX_DIMENSION_PX,
+  ANTHROPIC_MANY_IMAGES_THRESHOLD,
   ANTHROPIC_MAX_ARGUMENT_BYTES,
   ANTHROPIC_MAX_FRAME_BYTES,
   ANTHROPIC_MAX_FRAMES,
   ANTHROPIC_MAX_ITEM_BYTES,
   ANTHROPIC_MAX_ITEMS,
+  ANTHROPIC_MAX_REQUEST_BYTES,
   ANTHROPIC_MAX_STREAM_BYTES,
   CODEC_EMPTY_TOOL_OUTPUT,
   CODEC_IMAGE_WITHOUT_VISION,
@@ -61,8 +66,8 @@ import {
   PROVIDER_RETRY_HTTP_STATUS,
 } from '../../../../shared/constants'
 import { isEffortLevel } from '../../../../shared/effort'
-import { fill, UI_TEXT } from '../../../../shared/l10n/text'
-import { ModelApiError } from '../transport'
+import { fill, formatBytes, formatNumber, UI_TEXT } from '../../../../shared/l10n/text'
+import { ModelApiError } from '../modelApiError'
 import { parseRefusalError } from '../providerRefusal'
 import {
   ChatCodecError,
@@ -89,7 +94,11 @@ import type { SseEvent } from '../sse'
 /** This codec's wire format name, for the registry's `WireCodec.format`. */
 export const ANTHROPIC_FORMAT = 'anthropic' as const
 
-const ANTHROPIC_VERSION = '2023-06-01'
+// API version 2026-10-21 (platform.claude.com/docs/en/api/versioning,
+// read 2026-10-22): temperature/top_p/top_k, document blocks in
+// assistant turns and citations on user text are gone (400). This codec
+// sends none of them (the version-gate test proves it from the builder).
+const ANTHROPIC_VERSION = '2026-10-21'
 const ANTHROPIC_BETA_DROP_BLOCK = 'thinking-binding-controls-2026-08-01'
 const ANTHROPIC_BETA_INTERLEAVED_THINKING = 'interleaved-thinking-2025-05-14'
 const ANTHROPIC_PATH = '/v1/messages'
@@ -183,11 +192,16 @@ export interface AnthropicTextBlock {
 
 export interface AnthropicImageBlock {
   readonly type: 'image'
-  readonly source: {
-    readonly type: 'base64'
-    readonly media_type: string
-    readonly data: string
-  }
+  readonly source:
+    | {
+        readonly type: 'base64'
+        readonly media_type: string
+        readonly data: string
+      }
+    | {
+        readonly type: 'file'
+        readonly file_id: string
+      }
   readonly cache_control?: AnthropicCacheControl
 }
 
@@ -221,11 +235,16 @@ export interface AnthropicToolResultBlock {
 /** M101 lane P1 (BYO item 1): a PDF sent inline, as the Messages API's `document` block. */
 export interface AnthropicDocumentBlock {
   readonly type: 'document'
-  readonly source: {
-    readonly type: 'base64'
-    readonly media_type: string
-    readonly data: string
-  }
+  readonly source:
+    | {
+        readonly type: 'base64'
+        readonly media_type: string
+        readonly data: string
+      }
+    | {
+        readonly type: 'file'
+        readonly file_id: string
+      }
   readonly cache_control?: AnthropicCacheControl
 }
 
@@ -347,14 +366,31 @@ function imageBlock(imageUrl: string): AnthropicImageBlock {
   return { type: 'image', source: { type: 'base64', media_type: mediaType, data: match[2] } }
 }
 
-/** A canonical message's parts as this codec stages them: text, an image URL, or a parsed document. */
+/** A canonical message's parts as this codec stages them: text, an image URL, a parsed document, or an uploaded file id (GAPANTH-G16: the Files API's file source, so bytes are sent once, never with every request). */
 type StagedMessagePart =
-  | { readonly text: string; readonly imageUrl?: undefined; readonly document?: undefined }
-  | { readonly text?: undefined; readonly imageUrl: string; readonly document?: undefined }
+  | {
+      readonly text: string
+      readonly imageUrl?: undefined
+      readonly document?: undefined
+      readonly file?: undefined
+    }
+  | {
+      readonly text?: undefined
+      readonly imageUrl: string
+      readonly document?: undefined
+      readonly file?: undefined
+    }
   | {
       readonly text?: undefined
       readonly imageUrl?: undefined
       readonly document: AnthropicDocumentBlock
+      readonly file?: undefined
+    }
+  | {
+      readonly text?: undefined
+      readonly imageUrl?: undefined
+      readonly document?: undefined
+      readonly file: { readonly kind: 'image' | 'document'; readonly fileId: string }
     }
 
 /**
@@ -363,6 +399,14 @@ and image parts with a URL, so a user message built from these never
 comes out empty (text-only stays a string, capture 03).
 */
 function stagedBlock(part: StagedMessagePart, vision: boolean | undefined): AnthropicMessageBlock {
+  if (part.file !== undefined) {
+    return part.file.kind === 'image'
+      ? imageFileOrPlaceholder(part.file.fileId, vision)
+      : {
+          type: 'document',
+          source: { type: 'file', file_id: part.file.fileId },
+        }
+  }
   // Image and document parts never read `text` (their branch wins below).
   const text: AnthropicTextBlock = { type: 'text', text: part.text ?? '' }
   const withoutImage = part.document ?? text
@@ -409,6 +453,20 @@ function imageOrPlaceholder(
     : imageBlock(imageUrl)
 }
 
+/**
+GAPANTH-G16: an uploaded image as the Messages API's file source
+(platform.claude.com file guide, read 2026-10-13), or the image-omitted
+placeholder where the model takes no image input.
+*/
+function imageFileOrPlaceholder(
+  fileId: string,
+  vision: boolean | undefined,
+): AnthropicTextBlock | AnthropicImageBlock {
+  return vision === false
+    ? { type: 'text', text: CODEC_IMAGE_WITHOUT_VISION }
+    : { type: 'image', source: { type: 'file', file_id: fileId } }
+}
+
 /** M101 lane P1 (BYO item 1): a PDF sent inline, as a `document` block. */
 function documentBlock(fileData: string): AnthropicDocumentBlock {
   const match = DATA_URL_PATTERN.exec(fileData)
@@ -418,6 +476,71 @@ function documentBlock(fileData: string): AnthropicDocumentBlock {
     throw codecError('invalid_file_url')
   }
   return { type: 'document', source: { type: 'base64', media_type: mediaType, data } }
+}
+
+/**
+Every image block the request carries, top-level and inside `tool_result`
+content: the vision doc counts them all toward the many-image threshold
+(platform.claude.com/docs/en/build-with-claude/vision, "Request limits",
+read 2026-10-23). Document blocks count only on partner platforms, so a
+direct API request leaves them out.
+*/
+function requestImages(messages: readonly AnthropicMessage[]): readonly AnthropicImageBlock[] {
+  const images: AnthropicImageBlock[] = []
+  for (const message of messages) {
+    if (typeof message.content === 'string') continue
+    for (const block of message.content) {
+      if (block.type === 'image') images.push(block)
+      else if (block.type === 'tool_result' && typeof block.content !== 'string') {
+        for (const nested of block.content) if (nested.type === 'image') images.push(nested)
+      }
+    }
+  }
+  return images
+}
+
+/**
+Refuses a request Anthropic's many-image rule would reject: past 20 image
+blocks every image must fit 2000 px per side ("Request limits", read
+2026-10-23). Only images whose bytes ride the request are measured:
+file-id references count toward the threshold while the provider judges
+their size, as do images whose bytes decode to no readable dimensions.
+*/
+function assertManyImagesFit(images: readonly AnthropicImageBlock[]): void {
+  if (images.length <= ANTHROPIC_MANY_IMAGES_THRESHOLD) return
+  for (const image of images) {
+    if (image.source.type !== 'base64') continue
+    const info = readImageInfo(Buffer.from(image.source.data, 'base64'))
+    if (info === undefined) continue
+    const side = Math.max(info.width, info.height)
+    if (side > ANTHROPIC_MANY_IMAGES_MAX_DIMENSION_PX)
+      throw codecError(
+        'many_images_dimensions',
+        fill(UI_TEXT.anthropicCodecManyImagesDimensions, {
+          maxPixels: formatNumber(ANTHROPIC_MANY_IMAGES_MAX_DIMENSION_PX),
+          maxImages: formatNumber(ANTHROPIC_MANY_IMAGES_THRESHOLD),
+          count: formatNumber(images.length),
+          pixels: formatNumber(side),
+        }),
+      )
+  }
+}
+
+/**
+Refuses a request past Anthropic's 128 MB Messages cap (release notes,
+October 28, 2026), measured as the encoded JSON body the
+transport sends, before it goes out as a 413.
+*/
+function assertRequestFits(body: AnthropicRequestBody): void {
+  const bytes = Buffer.byteLength(JSON.stringify(body))
+  if (bytes > ANTHROPIC_MAX_REQUEST_BYTES)
+    throw codecError(
+      'request_too_large',
+      fill(UI_TEXT.anthropicCodecRequestTooLarge, {
+        maxSize: formatBytes(ANTHROPIC_MAX_REQUEST_BYTES),
+        size: formatBytes(bytes),
+      }),
+    )
 }
 
 /** M101 lane P1 (BYO item 1): an empty tool result rides as an explicit marker. */
@@ -578,11 +701,17 @@ export function encodeAnthropicRequest(
               return isBlankWireText(part.text) ? [] : [{ text: cleanWireText(part.text) }]
             }
             case 'input_image': {
-              // Another provider's held file is meaningless here; the replay
-              // names it through the omitted line on a model switch instead.
+              // GAPANTH-G16: an uploaded image is referenced by id, never
+              // re-sent as bytes with every request. Another provider's
+              // held file is meaningless here; the replay names it through
+              // the omitted line on a model switch instead.
+              if ('file_id' in part)
+                return [{ file: { kind: 'image' as const, fileId: part.file_id } }]
               return 'image_url' in part ? [{ imageUrl: part.image_url }] : []
             }
             case 'input_file': {
+              if ('file_id' in part)
+                return [{ file: { kind: 'document' as const, fileId: part.file_id } }]
               return 'file_data' in part ? [{ document: documentBlock(part.file_data) }] : []
             }
             case 'input_video': {
@@ -725,7 +854,7 @@ export function encodeAnthropicRequest(
     ...(shouldBindThinking ? [ANTHROPIC_BETA_DROP_BLOCK] : []),
     ...(isManual ? [ANTHROPIC_BETA_INTERLEAVED_THINKING] : []),
   ]
-  return {
+  const request: AnthropicNativeRequest = {
     path: ANTHROPIC_PATH,
     headers: {
       'anthropic-version': ANTHROPIC_VERSION,
@@ -753,6 +882,12 @@ export function encodeAnthropicRequest(
       ...(!isThinking && offThinking !== undefined && { thinking: offThinking }),
     },
   }
+  // The provider-documented request limits, refused in words before
+  // anything is sent: the many-image dimension tightening, then the
+  // request size cap.
+  assertManyImagesFit(requestImages(request.body.messages))
+  assertRequestFits(request.body)
+  return request
 }
 
 // --- decode: Anthropic SSE to canonical events (every frame zod-parsed) ---
@@ -988,7 +1123,7 @@ function startPendingBlock(
     pending.toolId = tool.data.id
     pending.toolName = tool.data.name
     for (const [key, value] of Object.entries(tool.data)) {
-      if (key !== 'type' && key !== 'id' && key !== 'name' && key !== 'input') {
+      if (!['type', 'id', 'name', 'input'].includes(key)) {
         pending.extras[key] = value
       }
     }

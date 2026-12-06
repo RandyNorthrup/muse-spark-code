@@ -173,16 +173,18 @@ describe('M105 session upload references', () => {
     expect(legacy.ok).toBe(true)
     if (legacy.ok) expect(legacy.session).not.toHaveProperty('fileRefs')
   })
-  it('rejects byte-bearing references, missing expiry and invalid hashes', () => {
+  it('rejects byte-bearing references and invalid hashes, but keeps expiry-absent ones', () => {
     const { expiresAt: _expiry, ...expired } = ref
     for (const file of [
       { ...ref, file_data: 'data:video/mp4;base64,CANARY' },
       { ...ref, sourcePath: '/private/clip.mp4' },
-      expired,
       { ...ref, sha256: 'invalid' },
+      { ...ref, expiresAt: 0 },
     ]) {
       expect(parseStoredSession({ ...full, fileRefs: [file] }).ok).toBe(false)
     }
+    // A file that lives until deleted carries no expiry (OPENAI-G15, GAPANTH-G16).
+    expect(parseStoredSession({ ...full, fileRefs: [expired] })).toMatchObject({ ok: true })
   })
 })
 
@@ -235,6 +237,22 @@ describe('parseStoredSession', () => {
   it('accepts a full record unchanged after a JSON round trip', () => {
     const parsed = parseStoredSession(structuredClone(full))
     expect(parsed).toEqual({ ok: true, session: full })
+  })
+
+  it('keeps a Gemini thought signature on an output_text part through storage (M101-SIGNATURE-PERSISTENCE)', () => {
+    const signed = {
+      turnId: 't1',
+      item: {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'done', thoughtSignature: 'signed-thought-bytes' }],
+      },
+    } as const
+    const session = { ...full, replay: [...full.replay, signed] }
+    // The file store's own round trip: stringify on save, parse on load.
+    const stored = JSON.stringify(session)
+    const parsed = parseStoredSession(JSON.parse(stored))
+    expect(parsed).toMatchObject({ ok: true, session: { replay: [...full.replay, signed] } })
   })
 
   it('reads a session saved before goals (M45) as one without a goal', () => {

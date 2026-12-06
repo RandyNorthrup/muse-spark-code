@@ -1,5 +1,7 @@
 import { Usd, sumUsd, type UsdAmount } from '../../shared/usd'
-import type * as acp from '@agentclientprotocol/sdk'
+import { toEpochMs, type EpochMs } from '../../shared/epochMs'
+import { quotaTurnFailureText } from '../../shared/turnFailure'
+import type * as acp from '@agentclientprotocol/sdk/unstable'
 import { constants as fileFlags, stat, realpath, open, type FileHandle } from 'node:fs/promises'
 import {
   createUsageRecording,
@@ -44,15 +46,25 @@ import {
   NO_COMPACTABLE_HISTORY,
   PAID_PRICES_USD,
   MODEL_API_IMAGE_MODEL,
-  MODEL_API_PRICES_PER_MILLION,
+  MUSE_CREDENTIAL_FILE_MAX_BYTES,
   SECRET_KEYS,
   THINKING_OFF_EFFORT,
+  PROVIDER_SECRET_PREFIX,
   UI_TEXT,
 } from '../../shared/constants'
 import { effortLevelsFor } from '../../shared/effort'
 import { formatUsd } from '../../shared/l10n/exactUsd'
+import { effortNotForModelText } from '../../core/unknownModel'
 import { formatUsd as exactUsd, parseUsd } from '../../shared/accountUsd'
 import { modelApiPaidTier } from '../../shared/paid'
+import { metaTierPrice } from '../../shared/tokenRatePrice'
+import {
+  isFsError,
+  isMissing,
+  readSubscriptionKeyText,
+  subscriptionKeyRefusal,
+} from '../../core/backends/modelapi/subscriptionKey'
+import { credentialFilePath } from '../../core/backends/musecode/credentialPath'
 import type { RuntimeBackend, RuntimeBackendDeps } from '../backends'
 import { isHeadlessPaidUseAllowed, serveOptionsFor } from './execArgs'
 import { execAttachmentBlocks, type ExecAttachmentOptions as ExecOptions } from './attachArgs'
@@ -71,6 +83,7 @@ import {
   type ExecInputRecord,
   type ExecResult,
   type ExecStatus,
+  outcomeStatus,
   type TokenTotals,
 } from './execProtocol'
 import type { FdWriter } from './fdWriter'
@@ -88,14 +101,35 @@ import {
   previewResponseReservation,
   type TierPrice,
 } from './runLedger'
+import { inputBoundInfoLine } from './inputBoundLine'
 import { isPlanModelRef } from '../../shared/providerRouting'
 import type { ExecBudgetRefusal } from './execProtocol'
 import { observeBackend, type SessionTap } from './sessionTap'
 import { readUntrustedInputs } from './untrustedInput'
 import type { ExecVaultPort, ExecVaultSession } from '../vault/execVault'
+import type { VaultExecService } from '../../core/vault/exec/service'
+import type * as VaultExecHostModule from '../vault/vaultExecHostEntry'
+import { createRequire } from 'node:module'
+import { VAULT_EXEC_HOST_BUNDLE_FILE } from '../../shared/constants'
+
+/** The headless exec host stack, its own lazy chunk (PLAN §8 validation). */
+function loadVaultExecHost(distDir: string): typeof VaultExecHostModule {
+  const loaded = createRequire(__filename)(
+    path.join(distDir, VAULT_EXEC_HOST_BUNDLE_FILE),
+  ) as typeof VaultExecHostModule
+  if (
+    typeof loaded.createHeadlessVaultExecService !== 'function' ||
+    typeof loaded.createHeadlessVaultTaintSource !== 'function' ||
+    typeof loaded.setUiText !== 'function'
+  )
+    throw new TypeError(UI_TEXT.vault.brokerBlocked)
+  loaded.setUiText(UI_TEXT, uiLocale())
+  return loaded
+}
 import { failureForLog } from '../../core/backends/musecode/logText'
 import { metaSideCallFormats } from '../../core/backends/modelapi/modelCapabilities'
 import { compileOutputSchema, type OutputSchema } from './outputSchema'
+import type { ExecTeam } from './execTeamEntry'
 
 /** Bind to M95's selected output.formats and the backend's session-fixed encoder at integration. */
 export interface ExecOutputSchemaPort {
@@ -176,6 +210,18 @@ export function budgetFinalMessage(input: {
       : UI_TEXT.execBudgetStillReading,
     ...remedies,
   ].join(' ')
+}
+
+/**
+A failed turn's headless outcome (D252): a quota turn reports kind
+`quota_exhausted` with the reset in words, the same kind the ACP error
+carries; anything else reports undefined and keeps its existing words.
+*/
+export function execQuotaOutcome(event: {
+  readonly quota?: { readonly resetsAtMs: number } | undefined
+}): { readonly kind: 'quota_exhausted'; readonly message: string } | undefined {
+  const message = quotaTurnFailureText(event)
+  return message === undefined ? undefined : { kind: 'quota_exhausted', message }
 }
 
 export interface ExecDeps {
@@ -278,12 +324,12 @@ function unpricedMessage(
   requestedModel: string | null | undefined,
   file: string | undefined,
 ): string {
-  return file !== undefined &&
-    requestedModel !== undefined &&
-    requestedModel !== null &&
-    requestedModel !== ''
-    ? fill(UI_TEXT.execUnpricedProvider, { model: requestedModel, file })
-    : UI_TEXT.execUnpricedModel
+  return file === undefined ||
+    requestedModel === undefined ||
+    requestedModel === null ||
+    requestedModel === ''
+    ? UI_TEXT.execUnpricedModel
+    : fill(UI_TEXT.execUnpricedProvider, { model: requestedModel, file })
 }
 
 function stopMessage(cause: StopCause, maxRequests: number): string {
@@ -334,13 +380,13 @@ function relativePaths(cwd: string, paths: readonly string[]): string[] {
     ...new Set(
       paths.flatMap((given) => {
         const relative = path.relative(cwd, path.resolve(cwd, given)).split(path.sep).join('/')
-        return relative !== '' &&
-          relative !== '..' &&
-          !relative.startsWith('../') &&
-          !path.isAbsolute(relative) &&
-          !relative.includes(':')
-          ? relative
-          : []
+        return relative === '' ||
+          relative === '..' ||
+          relative.startsWith('../') ||
+          path.isAbsolute(relative) ||
+          relative.includes(':')
+          ? []
+          : relative
       }),
     ),
   ]
@@ -371,11 +417,14 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
       if (!isFinished) rawLog.error(message)
     },
   }
+  // The exec clock measures spans; the journal keeps whole epoch
+  // milliseconds, so the boundary rounds once, here, and never downstream.
+  const epochClock = (): EpochMs => toEpochMs(deps.now())
   const usageRecording =
     deps.usageRecording ??
     createUsageRecording({
       client: 'cli',
-      now: deps.now,
+      now: epochClock,
       newId: () => randomUUID(),
       isEnabled: () => !options.ephemeral && (deps.isUsageHistoryEnabled?.() ?? true),
       log,
@@ -385,7 +434,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         return await bundle.createUsageWriter({
           dataFolder: agentDataFolder(deps),
           writerId: randomUUID(),
-          now: deps.now,
+          now: epochClock,
           isEnabled: () => !options.ephemeral && (deps.isUsageHistoryEnabled?.() ?? true),
           onWriteError,
           onInvalidSettings: () => {
@@ -419,6 +468,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
           capUsd: options.budgetUsd,
           maxRequests: options.maxRequests,
           outputCap,
+          concurrent: options.team,
         })
       : undefined
   // A plan model runs on its subscription sign-in, not the Meta key: it
@@ -435,9 +485,20 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
   let providerFilePath: string | undefined
   let memory: MemorySecretStore | undefined
   let runtime: RuntimeBackend | undefined
+  let team: ExecTeam | undefined
   let tap: SessionTap | undefined
   let transport: ExecTransport | undefined
   let vaultSession: ExecVaultSession | undefined
+  let vaultExecService: { session: ExecVaultSession; service: VaultExecService } | undefined
+  // RLF-M109H: one taint source for the whole run, created on the first
+  // engine note or vault use, so provenance noted by any request of the
+  // run is what every later vault use is authorized against.
+  let vaultTaintSource:
+    ReturnType<typeof VaultExecHostModule.createHeadlessVaultTaintSource> | undefined
+  const vaultTaint = (): NonNullable<typeof vaultTaintSource> => {
+    vaultTaintSource ??= loadVaultExecHost(deps.distDir).createHeadlessVaultTaintSource()
+    return vaultTaintSource
+  }
   let vaultDenial: string | undefined
   const setup: { sessionId: string | null; isUsageError: boolean } = {
     sessionId: null,
@@ -449,6 +510,8 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
   let isCompactionPrompt = false
   let terminal: string | null = null
   let incompleteReason: string | null = null
+  /** A quota turn's headless outcome (D252), for the stderr line and result below. */
+  let quotaFailure: { readonly kind: 'quota_exhausted'; readonly message: string } | undefined
   let modelCallLimitReason: string | undefined
   let backendErrorKind: string | undefined
   let catalogueHttpStatus: number | undefined
@@ -531,6 +594,17 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         modelCallLimitReason = event.reason
         sink.emit({ type: 'limit', limit: 'requests' })
       }
+      if (event.terminal === 'failed') {
+        // A spent window says the reset in words, never `kind: raw text` (D252).
+        const quota = execQuotaOutcome(event)
+        if (quota !== undefined) {
+          quotaFailure = quota
+        }
+        log.error(
+          quota?.message ??
+            `${event.errorKind ?? 'turn_failed'}: ${event.reason ?? UI_TEXT.execIncomplete}`,
+        )
+      }
     } else if (event.type === 'tokenUsage' && options.backend === 'museCode') {
       latestTokens = {
         inputTokens: event.inputTokens,
@@ -571,10 +645,12 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
   pinned fetch — then the ordinary ACP engine runs the turn.
   */
   async function runWithProvider(): Promise<number | undefined> {
-    // Provider assembly rides the lazy provider bundle beside the packed
+    // Provider assembly rides the lazy engine bundle beside the packed
     // agent (never inlined here): dist/headless.js keeps its budget.
-    const { assembleProviderRun, providersFilePath, resolveEndpointHost } =
-      await import('../../host/backend/configuredProvidersEntry')
+    const providerEngine = await import('../runtimeEngineEntry')
+    providerEngine.setUiText(UI_TEXT, uiLocale())
+    const { assembleProviderRun, providersFilePath, resolveEndpointHost } = providerEngine
+    const { listProviderModels } = await import('./providerListEntry')
     const providerId = options.provider ?? ''
     // Past argument parsing: failures from here are the run's, not usage,
     // unless assembly says otherwise.
@@ -597,6 +673,8 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         providerId,
         model: options.model,
         keyFromStdin: options.keyFromStdin,
+        listLiveModels: (provider, key) =>
+          listProviderModels(deps.fetch, provider, key, resolveEndpointHost),
       }),
     )
     if (!assembled.ok) {
@@ -643,22 +721,56 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
     const parsed = modelRef.parseModelRef(options.model)
     if (parsed === undefined || parsed.providerId === modelRef.RESERVED_PROVIDER_ID)
       return undefined
-    const read = await providersFile.readProvidersFile(
-      providersFilePath({
-        platform: deps.platform,
-        homeDir: deps.homeDir,
-        xdgConfigHome: deps.env['XDG_CONFIG_HOME'],
-      }),
-      async (filePath) =>
-        new TextDecoder('utf-8', { fatal: true }).decode(
-          await deps.readFile(filePath, EXEC_PROMPT_MAX_BYTES, lifecycle.signal),
-        ),
-    )
+    const providersPath = providersFilePath({
+      platform: deps.platform,
+      homeDir: deps.homeDir,
+      xdgConfigHome: deps.env['XDG_CONFIG_HOME'],
+    })
+    const readProviderText = async (filePath: string): Promise<string> =>
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        await deps.readFile(filePath, EXEC_PROMPT_MAX_BYTES, lifecycle.signal),
+      )
+    const read = await providersFile.readProvidersFile(providersPath, readProviderText)
     if (!read.ok) return undefined
     const entry = read.file.providers.find((candidate) => candidate.id === parsed.providerId)
     if (entry === undefined)
       return fill(UI_TEXT.providerNotConfigured, { provider: parsed.providerId })
     if (entry.models.every((id) => options.model !== id && options.model !== `${entry.id}/${id}`)) {
+      // Refresh on use (RLTESTDRIVE item 5): the filed list freezes at
+      // add, so a stored key's live list gets the last word before the
+      // refusal. A piped key stays unread: stdin is one-shot and the
+      // run still needs its line. Anything unreadable keeps the filed
+      // refusal below.
+      const { isStoreUnavailable } = await import('../keyStore')
+      let key: string | undefined
+      try {
+        key = await deps.storeSecrets.get(parsed.providerId)
+      } catch (error: unknown) {
+        if (!isStoreUnavailable(error)) throw error
+        key = undefined
+      }
+      if (key !== undefined) {
+        const { refreshQualifiedModelOnUse, resolveEndpointHost } =
+          await import('../../host/backend/configuredProvidersEntry')
+        const { listProviderModels } = await import('./providerListEntry')
+        const { presets } = await import('../../host/backend/providersEntry')
+        const refreshed = await refreshQualifiedModelOnUse({
+          filePath: providersPath,
+          readFile: readProviderText,
+          file: read.file,
+          providerId: parsed.providerId,
+          modelId: parsed.modelId,
+          key,
+          presets: presets.presetById,
+          resolveHost: resolveEndpointHost,
+          listLive: (provider, liveKey) =>
+            listProviderModels(deps.fetch, provider, liveKey, resolveEndpointHost),
+        })
+        if (refreshed.ok) {
+          if (refreshed.note !== undefined) log.warn(refreshed.note)
+          return undefined
+        }
+      }
       return fill(UI_TEXT.execModelNeedsProvider, {
         model: options.model,
         provider: parsed.providerId,
@@ -689,6 +801,13 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
     }
   }
   try {
+    // RVCM96B2D P2-9: stale team runs are recovered at every headless
+    // start, not only after a new team is admitted. Best effort: failures
+    // stay on disk for the next sweep and never fail the run they precede.
+    const { sweepStaleTeamRuns } = await import('./execTeamRecovery')
+    await sweepStaleTeamRuns({
+      git: async (args, folder) => new TextEncoder().encode(await deps.runGit(args, folder)),
+    })
     if (
       options.vault &&
       (options.keyFromStdin ||
@@ -706,6 +825,12 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
       throw new Error(UI_TEXT.accounts.museCodeUnavailable)
     if (requiresAccounts && deps.accounts === undefined)
       throw new Error(UI_TEXT.accounts.unavailable)
+    const shouldBindAccounts =
+      requiresAccounts ||
+      (!options.keyFromStdin &&
+        options.backend === 'modelApi' &&
+        options.provider === undefined &&
+        deps.accounts !== undefined)
     if (options.provider !== undefined) {
       const result = await runWithProvider()
       if (result !== undefined) return result
@@ -785,6 +910,43 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         literals.push(key.key)
         secrets = memory
       }
+      // C-M95-SUB: the subscription key joins the scrubbed literals like a
+      // pasted key; a missing sign-in refuses with its fix, like stdin's.
+      // Read through the run's own bounded file reader (never the secret
+      // store); the key lives in the literals the run already clears. (The
+      // backend is always modelApi here: both argv layers reject the
+      // opt-in anywhere else.)
+      if (providerRun === undefined && options.subscription) {
+        const file = credentialFilePath({
+          platform: deps.platform,
+          homeDir: deps.homeDir,
+          xdgConfigHome: deps.env['XDG_CONFIG_HOME'],
+        })
+        let text: string
+        try {
+          const bytes = await lifecycle.race(
+            deps.readFile(file, MUSE_CREDENTIAL_FILE_MAX_BYTES, lifecycle.signal),
+          )
+          text = new TextDecoder().decode(bytes)
+        } catch (readError: unknown) {
+          status = 'auth_required'
+          if (isMissing(readError)) error = subscriptionKeyRefusal('missing')
+          else {
+            // A coded filesystem failure reads as unreadable; a codeless
+            // throw is not this preflight's answer to give.
+            if (!isFsError(readError)) throw readError
+            error = subscriptionKeyRefusal('unreadable')
+          }
+          return await finish()
+        }
+        const read = readSubscriptionKeyText(text)
+        if (read.status !== 'ready') {
+          status = 'auth_required'
+          error = subscriptionKeyRefusal(read.status)
+          return await finish()
+        }
+        literals.push(read.key)
+      }
       const watchedSecrets: SecretStore = {
         async get(name) {
           const value = await lifecycle.race(Promise.resolve(secrets.get(name)))
@@ -792,10 +954,70 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
             if (!isValidModelApiKey(value)) return
             if (!literals.includes(value)) literals.push(value)
           }
+          if (value !== undefined && name.startsWith(PROVIDER_SECRET_PREFIX)) {
+            const { parseStoredProviderSecret } = await import('../runtimeEngineEntry')
+            let envelope: unknown
+            try {
+              envelope = JSON.parse(value)
+            } catch (error: unknown) {
+              // A stored secret that is not JSON is skipped; JSON.parse on
+              // text throws only for malformed content.
+              if (error instanceof SyntaxError) return
+              throw error
+            }
+            const stored = parseStoredProviderSecret(envelope)
+            if (stored !== undefined && !literals.includes(stored.key)) literals.push(stored.key)
+          }
           return value
         },
         store: secrets.store.bind(secrets),
         delete: secrets.delete.bind(secrets),
+      }
+      if (ledger !== undefined && options.budgetUsd !== undefined && options.team) {
+        const { createExecTeam } = await import('./execTeamEntry')
+        const { providersFilePath } = await import('../../host/backend/configuredProvidersEntry')
+        const providersFile = providersFilePath({
+          platform: deps.platform,
+          homeDir: deps.homeDir,
+          xdgConfigHome: deps.env['XDG_CONFIG_HOME'],
+        })
+        team = await lifecycle.race(
+          createExecTeam(
+            {
+              dataFolder: agentDataFolder(deps),
+              cwd,
+              platform: deps.platform,
+              provider: options.provider,
+              defaultPays: providerRun?.provider.entry.auth === 'none' ? 'local' : 'key',
+              budgetUsd: options.budgetUsd,
+              refusalFallback: options.refusalFallback,
+              providersFile,
+              signal: lifecycle.signal,
+              now: deps.now,
+              log,
+              readFile: deps.readFile,
+              listModels: async () => {
+                const host = await runtime?.backend.hostFor(cwd)
+                if (host === undefined) throw new Error(UI_TEXT.teamBudgetUnavailable)
+                const models = await host.listModels()
+                return models.map((entry) => entry.modelId)
+              },
+              startWorker: async (input) => {
+                if (runtime === undefined) throw new Error(UI_TEXT.teamBudgetUnavailable)
+                return await runtime.startTeamWorker(cwd, input)
+              },
+              onWritten: (files) => {
+                for (const file of files) filesChanged.add(file)
+              },
+              secretLiterals: () => literals,
+              lowerWorkerCap: (cap) => {
+                ledger.lowerWorkerCap(cap)
+              },
+            },
+            UI_TEXT,
+            uiLocale(),
+          ),
+        )
       }
       if (ledger !== undefined && providerRun === undefined && !isPlanRun)
         transport = execFetch({
@@ -810,7 +1032,13 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
           get selectedModel() {
             return model ?? ''
           },
+          // Meta-only, fixed-model one-shot: subscription preflight is plan or
+          // refusal. Provider runs use runtimeAccounting's per-attempt route.
+          // The flag is safe here; paid images remain separately dollar-billed.
+          planBilling: options.subscription,
           imageGeneration: options.paidFeatures.includes('imageGeneration'),
+          voiceTranscription: options.paidFeatures.includes('voice'),
+          responsesThroughEngine: options.team,
           lifecycle,
           onLatch: (cause, message) => {
             if (message !== undefined) {
@@ -831,7 +1059,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                     provider: 'meta',
                     model: MODEL_API_IMAGE_MODEL,
                     kind: 'image',
-                    startedAt,
+                    startedAt: toEpochMs(startedAt),
                     session: setup.sessionId ?? undefined,
                     durationMs: Math.max(0, deps.now() - startedAt),
                     units: { images: event.phase === 'refunded' ? 0 : event.units },
@@ -855,9 +1083,16 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         })
       const engine = await import('../runtimeEngineEntry')
       engine.setUiText(UI_TEXT, uiLocale())
-      restoreUsageRecording = engine.installUsageRecording(usageRecording)
+      // Exec runs publish owned observations under the run's account, so a
+      // later credential change retires them with the run.
+      const execGeneration = randomUUID()
+      restoreUsageRecording = engine.installUsageRecording(usageRecording, () => ({
+        accountId: ACCOUNT_DEFAULT_ID,
+        generation: execGeneration,
+      }))
       const { createRuntimeBackend } = engine
       const runtimeDeps: RuntimeBackendDeps = {
+        ...(team !== undefined && { team }),
         options: serveOptionsFor(options),
         version: deps.version,
         distDir: deps.distDir,
@@ -874,6 +1109,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         log,
         usageRecording,
         exec: {
+          secretLiterals: () => literals,
           isEphemeral: options.ephemeral,
           ...(ledger !== undefined &&
             options.maxRequests !== undefined && {
@@ -881,7 +1117,10 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
             }),
           outputCap,
           ...(providerRun !== undefined && { providerRun }),
-          ...((providerRun !== undefined || isPlanRun || options.model === undefined) &&
+          ...((providerRun !== undefined ||
+            isPlanRun ||
+            options.model === undefined ||
+            options.team) &&
             ledger !== undefined && {
               responseAccounting: {
                 ledger,
@@ -898,8 +1137,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                     if (details !== undefined) budgetRefusal = details
                     if (message !== undefined) log.info(message)
                   }
-                  if (reason === 'closed') latch({ kind: 'internal' })
-                  else latch({ kind: reason })
+                  latch(reason === 'closed' ? { kind: 'internal' } : { kind: reason })
                 },
                 localRefusal: (kind, message, facts) => {
                   localRefusalFacts = facts
@@ -909,16 +1147,12 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                 },
                 started: (n, ticket) => {
                   tap?.beginResponse(n)
-                  // EXECPROV round 6: a byte bound after a failed exact count
-                  // says so on the info line, with the fixed reason.
-                  if (ticket.inputBound === 'estimate')
-                    log.info(
-                      fill(UI_TEXT.execEstimateBound, {
-                        margin: formatPercent(SPEND_LEDGER_ESTIMATE_MARGIN_PERCENT),
-                      }),
-                    )
-                  else if (ticket.inputBound === 'bytes-after-failure')
-                    log.info(UI_TEXT.execCountBytesFallback)
+                  // EXECPROV round 6: a byte bound after a failed or
+                  // rejected exact count says so on the info line, with the
+                  // fixed reason: the redacted HTTP failure where one was
+                  // captured, and its own line for an over-length count.
+                  const boundLine = inputBoundInfoLine(ticket)
+                  if (boundLine !== undefined) log.info(boundLine)
                   sink.emit({
                     type: 'attempt',
                     n,
@@ -961,6 +1195,39 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
               },
             }),
           streamIdleMs: EXEC_STREAM_IDLE_MS,
+          // D243: `vault_run` over this run's headless registration. The
+          // session opens after the ACP session exists; the factory is
+          // only called by a tool run, which is later still.
+          ...(options.vault &&
+            deps.vault !== undefined && {
+              // RLF-M109H: the engine's provenance notes land in the
+              // run's one taint source, the same source the vault
+              // service below reads at every authorize.
+              noteVaultTaint: (sessionId, taint) => {
+                vaultTaint().note(sessionId, taint)
+              },
+              vaultExec: () => {
+                const vaultPort = deps.vault
+                if (vaultPort === undefined || vaultSession === undefined)
+                  throw new Error(UI_TEXT.vault.noAccess)
+                // One service per run session: its provenance session
+                // must outlive a single command (D243 lane T).
+                if (vaultExecService?.session === vaultSession)
+                  return Promise.resolve(vaultExecService.service)
+                const { createHeadlessVaultExecService } = loadVaultExecHost(deps.distDir)
+                const service = createHeadlessVaultExecService({
+                  broker: vaultSession.execBroker(),
+                  distDir: deps.distDir,
+                  dataDir: vaultPort.dataDir,
+                  nodePath: process.execPath,
+                  env: deps.env,
+                  platform: deps.platform,
+                  taint: () => vaultTaint().current(),
+                })
+                vaultExecService = { session: vaultSession, service }
+                return Promise.resolve(service)
+              },
+            }),
           headlessPaid: (request, requiresAsking) => {
             // The summary request rides the same ledger-bound transport as
             // any request; this gate only decides whether it may be asked.
@@ -971,10 +1238,14 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
               request,
               requiresAsking,
             )
-            if (!isAllowed && !isFinishing && request.feature === 'imageGeneration')
+            if (
+              !isAllowed &&
+              !isFinishing &&
+              (request.feature === 'imageGeneration' || request.feature === 'voice')
+            )
               sink.emit({
                 type: 'paid_use',
-                feature: 'imageGeneration',
+                feature: request.feature,
                 n: null,
                 phase: 'refused',
                 units: 1,
@@ -983,10 +1254,108 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
               })
             return Promise.resolve(isAllowed)
           },
+          // Batch transcription's exact reservation against this run's
+          // ledger (M105): present only on the ledger-bound Meta
+          // transport, so the spend is admitted like every other paid
+          // use and settles from the receipt. Provider and plan runs
+          // supply none and the reservation refuses in words there.
+          ...(ledger !== undefined &&
+            providerRun === undefined &&
+            !isPlanRun && {
+              reserveTranscription: (costUsd, signal) => {
+                if (signal.aborted)
+                  return Promise.reject(
+                    signal.reason instanceof Error
+                      ? signal.reason
+                      : new Error(UI_TEXT.execInterrupted),
+                  )
+                const ticket = ledger.admitTranscription(costUsd)
+                if ('refused' in ticket) {
+                  if (!isFinishing)
+                    sink.emit({
+                      type: 'paid_use',
+                      feature: 'voice',
+                      n: null,
+                      phase: 'refused',
+                      units: 1,
+                      usd: Usd.from(0).toAmount(),
+                      reason: ticket.refused,
+                    })
+                  latch({ kind: ticket.refused === 'closed' ? 'internal' : ticket.refused })
+                  return Promise.reject(new Error(UI_TEXT.execBudgetRefused))
+                }
+                sink.emit({
+                  type: 'attempt',
+                  n: ticket.n,
+                  endpoint: 'transcribe',
+                  phase: 'admitted',
+                  reservedUsd: ticket.reserveUsd,
+                  totals: ledger.totals(),
+                })
+                sink.emit({
+                  type: 'paid_use',
+                  feature: 'voice',
+                  n: ticket.n,
+                  phase: 'admitted',
+                  units: 1,
+                  usd: ticket.reserveUsd,
+                })
+                let isSettled = false
+                const secondsBefore = ledger.totals().paid.transcribedSeconds
+                return Promise.resolve({
+                  reservedUsd: ticket.reserveUsd,
+                  check: () => {
+                    signal.throwIfAborted()
+                    if (isSettled || lifecycle.signal.aborted)
+                      throw new Error(UI_TEXT.execInterrupted)
+                  },
+                  settle: (amountUsd, hasUnknownCost) => {
+                    if (isSettled) return Promise.resolve()
+                    isSettled = true
+                    const isRefunded =
+                      hasUnknownCost !== true && Usd.from(amountUsd).compare(Usd.from(0)) === 0
+                    let settlement: Parameters<typeof ledger.settleTranscription>[1] = {
+                      kind: 'returned',
+                      costUsd: amountUsd,
+                    }
+                    if (hasUnknownCost === true) settlement = { kind: 'unknown' }
+                    else if (isRefunded) settlement = { kind: 'refunded' }
+                    const result = ledger.settleTranscription(ticket, settlement)
+                    const totals = ledger.totals()
+                    let phase: 'uncertain' | 'refunded' | 'returned' = 'returned'
+                    if (result.outcome === 'full-reservation') phase = 'uncertain'
+                    else if (isRefunded) phase = 'refunded'
+                    sink.emit({
+                      type: 'paid_use',
+                      feature: 'voice',
+                      n: ticket.n,
+                      phase,
+                      units:
+                        !isRefunded && result.outcome === 'priced'
+                          ? totals.paid.transcribedSeconds - secondsBefore
+                          : 1,
+                      usd: result.chargedUsd,
+                    })
+                    sink.emit({
+                      type: 'attempt',
+                      n: ticket.n,
+                      endpoint: 'transcribe',
+                      phase: 'settled',
+                      reservedUsd: ticket.reserveUsd,
+                      outcome: result.outcome,
+                      chargedUsd: result.chargedUsd,
+                      totals,
+                    })
+                    if (result.latch !== undefined) latch({ kind: result.latch })
+                    return Promise.resolve()
+                  },
+                })
+              },
+            }),
         },
       }
       let accounts: AccountsSessionPort | undefined
-      if (requiresAccounts) {
+      if (shouldBindAccounts) {
         const configured = deps.accounts?.create(runtimeDeps, selection, createRuntimeBackend)
         if (configured === undefined) throw new Error(UI_TEXT.accounts.unavailable)
         runtime = configured.runtime
@@ -1020,6 +1389,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         questions: 'decline',
         ...(accounts !== undefined && { accounts }),
         backend: tap.backend,
+        isHardwareWorkspace: runtime.isHardwareWorkspace,
         version: deps.version,
         options: {
           canBypass: false,
@@ -1037,6 +1407,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         },
         defaultCwd: cwd,
         paid: runtime.paid,
+        maker: runtime.maker,
         ...(resources !== undefined && { resources }),
         log,
         ...(mediaFactory !== undefined && {
@@ -1097,7 +1468,10 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
             await lifecycle.race(
               connection.request('initialize', {
                 protocolVersion: engine.PROTOCOL_VERSION,
-                clientCapabilities: {},
+                // The exec tap forwards notice updates as update events, so
+                // it advertises them: the agent may send a notice only to a
+                // client that did (the pinned SDK's v1 `Notice` contract).
+                clientCapabilities: { session: { notices: {} } },
               }),
             )
             const created = await lifecycle.race(
@@ -1141,7 +1515,10 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                   return session
                 })()
                 vaultSession = await lifecycle.race(opening)
-              } catch {
+              } catch (error: unknown) {
+                // The denial is recorded for the run; the redacted kind is
+                // logged for the operator. Raw text can name keychain paths.
+                log.warn(failureForLog(error))
                 denyVault(UI_TEXT.vault.brokerBlocked)
                 return
               }
@@ -1162,8 +1539,10 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                   (entry) => !('value' in entry && entry.value === requestedModel),
                 )
               ) {
+                // The session does not offer this id: the sentence names
+                // the id as typed. No request was sent.
                 setup.isUsageError = true
-                error = UI_TEXT.execUnknownModel
+                error = fill(UI_TEXT.modelNotInSession, { model: requestedModel })
                 return
               }
               const changed = await lifecycle.race(
@@ -1203,14 +1582,18 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                   ? config.options.flatMap((option) =>
                       'value' in option ? option.value : option.options.map((entry) => entry.value),
                     )
-                  : [...effortLevelsFor(model ?? undefined)]
+                  : [...effortLevelsFor(model ?? undefined, undefined, options.backend)]
               if (
                 !(model ?? '').includes('/') &&
                 options.effort !== THINKING_OFF_EFFORT &&
                 !levels.includes(options.effort)
               ) {
                 setup.isUsageError = true
-                error = `${UI_TEXT.execEffortUnavailable} --effort: ${levels.join(', ')}`
+                error = effortNotForModelText(
+                  options.effort,
+                  model ?? '',
+                  levels.filter((level): level is string => typeof level === 'string'),
+                )
                 return
               }
               await lifecycle.race(
@@ -1277,7 +1660,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                 // consumes the preview ledger's one request, so an exhausted
                 // run is refused before dispatch like a priced one.
                 let price: TierPrice | undefined
-                if (tier !== undefined) price = MODEL_API_PRICES_PER_MILLION[tier]
+                if (tier !== undefined) price = metaTierPrice(tier)
                 else if (isPlanModelRef(model ?? '')) {
                   const zero = Usd.from(0).toAmount()
                   price = { input: zero, cachedInput: zero, output: zero }
@@ -1289,9 +1672,14 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                 }
                 // Ask the ledger's exact arithmetic for the start reservation, in a
                 // separate un-dispatched ledger. No request belongs to this run yet.
-                const preview = previewResponseReservation(ledger, model ?? '', price)
+                // C-M95-SUB: a plan-billed run holds no dollar reservation; the
+                // required --max-budget-usd still bounds paid image spend and
+                // the ledger below still counts requests.
+                const preview = options.subscription
+                  ? undefined
+                  : previewResponseReservation(ledger, model ?? '', price)
                 const minimum =
-                  microUsd(preview.reserveUsd) +
+                  (preview === undefined ? ZERO_MICRO_USD : microUsd(preview.reserveUsd)) +
                   (options.paidFeatures.includes('imageGeneration')
                     ? microUsd(Usd.from(PAID_PRICES_USD.imageGeneration).toAmount())
                     : ZERO_MICRO_USD)
@@ -1347,6 +1735,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                   )
               }
             }
+            if (model !== null) await lifecycle.race(team?.prepare(model) ?? Promise.resolve())
             tap?.beginResponse(1)
             unsubscribe = tap?.subscribe(created.sessionId, observe)
             sink.emit({
@@ -1372,6 +1761,9 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
               )
               stopReason = answer.stopReason
             } catch (error_: unknown) {
+              // The run error carries the raw text for the operator's own
+              // output; the log records only the redacted kind.
+              log.warn(failureForLog(error_))
               error = error_ instanceof Error ? error_.message : String(error_)
               if (
                 error_ instanceof engine.RequestError &&
@@ -1407,6 +1799,9 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
       throw error_
     }
   } catch (error_: unknown) {
+    // The run's own failure record: the kind here, the mapped status and
+    // redacted message below through finish().
+    log.error(`Exec run failed (${failureForLog(error_)})`)
     if (
       error_ instanceof Error &&
       'code' in error_ &&
@@ -1457,26 +1852,30 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         last?.httpStatus === HTTP_STATUS.forbidden
       )
         status = 'auth_required'
-      else if (
-        terminal === 'failed' ||
-        last?.transportError != null ||
-        (last?.httpStatus != null && last.httpStatus >= HTTP_STATUS.badRequest)
-      )
-        status = 'failed'
-      else if (terminal !== 'completed' || last?.endedWithoutTerminal === true) {
-        status = 'incomplete'
-        const reason = terminal === null ? 'no_completion' : null
-        incompleteReason ??= isEmptyCompaction ? NO_COMPACTABLE_HISTORY : reason
-        if (isEmptyCompaction) error = UI_TEXT.nothingToCompact
-      } else if (
-        options.backend === 'modelApi' &&
-        (last?.usage !== 'valid' || last.settlement !== 'priced')
-      )
-        status = 'accounting_unverified'
-      else if (stopReason === 'max_turn_requests') {
-        status = 'request_cap'
-        error = modelCallLimitReason ?? plural(UI_TEXT.modelApiTurnLimit, totals?.requests ?? 0)
-      } else status = stopReason === 'end_turn' ? 'completed' : 'failed'
+      else {
+        const outcome = outcomeStatus(terminal, last?.transportError, last?.httpStatus)
+        if (outcome === 'failed') status = 'failed'
+        else if (outcome === 'incomplete-transport') {
+          // M110r Y1: a lost model connection ends the run incomplete (8)
+          // with its session to resume, never failed.
+          status = 'incomplete'
+          incompleteReason ??= 'transport_lost'
+          error = UI_TEXT.execIncompleteTransport
+        } else if (terminal !== 'completed' || last?.endedWithoutTerminal === true) {
+          status = 'incomplete'
+          const reason = terminal === null ? 'no_completion' : null
+          incompleteReason ??= isEmptyCompaction ? NO_COMPACTABLE_HISTORY : reason
+          if (isEmptyCompaction) error = UI_TEXT.nothingToCompact
+        } else if (
+          options.backend === 'modelApi' &&
+          (last?.usage !== 'valid' || last.settlement !== 'priced')
+        )
+          status = 'accounting_unverified'
+        else if (stopReason === 'max_turn_requests') {
+          status = 'request_cap'
+          error = modelCallLimitReason ?? plural(UI_TEXT.modelApiTurnLimit, totals?.requests ?? 0)
+        } else status = stopReason === 'end_turn' ? 'completed' : 'failed'
+      }
     }
     if (status === 'accounting_unverified') error = UI_TEXT.execAccountingUnverified
     const signal = lifecycle.cause?.kind === 'signal' ? lifecycle.cause.signal : null
@@ -1521,7 +1920,11 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         requests: totals?.requests ?? 0,
         details: budgetRefusal,
       })
-    } else if (status === 'unpriced' || cause?.kind === 'request_shape')
+    } else if (
+      status === 'unpriced' ||
+      cause?.kind === 'request_shape' ||
+      (status === 'incomplete' && incompleteReason === 'transport_lost')
+    )
       finalMessage = [...kept, error].join(' ')
     else finalMessage = partialText ?? (hasCompleteResponse ? '' : UI_TEXT.execMessageWithheld)
     const result: ExecResult = {
@@ -1569,6 +1972,11 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
           imagesReturned: 0,
           imagesRefunded: 0,
           imagesUncertain: 0,
+          transcriptionAttempts: 0,
+          transcriptionsReturned: 0,
+          transcriptionsRefunded: 0,
+          transcriptionsUncertain: 0,
+          transcribedSeconds: 0,
           settledUsd: Usd.from(0).toAmount(),
           uncertainUsd: Usd.from(0).toAmount(),
         },
@@ -1597,13 +2005,23 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
           },
         }),
       limits,
-      durationMs: Math.max(0, deps.now() - lifecycle.startMs),
+      durationMs: Math.round(Math.max(0, deps.now() - lifecycle.startMs)),
       error:
         status === 'completed'
           ? null
           : {
-              kind: localRefusalKind ?? (cause?.kind === 'unpriced' ? 'unpriced' : status),
-              message: error,
+              // A quota turn's failure is typed with the reset in words
+              // (D252); a lifecycle cause or local refusal stays the run's
+              // own story, and a specific error is never clobbered.
+              kind:
+                localRefusalKind ??
+                (cause?.kind === 'unpriced' ? 'unpriced' : undefined) ??
+                (quotaFailure !== undefined && cause === null ? quotaFailure.kind : undefined) ??
+                status,
+              message:
+                quotaFailure !== undefined && cause === null && error === UI_TEXT.execIncomplete
+                  ? quotaFailure.message
+                  : error,
               ...(localRefusalFacts !== undefined && { facts: localRefusalFacts }),
             },
     }
@@ -1644,6 +2062,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
         await grace(
           Promise.all([
             closeSession?.(),
+            team?.close(),
             runtime?.close(),
             closingVault === undefined
               ? undefined

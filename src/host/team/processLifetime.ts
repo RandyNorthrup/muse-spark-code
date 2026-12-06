@@ -1,8 +1,8 @@
 import type { ResourceLease } from '../../core/resources/launch'
 import type { ResourcePermit } from '../../core/resources/queue'
 import type { GovernedTeamSlot } from '../../core/team/scheduler/slots'
-import { loadJobAssembly, runProgram } from '../processTree'
-import { windowsPowerShell } from '../../core/execGuard'
+import { runProgram } from '../processTree'
+import { windowsJobHost } from '../../core/execGuard'
 import {
   guardedEnvironmentBlock,
   isWorkspacePath,
@@ -15,12 +15,12 @@ import { resolveServerCommand, spawnLine } from '../../core/execGuard'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { spawnGuarded } from '../../core/guardedChildProcess'
 import { existsSync, realpathSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { shellJobAssembly, type ShellJobDeps } from '../backend/shellJob'
-import { powerShellQuoted } from '../../core/shellQuote'
-import { withDeadline } from '../../core/timeouts'
+import { DeadlineError, withDeadline } from '../../core/timeouts'
 
 /** C1/T attach the reserved permit to their registry; no second admission or sampler. */
 export interface TeamProcessRegistryPort {
@@ -46,21 +46,20 @@ export function prepareTeamProcess(
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import os from 'node:os'
 import * as z from 'zod/mini'
-// Deep SDK imports, never the barrel (see MuseCodeHost.ts): the barrel's
-// unused layers would ride into the team bundles.
-import { Connection } from '@muse-code/sdk/dist/src/connection/connection.js'
-import { checkServedFingerprint } from '@muse-code/sdk/dist/src/fingerprint.js'
+// Shared from dist/museCode.js (externalized by deferredCohort for
+// dist/teamProcess.js, avoiding duplicate SDK copies across both bundles).
+import { Connection, checkServedFingerprint } from '../backend/museCodeEntry'
 
 import type { TeamJournal } from './teamJournal'
 import {
   MCP_JOB_HANDSHAKE_MAX_CHARS,
   TEAM_PROCESS_STATUS_MAX_CHARS,
   MCP_JOB_NONCE_BYTES,
-  WINDOWS_POWERSHELL_COMMAND_ARGS,
   MSP_CLIENT_NAME,
   MSP_HANDSHAKE_TIMEOUT_MS,
   MSP_REQUESTED_CAPABILITIES,
 } from '../../shared/constants'
+import { errnoCode, isMissingPath } from '../canonicalPath'
 import { createNativeOrphanDriver, createOrphanRecovery } from './orphanRecovery'
 import { createProcessOwnership } from './processOwnership'
 import { MuseCodeHost, museCodeEffortPort } from '../../core/backends/musecode/MuseCodeHost'
@@ -91,13 +90,13 @@ export async function startTeamMuseCodeHost(options: {
     options.log.warn('The team Muse Code host wrote to stderr')
   })
   const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
-    if (child.exitCode !== null || child.signalCode !== null)
-      resolve({ code: child.exitCode, signal: child.signalCode })
-    else {
+    if (child.exitCode === null && child.signalCode === null) {
       child.once('exit', (code, signal) => {
         resolve({ code, signal })
       })
       child.once('error', reject)
+    } else {
+      resolve({ code: child.exitCode, signal: child.signalCode })
     }
   })
   void exited.catch(() => {
@@ -202,6 +201,11 @@ const endSchema = z.strictObject({
   childExited: z.boolean(),
   descendants: z.enum(['proved', 'uncertain']),
   notOwned: z.optional(z.array(z.number().check(z.int(), z.positive()))),
+  /**
+  No one is left in the launch's process group. What a group can say, and never `proved`: a process
+  that left it with setsid is not in it.
+  */
+  groupGone: z.optional(z.literal(true)),
 })
 const launchSchema = z
   .strictObject({
@@ -220,7 +224,7 @@ const launchSchema = z
           record.confirmation !== undefined &&
           record.confirmation.container !== 'processGroup' &&
           (record.end.notOwned?.length ?? 0) === 0),
-      { message: 'TEAM_RETIREMENT_PROOF_INVALID' },
+      { error: 'TEAM_RETIREMENT_PROOF_INVALID' },
     ),
   )
 
@@ -236,6 +240,12 @@ export interface TeamLaunchRequest {
   /** The worker/bridge supplies its credential-free environment. */
   readonly env: NodeJS.ProcessEnv
   readonly priority: 'belowNormal' | 'normal'
+  /**
+  Called with the child as soon as it exists, before the lifetime releases its
+  command to run: a command that ends at once still has its output read, since
+  Node drops what nobody reads by the time a child exits.
+  */
+  readonly attach?: ((child: ChildProcessWithoutNullStreams) => void) | undefined
 }
 
 export interface ContainedTeamChild {
@@ -253,6 +263,8 @@ export interface ContainedTeamChild {
 
 /** Explicit OS seam. No uncontained spawn or taskkill fallback is accepted here. */
 export interface TeamProcessDriver {
+  /** Whether this driver's container can prove a whole tree ended: a Windows job, a Linux scope. */
+  readonly provesEnds: boolean
   launch(
     request: TeamLaunchRequest,
     launchId: string,
@@ -298,6 +310,8 @@ class TeamLaunchLifecycle {
 }
 
 export interface TeamProcessLifetime {
+  /** Whether a retirement here can be `proved`, whatever one command's turns out to be. */
+  readonly provesEnds: boolean
   launch(request: TeamLaunchRequest): Promise<ContainedTeamChild & { readonly launchId: string }>
   dispose(): Promise<readonly Retirement[]>
   recoveryRecords(journal: TeamJournal, unreadable?: string[]): Promise<readonly TeamLaunchRecord[]>
@@ -324,6 +338,7 @@ export function createTeamProcessLifetime(options: {
   const save = (record: TeamLaunchRecord) =>
     options.journal.write(`launch-${record.id}`, record, launchSchema)
   return {
+    provesEnds: options.driver.provesEnds,
     async launch(request) {
       if (state.isDisposed) throw new Error('TEAM_PROCESS_LIFETIME_DISPOSED')
       if (options.isHostBusy()) throw new Error('TEAM_HOST_BUSY')
@@ -348,6 +363,7 @@ export function createTeamProcessLifetime(options: {
           record.id,
           lifecycle,
         )
+        request.attach?.(launched.child)
         try {
           let confirmation = confirmationSchema.parse(await launched.confirmation)
           lifecycle.confirm()
@@ -370,7 +386,7 @@ export function createTeamProcessLifetime(options: {
               if (end === undefined) throw new Error('TEAM_RETIREMENT_MISSING')
               if (previous?.descendants === 'proved') return previous
               await save({ ...record, confirmation, end })
-              if (end.descendants === 'proved') {
+              if (end.descendants === 'proved' || end.groupGone === true) {
                 lifecycle.end()
                 launches.delete(lifecycle)
               }
@@ -395,14 +411,17 @@ export function createTeamProcessLifetime(options: {
             ended,
             retire: async () => {
               lifecycle.retire()
-              return await recordEnd(await launched.retire())
+              const end = await recordEnd(await launched.retire())
+              // Nothing is left in its group: dispose has nothing to retire, and its number may be reused.
+              if (end.groupGone === true) active.delete(pending)
+              return end
             },
           }
         } catch (error: unknown) {
           // Confirmation/journal failure must not hide a child whose retirement is uncertain.
           failedChildren.add(launched)
           lifecycle.retire()
-          await launched.retire()
+          await retireInTime(launched)
           throw error
         }
       })()
@@ -455,6 +474,81 @@ export function createTeamProcessLifetime(options: {
       }
       return records
     },
+  }
+}
+
+const CGROUP_ROOT = '/sys/fs/cgroup'
+const isUnreadable = (error: unknown): boolean =>
+  errnoCode(error) === 'EACCES' || errnoCode(error) === 'EPERM'
+const isNoHierarchy = (error: unknown): boolean => isUnreadable(error) || isMissingPath(error)
+/** Missing, or (ENODEV) a file of a cgroup being removed while it is read. */
+const isGoingFile = (error: unknown): boolean =>
+  isMissingPath(error) || errnoCode(error) === 'ENODEV'
+
+const isDeadlinePassed = (error: unknown): boolean => error instanceof DeadlineError
+
+/** A failed launch's child: one slow to go stays for dispose, and what stopped the launch is said. */
+async function retireInTime(launched: Pick<ContainedTeamChild, 'retire'>): Promise<void> {
+  try {
+    await launched.retire()
+  } catch (error: unknown) {
+    if (!isDeadlinePassed(error)) throw error
+  }
+}
+
+/** Where a process's membership cannot be read because it has gone: nothing to say about it yet. */
+const isProcessGone = (error: unknown): boolean =>
+  isMissingPath(error) || errnoCode(error) === 'ESRCH'
+
+async function membershipOf(pid: number): Promise<string> {
+  try {
+    return await readFile(`/proc/${String(pid)}/cgroup`, 'utf8')
+  } catch (error: unknown) {
+    if (!isProcessGone(error)) throw error
+    return ''
+  }
+}
+
+/** The path of the cgroup `unit` made, once the kernel has this process in it. */
+export function scopeGroupOf(unit: string, membership: string): string | undefined {
+  for (const line of membership.split('\n')) {
+    const group = line.slice(line.indexOf(':', line.indexOf(':') + 1) + 1)
+    if (group.startsWith('/') && group.endsWith(`/${unit}`) && !group.includes('..')) return group
+  }
+  return undefined
+}
+
+/** The scope's `cgroup.events`, if the held child is really in it. A scope never seen proves nothing. */
+export function seenScopeEvents(
+  group: string,
+  membership: string,
+  root = CGROUP_ROOT,
+): string | undefined {
+  return membership.split('\n').includes(`0::${group}`)
+    ? `${root}${group}/cgroup.events`
+    : undefined
+}
+
+/**
+Whether a scope this launch saw is gone. `--collect` removes a scope once its last process ends, and
+the kernel refuses to remove a cgroup with a process in it, so gone means empty. Only the folder
+being gone says so: a missing `cgroup.events` in a folder still there says nothing, and neither does
+a hierarchy that is not mounted or a folder that cannot be read.
+*/
+export async function isSeenScopeGone(eventsFile: string, root = CGROUP_ROOT): Promise<boolean> {
+  try {
+    await lstat(path.join(root, 'cgroup.controllers'))
+  } catch (error: unknown) {
+    if (isNoHierarchy(error)) return false
+    throw error
+  }
+  try {
+    await lstat(path.dirname(eventsFile))
+    return false
+  } catch (error: unknown) {
+    if (isUnreadable(error)) return false
+    if (isMissingPath(error)) return true
+    throw error
   }
 }
 
@@ -518,6 +612,7 @@ export async function createNativeTeamProcessDriver(options: {
   }
   const observer = createNativeOrphanDriver()
   return {
+    provesEnds: hasScope,
     launch(request, launchId, lifecycle = new TeamLaunchLifecycle()) {
       const unit = `muse-spark-${launchId}.scope`
       // The probes proved each tool runs; the launch resolves it outside
@@ -613,7 +708,13 @@ export async function createNativeTeamProcessDriver(options: {
       void exited.catch(() => {
         /* The confirmation and ended promises carry spawn failure. */
       })
-      const state = { cgroup: '', isExited: false, hasEmptyProof: false }
+      const state: {
+        cgroup: string
+        isExited: boolean
+        hasEmptyProof: boolean
+        /** Set only once this launch has seen its child inside the scope. */
+        scopeEvents?: string
+      } = { cgroup: '', isExited: false, hasEmptyProof: false }
       void exited
         .then(() => {
           state.isExited = true
@@ -622,6 +723,15 @@ export async function createNativeTeamProcessDriver(options: {
           // Settled either way: a failed spawn counts as exited too.
           state.isExited = true
         })
+      const canRead = async (file: string): Promise<boolean> => {
+        try {
+          await readFile(file, 'utf8')
+          return true
+        } catch (error: unknown) {
+          if (isGoingFile(error)) return false
+          throw error
+        }
+      }
       const confirmation = (async (): Promise<LaunchConfirmation> => {
         const deadline = performance.now() + NATIVE_CONFIRM_MS
         while (performance.now() < deadline) {
@@ -632,19 +742,19 @@ export async function createNativeTeamProcessDriver(options: {
           const observed = await observer.observe(child.pid)
           if (observed !== undefined) {
             if (scope !== undefined) {
-              const rawGroup = await runProgram(
-                scope.systemctl,
-                ['--user', 'show', unit, '--property=ControlGroup', '--value'],
-                scopeEnv,
-              )
-              const group = rawGroup.trim()
-              if (group === '' && !state.isExited) {
+              // Asked of the kernel, not of systemd: `systemd-run` moves the held child into the
+              // scope and only then runs it. Polling `systemctl show` here, every launch at once,
+              // kept the user manager from starting the scopes it was being asked about.
+              const membership = await membershipOf(child.pid)
+              const group = scopeGroupOf(unit, membership)
+              if (group === undefined) {
+                if (state.isExited) throw new Error('TEAM_SCOPE_NOT_READY')
                 await delay(NATIVE_POLL_MS)
                 continue
               }
-              if (!group.startsWith('/') || group.includes('..'))
-                throw new Error('TEAM_SCOPE_NOT_READY')
-              state.cgroup = `/sys/fs/cgroup${group}/cgroup.events`
+              state.cgroup = `${CGROUP_ROOT}${group}/cgroup.events`
+              const seen = seenScopeEvents(group, membership)
+              if (seen !== undefined && (await canRead(seen))) state.scopeEvents = seen
             }
             return confirmationSchema.parse({
               pid: child.pid,
@@ -666,13 +776,16 @@ export async function createNativeTeamProcessDriver(options: {
       })()
       const isEmpty = async () => {
         if (state.hasEmptyProof) return true
-        if (scope === undefined || state.cgroup === '') return false
+        if (state.scopeEvents === undefined) return false
         try {
-          state.hasEmptyProof = /^populated 0$/m.test(await readFile(state.cgroup, 'utf8'))
-          return state.hasEmptyProof
-        } catch {
-          return false
+          state.hasEmptyProof = /^populated 0$/m.test(await readFile(state.scopeEvents, 'utf8'))
+        } catch (error: unknown) {
+          // An unreadable file proves nothing; only a scope that is gone is empty.
+          if (isUnreadable(error)) return false
+          if (!isGoingFile(error)) throw error
+          state.hasEmptyProof = await isSeenScopeGone(state.scopeEvents)
         }
+        return state.hasEmptyProof
       }
       const ended = (async (): Promise<Retirement> => {
         await exited
@@ -690,14 +803,34 @@ export async function createNativeTeamProcessDriver(options: {
         descendants: 'uncertain',
         ...(notOwned.size > 0 && { notOwned: [...notOwned] }),
       })
+      /**
+      The program a live child runs now. The identity is recorded just after the gate opens, and a
+      command can exec after that: the shell had not yet, under load (3 launches in 200 at eight at
+      once, each then out of reach of every signal), or `sh -c 'a; exec b'` does so later. The same
+      pid, start, group, owner and marker are the same process, whatever it has become.
+      */
+      const asItRunsNow = async (known: LaunchConfirmation): Promise<LaunchConfirmation> => {
+        const current = await observer.observe(known.pid)
+        return current?.startTime === known.startTime &&
+          current.uid === known.uid &&
+          current.launchId === launchId &&
+          current.group === (scope === undefined ? known.group : String(known.pid))
+          ? { ...known, executable: current.executable }
+          : known
+      }
       const didSignal = async (name: 'SIGTERM' | 'SIGKILL'): Promise<boolean> => {
         if (recorded === undefined) return false
+        recorded = await asItRunsNow(recorded)
         let canSignalScope = scope !== undefined
         try {
           if (scope !== undefined && process.platform === 'linux') {
+            // A leader that has exited has no membership to read. The unit is this launch's by
+            // name, and the kernel's path below says it is the scope this launch saw.
             if (
-              recorded.cgroup === undefined ||
-              (await readFile(`/proc/${String(recorded.pid)}/cgroup`, 'utf8')) !== recorded.cgroup
+              !state.isExited &&
+              (recorded.cgroup === undefined ||
+                (await readFile(`/proc/${String(recorded.pid)}/cgroup`, 'utf8')) !==
+                  recorded.cgroup)
             )
               canSignalScope = false
             const rawGroup = await runProgram(
@@ -707,7 +840,7 @@ export async function createNativeTeamProcessDriver(options: {
             )
             const group = rawGroup.trim()
             if (
-              `/sys/fs/cgroup${group}/cgroup.events` !== state.cgroup ||
+              `${CGROUP_ROOT}${group}/cgroup.events` !== state.cgroup ||
               !recorded.cgroup?.split('\n').includes(`0::${group}`)
             )
               canSignalScope = false
@@ -723,7 +856,8 @@ export async function createNativeTeamProcessDriver(options: {
         if (
           canSignalScope &&
           scope !== undefined &&
-          (await ownership.isOwned({ ...recorded, group: String(recorded.pid), launchId }))
+          (state.isExited ||
+            (await ownership.isOwned({ ...recorded, group: String(recorded.pid), launchId })))
         ) {
           try {
             await runProgram(
@@ -763,11 +897,28 @@ export async function createNativeTeamProcessDriver(options: {
           await exited
           return { childExited: true, descendants: 'uncertain' }
         }
-        if (!(await isEmpty()) && !(await didSignal('SIGTERM'))) return uncertain()
+        const leader = recorded
+        // A scope is over when it is empty. A group has no such answer: its leader is what can be
+        // signalled by identity, and what is left of the group is asked after it.
+        const isOver = async () => (scope === undefined ? state.isExited : await isEmpty())
+        const settled = async (): Promise<Retirement> => {
+          if (scope === undefined) {
+            const isGone =
+              state.isExited &&
+              (await ownership.emptyGroup(leader.pid, launchId, options.killGraceMs))
+            return isGone
+              ? { childExited: true, descendants: 'uncertain', groupGone: true }
+              : uncertain()
+          }
+          return state.isExited && (await isEmpty())
+            ? { childExited: true, descendants: 'proved' }
+            : uncertain()
+        }
+        if (!(await isOver()) && !(await didSignal('SIGTERM'))) return await settled()
         const deadline = performance.now() + options.killGraceMs
-        while (performance.now() < deadline && !(await isEmpty())) await delay(NATIVE_POLL_MS)
+        while (performance.now() < deadline && !(await isOver())) await delay(NATIVE_POLL_MS)
         // A direct child's exit is never evidence that a group has no descendants.
-        if (!(await isEmpty()) && !(await didSignal('SIGKILL'))) return uncertain()
+        if (!(await isOver()) && !(await didSignal('SIGKILL'))) return await settled()
         if (
           !state.isExited &&
           (notOwned.has(recorded.pid) ||
@@ -781,12 +932,11 @@ export async function createNativeTeamProcessDriver(options: {
           return uncertain()
         }
         await withDeadline(exited, NATIVE_CONFIRM_MS, 'TEAM_RETIREMENT_TIMEOUT')
-        const descendants = (await isEmpty()) ? 'proved' : 'uncertain'
-        return {
-          childExited: true,
-          descendants,
-          ...(notOwned.size > 0 && descendants === 'uncertain' && { notOwned: [...notOwned] }),
-        }
+        // What was signalled takes a moment to leave the scope.
+        const emptied = performance.now() + options.killGraceMs
+        while (scope !== undefined && performance.now() < emptied && !(await isEmpty()))
+          await delay(NATIVE_POLL_MS)
+        return await settled()
       }
       return {
         child,
@@ -904,8 +1054,43 @@ export function resolveWindowsTeamCommand(
   return { executable: line.file, args: [...line.args], isVerbatim: line.isVerbatim }
 }
 
+/**
+The job helper's arguments for one team launch (MuseSparkJobHost's
+`run-team` in native/windows/MuseSparkJob.cs, which runs
+`MuseSparkJob.RunTeam`): the fixed values in its order, the payload's
+argument count, its arguments, then its whole environment block.
+*/
+function runTeamArgs(
+  target: WindowsTeamCommandTarget,
+  request: TeamLaunchRequest,
+  environment: readonly string[],
+  launch: {
+    readonly ownerPipe: string
+    readonly nonce: string
+    readonly statusPipe: string
+    readonly group: string
+  },
+): readonly string[] {
+  return [
+    'run-team',
+    target.executable,
+    request.cwd,
+    String(process.pid),
+    launch.ownerPipe,
+    launch.nonce,
+    launch.statusPipe,
+    launch.group,
+    String(request.priority === 'belowNormal'),
+    String(target.isVerbatim),
+    String(target.args.length),
+    ...target.args,
+    ...environment,
+  ]
+}
+
 function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDriver {
   return {
+    provesEnds: true,
     launch(request, launchId, lifecycle = new TeamLaunchLifecycle()) {
       const nonce = randomBytes(MCP_JOB_NONCE_BYTES).toString('hex')
       const ownerPipe = `muse-team-owner-${launchId}`
@@ -942,6 +1127,7 @@ function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDri
           { once: true },
         )
       })
+      const endSeen = (): Retirement | undefined => result.end
       const confirm = (value: LaunchConfirmation) => {
         result.confirmation = value
         events.dispatchEvent(new Event('confirmed'))
@@ -1022,14 +1208,11 @@ function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDri
           fail(error)
         })
       }
-      const strings = (values: readonly string[]) =>
-        `[string[]]@(${values.map((value) => powerShellQuoted(value)).join(',')})`
       // The payload's whole environment: the same guarded child environment
       // the POSIX launch uses, so nothing the payload starts by bare name
       // resolves to a program planted in the workspace. The executable
       // itself is resolved outside the workspace first: `RunTeam` passes it
-      // as `lpApplicationName`, which `CreateProcessW` would otherwise
-      // complete from the helper's working directory (the workspace).
+      // as `lpApplicationName`, and refuses one that is not fully qualified.
       const environment = windowsTeamPayloadEnvironment(request.env, request.cwd)
       const target = resolveWindowsTeamCommand(
         request.command,
@@ -1042,16 +1225,22 @@ function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDri
           realpath: realpathSync,
         },
       )
-      const powershell = windowsPowerShell(systemRoot, request.env)
-      // .NET and quoted literals only: ConvertFrom-Json discovers PowerShell
-      // modules on a cold runner before the native confirmation clock can fire.
-      const script = `${loadJobAssembly(assembly)}; exit [MuseSparkJob]::RunTeam(${powerShellQuoted(target.executable)}, ${strings(target.args)}, ${powerShellQuoted(request.cwd)}, ${String(process.pid)}, ${strings(environment)}, ${powerShellQuoted(ownerPipe)}, ${powerShellQuoted(nonce)}, ${powerShellQuoted(statusPipe)}, ${powerShellQuoted(group)}, $${request.priority === 'belowNormal' ? 'true' : 'false'}, $${target.isVerbatim ? 'true' : 'false'})`
-      const child = spawnGuarded(powershell.file, [...WINDOWS_POWERSHELL_COMMAND_ARGS, script], {
-        cwd: request.cwd,
-        env: workspaceChildEnvironment('win32', powershell.env, {
-          workspaceRoot: request.cwd,
-          realpath: realpathSync,
-        }),
+      // The job helper run as a program of its own (`run-team`, no
+      // PowerShell start), whose exit code is the payload's: each value is
+      // one argument (Node quotes each for the C runtime), so no shell or
+      // script reads a name, an argument or an environment entry. The helper
+      // works in its own folder; the payload's folder is an argument, which
+      // `CreateProcessW` gives the payload alone.
+      const host = windowsJobHost(assembly, systemRoot)
+      const args = runTeamArgs(target, request, environment, {
+        ownerPipe,
+        nonce,
+        statusPipe,
+        group,
+      })
+      const child = spawnGuarded(host.file, args, {
+        cwd: host.cwd,
+        env: host.env,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
@@ -1066,7 +1255,8 @@ function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDri
           /* Caller receives confirmation failure. */
         })
       // END proves the job's descendants ended; the helper can still hold
-      // its cwd and stdio. Disposal must also wait for those handles to close.
+      // its own folder (its working folder, its loaded file) and stdio.
+      // Disposal must also wait for those handles to close.
       const closed = new Promise<void>((resolve) => {
         child.once('close', () => {
           clearTimeout(timeout)
@@ -1093,13 +1283,20 @@ function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDri
         async retire() {
           lifecycle.retire()
           if (result.end !== undefined) {
-            await withDeadline(closed, NATIVE_CONFIRM_MS, 'TEAM_WINDOWS_RETIREMENT_TIMEOUT')
-            return await ended
+            // END proved the job empty. What is left is the helper closing, which a busy machine
+            // can make slow, and a command's answer is not lost to that.
+            try {
+              await withDeadline(closed, NATIVE_CONFIRM_MS, 'TEAM_WINDOWS_RETIREMENT_TIMEOUT')
+            } catch (error: unknown) {
+              if (!isDeadlinePassed(error)) throw error
+            }
+            return result.end
           }
           if (send === undefined) {
             // This is our own spawned helper, still awaiting the control gate.
             // Kill-on-close ends its job, but without END no proof is invented.
-            // Await close before its caller removes the cwd or loaded assembly.
+            // Await close before its caller removes the payload's folder or
+            // the helper's.
             child.kill()
             await withDeadline(closed, NATIVE_CONFIRM_MS, 'TEAM_WINDOWS_RETIREMENT_TIMEOUT')
             return await ended
@@ -1119,16 +1316,24 @@ function windowsTeamDriver(assembly: string, systemRoot: string): TeamProcessDri
                 if (result.end !== undefined) return
                 // A held launch already received STOP through lifecycle.retire.
                 // Await that write; a second STOP can hit its now-closed pipe.
-                const stopping = heldCancellation ?? send?.('STOP')
-                void stopping?.catch(reject)
+                // A helper already gone has nothing to stop: its close is what is waited for.
+                const stopping =
+                  heldCancellation ?? (child.exitCode === null ? send?.('STOP') : undefined)
+                const rejectWhileRunning = (error: Error): void => {
+                  if (child.exitCode === null) reject(error)
+                }
+                void stopping?.catch(rejectWhileRunning)
               }),
               NATIVE_CONFIRM_MS,
               'TEAM_WINDOWS_RETIREMENT_TIMEOUT',
             )
+          } catch (error: unknown) {
+            // END arrived while this waited: the proof stands however slowly the helper closes.
+            if (endSeen() === undefined || !isDeadlinePassed(error)) throw error
           } finally {
             failure.abort()
           }
-          return await ended
+          return endSeen() ?? (await ended)
         },
       }
     },

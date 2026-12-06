@@ -8,7 +8,7 @@ import {
   type KeyObject,
 } from 'node:crypto'
 import * as z from 'zod/mini'
-import { VAULT_KEY_BYTES, VAULT_LIMITS } from '../../../shared/constants'
+import { MIN_RSA_KEY_BITS, VAULT_KEY_BYTES, VAULT_LIMITS } from '../../../shared/constants'
 import { SSH, SshReader, sshString, sshFailure } from './wire'
 import { readOpenSshKey } from './openSshFile'
 
@@ -91,6 +91,7 @@ export function parsePublicKey(blob: Buffer): { key: KeyObject; algorithm: strin
         format: 'jwk',
         key: { kty: 'RSA', e: e.toString('base64url'), n: n.toString('base64url') },
       })
+      if ((key.asymmetricKeyDetails?.modulusLength ?? 0) < MIN_RSA_KEY_BITS) throw sshFailure()
       break
     }
     default: {
@@ -207,7 +208,6 @@ function ownedKey(key: KeyObject): SoftwareSshKey {
     exported.fill(0)
   }
 }
-/** @unwired unassigned read only by tests deleted 2026-10-17 (no fakes) */
 export function generateEd25519Key(): SoftwareSshKey {
   return ownedKey(generateKeyPairSync('ed25519').privateKey)
 }

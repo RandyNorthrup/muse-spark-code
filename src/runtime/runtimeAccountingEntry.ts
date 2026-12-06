@@ -27,6 +27,8 @@ import { assertConfirmedAllowed } from '../core/backends/modelapi/transport'
 import type { SpendClaim } from '../core/paid/spendClaim'
 import { SpendLedgerError, isSpendLedgerError } from '../core/paid/spendLedgerError'
 import { UserRefusalError, isPaidStop, isRequestNotSent } from '../core/refusal'
+import { estimateInput, requestParts } from '../core/backends/modelapi/sessionBudget'
+import { wireWordForLog } from '../core/logging'
 import type { ResponseObject } from '../core/backends/modelapi/schemas'
 import { isPlanModelRef } from '../shared/providerRouting'
 import {
@@ -44,6 +46,7 @@ import {
 } from '../shared/constants'
 import { isStoreErrorCode, storeErrorCode } from '../host/backend/storeErrors'
 import {
+  type CountFailureDetail,
   type RunLedger,
   type ResponseInputBound,
   type ResponseTicket,
@@ -92,6 +95,40 @@ async function countExactInput(
       counted.costUsd === undefined
         ? undefined
         : Usd.from(counted.costUsd).ceiling(EXEC_USD_DECIMALS).toAmount(),
+  }
+}
+
+/**
+A failed exact count's redacted HTTP facts: its status and the envelope's
+`error.type`, never content. Only a provider answer carries both (a
+`ModelApiError` with a real status and kind); a validation or parse
+failure reads as no detail and keeps the generic fallback line.
+*/
+export function countFailureDetail(error: unknown): CountFailureDetail | undefined {
+  return !isModelApiError(error) || error.status <= 0 || error.kind === undefined
+    ? undefined
+    : { status: error.status, kind: wireWordForLog(error.kind) }
+}
+
+/**
+One exact same-body input count as an outcome, never a throw (except
+Stop): the count, or the failure's redacted kind for the byte-bound
+fallback line. The catch carries that kind on `cause`, so the inventory
+reads it REPORTED; the provider's content never escapes.
+*/
+async function tryExactCount(
+  detailed: NonNullable<ModelClient['countInputTokensDetailed']>,
+  body: Parameters<NonNullable<ModelClient['countInputTokensDetailed']>>[0],
+  signal: AbortSignal,
+): Promise<
+  | { readonly ok: true; readonly counted: Awaited<ReturnType<typeof countExactInput>> }
+  | { readonly ok: false; readonly cause: CountFailureDetail | undefined }
+> {
+  try {
+    return { ok: true as const, counted: await countExactInput(detailed, body, signal) }
+  } catch (error: unknown) {
+    signal.throwIfAborted()
+    return { ok: false as const, cause: countFailureDetail(error) }
   }
 }
 
@@ -316,6 +353,7 @@ export function createRuntimeDailyBudget(deps: {
 }
 
 export interface RuntimeResponseAccounting {
+  readonly isWorker?: boolean
   readonly ledger: RunLedger
   readonly refuse: (
     reason: Refusal | 'breach' | 'accounting_invalid',
@@ -444,6 +482,8 @@ export function withRuntimeAccounting(
           forwardRefusal(error)
           throw error
         }
+        const isPlanBilling = guard?.billingRoute?.kind === 'museCodePlan'
+        const zeroUsd = Usd.from(0).toAmount()
         const mediaTokens = guard?.mediaAccounting?.inputTokens
         const canCount =
           accounting === undefined ||
@@ -456,16 +496,19 @@ export function withRuntimeAccounting(
         let counted:
           | { tokens: number; costUsd: UsdAmount | undefined; accuracy?: 'exact' | 'estimate' }
           | undefined
-        try {
-          counted =
-            detailed === undefined ? undefined : await countExactInput(detailed, body, signal)
-        } catch {
-          signal.throwIfAborted()
-          counted = undefined
+        let countFailure: CountFailureDetail | undefined
+        let isOverLength = false
+        if (detailed !== undefined) {
+          const outcome = await tryExactCount(detailed, body, signal)
+          if (outcome.ok) counted = outcome.counted
+          else countFailure = outcome.cause
         }
         if (counted !== undefined) {
           const byteTokens = Buffer.byteLength(JSON.stringify(body))
-          if (counted.tokens > byteTokens) counted = undefined
+          if (counted.tokens > byteTokens) {
+            counted = undefined
+            isOverLength = true
+          }
         }
         const isExactFailed = counted === undefined && detailed !== undefined
         const byteBound = Buffer.byteLength(JSON.stringify(body))
@@ -476,7 +519,13 @@ export function withRuntimeAccounting(
                 Math.ceil((counted.tokens * (100 + SPEND_LEDGER_ESTIMATE_MARGIN_PERCENT)) / 100),
               )
             : counted?.tokens
-        const inputTokens = mediaTokens ?? countedBound ?? byteBound
+        // Workers reserve the engine's estimate (no cache discount, no exact
+        // count request); other runs keep the exact byte bound above.
+        const inputTokens =
+          accounting?.isWorker === true
+            ? (guard?.paidEstimatedInputTokens ??
+              estimateInput(requestParts(body), undefined).inputTokens)
+            : (mediaTokens ?? countedBound ?? byteBound)
         const countCostUsd = counted?.costUsd
         const inputCost = model.price.reserve({
           inputTokens,
@@ -488,10 +537,11 @@ export function withRuntimeAccounting(
           outputTokens: body.max_output_tokens,
           images: requestImageCount(body),
         })
-        const reserveUsd =
+        const meteredReserveUsd =
           requestedUsd === undefined || countCostUsd === undefined
             ? requestedUsd
             : Usd.from(requestedUsd).add(Usd.from(countCostUsd)).toAmount()
+        const reserveUsd = isPlanBilling ? zeroUsd : meteredReserveUsd
         if (
           inputCost === undefined ||
           reserveUsd === undefined ||
@@ -538,7 +588,10 @@ export function withRuntimeAccounting(
                   cost: response.usage.provider_cost_usd,
                 })
               : undefined
-          let cost = actual === undefined ? undefined : ceilUsd(actual)
+          // A plan-billed turn settles $0 even when the wire reports usage:
+          // the subscription covered it, so the run ledger keeps no dollar.
+          const meteredCost = actual === undefined ? undefined : ceilUsd(actual)
+          let cost = isPlanBilling ? zeroUsd : meteredCost
           const isRefused =
             httpStatus !== undefined &&
             !hasResponseFrame &&
@@ -662,6 +715,7 @@ export function withRuntimeAccounting(
               let inputBound: ResponseInputBound | undefined
               if (counted !== undefined)
                 inputBound = counted.accuracy === 'estimate' ? 'estimate' : 'exact'
+              else if (isOverLength) inputBound = 'bytes-over-length'
               else if (isExactFailed) inputBound = 'bytes-after-failure'
               try {
                 signal.throwIfAborted()
@@ -671,13 +725,21 @@ export function withRuntimeAccounting(
                   contextTokens,
                   reserveUsd: ceilUsd(reserveUsd),
                   price,
+                  // A worker's settlement must not rewrite the run's last
+                  // response: the orchestrator's terminal stays.
+                  recordsLastResponse: accounting.isWorker !== true,
                   inputBound,
+                  countFailure,
                 })
               } catch (error: unknown) {
                 await settle()
                 throw error
               }
-              if ('refused' in admission) {
+              if (!('refused' in admission)) {
+                ticket = admission
+                return
+              }
+              {
                 await settle()
                 const totals = accounting.ledger.totals()
                 // P3-1: every ledger refusal carries its own sentence, never
@@ -739,7 +801,6 @@ export function withRuntimeAccounting(
                 accounting.refuse(admission.refused, message, refusalDetails)
                 throw new UserRefusalError(message)
               }
-              ticket = admission
             },
             onRequestStarted: () => {
               guard?.onRequestStarted?.()
@@ -808,6 +869,12 @@ export function withRuntimeAccounting(
     return wrap(model)
   }
   return {
+    ...(client.withAccountKey !== undefined && {
+      withAccountKey: (apiKey: () => Promise<string>, isCurrent?: () => boolean) => {
+        if (client.withAccountKey === undefined) throw new Error(UI_TEXT.accounts.unavailable)
+        return withRuntimeAccounting(client.withAccountKey(apiKey, isCurrent), daily, accounting)
+      },
+    }),
     currentKeyDigest: client.currentKeyDigest.bind(client),
     ...(client.withScheduleAuthority !== undefined && {
       withScheduleAuthority: client.withScheduleAuthority.bind(client),

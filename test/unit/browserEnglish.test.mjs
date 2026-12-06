@@ -24,6 +24,12 @@ afterAll(() => (built.isOwned ? removeFolder(built.folder) : undefined))
 const embedded = (table) => ({
   querySelector: () => ({ textContent: JSON.stringify({ locale: 'de', table }) }),
 })
+it('PORTM103 carries lossless maker English without enumerating deferred surface getters', () => {
+  expect(built.bundle.MAKER_EN).toEqual(
+    Object.fromEntries(Object.entries(EN).filter(([key]) => key.startsWith('maker'))),
+  )
+  expect(built.bundle.MAKER_EN).not.toHaveProperty('accounts')
+})
 it('keeps account, developer and help values out of startup and loads them exactly on demand', async () => {
   expect(built.bundle.UI_TEXT.sendTitle).toBe(EN.sendTitle)
   expect(() => built.bundle.UI_TEXT.referenceIntro).toThrow('English surface is not loaded')
@@ -38,6 +44,10 @@ it('keeps account, developer and help values out of startup and loads them exact
   // with no startup values) instead of staying out of the table outright.
   expect(() => built.bundle.UI_TEXT.vault).toThrow('English surface is not loaded')
   expect(() => built.bundle.UI_TEXT.developer).toThrow('English surface is not loaded')
+  // No browser surface reads providerText, so the compact table carries no
+  // slot for it at all; the providers surface reads acpChatGpt and waits lazily.
+  expect(Object.hasOwn(built.bundle.EN, 'providerText')).toBe(false)
+  expect(() => built.bundle.EN.acpChatGpt).toThrow('English surface is not loaded')
   // STARTUP017: a restored settlement row's words paint with startup; the
   // rest of the schedule English loads only with the schedule surfaces.
   expect(built.bundle.UI_TEXT.scheduleSettlement).toEqual(EN.scheduleSettlement)
@@ -91,6 +101,8 @@ it('keeps account, developer and help values out of startup and loads them exact
   // The vault group's English loads with the vault surface alone (CAPS017):
   // its installer supplies English through the deferred channel while the
   // installed table keeps winning.
+  expect(Object.hasOwn(built.bundle.EN, 'providerText')).toBe(false)
+  expect(built.bundle.EN.acpChatGpt).toEqual(EN.acpChatGpt)
   built.bundle.installVaultEnglish()
   expect(built.bundle.UI_TEXT.vault).toEqual(german.vault)
   // M107 U-C1: English read only by the resource chip and pages loads with
@@ -104,6 +116,12 @@ it('keeps account, developer and help values out of startup and loads them exact
   })
   expect(resourceOnly.length).toBeGreaterThan(0)
   await built.bundle.loadResourceEnglish()
+  // The resource history page reads English of its own group (ResourcesSection).
+  await built.bundle.loadResourceHistoryEnglish()
+  expect(() => built.bundle.EN.devices).toThrow('English surface is not loaded: devices')
+  await built.bundle.loadDevicesEnglish()
+  // The maker surface installs this same independent projection before render.
+  Object.defineProperties(built.bundle.EN, Object.getOwnPropertyDescriptors(built.bundle.MAKER_EN))
   for (const [key, value] of Object.entries(built.bundle.EN)) expect(value).toEqual(EN[key])
   built.bundle.setUiText(built.bundle.EN, 'en')
   for (const [key, value] of Object.entries(built.bundle.EN))
@@ -113,6 +131,8 @@ it('validates deferred slots, keys and plurals before installing a translated ta
   await built.bundle.loadDeferredEnglish()
   built.bundle.installVaultEnglish()
   await built.bundle.loadResourceEnglish()
+  await built.bundle.loadResourceHistoryEnglish()
+  await built.bundle.loadDevicesEnglish()
   const german = JSON.parse(readFileSync('l10n/ui.de.json', 'utf8'))
   for (const mutate of [
     (table) => {

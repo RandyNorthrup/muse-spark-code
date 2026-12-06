@@ -117,6 +117,24 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
   'core/team/preview.ts:usdPerMTokInput': RATE,
   'core/team/preview.ts:usdPerMTokOutput': RATE,
   'core/team/preview.ts:usdPerMTokCachedInput': RATE,
+  'core/team/teamModelRegistry.ts:inputUsdPerMTokens': RATE,
+  'core/team/teamModelRegistry.ts:outputUsdPerMTokens': RATE,
+  'core/team/teamPanelViews.ts:cachedUsdPerMTok': RATE,
+  'core/team/teamPanelViews.ts:usdPerMTok': RATE,
+  'core/team/teamPanelViews.ts:usdPerMTokCachedInput': RATE,
+  'core/team/teamPanelViews.ts:usdPerMTokInput': RATE,
+  'core/team/teamPanelViews.ts:usdPerMTokOutput': RATE,
+  // --- sanctioned: the judge's captured per-unit rates (M121 clause 1).
+  'core/judge/sides.ts:inputUsdPerMillion': RATE,
+  'core/judge/sides.ts:outputUsdPerMillion': RATE,
+  'core/judge/systemone/policy.ts:inputUsdPerMillion': RATE,
+  'core/judge/systemone/policy.ts:outputUsdPerMillion': RATE,
+  'core/judge/systemone/side.ts:inputUsdPerMillion': RATE,
+  'core/judge/systemone/side.ts:outputUsdPerMillion': RATE,
+  'core/judge/systemone/source.ts:inputUsdPerMillion': RATE,
+  'core/judge/systemone/source.ts:outputUsdPerMillion': RATE,
+  'core/providers/capabilities.ts:inputUsdPerMillion': RATE,
+  'core/providers/capabilities.ts:outputUsdPerMillion': RATE,
   'shared/estimate.ts:hourlyUsd': RATE,
   'shared/estimate.ts:CatalogPrice': {
     category: 'sanctioned',
@@ -126,6 +144,26 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
   'shared/estimate.ts:catalogPriceSchema': {
     category: 'sanctioned',
     reason: 'Hourly catalog rate, display and comparison only.',
+    plan: SANCTIONED_RATE,
+  },
+  'core/estimator/priceCatalogs.ts:retailPrice': {
+    category: 'sanctioned',
+    reason: 'Hourly catalog rate, display and comparison only.',
+    plan: SANCTIONED_RATE,
+  },
+  'core/estimator/priceCatalogs.ts:hourlyUsd': {
+    category: 'sanctioned',
+    reason: 'Hourly catalog rate, display and comparison only.',
+    plan: SANCTIONED_RATE,
+  },
+  'core/estimator/provision/lifecycle.ts:hourlyUsd': {
+    category: 'sanctioned',
+    reason: 'Hourly catalog rate read into exact nano-USD admission math.',
+    plan: SANCTIONED_RATE,
+  },
+  'core/estimator/provision/run.ts:hourlyUsd': {
+    category: 'sanctioned',
+    reason: 'Hourly catalog rate read into exact nano-USD quote math.',
     plan: SANCTIONED_RATE,
   },
   'shared/estimate.ts:accountUsdPerHour': {
@@ -158,7 +196,10 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     reason: 'User-entered USD-per-token price card.',
     plan: SANCTIONED_RATE,
   },
+  'core/providers/priceCard.ts:catalogueCostSchema': RATE,
   'core/backends/modelapi/codecs/responses.ts:settledCostSchema': WIRE,
+  'core/providers/providerSpend.ts:openAiCostLine': WIRE,
+  'core/providers/providerSpend.ts:openAiCostPage': WIRE,
   // --- sanctioned: vendor wire units (xAI ticks of 1e-10 USD).
   'core/backends/modelapi/codecs/responses.ts:cost_in_usd_ticks': WIRE,
   'core/usage/journalRecord.ts:costInUsdTicks': WIRE,
@@ -169,6 +210,7 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
   'shared/constants.ts:tabDailyBudgetUsd': SETTING,
   'shared/constants.ts:modelApiSessionBudgetUsd': SETTING,
   'runtime/runtimeAccountingEntry.ts:paidDailyBudgetUsd': SETTING,
+  'runtime/dailyBudgetSetting.ts:paidDailyBudgetUsd': SETTING,
   // --- sanctioned: the connector's integer micro-USD amounts (M124).
   'shared/connector.ts:paidCapMicrousd': MICROS,
   'shared/connector.ts:priceMicrousd': MICROS,

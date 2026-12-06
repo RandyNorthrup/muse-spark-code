@@ -8,7 +8,7 @@ import {
   verdictFor,
 } from '../../src/core/backends/modelapi/permissions'
 import { compilePolicy } from '../../src/core/backends/modelapi/permissionPolicy'
-import { isProtectedPath } from '../../src/core/protectedPaths'
+import { isProtectedPath, isSensitiveReadPath } from '../../src/core/protectedPaths'
 import { confineWorkspacePath, resolveWorkspacePath } from '../../src/core/workspacePath'
 import { APPROVAL_MODES, type ApprovalMode } from '../../src/shared/permissionModes'
 
@@ -21,11 +21,17 @@ const CLASSES: readonly ToolClass[] = [
   'mcp',
   'spawn',
   'network',
+  'device',
 ]
 
 /** One PowerShell call as the engine judges it. */
 function shell(command: string) {
   return { toolName: 'powershell', toolClass: 'shell', command } as const
+}
+
+/** One sensitive read as the engine judges it: its rule is the file. */
+function sensitive(path: string) {
+  return { toolName: 'read_file', toolClass: 'read', command: path, isSensitiveRead: true } as const
 }
 
 describe('verdictFor', () => {
@@ -40,6 +46,7 @@ describe('verdictFor', () => {
         mcp: 'allow',
         spawn: 'ask',
         network: 'allow',
+        device: 'ask',
       },
       onRequest: {
         read: 'allow',
@@ -50,6 +57,7 @@ describe('verdictFor', () => {
         mcp: 'ask',
         spawn: 'ask',
         network: 'ask',
+        device: 'ask',
       },
       promptUnmatched: {
         read: 'allow',
@@ -60,6 +68,7 @@ describe('verdictFor', () => {
         mcp: 'ask',
         spawn: 'ask',
         network: 'ask',
+        device: 'ask',
       },
       denyUnmatched: {
         read: 'allow',
@@ -70,6 +79,7 @@ describe('verdictFor', () => {
         mcp: 'deny',
         spawn: 'deny',
         network: 'deny',
+        device: 'deny',
       },
     }
     for (const mode of APPROVAL_MODES) {
@@ -86,11 +96,44 @@ describe('verdictFor', () => {
     expect(verdictFor('denyUnmatched', 'edit', true)).toBe('deny')
   })
 
-  it('eases an MCP tool its server marks read-only: runs in Auto, asks in Plan (M50)', () => {
-    expect(verdictFor('allowAll', 'mcp', false, true)).toBe('allow')
-    expect(verdictFor('onRequest', 'mcp', false, true)).toBe('allow')
-    expect(verdictFor('promptUnmatched', 'mcp', false, true)).toBe('ask')
-    expect(verdictFor('denyUnmatched', 'mcp', false, true)).toBe('ask')
+  it('eases a pinned read-only MCP tool: runs in Auto, asks in Plan (M50, SEC-MCP-HINT)', () => {
+    expect(verdictFor('allowAll', 'mcp', false, true, true)).toBe('allow')
+    expect(verdictFor('onRequest', 'mcp', false, true, true)).toBe('allow')
+    expect(verdictFor('promptUnmatched', 'mcp', false, true, true)).toBe('ask')
+    expect(verdictFor('denyUnmatched', 'mcp', false, true, true)).toBe('ask')
+  })
+
+  // SEC-MCP-HINT: the MCP spec's MUST — a hint from an unpinned (untrusted)
+  // definition is ignored in every mode; only hint × pin eases anything.
+  it('ignores an unpinned read-only hint in every mode (SEC-MCP-HINT)', () => {
+    const eased: Record<string, string> = {
+      allowAll: 'allow',
+      onRequest: 'allow',
+      promptUnmatched: 'ask',
+      denyUnmatched: 'ask',
+    }
+    const plain: Record<string, string> = {
+      allowAll: 'allow',
+      onRequest: 'ask',
+      promptUnmatched: 'ask',
+      denyUnmatched: 'deny',
+    }
+    for (const mode of APPROVAL_MODES) {
+      // hint × pin: eased. The other three combinations: never eased.
+      expect(verdictFor(mode, 'mcp', false, true, true), `${mode} hint+pin`).toBe(eased[mode])
+      expect(verdictFor(mode, 'mcp', false, true, false), `${mode} hint only`).toBe(plain[mode])
+      expect(verdictFor(mode, 'mcp', false, false, true), `${mode} pin only`).toBe(plain[mode])
+      expect(verdictFor(mode, 'mcp', false, false, false), `${mode} neither`).toBe(plain[mode])
+      const engine = new PermissionEngine(mode)
+      const base = { toolName: 'mcp__docs__search', toolClass: 'mcp' } as const
+      expect(
+        engine.verdict({ ...base, isReadOnly: true, isPinnedReadOnly: true }),
+        `${mode} engine hint+pin`,
+      ).toBe(eased[mode])
+      expect(engine.verdict({ ...base, isReadOnly: true }), `${mode} engine hint only`).toBe(
+        plain[mode],
+      )
+    }
   })
 
   it('remembers "always allow" for an MCP tool, and not for another (M50)', () => {
@@ -102,7 +145,23 @@ describe('verdictFor', () => {
     expect(engine.verdict({ ...query, toolName: 'mcp__docs__write' })).toBe('ask')
     engine.setMode('denyUnmatched')
     expect(engine.verdict(query)).toBe('deny')
-    expect(engine.verdict({ ...query, isReadOnly: true })).toBe('allow')
+    // Only a pinned read-only tool reaches the ask a session rule answers.
+    expect(engine.verdict({ ...query, isReadOnly: true })).toBe('deny')
+    expect(engine.verdict({ ...query, isReadOnly: true, isPinnedReadOnly: true })).toBe('allow')
+  })
+
+  it('drops a session rule on request, and only that rule (SEC-MCP-PIN)', () => {
+    const engine = new PermissionEngine('promptUnmatched')
+    const search = { toolName: 'mcp__docs__search', toolClass: 'mcp' } as const
+    const write = { toolName: 'mcp__docs__write', toolClass: 'mcp' } as const
+    engine.allowForSession('mcp__docs__search')
+    engine.allowForSession('mcp__docs__write')
+    expect(engine.verdict(search)).toBe('allow')
+    engine.forgetForSession('mcp__docs__search')
+    expect(engine.verdict(search)).toBe('ask')
+    expect(engine.verdict(write)).toBe('allow')
+    engine.forgetForSession('mcp__docs__never_allowed')
+    expect(engine.verdict(write)).toBe('allow')
   })
 })
 
@@ -283,6 +342,152 @@ describe('isProtectedPath: other coding agents’ files', () => {
   })
 })
 
+// SEC-DEFAULT-DENY (D263): the small sensitive set the file tools ask
+// before reading to the model, judged on the canonical path.
+describe('isSensitiveReadPath (D263)', () => {
+  it('names the sensitive set at any depth and in any case', () => {
+    for (const path of [
+      '.env',
+      'app/.env',
+      '.env.local',
+      'services/api/.ENV.production',
+      'certs/server.pem',
+      'certs/server.key',
+      'keys/PRIVATE.PEM',
+      '.ssh/id_rsa',
+      'home/id_ed25519',
+      'id_ecdsa',
+      '.npmrc',
+      'packages/app/.npmrc',
+      '.aws/credentials',
+      'home/.aws/credentials',
+    ]) {
+      expect(isSensitiveReadPath(path), path).toBe(true)
+    }
+  })
+
+  it('leaves examples, public keys and ordinary files alone', () => {
+    for (const path of [
+      '.env.example',
+      'app/.ENV.EXAMPLE',
+      'src/index.ts',
+      'id_rsa.pub',
+      'id_ed25519.pub',
+      'certs/server.crt',
+      'docs/env.md',
+      'environment.ts',
+      'my.env.ts',
+      '.npmrc.bak',
+      'npmrc',
+      'aws/credentials.md',
+      '.aws/config',
+      'credentials',
+      'keys/notes.key.txt',
+    ]) {
+      expect(isSensitiveReadPath(path), path).toBe(false)
+    }
+  })
+
+  it('judges a Windows spelling as the tools resolve it', () => {
+    const windows = resolveWorkspacePath(String.raw`C:\ws`, String.raw`app\.env.local`, 'win32')
+    expect(windows).toMatchObject({ ok: true, canonical: 'app/.env.local' })
+    expect(windows.ok && isSensitiveReadPath(windows.canonical)).toBe(true)
+    const example = resolveWorkspacePath(String.raw`C:\ws`, String.raw`app\.env.example`, 'win32')
+    expect(example.ok && isSensitiveReadPath(example.canonical)).toBe(false)
+  })
+
+  it('judges the file a link leads to, not the name written', async () => {
+    const linked = await confineWorkspacePath('/ws', 'cfg/app.txt', 'linux', {
+      realPath: (absolute) => Promise.resolve(absolute.replace('/ws/cfg', '/ws/.aws')),
+    })
+    expect(linked).toMatchObject({ ok: true, relative: 'cfg/app.txt', canonical: '.aws/app.txt' })
+    const named = await confineWorkspacePath('/ws', 'cfg/credentials', 'linux', {
+      realPath: (absolute) => Promise.resolve(absolute.replace('/ws/cfg', '/ws/.aws')),
+    })
+    expect(named.ok && isSensitiveReadPath(named.canonical)).toBe(true)
+  })
+})
+
+describe('PermissionEngine: sensitive reads and untrusted memory (D263)', () => {
+  it('asks in Auto, Manual and Plan, and runs in Bypass', () => {
+    for (const mode of ['onRequest', 'promptUnmatched', 'denyUnmatched'] as const) {
+      expect(new PermissionEngine(mode).judge(sensitive('.env')), mode).toMatchObject({
+        verdict: 'ask',
+        settledBy: 'sensitiveRead',
+        isReviewable: false,
+        hasSessionChoice: true,
+      })
+    }
+    expect(new PermissionEngine('allowAll').verdict(sensitive('.env'))).toBe('allow')
+    // An ordinary read keeps the mode's word in every mode.
+    for (const mode of APPROVAL_MODES) {
+      expect(
+        new PermissionEngine(mode).verdict({ toolName: 'read_file', toolClass: 'read' }),
+        mode,
+      ).toBe('allow')
+    }
+  })
+
+  it('remembers "always allow" per file, never for the tool', () => {
+    const engine = new PermissionEngine('onRequest')
+    engine.allowForSession('read_file', '.env')
+    expect(engine.verdict(sensitive('.env'))).toBe('allow')
+    expect(engine.verdict(sensitive('certs/server.pem'))).toBe('ask')
+    // A session rule on the tool alone (Manual's edit-style grant) does not
+    // answer for a sensitive file.
+    const byTool = new PermissionEngine('onRequest')
+    byTool.allowForSession('read_file')
+    expect(byTool.verdict(sensitive('.env'))).toBe('ask')
+    // A session grant made in Plan answers the same file in Plan.
+    const plan = new PermissionEngine('denyUnmatched')
+    plan.allowForSession('read_file', '.env')
+    expect(plan.verdict(sensitive('.env'))).toBe('allow')
+    expect(plan.verdict(sensitive('.env.local'))).toBe('ask')
+  })
+
+  it('asks once per file per session in Auto, and every time elsewhere', () => {
+    const auto = new PermissionEngine('onRequest')
+    auto.allowedOnce(sensitive('.env'))
+    expect(auto.verdict(sensitive('.env'))).toBe('allow')
+    expect(auto.verdict(sensitive('.env.local'))).toBe('ask')
+    // An ordinary read's or a write's "allow once" stays once in Auto.
+    auto.allowedOnce({ toolName: 'write_file', toolClass: 'edit', command: '.env.local' })
+    expect(auto.verdict(sensitive('.env.local'))).toBe('ask')
+    for (const mode of ['promptUnmatched', 'denyUnmatched'] as const) {
+      const engine = new PermissionEngine(mode)
+      engine.allowedOnce(sensitive('.env'))
+      expect(engine.verdict(sensitive('.env')), mode).toBe('ask')
+    }
+  })
+
+  it('asks in Auto for a memory write after untrusted reads, with no session choice', () => {
+    const memory = { toolName: 'add_memory', toolClass: 'edit', isUntrustedMemory: true } as const
+    expect(new PermissionEngine('onRequest').judge(memory)).toMatchObject({
+      verdict: 'ask',
+      settledBy: 'untrustedMemory',
+      isReviewable: false,
+      hasSessionChoice: false,
+    })
+    // A session rule on the tool never answers it.
+    const engine = new PermissionEngine('onRequest')
+    engine.allowForSession('add_memory')
+    expect(engine.verdict(memory)).toBe('ask')
+    // Outside Auto the flag changes nothing: Manual already asks for the
+    // edit, Edit automatically and Bypass write, Plan refuses.
+    expect(new PermissionEngine('promptUnmatched').verdict(memory)).toBe('ask')
+    expect(new PermissionEngine('allowAll').verdict(memory)).toBe('allow')
+    expect(new PermissionEngine('denyUnmatched').verdict(memory)).toBe('deny')
+    // A memory read is never an untrusted write.
+    expect(
+      new PermissionEngine('onRequest').verdict({
+        toolName: 'read_memory',
+        toolClass: 'read',
+        isUntrustedMemory: true,
+      }),
+    ).toBe('allow')
+  })
+})
+
 describe('PermissionEngine', () => {
   it('applies session rules only where the mode would ask', () => {
     const engine = new PermissionEngine('promptUnmatched')
@@ -427,6 +632,8 @@ function policyOf(profile = '') {
       profiles: { locked: { denyRead: ['**/.env'] } },
       profile,
       repositoryRules: {},
+      sensitiveReads: null,
+      memoryAfterUntrustedAsk: true,
     },
     'linux',
   )
@@ -436,12 +643,94 @@ function bash(command: string) {
   return { toolName: 'bash', toolClass: 'shell', command, dialect: 'bash' } as const
 }
 
+describe('M103-G physical-action settle', () => {
+  it.each(APPROVAL_MODES)('never gates a fixed stop, even unattended in %s', (mode) => {
+    const engine = new PermissionEngine(mode)
+    expect(
+      engine.judge({
+        ...bash("echo 'M112' > /dev/ttyUSB0"),
+        isUnattended: true,
+        hardware: { targets: [{ address: '/dev/ttyUSB0', stop: 'M112\n' }] },
+      }).verdict,
+    ).toBe('allow')
+    expect(
+      engine.judge({ toolName: 'machine_stop', toolClass: 'device', isUnattended: true }).verdict,
+    ).toBe('allow')
+  })
+  const command = 'esptool write_flash 0 app.bin'
+  const allow = compilePolicy(
+    {
+      commandRules: [{ pattern: ['esptool'], decision: 'allow', match: [command] }],
+      profiles: {},
+      profile: '',
+      repositoryRules: {},
+      sensitiveReads: null,
+      memoryAfterUntrustedAsk: true,
+    },
+    'linux',
+  )
+
+  it.each(APPROVAL_MODES)('always asks in %s, unless Plan refuses', (mode) => {
+    const engine = new PermissionEngine(mode)
+    engine.allowForSession('bash', command)
+    expect(engine.judge(bash(command), allow)).toMatchObject({
+      verdict: mode === 'denyUnmatched' ? 'deny' : 'ask',
+      settledBy: 'hardwareDetected',
+      isReviewable: false,
+      hasSessionChoice: false,
+    })
+  })
+
+  it.each(APPROVAL_MODES)('refuses irreversible operations in %s', (mode) => {
+    expect(new PermissionEngine(mode).judge(bash('espefuse burn-key KEY0 key.bin'))).toMatchObject({
+      verdict: 'deny',
+      settledBy: 'hardwareDetected',
+      isReviewable: false,
+      hasSessionChoice: false,
+    })
+  })
+
+  it.each(APPROVAL_MODES)('refuses unattended command and device tool in %s', (mode) => {
+    const engine = new PermissionEngine(mode)
+    expect(engine.judge({ ...bash(command), isUnattended: true }, allow).verdict).toBe('deny')
+    expect(
+      engine.judge({ toolName: 'serial_write', toolClass: 'device', isUnattended: true }).verdict,
+    ).toBe('deny')
+  })
+
+  it('never trusts physical MCP readOnlyHint, session rules or model flags', () => {
+    const engine = new PermissionEngine('allowAll')
+    engine.allowForSession('mcp__moonraker__send_gcode')
+    expect(
+      engine.judge({ toolName: 'mcp__moonraker__send_gcode', toolClass: 'mcp', isReadOnly: true }),
+    ).toMatchObject({ verdict: 'ask', settledBy: 'hardwareDetected', hasSessionChoice: false })
+    expect(
+      engine.judge({ toolName: 'mcp__alias__run', toolClass: 'mcp', isPhysical: true }),
+    ).toMatchObject({ verdict: 'ask', settledBy: 'hardwareDetected' })
+    expect(engine.judge({ toolName: 'serial_write', toolClass: 'device' })).toMatchObject({
+      verdict: 'ask',
+      hasSessionChoice: false,
+    })
+    expect(verdictFor('allowAll', 'device')).toBe('ask')
+  })
+})
+
 describe('PermissionEngine.judge: shell commands under the rules (M78)', () => {
   const policy = policyOf()
 
   it('refuses a forbidden command in every mode, Bypass included', () => {
     for (const mode of APPROVAL_MODES) {
       expect(new PermissionEngine(mode).judge(bash('rm -rf build'), policy)).toMatchObject({
+        verdict: 'deny',
+        settledBy: 'forbidRule',
+        isReviewable: false,
+      })
+    }
+  })
+
+  it('reads rm -r -f as the rm -rf forbid in Bypass and in Auto (RLF-SECTEXT)', () => {
+    for (const mode of ['allowAll', 'onRequest'] as const) {
+      expect(new PermissionEngine(mode).judge(bash('rm -r -f build'), policy)).toMatchObject({
         verdict: 'deny',
         settledBy: 'forbidRule',
         isReviewable: false,
@@ -554,6 +843,8 @@ describe('secret-bearing shell commands (M92e, PLAN.md D71)', () => {
       profiles: {},
       profile: '',
       repositoryRules: {},
+      sensitiveReads: null,
+      memoryAfterUntrustedAsk: true,
     },
     'linux',
   )
@@ -597,6 +888,8 @@ describe('secret-bearing shell commands (M92e, PLAN.md D71)', () => {
         profiles: {},
         profile: '',
         repositoryRules: {},
+        sensitiveReads: null,
+        memoryAfterUntrustedAsk: true,
       },
       'linux',
     )
@@ -620,7 +913,17 @@ describe('PermissionEngine.judge: what the Auto reviewer may answer (M78)', () =
       engine.judge(query).isReviewable
     expect(isReviewable(shell('npm test'))).toBe(true)
     expect(isReviewable({ toolName: 'mcp__x__y', toolClass: 'mcp' })).toBe(true)
-    expect(isReviewable({ toolName: 'mcp__x__y', toolClass: 'mcp', isReadOnly: true })).toBe(false)
+    // An unpinned hint no longer settles the ask (SEC-MCP-HINT); a pinned
+    // read-only tool runs, so there is nothing to review.
+    expect(isReviewable({ toolName: 'mcp__x__y', toolClass: 'mcp', isReadOnly: true })).toBe(true)
+    expect(
+      isReviewable({
+        toolName: 'mcp__x__y',
+        toolClass: 'mcp',
+        isReadOnly: true,
+        isPinnedReadOnly: true,
+      }),
+    ).toBe(false)
     expect(isReviewable({ toolName: 'write_file', toolClass: 'edit', isProtected: true })).toBe(
       false,
     )

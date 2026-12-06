@@ -1,3 +1,4 @@
+import { payerCredentialSchema, type PayerCredential } from '../backends/modelapi/billingRoute'
 // The best-of-N run (M77, PLAN.md D49): one paid-use popup for the whole
 // run, N worktree-rooted conversations on the Model API backend, a
 // side-by-side diff comparison, and applying/staging the selected immutable
@@ -16,6 +17,9 @@ import { admitResource, inResourceClass } from '../resources/admission'
 import type { ResourceLease } from '../resources/launch'
 import type { ResourceClass } from '../../shared/resources'
 import type { BestOfNCoordinator } from './bestOfNCoordinator'
+import { accumulateAttemptUsage } from './attemptUsage'
+import { failureForLog } from '../backends/musecode/logText'
+import { redactSecrets } from '../redact'
 import type { ResponseAttemptGuard } from '../backends/modelapi/client'
 import type { OwnedSessionBudgetScope } from '../backends/modelapi/sessionBudget'
 import type {
@@ -129,7 +133,7 @@ export interface BestOfNRunnerDeps {
   /** A branch-safe run id (`bon-â€¦`); validated before any branch names it. */
   readonly newRunId: () => string
   readonly isTrusted: () => boolean
-  readonly backendKind: () => 'museCode' | 'modelApi'
+  readonly backendKind: () => 'museCode' | 'modelApi' | 'external'
   /** The paid gate: the `bestOfN` setting on and its price accepted. */
   readonly isBestOfNOn: () => boolean
   /** The one D48 popup for the whole run. */
@@ -144,7 +148,7 @@ export interface BestOfNRunnerDeps {
     input?: string,
     beforeRun?: BestOfNGitGuard,
   ) => Promise<string>
-  readonly getAccountId: () => Promise<string | undefined>
+  readonly getAccountId: () => Promise<PayerCredential | undefined>
   readonly getBudgetScope?: () => Promise<OwnedSessionBudgetScope | undefined>
   readonly hasDirtyEditors: () => boolean
   readonly validatePaths: (root: string, files: readonly string[]) => Promise<void>
@@ -197,7 +201,7 @@ interface LiveRun {
   readonly isCurrent: () => boolean
   baseRef: string
   gitDir: string | undefined
-  accountId: string | undefined
+  accountId: PayerCredential | undefined
   budgetScope: OwnedSessionBudgetScope | undefined
   isStarting: boolean
   isTaking: boolean
@@ -454,21 +458,29 @@ export class BestOfNRunner {
             budgetScope: run.budgetScope,
             noteUsage: (modelId, usage) => {
               if (
-                this.run === run &&
-                !run.controller.signal.aborted &&
-                run.isCurrent() &&
-                modelId === run.modelId
+                this.run !== run ||
+                run.controller.signal.aborted ||
+                !run.isCurrent() ||
+                modelId !== run.modelId
               ) {
-                this.deps.noteAttemptUsage?.(modelId, usage)
+                return
               }
+              // The attempt keeps its own reported spend (C-M77-2) with
+              // the same refusal contract as the window tally: an invalid
+              // delta throws before either side records it.
+              const reported = accumulateAttemptUsage(entry.attempt, modelId, usage)
+              entry.attempt = { ...entry.attempt, ...reported }
+              this.publish(run)
+              this.deps.noteAttemptUsage?.(modelId, usage)
             },
             admitRequest: Object.assign(
               (keyDigest: string | undefined) => {
                 this.requireCurrent(run)
-                if (keyDigest === undefined || keyDigest !== run.accountId) {
-                  throw new BestOfNError('contextChanged')
-                }
-                if (run.budgetScope?.isStillAllowed(keyDigest) === false)
+                if (
+                  keyDigest === undefined ||
+                  keyDigest !== run.accountId ||
+                  run.budgetScope?.isStillAllowed(payerCredentialSchema.parse(keyDigest)) === false
+                )
                   throw new BestOfNError('contextChanged')
                 if (isTerminal(entry.attempt.status) || entry.isCapturing)
                   throw new BestOfNError('attemptNotDone')
@@ -481,6 +493,12 @@ export class BestOfNRunner {
                 throw new BestOfNError('attemptNotDone')
               },
               {
+                paidRequest: bestOfNPaidRequest(
+                  start.modelId,
+                  start.prompt,
+                  run.attemptsCount,
+                  start.requestCeilingPerAttempt,
+                ),
                 pacingClass: 'bestOfN' as const,
                 onRequestStarted: () => {
                   this.requireCurrent(run)
@@ -518,8 +536,9 @@ export class BestOfNRunner {
         ...(sessionId !== undefined && { sessionId }),
       }
     } catch (error: unknown) {
+      this.deps.log.warn(`A best-of-N attempt could not start: ${failureForLog(error)}`)
       if (!isTerminal(entry.attempt.status)) {
-        const reason = error instanceof Error ? error.message : String(error)
+        const reason = redactSecrets(error instanceof Error ? error.message : String(error))
         entry.attempt = { ...entry.attempt, status: 'failed', failureReason: reason }
       }
       this.disposeOf(entry)
@@ -911,10 +930,7 @@ export class BestOfNRunner {
       }
       const accountId = await this.deps.getAccountId()
       this.requireCurrent(run)
-      if (accountId !== run.accountId) {
-        throw new BestOfNError('contextChanged')
-      }
-      if (run.budgetScope?.isStillAllowed(accountId) === false)
+      if (accountId !== run.accountId || run.budgetScope?.isStillAllowed(accountId) === false)
         throw new BestOfNError('contextChanged')
       await this.deps.validateWorktree(repositoryRoot)
       this.requireCurrent(run)

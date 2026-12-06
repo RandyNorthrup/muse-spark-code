@@ -10,10 +10,12 @@ import { estimateCostUsd } from '../../usage/insights'
 import {
   EFFORT_PROVIDER_DEFAULT,
   MODEL_API_BASE_URL,
+  MODEL_API_EMBER_MAX_OUTPUT_TOKENS,
+  MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION,
   MODEL_API_MIN_OUTPUT_TOKENS,
   MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS,
   MODEL_API_PRICES_PER_MILLION,
-  MODEL_API_MODEL_PREFIX,
+  isModelApiModelId,
   MODEL_API_CONTEXT_WINDOW,
   THINKING_OFF_EFFORT,
   TOKENS_PER_MILLION,
@@ -21,15 +23,18 @@ import {
 } from '../../../shared/constants'
 import type { ModelCapabilities } from '../../providers/capabilities'
 import type { ModelCapabilityRecord } from '../../providers/capabilityRecord'
-import type { ModelPricing, PricedUsage } from '../../providers/priceCard'
+import type { ModelPricing, PriceCard, PricedUsage } from '../../providers/priceCard'
 
 import { outputTokenMinimumMessage } from '../../../shared/providerRouting'
 import { effortLevelsFor, resolveReasoning, type ReasoningControl } from '../../../shared/effort'
 import { modelApiPaidTier } from '../../../shared/paid'
+import type { MetaPaidTier } from '../../../shared/paidBoundary'
 import { planOfferedLevels, resolvePlanEffort, type ChatGptPlanFacts } from './planFacts'
 
 /** The configured provider and exact model that produced opaque reasoning. */
 export interface ReplayProducer {
+  readonly account?: string | undefined
+  readonly origin?: string | undefined
   readonly provider: string
   readonly model: string
 }
@@ -38,6 +43,28 @@ export interface ReplayProducer {
 export function replayProducer(model: string): ReplayProducer {
   const slash = model.indexOf('/')
   return { provider: slash === -1 ? 'meta' : model.slice(0, slash), model }
+}
+
+/**
+M101-REPLAY-ORIGIN (lane I): per-request replay provenance. Replayed call
+ids resolve only against the model that produced them, so the map names
+that model's ref per `call_id` for every replayed function call that
+recorded its producer. Entries without a producer (sessions saved before
+producers) stay out and default to the request's own model at the codec.
+Undefined when no entry recorded one, preserving today's behavior whole.
+*/
+export function replayOrigins(
+  entries: readonly {
+    readonly producer?: ReplayProducer | undefined
+    readonly item: { readonly type: string; readonly call_id?: string | undefined }
+  }[],
+): Readonly<Record<string, string>> | undefined {
+  const origins: Record<string, string> = {}
+  for (const entry of entries) {
+    const callId = entry.item.type === 'function_call' ? entry.item.call_id : undefined
+    if (callId !== undefined && entry.producer !== undefined) origins[callId] = entry.producer.model
+  }
+  return Object.keys(origins).length > 0 ? origins : undefined
 }
 
 export type Known<T> =
@@ -94,8 +121,10 @@ export interface ModelPolicyEvidence extends ReasoningPolicyFields {
 
 export interface ModelPolicy {
   readonly identity: { readonly provider: string; readonly nativeModel: string }
+  readonly input: { readonly images: Known<true> }
   readonly tools: { readonly calling: Known<true>; readonly parallel: Known<true> }
   readonly reasoning: ReasoningPolicyFields & {
+    readonly supported: Known<true>
     readonly effortLevels: Known<readonly string[]>
     readonly canDisable: Known<true>
     readonly thinkingOff?: 'thinking-switch' | 'reasoning-enabled' | undefined
@@ -115,19 +144,42 @@ function knownFlag(flag: boolean | undefined): Known<true> {
   return flag ? { state: 'yes', value: true } : { state: 'no' }
 }
 
+function perTokenUsd(amount: UsdAmount): number {
+  return Number(Usd.from(amount).divide(TOKENS_PER_MILLION).toAmount())
+}
+
+/** Catalogue PriceCard for a verified Meta tariff tier, including any long-context tier. */
+export function metaPriceCard(tier: MetaPaidTier): PriceCard {
+  const rates = MODEL_API_PRICES_PER_MILLION[tier]
+  const longContext = MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION[tier]
+  return {
+    input: perTokenUsd(rates.input),
+    cachedInput: perTokenUsd(rates.cachedInput),
+    output: perTokenUsd(rates.output),
+    ...(longContext !== undefined && {
+      longContextTier: {
+        fromTokens: longContext.fromTokens,
+        input: perTokenUsd(longContext.input),
+        cachedInput: perTokenUsd(longContext.cachedInput),
+        output: perTokenUsd(longContext.output),
+      },
+    }),
+    source: 'catalogue',
+  }
+}
+
 /** Meta records come exclusively from the existing Meta constants. */
 export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}): ModelPolicy {
   const producer = replayProducer(model)
-  const isMeta = producer.provider === 'meta' && model.startsWith(MODEL_API_MODEL_PREFIX)
+  const isMeta = producer.provider === 'meta' && isModelApiModelId(model)
   const tier = isMeta ? modelApiPaidTier(model) : undefined
-  const rates = tier === undefined ? undefined : MODEL_API_PRICES_PER_MILLION[tier]
   const slash = model.indexOf('/')
   const capabilities = isMeta
     ? { toolCalling: true, vision: true, reasoning: true, parallelToolCalls: true }
     : evidence.capabilities
   const planFacts = isMeta ? undefined : evidence.planFacts
   const levels = isMeta
-    ? effortLevelsFor(model)
+    ? effortLevelsFor(model, undefined, 'modelApi')
     : (evidence.effortLevels ??
       (planFacts === undefined ? undefined : planOfferedLevels(planFacts)))
   // BYO native hosted routes/prices are a captured M95 follow-up. A native
@@ -136,21 +188,12 @@ export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}
   let pricing: ModelPricing = evidence.pricing ?? { kind: 'unpriced' }
   if (isMeta) {
     pricing =
-      rates === undefined
-        ? { kind: 'unpriced' }
-        : {
-            kind: 'priced',
-            card: {
-              input: Number(Usd.from(rates.input).divide(TOKENS_PER_MILLION).toAmount()),
-              cachedInput: Number(
-                Usd.from(rates.cachedInput).divide(TOKENS_PER_MILLION).toAmount(),
-              ),
-              output: Number(Usd.from(rates.output).divide(TOKENS_PER_MILLION).toAmount()),
-              source: 'catalogue',
-            },
-          }
+      tier === undefined ? { kind: 'unpriced' } : { kind: 'priced', card: metaPriceCard(tier) }
   }
+  const metaMaxOutput =
+    tier === 'ember' ? MODEL_API_EMBER_MAX_OUTPUT_TOKENS : MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS
   return {
+    input: { images: knownFlag(capabilities?.vision) },
     identity: {
       provider: producer.provider,
       nativeModel: slash === -1 ? model : model.slice(slash + 1),
@@ -160,6 +203,7 @@ export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}
       parallel: knownFlag(capabilities?.parallelToolCalls),
     },
     reasoning: {
+      supported: knownFlag(capabilities?.reasoning),
       effortLevels: levels === undefined ? { state: 'unknown' } : { state: 'yes', value: levels },
       canDisable: knownFlag(isMeta || evidence.canDisableReasoning),
       ...(evidence.offSwitch !== undefined && { offSwitch: evidence.offSwitch }),
@@ -170,7 +214,7 @@ export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}
       ...(!isMeta && planFacts !== undefined && { planFacts }),
     },
     output: {
-      maxTokens: isMeta ? MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS : evidence.maxOutputTokens,
+      maxTokens: isMeta ? metaMaxOutput : evidence.maxOutputTokens,
       minTokens: isMeta ? MODEL_API_MIN_OUTPUT_TOKENS : evidence.minOutputTokens,
     },
     hosted: { webSearch: isMeta ? { state: 'yes', value: true } : webSearch },
@@ -358,9 +402,11 @@ export function modelPricedUsage(usage: Usage): ModelPricedUsage {
   return {
     inputTokens: usage.input_tokens,
     outputTokens: usage.output_tokens,
+    reasoningTokens: usage.output_tokens_details?.reasoning_tokens,
     cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
     cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens ?? 0,
     cacheWriteTokens1h: usage.input_tokens_details?.cache_write_tokens_1h,
+    cacheWriteTokens12h: usage.input_tokens_details?.cache_write_tokens_12h,
   }
 }
 
@@ -456,5 +502,12 @@ export interface ResolvedModel {
 export interface ModelResolver {
   readonly defaultModel?: () => Promise<string | undefined>
   readonly list?: (() => Promise<readonly ModelSummary[]>) | undefined
-  readonly resolve: (ref: string) => Promise<ResolvedModel>
+  /**
+  Agent turns require confirmed tool calling (F83); a use that sends no
+  tools (Tab completions, M95c part 7) passes `{ requireTools: false }`.
+  */
+  readonly resolve: (
+    ref: string,
+    options?: { readonly requireTools?: boolean },
+  ) => Promise<ResolvedModel>
 }

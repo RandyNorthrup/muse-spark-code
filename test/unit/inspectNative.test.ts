@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type StdioOptions } from 'node:child_process'
+import { execFileSync, type StdioOptions } from 'node:child_process'
 import {
   closeSync,
   mkdirSync,
@@ -15,7 +15,10 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { InspectRunner } from '../../src/core/judge/fast/inspectExec'
+import { InspectRunner, type InspectExecOptions } from '../../src/core/judge/fast/inspectExec'
+import { parseInspectCommand } from '../../src/core/judge/fast/inspectGrammar'
+import { JUDGE_FAST_B1_REFUSED_EXIT } from '../../src/shared/constants'
+import { FIXTURE_HOOK_TIMEOUT_MS } from './helpers/fixtureBudget'
 import {
   inspectFixture,
   inspectSpellingMatrix,
@@ -23,41 +26,74 @@ import {
   type InspectCase,
 } from './helpers/inspectCase'
 import { inspectProtectedPaths } from './helpers/inspectPaths'
+import { inspectStart } from './helpers/inspectStart'
+import {
+  expectStatAncestorRace,
+  expectStatLimitsRefusal,
+  expectStatMirrorRefusals,
+  expectStatNlinkRefusal,
+  expectStatReportMatchesFs,
+  expectStatShapeChecks,
+  expectStatWalkLinkRefusals,
+  native,
+} from './helpers/inspectStatCases'
 
-interface Receipt {
-  stdout: Buffer
-  stderr: string
-  code: number | null
+// Replays exact helper bytes for runner-parsing tests through the same
+// launcher the real runs use (the session self-test cannot run in this
+// sandbox): probe and self-test answers, then a confined line followed by
+// the refusal, exit 125.
+const replayScript = (stdout: string, stderr: string, code: number) =>
+  `process.stdout.write(${JSON.stringify(stdout)}, () => { process.stderr.write(${JSON.stringify(stderr)}, () => process.exit(${String(code)})); });`
+const replayStart: InspectExecOptions['start'] = (_file, args, options) => {
+  const program = args[0] === 'probe' ? 'probe' : (args[5] ?? '')
+  if (program === 'probe')
+    return inspectStart(
+      process.execPath,
+      ['-e', replayScript('{"abi":7,"confined":true}\n', '', 0)],
+      options,
+    )
+  if (program === 'cat')
+    return inspectStart(
+      process.execPath,
+      ['-e', replayScript('B1_ALLOWED_CANARY', '{"confined":true,"abi":7,"excluded":0}\n', 0)],
+      options,
+    )
+  if (program === 'grep')
+    return inspectStart(
+      process.execPath,
+      ['-e', replayScript('B1_ALLOWED_CANARY\n', '{"confined":true,"abi":7,"excluded":3}\n', 0)],
+      options,
+    )
+  const refused = program === 'stat' ? 'operand' : 'exec'
+  return inspectStart(
+    process.execPath,
+    [
+      '-e',
+      replayScript(
+        '',
+        `{"confined":true,"abi":7,"excluded":0}\n{"refused":"${refused}"}\n`,
+        JUDGE_FAST_B1_REFUSED_EXIT,
+      ),
+    ],
+    options,
+  )
 }
-function native(
-  file: string,
-  args: string[],
-  cwd: string,
-  ready?: () => void,
-  stdio?: StdioOptions,
-): Promise<Receipt> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { cwd, env: {}, stdio: stdio ?? ['ignore', 'pipe', 'pipe'] })
-    const output: Buffer[] = [],
-      errors: Buffer[] = []
-    let hasReady = false
-    child.stdout?.on('data', (chunk: Buffer) => {
-      output.push(chunk)
-    })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      errors.push(chunk)
-      if (hasReady || !chunk.toString().includes('"confined":true')) {
-        return
-      }
 
-      hasReady = true
-      ready?.()
-    })
-    child.on('error', reject)
-    child.on('close', (code) => {
-      resolve({ stdout: Buffer.concat(output), stderr: Buffer.concat(errors).toString(), code })
-    })
-  })
+// A killed child that prints a forged refusal. Probe, cat and grep stay on
+// the recorded self-test answers; every other program dies by SIGKILL.
+const SELF_TEST_PROGRAMS = new Set<string>(['probe', 'cat', 'grep'])
+const signaledStart: InspectExecOptions['start'] = (file, args, options) => {
+  const program = args[0] === 'probe' ? 'probe' : (args[5] ?? '')
+  if (SELF_TEST_PROGRAMS.has(program)) return replayStart(file, args, options)
+  const forged = '{"confined":true,"abi":7,"excluded":0}\n{"refused":"network"}\n'
+  return inspectStart(
+    process.execPath,
+    [
+      '-e',
+      `process.stderr.write(${JSON.stringify(forged)}, () => { process.kill(process.pid, 'SIGKILL') })`,
+    ],
+    options,
+  )
 }
 
 switch (process.platform) {
@@ -66,45 +102,65 @@ switch (process.platform) {
       let scratch = '',
         binary = ''
       const variants = new Map<string, string>()
+      // The C compiles measured ~7 s on linuxlt at load 4.4, so the default
+      // hook budget flakes on a loaded runner: this hook carries the shared
+      // fixture-build budget, and every build runs under an inner timeout that
+      // fails the suite with this sentence instead of leaving the tests skipped.
       beforeAll(async () => {
-        scratch = await mkdtemp(path.join(os.tmpdir(), 'b1-native-'))
-        execFileSync(process.execPath, ['scripts/build-confine.mjs'], {
-          env: { PATH: '/usr/bin:/bin' },
-        })
-        binary = path.resolve('temp/confine/muse-confine')
-        for (const name of [
-          'Race',
-          'Guards',
-          'Device',
-          'Budget',
-          'Trust',
-          'Depth',
-          'Abi',
-          'Root',
-          'Paths',
-        ]) {
-          const variant = path.join(scratch, name)
-          execFileSync(
-            '/usr/bin/cc',
-            [
-              '-std=c11',
-              '-O2',
-              '-Wall',
-              '-Wextra',
-              '-Werror',
-              '-Wconversion',
-              '-Wshadow',
-              '-I',
-              'temp/confine',
-              `test/unit/helpers/inspect${name}.c`,
-              '-o',
-              variant,
-            ],
-            { env: { PATH: '/usr/bin:/bin' } },
+        try {
+          scratch = await mkdtemp(path.join(os.tmpdir(), 'b1-native-'))
+          execFileSync(process.execPath, ['scripts/build-confine.mjs'], {
+            env: { PATH: '/usr/bin:/bin' },
+            timeout: 100_000,
+          })
+          binary = path.resolve('temp/confine/muse-confine')
+          for (const name of [
+            'Race',
+            'StatRace',
+            'StatNlink',
+            'StatMask',
+            'StatNoExec',
+            'StatChecks',
+            'ExecFail',
+            'Guards',
+            'Device',
+            'Budget',
+            'Trust',
+            'Depth',
+            'Abi',
+            'Root',
+            'Paths',
+          ]) {
+            const variant = path.join(scratch, name)
+            execFileSync(
+              '/usr/bin/cc',
+              [
+                '-std=c11',
+                '-O2',
+                '-Wall',
+                '-Wextra',
+                '-Werror',
+                '-Wconversion',
+                '-Wshadow',
+                '-I',
+                'temp/confine',
+                `test/unit/helpers/inspect${name}.c`,
+                '-o',
+                variant,
+              ],
+              { env: { PATH: '/usr/bin:/bin' }, timeout: 100_000 },
+            )
+            variants.set(name, variant)
+          }
+        } catch (error) {
+          throw new Error(
+            'B1 native test setup failed: the confine helper and variants did not build',
+            {
+              cause: error,
+            },
           )
-          variants.set(name, variant)
         }
-      })
+      }, FIXTURE_HOOK_TIMEOUT_MS)
       afterAll(async () => {
         if (scratch) await rm(scratch, { recursive: true, force: true })
       })
@@ -158,6 +214,132 @@ switch (process.platform) {
             expect(result.stdout.toString()).toContain(String(statSync(h.allowed).uid))
         },
       )
+      it('reports stat without the system stat binary: mode, owners, links and times match fs.statSync', async () => {
+        // The NoExec variant fails every execve, so exit 0 proves no binary ran.
+        await expectStatReportMatchesFs(await fixture(), variant('StatNoExec'))
+      })
+      it('stat prints a dash for every field the filesystem withholds, never zero or 1970', async () => {
+        const h = await fixture()
+        const result = await native(
+          variant('StatMask'),
+          h.args('stat', ['allowed.txt'], ['allowed.txt']),
+          h.root,
+        )
+        expect(result.code, result.stderr).toBe(0)
+        const stdout = result.stdout.toString()
+        expect(stdout).toContain('Size: -  Blocks: - ')
+        expect(stdout).toContain('Uid: (-/ UNKNOWN)  Gid: (-/ UNKNOWN)')
+        expect(stdout).toContain('Access: -\n')
+        expect(stdout).toContain('Modify: -\n')
+        expect(stdout).toContain('Change: -\n')
+        expect(stdout).toContain('Birth: -\n')
+        expect(stdout).not.toContain('1970')
+        expect(stdout).not.toContain('Size: 0')
+        // The supplied fields still print.
+        const expected = statSync(h.allowed)
+        expect(stdout).toContain(`Inode: ${String(expected.ino)} `)
+        expect(stdout).toContain(`Device: ${expected.dev.toString(16)}h/${String(expected.dev)}d `)
+      })
+      it('a refusal after the walk leaves the refusal as the last stderr line', async () => {
+        // The ExecFail variant fails wc's execve. Where /usr/bin/wc verifies,
+        // that is a confined line plus {"refused":"exec"}; on this uutils rig
+        // no system file verifies (every one is nobody-owned), so the refusal
+        // stands alone. Either way the last line is the refusal the runner reads.
+        const h = await fixture()
+        const result = await native(
+          variant('ExecFail'),
+          h.args('wc', ['allowed.txt'], ['-l', 'allowed.txt']),
+          h.root,
+        )
+        expect(result.code).toBe(125)
+        expect(result.stdout.length).toBe(0)
+        const lines = result.stderr.split('\n').filter((line) => line.length > 0)
+        expect(lines.at(-1)).toMatch(/^\{"refused":"[a-zA-Z]+"\}$/u)
+        if (lines.length === 2) {
+          expect(lines[0]).toMatch(/^\{"confined":true,/u)
+          expect(lines.at(-1)).toBe('{"refused":"exec"}')
+        } else expect(lines).toHaveLength(1)
+      })
+      it('the runner reports the refusal reason, not confinement, after the confined line', async () => {
+        // Replays the exact bytes the helper emits (pinned above against the
+        // real helper): probe and self-test answers, then a confined line
+        // followed by the refusal, exit 125. The session self-test cannot run
+        // in this sandbox, so the runner logic is proved here and the helper
+        // bytes against the real binary above.
+        const h = await fixture()
+        const runner = new InspectRunner({
+          helper: binary,
+          storage: path.join(h.root, 'storage'),
+          start: replayStart,
+        })
+        try {
+          expect(await runner.run('wc -l allowed.txt', h.binding)).toEqual({
+            kind: 'refused',
+            reason: 'exec',
+          })
+          expect(await runner.run('stat link', h.binding)).toEqual({
+            kind: 'refused',
+            reason: 'operand',
+          })
+        } finally {
+          await runner.dispose()
+        }
+      })
+      it('stat refuses a recursive run and tool arguments that do not mirror the operands', async () => {
+        await expectStatMirrorRefusals(await fixture(), binary)
+      })
+      it('stat refuses symlinked and hard-linked operands at the walk', async () => {
+        // The link dies in openat2 RESOLVE_NO_SYMLINKS on this platform.
+        await expectStatWalkLinkRefusals(await fixture(), binary)
+      })
+      it('the post-walk stat check refuses a link count raised after the walk', async () => {
+        // Removing the post-walk check_stat call answers exit 0 instead (red
+        // drill in the record).
+        await expectStatNlinkRefusal(await fixture(), variant('StatNlink'))
+      })
+      it('stat refuses more operands than the process may hold open with a limit reason', async () => {
+        // Under a 64-descriptor prlimit the list fails in openat2 with EMFILE.
+        const h = await fixture()
+        await expectStatLimitsRefusal(h, binary, (held, operands) =>
+          native(
+            '/usr/bin/prlimit',
+            ['--nofile=64:64', binary, ...held.args('stat', operands, operands)],
+            held.root,
+          ),
+        )
+      })
+      it('the post-walk stat checks refuse hostile shapes and accept files and folders', async () => {
+        await expectStatShapeChecks(await fixture(), variant('StatChecks'))
+      })
+      it('stat -- name answers: the grammar drops the separator the helper would refuse', async () => {
+        // Builds the helper argv exactly as InspectRunner.execute does, so the
+        // grammar's tool arguments and the helper's mirror check must agree.
+        const h = await fixture()
+        const parsed = parseInspectCommand('stat -- allowed.txt')
+        expect(parsed).toMatchObject({
+          program: 'stat',
+          args: ['allowed.txt'],
+          operands: ['allowed.txt'],
+        })
+        if (parsed === undefined) throw new Error('Missing parsed command')
+        const result = await native(
+          binary,
+          [
+            'run',
+            h.workspace,
+            h.binding.identity,
+            h.home,
+            'single',
+            parsed.program,
+            ...parsed.operands,
+            '--',
+            ...parsed.args,
+          ],
+          h.root,
+        )
+        expect(result.code, result.stderr).toBe(0)
+        expect(result.stdout.toString()).toContain('File: allowed.txt\n')
+      })
       it('B1-3/4/5/6/7 excludes protected/private descendants, links, devices, hard links and foreign device ids', async () => {
         const h = await fixture()
         for (const name of [
@@ -270,6 +452,9 @@ switch (process.platform) {
             expect(result.code).not.toBe(0)
           }
         }
+      })
+      it('stat reports the walked file when an ancestor is swapped for a link mid-report', async () => {
+        await expectStatAncestorRace(fixture, variant('StatRace'))
       })
       it('B1-12 refuses inserted, renamed and replacement inodes after a recursive walk', async () => {
         const h = await fixture()
@@ -423,6 +608,38 @@ switch (process.platform) {
         }
       })
     })
+    // The runner's signal branch does not need the compiled helper: a child
+    // that prints a forged refusal and then dies by SIGKILL is enough, and
+    // the self-test still answers through the recorded probe, cat and grep.
+    describe('a signaled program is not its own verdict', () => {
+      let scratch = ''
+      beforeAll(async () => {
+        scratch = await mkdtemp(path.join(os.tmpdir(), 'b1-signal-'))
+      })
+      afterAll(async () => {
+        if (scratch) await rm(scratch, { recursive: true, force: true })
+      })
+      it('ignores a forged refusal when the program dies by a signal', async () => {
+        const h = await inspectFixture(scratch)
+        const runner = new InspectRunner({
+          helper: 'muse-confine',
+          storage: path.join(h.root, 'storage'),
+          start: signaledStart,
+        })
+        try {
+          expect(await runner.run('wc -l allowed.txt', h.binding)).toEqual({
+            kind: 'refused',
+            reason: 'confinement',
+          })
+          expect(await runner.run('du -s .', h.binding)).toEqual({
+            kind: 'refused',
+            reason: 'processCreation',
+          })
+        } finally {
+          await runner.dispose()
+        }
+      })
+    })
     break
   }
   case 'darwin': {
@@ -433,9 +650,16 @@ switch (process.platform) {
       // failed attempt skips its tests visibly instead of failing the suite.
       // (An agent sandbox denies sandbox_apply, and a rig with a broken
       // xcode-select denies the compiler shim: both skip here, both are in
-      // docs/certification/paritymac.md with manual readings.)
-      const macPrereqs = ((): { binary: string | null; variant: string | null; live: boolean } => {
-        const none = { binary: null, variant: null, live: false }
+      // docs/certification/paritymac.md with manual readings. The stat
+      // reports need the compiler but no sandbox: they run wherever the
+      // helper builds.)
+      const macPrereqs = ((): {
+        binary: string | null
+        variant: string | null
+        stat: Map<string, string> | null
+        live: boolean
+      } => {
+        const none = { binary: null, variant: null, stat: null, live: false }
         try {
           execFileSync(process.execPath, ['scripts/build-confine.mjs'], {
             env: { PATH: '/usr/bin:/bin' },
@@ -444,9 +668,15 @@ switch (process.platform) {
         } catch {
           return none
         }
-        const built: { binary: string | null; variant: string | null; live: boolean } = {
+        const built: {
+          binary: string | null
+          variant: string | null
+          stat: Map<string, string> | null
+          live: boolean
+        } = {
           binary: path.resolve('temp/confine/muse-confine'),
           variant: null,
+          stat: new Map(),
           live: false,
         }
         try {
@@ -470,7 +700,33 @@ switch (process.platform) {
             { env: { PATH: '/usr/bin:/bin' }, stdio: 'pipe' },
           )
         } catch {
-          return { binary: built.binary, variant: null, live: false }
+          return { binary: built.binary, variant: null, stat: null, live: false }
+        }
+        try {
+          for (const name of ['NoExec', 'Race', 'Nlink', 'Checks', 'Limits']) {
+            const file = path.resolve(`temp/confine/mac-stat-${name.toLowerCase()}`)
+            execFileSync(
+              '/usr/bin/cc',
+              [
+                '-std=c11',
+                '-O2',
+                '-Wall',
+                '-Wextra',
+                '-Werror',
+                '-Wconversion',
+                '-Wshadow',
+                '-I',
+                'temp/confine',
+                `test/unit/helpers/inspectMacStat${name}.c`,
+                '-o',
+                file,
+              ],
+              { env: { PATH: '/usr/bin:/bin' }, stdio: 'pipe' },
+            )
+            built.stat?.set(name, file)
+          }
+        } catch {
+          return { binary: built.binary, variant: built.variant, stat: null, live: false }
         }
         try {
           execFileSync(
@@ -486,6 +742,12 @@ switch (process.platform) {
       })()
       const binary = macPrereqs.binary
       const hasBinary = binary !== null
+      const hasMacStat = macPrereqs.stat !== null
+      const macStat = (name: string): string => {
+        const file = macPrereqs.stat?.get(name)
+        if (file === undefined) throw new Error('Missing compiled fixture')
+        return file
+      }
       let scratch = ''
       beforeAll(async () => {
         scratch = await mkdtemp(path.join(os.tmpdir(), 'b1-mac-'))
@@ -546,6 +808,15 @@ switch (process.platform) {
             expect(result.stdout.length).toBe(0)
           }
         })
+        it('stat refuses a recursive run and tool arguments that do not mirror the operands', async () => {
+          if (binary === null) throw new Error('Missing helper')
+          await expectStatMirrorRefusals(await fixture(), binary)
+        })
+        it('stat refuses symlinked and hard-linked operands at the walk', async () => {
+          if (binary === null) throw new Error('Missing helper')
+          // The link dies in the no-follow openat on this platform.
+          await expectStatWalkLinkRefusals(await fixture(), binary)
+        })
         it('canonicalizes seeded spellings exactly like the Linux policy', async () => {
           if (macPrereqs.variant === null) throw new Error('Missing variant')
           const h = await fixture()
@@ -553,6 +824,37 @@ switch (process.platform) {
           const result = await native(macPrereqs.variant, spellings, h.root)
           expect(result.code).toBe(0)
           expect(result.stdout.toString()).toBe(expected)
+        })
+      })
+
+      // The stat report starts nothing, so these need the compiler but no
+      // live sandbox: the NoExec variant fails every execve, the Nlink and
+      // Race variants delay the report's fstat, and the Limits variant
+      // exhausts the descriptor table first.
+      describe.runIf(hasMacStat)('macOS stat reports', () => {
+        it('reports stat without executing: mode, owners, links and times match fs.statSync', async () => {
+          // The NoExec variant fails every execve, so exit 0 proves no binary ran.
+          await expectStatReportMatchesFs(await fixture(), macStat('NoExec'))
+        })
+        it('the post-walk stat check refuses a link count raised after the walk', async () => {
+          // Removing the post-walk check_stat call answers exit 0 instead (red
+          // drill in the record).
+          await expectStatNlinkRefusal(await fixture(), macStat('Nlink'))
+        })
+        it('stat refuses more operands than the process may hold open with a limit reason', async () => {
+          // The Limits variant leaves exactly 48 descriptors free, so 100
+          // repeated operands fail with EMFILE.
+          if (binary === null) throw new Error('Missing helper')
+          const h = await fixture()
+          await expectStatLimitsRefusal(h, binary, (held, operands) =>
+            native(macStat('Limits'), held.args('stat', operands, operands), held.root),
+          )
+        })
+        it('the post-walk stat checks refuse hostile shapes and accept files and folders', async () => {
+          await expectStatShapeChecks(await fixture(), macStat('Checks'))
+        })
+        it('stat reports the walked file when an ancestor is swapped for a link mid-report', async () => {
+          await expectStatAncestorRace(fixture, macStat('Race'))
         })
       })
 

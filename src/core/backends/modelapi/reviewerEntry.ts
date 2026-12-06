@@ -1,5 +1,6 @@
 import { isUnsentSideCall } from '../../refusal'
 import { Usd, isPositiveUsd } from '../../../shared/usd'
+import { toEpochMs } from '../../../shared/epochMs'
 import type { ResponseObservation, ConfirmedModelRequest, ResponseAttemptGuard } from './client'
 import { streamRepairAttempt } from './repairAttempt'
 // Paid Auto review execution: loaded only after the paid-use popup allows it.
@@ -29,8 +30,10 @@ import {
   type ResolvedModel,
 } from './modelPolicy'
 import type { AgentEvent, ItemSnapshot } from '../../../shared/agentEvents'
+import { randomBytes } from 'node:crypto'
 import {
   AUTO_REVIEW_ROW_TOOL,
+  AUTO_REVIEWER_MARKER_BYTES,
   AUTO_REVIEWER_MAX_OUTPUT_TOKENS,
   AUTO_REVIEWER_MODEL_TEXT,
   AUTO_REVIEWER_TIMEOUT_MS,
@@ -56,6 +59,7 @@ interface ReviewerContext {
     | 'newId'
     | 'log'
     | 'noteReviewerUsage'
+    | 'usageScope'
     | 'sideCallFormats'
     | 'forceSideCallTool'
     | 'now'
@@ -209,14 +213,17 @@ async function requestReviewer(
   budgetScope: OwnedSessionBudgetScope | undefined,
   attempt: SideCallAttempt,
 ): Promise<string> {
-  const input = reviewerInput({
-    userRequest: context.userRequest,
-    recentCalls: context.recentCalls,
-    tool,
-    action,
-    workspaceRoot: context.deps.workspaceRoot,
-    platform: context.deps.platform,
-  })
+  const input = reviewerInput(
+    {
+      userRequest: context.userRequest,
+      recentCalls: context.recentCalls,
+      tool,
+      action,
+      workspaceRoot: context.deps.workspaceRoot,
+      platform: context.deps.platform,
+    },
+    () => randomBytes(AUTO_REVIEWER_MARKER_BYTES).toString('hex'),
+  )
   let body = context.keyed(
     sideCallBody(
       context.keyed({
@@ -245,7 +252,7 @@ async function requestReviewer(
   let usage: Usage | null | undefined
   let directBudget: DirectResponseBudget | undefined
   let wasRefused = false
-  const startedAt = context.deps.now()
+  const startedAt = toEpochMs(context.deps.now())
   let observation: ResponseObservation = {}
   let outcome: 'completed' | 'incomplete' | 'failed' | 'cancelled' = 'failed'
   let served: string | undefined
@@ -284,28 +291,41 @@ async function requestReviewer(
         required(actualKeyDigest)
       },
       {
+        billingRoute: required.billingRoute,
+        confirmBillingRoute: required.confirmBillingRoute,
         observe: (next: ResponseObservation) => {
           observation = {
             ...observation,
             ...next,
             rateLimited: observation.rateLimited === true || next.rateLimited === true,
           }
+          const headers = next.headers
           if (
-            next.headers !== undefined &&
-            (Object.keys(next.headers).length > 0 || next.rateLimited === true)
-          ) {
-            context.deps.usageRecording?.limit(
-              {
-                backend: 'modelApi',
-                provider: context.resolved.policy.identity.provider,
-                source: 'headers',
-                observedAt: context.deps.now(),
-                windows: [],
-                raw: next.headers,
-              },
-              next.rateLimited === true,
-            )
-          }
+            headers === undefined ||
+            (Object.keys(headers).length === 0 && next.rateLimited !== true)
+          )
+            return
+          // The owner is bound per observation through the live scope, so a
+          // reviewer that survives a credential change publishes under the
+          // new generation, never the retired one.
+          const scope = context.deps.usageScope?.()
+          const producer =
+            scope === undefined
+              ? undefined
+              : context.deps.usageRecording?.scopeLimits?.({ ...scope, backend: 'modelApi' })
+          producer?.limit(
+            {
+              backend: 'modelApi',
+              provider: context.resolved.policy.identity.provider,
+              source: 'headers',
+              observedAt: toEpochMs(context.deps.now()),
+              windows: [],
+              raw: headers,
+              // The account that paid for this response (RVCM963J 7).
+              observedAccount: budgetScope?.accountId,
+            },
+            next.rateLimited === true,
+          )
         },
         paidFeature: 'autoReviewer' as const,
         ...(required.paidEstimatedInputTokens !== undefined && {

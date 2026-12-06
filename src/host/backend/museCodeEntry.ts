@@ -11,10 +11,15 @@ import { setUiText } from '../../shared/l10n/text'
 export {
   MuseCodeHost,
   museCodeEffortPort,
+  NATIVE_MUSE_CODE_FEATURE_PORTS,
   spawnAccountMspConnection,
 } from '../../core/backends/musecode/MuseCodeHost'
-// Deep SDK import, never the barrel (see MuseCodeHost.ts): the barrel's
-// unused layers would ride into dist/museCode.js.
+// Deep SDK imports, never the barrel (see MuseCodeHost.ts): the barrel's
+// unused layers would ride into dist/museCode.js. Re-exporting Connection and
+// checkServedFingerprint lets dist/teamProcess.js reuse this bundle's copy
+// instead of duplicating ~9.8 KiB of the SDK (RLF-TEAMWORKERS).
+export { Connection } from '@muse-code/sdk/dist/src/connection/connection.js'
+export { checkServedFingerprint } from '@muse-code/sdk/dist/src/fingerprint.js'
 export { spawnMspConnection } from '@muse-code/sdk/dist/src/connection/spawn.js'
 
 /** Installs the activation bundle's table before the bundle builds anything. */

@@ -20,7 +20,11 @@
       "backends": ["museCode", "modelApi"],
       "paid": false,
       "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:museCode", "acp:modelApi"],
-      "details": [],
+      "details": [
+        { "ui": "resourceRelocateAskDescription" },
+        { "ui": "resourceRelocateOffDescription" },
+        { "ui": "referenceResourceMemory" }
+      ],
       "facts": {},
       "editors": ["vscode", "acp"]
     },
@@ -49,9 +53,14 @@
         "museSpark.modelsAndAgents",
         "museSpark.addModelProvider",
         "museSpark.connectChatGpt",
-        "museSpark.connectCopilot"
+        "museSpark.connectCopilot",
+        "museSpark.connectGrok"
       ],
-      "settings": ["museSpark.suggestedProvider", "museSpark.modelApiSessionBudgetUsd"],
+      "settings": [
+        "museSpark.suggestedProvider",
+        "museSpark.modelApiSessionBudgetUsd",
+        "museSpark.grokClientId"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#backends",
       "backends": ["museCode", "modelApi"],
       "paid": false,
@@ -78,6 +87,7 @@
         },
         { "ui": "customLimitsMissing" },
         { "ui": "localContextWindowHint" },
+        { "ui": "referenceProviderLifecycle" },
         { "cli": "add" },
         { "cli": "remove" },
         { "cli": "force" }
@@ -88,6 +98,21 @@
       },
       "editors": ["vscode", "acp"],
       "cliRoutes": ["providersModels"]
+    },
+    {
+      "id": "editor-chat",
+      "name": { "ui": "editorChatTitle" },
+      "summary": { "ui": "referenceEditorChat" },
+      "description": { "ui": "referenceEditorChat" },
+      "commands": ["museSpark.modelsAndAgents"],
+      "settings": ["museSpark.editorChatModels"],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#editor-chat",
+      "backends": ["museCode", "modelApi"],
+      "paid": true,
+      "surfaces": ["vscode:museCode", "vscode:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode"]
     },
     {
       "id": "reports",
@@ -150,6 +175,21 @@
       "editors": ["vscode", "acp"]
     },
     {
+      "id": "provider-spend",
+      "name": { "ui": "referenceProvidersUsage" },
+      "summary": { "ui": "referenceProvidersUsage" },
+      "description": { "ui": "referenceProvidersUsage" },
+      "commands": [],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#usage-and-cost",
+      "backends": ["museCode", "modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:museCode", "acp:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode", "acp"]
+    },
+    {
       "id": "uploads",
       "name": { "ui": "uploadsName" },
       "summary": { "ui": "referenceUploadedFiles" },
@@ -163,6 +203,50 @@
       "details": [],
       "facts": {},
       "editors": ["vscode", "acp"]
+    },
+    {
+      "id": "team-configuration",
+      "name": { "ui": "teamRolesTitle" },
+      "summary": {
+        "conditions": [
+          {
+            "when": "teamWorkerBinding=engine|teamConfigurationBinding=captured|teamPreview=paid",
+            "text": { "ui": "referenceTeamConfiguration" }
+          }
+        ]
+      },
+      "description": {
+        "conditions": [
+          {
+            "when": "teamWorkerBinding=engine|teamConfigurationBinding=captured|teamPreview=paid",
+            "text": { "ui": "referenceTeamConfiguration" }
+          }
+        ]
+      },
+      "commands": ["museSpark.modelsAndAgents"],
+      "settings": ["museSpark.teamExternalAgents"],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#team-configuration",
+      "backends": ["modelApi", "museCode"],
+      "paid": false,
+      "surfaces": ["vscode:modelApi", "vscode:museCode"],
+      "details": [{ "ui": "referenceTeamPoolKeys" }],
+      "facts": {},
+      "editors": ["vscode"]
+    },
+    {
+      "id": "refusal-fallback",
+      "name": { "setting": "refusalFallback" },
+      "summary": { "setting": "refusalFallback" },
+      "description": { "setting": "refusalFallback" },
+      "commands": [],
+      "settings": ["museSpark.refusalFallback"],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#team-configuration",
+      "backends": ["modelApi", "museCode"],
+      "paid": false,
+      "surfaces": ["vscode:modelApi", "vscode:museCode"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode"]
     },
     {
       "id": "legal",
@@ -203,7 +287,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -311,7 +397,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -502,11 +590,15 @@
       "summary": { "setting": "modelApiMaxRetries" },
       "description": { "setting": "modelApiMaxRetries" },
       "commands": [],
-      "settings": ["museSpark.modelApiMaxRetries"],
+      "settings": [
+        "museSpark.modelApiMaxRetries",
+        "museSpark.museCodeMaxRetries",
+        "museSpark.museCodeQuotaContinue"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees",
-      "backends": ["modelApi"],
+      "backends": ["museCode", "modelApi"],
       "paid": false,
-      "surfaces": ["vscode:modelApi"],
+      "surfaces": ["vscode:museCode", "vscode:modelApi"],
       "details": [],
       "facts": {},
       "editors": ["vscode"]
@@ -531,7 +623,11 @@
         ]
       },
       "commands": [],
-      "settings": ["museSpark.modelApiAutoCompaction"],
+      "settings": [
+        "museSpark.modelApiAutoCompaction",
+        "museSpark.modelApiAutoCompactThresholdTokens",
+        "museSpark.modelApiAutoCompactTailTokens"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees",
       "backends": ["modelApi"],
       "paid": true,
@@ -543,6 +639,16 @@
               "when": "conversationStart&modelPricing",
               "text": { "setting": "modelApiAutoCompaction" }
             }
+          ]
+        },
+        {
+          "conditions": [
+            { "when": "immediate", "text": { "setting": "modelApiAutoCompactThresholdTokens" } }
+          ]
+        },
+        {
+          "conditions": [
+            { "when": "immediate", "text": { "setting": "modelApiAutoCompactTailTokens" } }
           ]
         }
       ],
@@ -558,7 +664,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -576,6 +684,21 @@
           }
         }
       },
+      "editors": ["vscode", "acp"]
+    },
+    {
+      "id": "pinned-constraints",
+      "name": { "ui": "pinnedConstraintsName" },
+      "summary": { "ui": "referencePinnedConstraints" },
+      "description": { "ui": "referencePinnedConstraints" },
+      "commands": [],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees",
+      "backends": ["modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:modelApi", "acp:modelApi"],
+      "details": [],
+      "facts": {},
       "editors": ["vscode", "acp"]
     },
     {
@@ -628,6 +751,21 @@
       "editors": ["vscode", "acp"]
     },
     {
+      "id": "headless-teams",
+      "name": { "ui": "paidTeamWorkersName" },
+      "summary": { "cli": "team" },
+      "description": { "cli": "team" },
+      "commands": [],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#headless-runs",
+      "backends": ["modelApi"],
+      "paid": true,
+      "surfaces": ["acp:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["acp"]
+    },
+    {
       "id": "output-schema",
       "name": { "cli": "output-schema" },
       "summary": { "cli": "output-schema" },
@@ -673,6 +811,21 @@
       "editors": ["vscode"]
     },
     {
+      "id": "native-feedback",
+      "name": { "ui": "feedbackTitle" },
+      "summary": { "ui": "feedbackPrivacy" },
+      "description": { "ui": "feedbackPrivacy" },
+      "commands": [],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#agent-loop-guarantees",
+      "backends": ["museCode"],
+      "paid": false,
+      "surfaces": ["vscode:museCode"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode"]
+    },
+    {
       "id": "native-deletion",
       "name": { "ui": "memoryDeleteAction" },
       "summary": { "ui": "historyLabel" },
@@ -697,17 +850,25 @@
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#the-panel",
       "backends": ["museCode", "modelApi"],
       "paid": false,
-      "surfaces": ["vscode:museCode", "vscode:modelApi"],
+      "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:museCode", "acp:modelApi"],
       "details": [],
       "facts": {
         "default": "high",
         "tiers": {
           "muse-spark-1.3": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
-          "muse-spark-1.2": ["minimal", "low", "medium", "high", "xhigh"]
+          "muse-wonder-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+          "muse-wonder-full-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+          "muse-ember-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+          "muse-spark-1.3-contributor": ["minimal", "low", "medium", "high", "xhigh"],
+          "muse-spark-1.2": ["minimal", "low", "medium", "high", "xhigh"],
+          "muse-spark-1.2-contributor": ["minimal", "low", "medium", "high", "xhigh"],
+          "muse-spark-1.1": ["minimal", "low", "medium", "high", "xhigh"],
+          "muse-wonder-1.0-contributor": ["minimal", "low", "medium", "high", "xhigh"],
+          "muse-wonder-full-1.0-contributor": ["minimal", "low", "medium", "high", "xhigh"]
         },
         "thinkingOff": { "museCode": "none", "modelApi": "minimal" }
       },
-      "editors": ["vscode"]
+      "editors": ["vscode", "acp"]
     },
     {
       "id": "custom-agents",
@@ -836,6 +997,7 @@
         "operations": [
           "initialize",
           "authenticate",
+          "logout",
           "session/new",
           "session/load",
           "session/resume",
@@ -852,7 +1014,11 @@
           "model": "model",
           "effort": "effort",
           "fast": "fast",
-          "account": "account"
+          "account": "account",
+          "mode": "mode",
+          "paidAllowAlways": "paidAllowAlways",
+          "team": "team",
+          "refusalFallback": "refusalFallback"
         },
         "permissionModes": ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"],
         "bypassFlag": "--allow-dangerously-skip-permissions",
@@ -896,6 +1062,28 @@
       "backends": ["museCode", "modelApi"],
       "paid": false,
       "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode", "acp"]
+    },
+    {
+      "id": "makers",
+      "name": { "ui": "makerTitle" },
+      "summary": { "ui": "referenceMakers" },
+      "description": { "ui": "referenceMakers" },
+      "commands": [
+        "museSpark.enableHardware",
+        "museSpark.disableHardware",
+        "museSpark.addMachine",
+        "museSpark.removeMachine",
+        "museSpark.stopMachine",
+        "museSpark.openDeviceLog"
+      ],
+      "settings": ["museSpark.serialPythonPath"],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#makers",
+      "backends": ["museCode", "modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:museCode", "acp:modelApi"],
       "details": [],
       "facts": {},
       "editors": ["vscode", "acp"]
@@ -1065,19 +1253,56 @@
       "editors": ["vscode"]
     },
     {
+      "id": "muse-code-subscription",
+      "name": { "ui": "referenceMuseCodeSubscriptionName" },
+      "summary": {
+        "conditions": [
+          {
+            "when": "useMuseCodeSubscription&paidFeatureConsent",
+            "text": { "ui": "referenceMuseCodeSubscriptionSummary" }
+          }
+        ]
+      },
+      "description": {
+        "conditions": [
+          {
+            "when": "useMuseCodeSubscription&paidFeatureConsent",
+            "text": { "ui": "referenceMuseCodeSubscriptionSummary" }
+          }
+        ]
+      },
+      "commands": [],
+      "settings": [
+        "museSpark.useMuseCodeSubscription",
+        "museSpark.modelApiWebSearch",
+        "museSpark.modelApiSubagents",
+        "museSpark.modelApiAutoReviewer",
+        "museSpark.modelApiBestOfN",
+        "museSpark.modelApiHookModels",
+        "museSpark.judge.engine"
+      ],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#muse-code-subscription",
+      "backends": ["modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:modelApi", "acp:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode", "acp"]
+    },
+    {
       "id": "accounts",
       "name": { "ui": "referenceAccountsTitle" },
       "summary": { "ui": "referenceAccounts" },
       "description": { "ui": "referenceAccounts" },
-      "commands": [],
-      "settings": [],
+      "commands": ["museSpark.developerOptions"],
+      "settings": ["museSpark.accounts.severalOnThisDevice"],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#several-accounts-per-provider",
       "backends": ["modelApi"],
       "paid": false,
-      "surfaces": ["acp:modelApi"],
-      "details": [{ "ui": "referenceDeveloper" }],
+      "surfaces": ["vscode:modelApi", "acp:modelApi"],
+      "details": [{ "ui": "referenceDeveloper" }, { "ui": "referenceAccountRequests" }],
       "facts": {},
-      "editors": ["acp"]
+      "editors": ["vscode", "acp"]
     },
     {
       "id": "permissions",
@@ -1117,6 +1342,36 @@
       "commands": [],
       "settings": ["museSpark.archiveInactiveSessions", "museSpark.cleanupPeriodDays"],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#the-panel",
+      "backends": ["museCode", "modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:museCode", "vscode:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode"]
+    },
+    {
+      "id": "bookmarks",
+      "name": { "ui": "bookmarkAdd" },
+      "summary": { "ui": "referenceBookmarks" },
+      "description": { "ui": "referenceBookmarks" },
+      "commands": [],
+      "settings": ["museSpark.syncPromptsAndBookmarks"],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#bookmarks",
+      "backends": ["museCode", "modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:museCode", "vscode:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode"]
+    },
+    {
+      "id": "prompt-sequences",
+      "name": { "ui": "sequenceLibrary" },
+      "summary": { "ui": "referenceSequences" },
+      "description": { "ui": "referenceSequences" },
+      "commands": [],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#prompt-sequences",
       "backends": ["museCode", "modelApi"],
       "paid": false,
       "surfaces": ["vscode:museCode", "vscode:modelApi"],
@@ -1184,6 +1439,15 @@
             "feature_delivery",
             "project_setup",
             "quality_retrofit",
+            "maker_cad",
+            "maker_cnc",
+            "maker_firmware",
+            "maker_kicad",
+            "maker_micropython",
+            "maker_pi",
+            "maker_printers",
+            "maker_ros2",
+            "maker_simulation",
             "muse_gadgets",
             "orchestrator_playbook"
           ]
@@ -1227,7 +1491,7 @@
       "summary": { "ui": "referenceMcp" },
       "description": { "ui": "referenceMcp" },
       "commands": ["museSpark.mcpServers"],
-      "settings": [],
+      "settings": ["museSpark.modelApiMcpDeferTokens", "museSpark.modelApiMcpAlwaysLoad"],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#rules-skills-and-memory",
       "backends": ["museCode", "modelApi"],
       "paid": false,
@@ -1301,6 +1565,21 @@
       ],
       "settings": ["museSpark.notifyOnBackgroundTurn"],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#tasks",
+      "backends": ["museCode", "modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:museCode", "vscode:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode"]
+    },
+    {
+      "id": "devices",
+      "name": { "command": "museSpark.openDevices" },
+      "summary": { "ui": "referenceDevices" },
+      "description": { "ui": "referenceDevices" },
+      "commands": ["museSpark.openDevices"],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#paired-devices-integration-in-development",
       "backends": ["museCode", "modelApi"],
       "paid": false,
       "surfaces": ["vscode:museCode", "vscode:modelApi"],
@@ -1461,7 +1740,9 @@
         "museSpark.modelApiCommandRules",
         "museSpark.modelApiPermissionProfiles",
         "museSpark.modelApiPermissionProfile",
-        "museSpark.modelApiRepositoryRules"
+        "museSpark.modelApiRepositoryRules",
+        "museSpark.modelApiSensitiveReads",
+        "museSpark.modelApiMemoryAfterUntrustedAsk"
       ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#auto-rules-and-permission-profiles-model-api",
       "backends": ["modelApi"],
@@ -1538,7 +1819,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1583,7 +1866,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1627,7 +1912,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1705,7 +1992,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1767,7 +2056,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1805,7 +2096,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1843,7 +2136,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1863,7 +2158,11 @@
       "summary": { "setting": "modelApiPromptCacheRetention" },
       "description": { "setting": "modelApiPromptCacheRetention" },
       "commands": [],
-      "settings": ["museSpark.modelApiPromptCacheRetention"],
+      "settings": [
+        "museSpark.modelApiPromptCacheRetention",
+        "museSpark.modelApiPromptCacheTtl",
+        "museSpark.modelApiPromptCacheBreakpoints"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#paid-features",
       "backends": ["modelApi"],
       "paid": false,
@@ -1903,6 +2202,7 @@
         "museSpark.modelApiTab",
         "museSpark.tabModel",
         "museSpark.tabDailyBudgetUsd",
+        "museSpark.tabMaxOutputTokens",
         "museSpark.tabLanguages",
         "museSpark.tabMultiline",
         "museSpark.tabTrigger",
@@ -1920,7 +2220,9 @@
         "budgetUsd": 0,
         "rates": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "paidFeature": "tab",
         "paidSettings": ["museSpark.modelApiTab"],
@@ -1933,7 +2235,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -1959,16 +2263,24 @@
       "name": { "ui": "paidJudgeName" },
       "summary": { "tip": "paid:judge" },
       "description": { "tip": "paid:judge" },
-      "commands": [],
-      "settings": ["museSpark.judge.engine"],
+      "commands": ["museSpark.setUpLocalJudge"],
+      "settings": [
+        "museSpark.judge.engine",
+        "museSpark.judge.separate",
+        "museSpark.judge.fastPathOff"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#muse-judge",
       "backends": ["modelApi"],
       "paid": true,
       "surfaces": ["vscode:modelApi"],
       "details": [
+        { "ui": "judgeStatusBoth" },
+        { "ui": "judgeAutoNoEvidence" },
+        { "ui": "paidConfirmJudgeEmbedding" },
         { "ui": "structuredOutputRepair" },
         { "ui": "structuredOutputRetry" },
-        { "ui": "structuredOutputFallback" }
+        { "ui": "structuredOutputFallback" },
+        { "ui": "judgeAdvisoryMissing" }
       ],
       "facts": {
         "paidFeature": "judge",
@@ -1983,7 +2295,7 @@
                 "when": "judgeEngine",
                 "text": {
                   "fallbackKey": "config.judge.engine.enumDescriptions.auto",
-                  "fallback": "Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured."
+                  "fallback": "The fast judge: deterministic checks first, then the fastest ready engine per decision."
                 }
               }
             ]
@@ -1996,7 +2308,9 @@
         },
         "tokenRatesPerMillion": {
           "standard": { "input": "1.25", "cachedInput": "0.15", "output": "4.25" },
-          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" }
+          "contributor": { "input": "0.1", "cachedInput": "0.002", "output": "0.2" },
+          "wonder": { "input": "4", "cachedInput": "0.2", "output": "20" },
+          "ember": { "input": "0.1", "cachedInput": "0.004", "output": "0.5" }
         },
         "billing": "storedModelApiKey",
         "effectiveAvailability": {
@@ -2010,7 +2324,7 @@
                     "when": "judgeEngine",
                     "text": {
                       "fallbackKey": "config.judge.engine.enumDescriptions.auto",
-                      "fallback": "Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured."
+                      "fallback": "The fast judge: deterministic checks first, then the fastest ready engine per decision."
                     }
                   }
                 ]
@@ -2030,12 +2344,21 @@
       "summary": { "ui": "judgeSubscriptionNotice" },
       "description": { "ui": "judgeSubscriptionNotice" },
       "commands": [],
-      "settings": ["museSpark.judge.engine"],
+      "settings": [
+        "museSpark.judge.engine",
+        "museSpark.judge.separate",
+        "museSpark.judge.fastPathOff"
+      ],
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#muse-judge",
       "backends": ["museCode"],
       "paid": false,
       "surfaces": ["vscode:museCode"],
-      "details": [],
+      "details": [
+        { "ui": "judgeStatusBoth" },
+        { "ui": "judgeAutoNoEvidence" },
+        { "ui": "paidConfirmJudgeEmbedding" },
+        { "ui": "judgeAdvisoryMissing" }
+      ],
       "facts": {},
       "editors": ["vscode"]
     },
@@ -2049,10 +2372,10 @@
       "docs": "https://github.com/RandyNorthrup/muse-spark-code#orchestrator-playbook-policy-m116",
       "backends": ["museCode", "modelApi"],
       "paid": false,
-      "surfaces": ["acp:museCode", "acp:modelApi"],
-      "details": [],
+      "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:museCode", "acp:modelApi"],
+      "details": [{ "ui": "playbookMuseCodeStarts" }],
       "facts": {},
-      "editors": ["acp"]
+      "editors": ["vscode", "acp"]
     },
     {
       "id": "mcp-connector",
@@ -2134,6 +2457,76 @@
       "canRun": false
     },
     {
+      "id": "museSpark.openDevices",
+      "name": "Open Devices in a Tab",
+      "nameKey": "command.openDevices.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Open the Devices tab to link this editor with your other devices.",
+      "text": { "ui": "referenceDevices" },
+      "canRun": true
+    },
+    {
+      "id": "museSpark.enableHardware",
+      "name": "Enable Hardware for This Workspace",
+      "nameKey": "command.enableHardware.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Enable Hardware for This Workspace",
+      "text": { "command": "museSpark.enableHardware" },
+      "canRun": false
+    },
+    {
+      "id": "museSpark.disableHardware",
+      "name": "Disable Hardware for This Workspace",
+      "nameKey": "command.disableHardware.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Disable Hardware for This Workspace",
+      "text": { "command": "museSpark.disableHardware" },
+      "canRun": true
+    },
+    {
+      "id": "museSpark.addMachine",
+      "name": "Add Machine",
+      "nameKey": "command.addMachine.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Add Machine",
+      "text": { "command": "museSpark.addMachine" },
+      "canRun": false
+    },
+    {
+      "id": "museSpark.removeMachine",
+      "name": "Remove Machine",
+      "nameKey": "command.removeMachine.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Remove Machine",
+      "text": { "command": "museSpark.removeMachine" },
+      "canRun": false
+    },
+    {
+      "id": "museSpark.stopMachine",
+      "name": "Stop Machine",
+      "nameKey": "command.stopMachine.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Stop Machine",
+      "text": { "command": "museSpark.stopMachine" },
+      "canRun": true
+    },
+    {
+      "id": "museSpark.openDeviceLog",
+      "name": "Open Device Log",
+      "nameKey": "command.openDeviceLog.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Open Device Log",
+      "text": { "command": "museSpark.openDeviceLog" },
+      "canRun": true
+    },
+    {
       "id": "museSpark.insertMentionReference",
       "name": "Insert @-Mention for Selection",
       "nameKey": "command.insertMentionReference.title",
@@ -2178,6 +2571,16 @@
         ]
       },
       "enablement": "isWindows || remoteName",
+      "canRun": false
+    },
+    {
+      "id": "museSpark.setUpLocalJudge",
+      "name": "Set Up Local Judge",
+      "nameKey": "command.setUpLocalJudge.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Scan this machine and install a local judge model.",
+      "text": { "ui": "referenceJudgeSetup" },
       "canRun": false
     },
     {
@@ -2551,8 +2954,18 @@
       "canRun": true
     },
     {
+      "id": "museSpark.developerOptions",
+      "name": "Open Developer Options",
+      "nameKey": "command.developerOptions.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Open Developer Options",
+      "text": { "command": "museSpark.developerOptions" },
+      "canRun": true
+    },
+    {
       "id": "museSpark.nextOpenQuestion",
-      "name": "Next Open Question",
+      "name": "Next open question",
       "nameKey": "command.nextOpenQuestion.title",
       "category": "Muse Spark",
       "categoryKey": "command.category",
@@ -2562,7 +2975,7 @@
     },
     {
       "id": "museSpark.previousOpenQuestion",
-      "name": "Previous Open Question",
+      "name": "Previous open question",
       "nameKey": "command.previousOpenQuestion.title",
       "category": "Muse Spark",
       "categoryKey": "command.category",
@@ -2572,11 +2985,11 @@
     },
     {
       "id": "museSpark.startWithOwnModel",
-      "name": "Start With Your Own Model",
+      "name": "Start with Your Own Model",
       "nameKey": "command.startWithOwnModel.title",
       "category": "Muse Spark",
       "categoryKey": "command.category",
-      "description": "Start With Your Own Model",
+      "description": "Start with Your Own Model",
       "text": { "command": "museSpark.startWithOwnModel" },
       "canRun": false
     },
@@ -2662,6 +3075,16 @@
       "canRun": false
     },
     {
+      "id": "museSpark.connectGrok",
+      "name": "Continue With Grok",
+      "nameKey": "command.connectGrok",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Add a model provider with an API key and pick a model.",
+      "text": { "ui": "startWithOwnModelDetail" },
+      "canRun": false
+    },
+    {
       "id": "museSpark.sharePrompt",
       "name": "Share Prompt…",
       "nameKey": "command.sharePrompt.title",
@@ -2737,7 +3160,7 @@
       "nameKey": "command.attachScreenRecording.title",
       "category": "Muse Spark",
       "categoryKey": "command.category",
-      "description": "nativeRecorder=absent: Direct screen recording is unavailable in this build. Choose an existing recording file.",
+      "description": "nativeRecorder=absent: Record your screen with this computer's own recorder where it has one, choosing microphone and system sound for each recording, and preview it before it is attached. When this computer cannot record, the command says why; choose an existing recording file instead.",
       "text": {
         "conditions": [
           { "when": "nativeRecorder=absent", "text": { "ui": "referenceScreenRecording" } }
@@ -3158,6 +3581,38 @@
       "schema": { "type": "string", "enum": ["in_memory", "24h"], "default": "in_memory" }
     },
     {
+      "id": "museSpark.modelApiPromptCacheTtl",
+      "name": "museSpark.modelApiPromptCacheTtl",
+      "description": "The minimum lifetime asked of OpenAI's cache on GPT-5.6 and later (prompt_cache_options.ttl), sent only on direct Responses API requests with your own key. A 12-hour lifetime bills cache writes at 2.5 times the input rate instead of 1.25 times; reads cost the same either way. Earlier models keep prompt_cache_retention.",
+      "descriptionKey": "config.modelApiPromptCacheTtl.description",
+      "type": "string",
+      "default": "default",
+      "enum": ["default", "12h"],
+      "enumDescriptions": [
+        "OpenAI's default: a 30-minute minimum lifetime, billed at 1.25 times the input rate for cache writes.",
+        "A 12-hour minimum lifetime for stable instructions reused across longer gaps, billed at 2.5 times the input rate for cache writes."
+      ],
+      "enumDescriptionKeys": [
+        "config.modelApiPromptCacheTtl.enumDescriptions.default",
+        "config.modelApiPromptCacheTtl.enumDescriptions.12h"
+      ],
+      "enumTexts": {},
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "string", "enum": ["default", "12h"], "default": "default" }
+    },
+    {
+      "id": "museSpark.modelApiPromptCacheBreakpoints",
+      "name": "museSpark.modelApiPromptCacheBreakpoints",
+      "description": "Marks OpenAI's explicit prompt-cache breakpoints (prompt_cache_breakpoint) on GPT-5.6 and later: one after the conversation's stable start and one on its latest message, so later turns can reuse both. Sent only on direct Responses API requests with your own key. Cache writes bill at the rate the cache lifetime sets.",
+      "descriptionKey": "config.modelApiPromptCacheBreakpoints.description",
+      "type": "boolean",
+      "default": false,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": false }
+    },
+    {
       "id": "museSpark.modelApiScheduledPrompts",
       "name": "museSpark.modelApiScheduledPrompts",
       "description": "Explicit scheduled Model API runs at the selected model’s token prices. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it. Shared daily budget setting: museSpark.paidDailyBudgetUsd.",
@@ -3505,6 +3960,17 @@
       "schema": { "type": "number", "minimum": 0, "default": 0 }
     },
     {
+      "id": "museSpark.useMuseCodeSubscription",
+      "name": "museSpark.useMuseCodeSubscription",
+      "description": "Use the Muse Code CLI subscription sign-in for Meta Model API chat. A missing or unreadable sign-in stops chat instead of billing a stored key. Paid extras, including hosted search, subagents and Auto review, bill the stored Model API key with normal price, budget and use consent.",
+      "descriptionKey": "config.useMuseCodeSubscription.description",
+      "type": "boolean",
+      "default": false,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": false }
+    },
+    {
       "id": "museSpark.modelApiRepoMap",
       "name": "museSpark.modelApiRepoMap",
       "description": "Add a repo map to the Model API backend's system prompt in a trusted workspace: the workspace's most used files and definitions, ranked with VS Code's language services, made once per conversation in about 1,000 tokens. Off by default: it adds those tokens to every request, billed to your Model API key. Either way, the repo_map tool makes a fresh map on request.",
@@ -3546,6 +4012,38 @@
       "scope": "machine",
       "refinements": [],
       "schema": { "type": "integer", "default": 0 }
+    },
+    {
+      "text": {
+        "conditions": [
+          { "when": "conversationStart", "text": { "setting": "modelApiMcpDeferTokens" } }
+        ]
+      },
+      "id": "museSpark.modelApiMcpDeferTokens",
+      "name": "museSpark.modelApiMcpDeferTokens",
+      "description": "When your MCP servers' tool definitions pass this many estimated tokens, their schemas load on demand instead of riding every request: the model gets a Find Tools search over the local catalogue, and a tool it finds stays loaded for the session. Built-in tools always load. 0 always loads every MCP schema up front. This only changes what each request carries; it never limits your work.",
+      "descriptionKey": "config.modelApiMcpDeferTokens.description",
+      "type": "integer",
+      "default": 0,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "integer", "default": 0, "minimum": 0 }
+    },
+    {
+      "text": {
+        "conditions": [
+          { "when": "conversationStart", "text": { "setting": "modelApiMcpAlwaysLoad" } }
+        ]
+      },
+      "id": "museSpark.modelApiMcpAlwaysLoad",
+      "name": "museSpark.modelApiMcpAlwaysLoad",
+      "description": "The MCP servers, by name, whose tools always load up front while museSpark.modelApiMcpDeferTokens keeps the rest on demand: for a server the model needs on most requests, so it never has to search for it. Applies from your next message. Empty keeps every server on demand once the threshold is passed. This only changes what each request carries; it never limits your work.",
+      "descriptionKey": "config.modelApiMcpAlwaysLoad.description",
+      "type": "array",
+      "default": [],
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [] }
     },
     {
       "id": "museSpark.turnCheckpoints",
@@ -3720,6 +4218,33 @@
       }
     },
     {
+      "id": "museSpark.modelApiSensitiveReads",
+      "name": "museSpark.modelApiSensitiveReads",
+      "description": "Model API backend: files `read_file` asks before sending to the model (and `search` leaves out), as workspace-relative globs. Unset uses the built-in set: `.env` and `.env.*` (not `.env.example`), `*.pem`, `*.key`, `id_rsa`/`id_ed25519` and the other SSH key names, `.npmrc`, and `.aws/credentials`, in any folder, judged on the resolved path. A list you set replaces that set; an empty list turns the ask off. The card names the file and that its contents will be sent to the model, and Allow for This Session answers that file only. Manual, Edit automatically and Auto ask; Plan asks instead of reading silently; Bypass permissions reads as before. A permission profile's `denyRead` still refuses a file outright without asking. User and machine settings only.",
+      "descriptionKey": "config.modelApiSensitiveReads.markdownDescription",
+      "type": ["array", "null"],
+      "default": null,
+      "scope": "machine",
+      "refinements": [],
+      "schema": {
+        "type": ["array", "null"],
+        "items": { "type": "string" },
+        "maxItems": 200,
+        "default": null
+      }
+    },
+    {
+      "id": "museSpark.modelApiMemoryAfterUntrustedAsk",
+      "name": "museSpark.modelApiMemoryAfterUntrustedAsk",
+      "description": "Model API backend, on by default: in Auto, a memory write (add_memory or edit_memory) in a turn that read the web (web fetch, browser check or hosted search) or an MCP tool result asks first, showing the exact text it would save, so text copied from untrusted content cannot become a standing memory without your word. Off restores Auto writing memory like any edit. User and machine settings only.",
+      "descriptionKey": "config.modelApiMemoryAfterUntrustedAsk.description",
+      "type": "boolean",
+      "default": true,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": true }
+    },
+    {
       "id": "museSpark.modelApiAutoReviewer",
       "name": "museSpark.modelApiAutoReviewer",
       "description": "In Auto, a paid review judges unresolved risky actions; it cannot override forbidden commands, protected writes or required questions. Available by default on Model API. Before spending, asks Allow once / Allow always in this workspace / Deny with the price and shared daily budget. Explicit false disables it.",
@@ -3742,6 +4267,71 @@
       "schema": { "type": "boolean", "default": true }
     },
     {
+      "id": "museSpark.judge.engine",
+      "name": "museSpark.judge.engine",
+      "description": "`auto` runs the fast judge: deterministic checks first, then the fastest ready engine per decision within its deadline; `same` keeps only your own chat model as the caution judge. `off` runs no judge. On the Model API backend each model judgment bills your key and asks once first; on Muse Code it runs on your subscription.",
+      "descriptionKey": "config.judge.engine.description",
+      "type": "string",
+      "default": "auto",
+      "enum": ["auto", "same", "separate", "both", "off"],
+      "enumDescriptions": [
+        "The fast judge: deterministic checks first, then the fastest ready engine per decision.",
+        "Only your own chat model judges; it never switches models.",
+        "Use only the configured separate judge after that source passes verification and permission. This selection alone does not enable a source.",
+        "Use the separate judge and your own chat model through the measured cascade. Requires a verified source and suitable calibration profiles.",
+        "No judge: approvals behave exactly as without one."
+      ],
+      "enumDescriptionKeys": [
+        "config.judge.engine.enumDescriptions.auto",
+        "config.judge.engine.enumDescriptions.same",
+        "config.judge.engine.enumDescriptions.separate",
+        "config.judge.engine.enumDescriptions.both",
+        "config.judge.engine.enumDescriptions.off"
+      ],
+      "enumTexts": {
+        "0": {
+          "conditions": [
+            {
+              "when": "judgeEngine",
+              "text": {
+                "fallbackKey": "config.judge.engine.enumDescriptions.auto",
+                "fallback": "The fast judge: deterministic checks first, then the fastest ready engine per decision."
+              }
+            }
+          ]
+        }
+      },
+      "scope": "machine",
+      "refinements": [],
+      "schema": {
+        "type": "string",
+        "enum": ["auto", "same", "separate", "both", "off"],
+        "default": "auto"
+      }
+    },
+    {
+      "id": "museSpark.judge.separate",
+      "name": "museSpark.judge.separate",
+      "description": "Separate judge source/model identifier. Empty keeps your current single-model setup. Sources require their own verification and consent; paid calls ask once before the first charge, showing the price and shared museSpark.paidDailyBudgetUsd.",
+      "descriptionKey": "config.judge.separate.description",
+      "type": "string",
+      "default": "",
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "string", "default": "" }
+    },
+    {
+      "id": "museSpark.judge.fastPathOff",
+      "name": "museSpark.judge.fastPathOff",
+      "description": "Stop the fast judge's deterministic checks and engine calls, leaving only the same-model caution judge.",
+      "descriptionKey": "config.judge.fastPathOff.description",
+      "type": "boolean",
+      "default": false,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": false }
+    },
+    {
       "text": {
         "conditions": [
           { "when": "browserNetworkAdmission", "text": { "setting": "browserCheckExtraHosts" } }
@@ -3749,13 +4339,38 @@
       },
       "id": "museSpark.browserCheckExtraHosts",
       "name": "museSpark.browserCheckExtraHosts",
-      "description": "Hosts beyond this computer that the browser check may open and reach, as plain host names or IP addresses, with no port, path or wildcard; listing a loopback name also lets a local page use https and WebSockets. Empty means plain-http local pages only, unless you allow a host on a card or in the confirmation, for that one check. https and WebSocket traffic to a listed host is encrypted and not inspected, and a site there may sign in as you with this computer’s account (on Windows in particular). Only you can widen this, never the model, and a repository’s settings cannot.",
+      "description": "User settings only: public host names or exact http(s) dev-server origins. Non-loopback origins require a separate address confirmation after you edit this setting. Registered machine hosts and known printer/CNC interfaces are always refused, including Bypass. Private web/machine ports and private encrypted tunnels are refused. Remove an origin to revoke it. Empty permits no local server.",
       "descriptionKey": "config.browserCheckExtraHosts.description",
       "type": "array",
       "default": [],
       "scope": "machine",
       "refinements": ["valid:host"],
       "schema": { "type": "array", "default": [], "items": { "type": "string" } }
+    },
+    {
+      "id": "museSpark.teamExternalAgents",
+      "name": "museSpark.teamExternalAgents",
+      "description": "External ACP agents of your own, offered beside the built-in presets (Claude Agent, Codex, Gemini CLI, Copilot and Muse Spark Code) as team agents and as the orchestrator. Each entry names the agent (name) and the command that starts it speaking ACP (command, with optional args); model names the model it should run where you choose one, and pays says who pays for it: key, subscription or local. An agent runs as itself, with its own sign-in: this app never signs in for it and never reads its credentials. Only you can add these, never the model, and a repository’s settings cannot.",
+      "descriptionKey": "config.teamExternalAgents.description",
+      "type": "array",
+      "default": [],
+      "scope": "machine",
+      "refinements": [],
+      "schema": {
+        "type": "array",
+        "default": [],
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "command": { "type": "string" },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "model": { "type": "string" },
+            "pays": { "type": "string", "enum": ["key", "subscription", "local"] }
+          },
+          "required": ["name", "command"]
+        }
+      }
     },
     {
       "id": "museSpark.browserCheckRuntime",
@@ -3829,25 +4444,24 @@
     {
       "id": "museSpark.tabModel",
       "name": "museSpark.tabModel",
-      "description": "The model Tab completion requests use. Standard costs more per token; Meta does not train on what it is sent. The contributor model is cheaper per token, and Meta trains on the code it is sent.",
+      "description": "The model Tab completion requests use. Standard costs more per token; Meta does not train on what it is sent. The contributor model is cheaper per token, and Meta trains on the code it is sent. Or one of your own models as its provider/model reference (for example mistral/codestral-latest), priced at its provider's card and billed to that provider's key.",
       "descriptionKey": "config.tabModel.description",
       "type": "string",
       "default": "muse-spark-1.3",
-      "enum": ["muse-spark-1.3", "muse-spark-1.3-contributor"],
-      "enumDescriptions": [
-        "muse-spark-1.3: Standard rates, no training on your code.",
-        "muse-spark-1.3-contributor: contributor rates, Meta trains on the code it is sent."
-      ],
-      "enumDescriptionKeys": [
-        "config.tabModel.enumDescriptions.standard",
-        "config.tabModel.enumDescriptions.contributor"
-      ],
-      "enumTexts": {},
       "scope": "machine",
       "refinements": [],
       "schema": {
         "type": "string",
-        "enum": ["muse-spark-1.3", "muse-spark-1.3-contributor"],
+        "anyOf": [
+          {
+            "enum": ["muse-spark-1.3", "muse-spark-1.3-contributor"],
+            "enumDescriptions": [
+              "%config.tabModel.enumDescriptions.standard%",
+              "%config.tabModel.enumDescriptions.contributor%"
+            ]
+          },
+          { "pattern": "^[^/\\s]+/\\S+$" }
+        ],
         "default": "muse-spark-1.3"
       }
     },
@@ -3861,6 +4475,17 @@
       "scope": "machine",
       "refinements": [],
       "schema": { "type": "number", "minimum": 0, "default": 0 }
+    },
+    {
+      "id": "museSpark.tabMaxOutputTokens",
+      "name": "museSpark.tabMaxOutputTokens",
+      "description": "Maximum output tokens for each Tab completion request; 0 is the provider's maximum for the model. A set cap sizes the request and its worst-case cost reservation.",
+      "descriptionKey": "config.tabMaxOutputTokens.description",
+      "type": "integer",
+      "default": 0,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "integer", "minimum": 0, "default": 0 }
     },
     {
       "text": { "conditions": [{ "when": "language", "text": { "setting": "tabLanguages" } }] },
@@ -3969,41 +4594,6 @@
       "scope": "machine",
       "refinements": [],
       "schema": { "type": "string", "enum": ["yield", "both"], "default": "yield" }
-    },
-    {
-      "id": "museSpark.judge.engine",
-      "name": "museSpark.judge.engine",
-      "description": "`auto` (your own chat model; `same` in phase 1) and `same` can only add caution to a risky Auto action no rule settles: a ready caution turns an allow into a question, or into a note on the approval card. `off` runs no judge. On the Model API backend each judgment bills your key and asks once first; on Muse Code it runs on your subscription.",
-      "descriptionKey": "config.judge.engine.description",
-      "type": "string",
-      "default": "auto",
-      "enum": ["auto", "same", "off"],
-      "enumDescriptions": [
-        "Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured.",
-        "Only your own chat model judges; it never switches models.",
-        "No judge: approvals behave exactly as without one."
-      ],
-      "enumDescriptionKeys": [
-        "config.judge.engine.enumDescriptions.auto",
-        "config.judge.engine.enumDescriptions.same",
-        "config.judge.engine.enumDescriptions.off"
-      ],
-      "enumTexts": {
-        "0": {
-          "conditions": [
-            {
-              "when": "judgeEngine",
-              "text": {
-                "fallbackKey": "config.judge.engine.enumDescriptions.auto",
-                "fallback": "Your own chat model judges (`same` in phase 1); a separate judge joins it once one is configured."
-              }
-            }
-          ]
-        }
-      },
-      "scope": "machine",
-      "refinements": [],
-      "schema": { "type": "string", "enum": ["auto", "same", "off"], "default": "auto" }
     },
     {
       "text": {
@@ -4130,7 +4720,7 @@
       },
       "id": "museSpark.resourceDiskMinFreeGiB",
       "name": "museSpark.resourceDiskMinFreeGiB",
-      "description": "Free disk space floor in GiB. Unset means no floor; a set floor is at least 2 GiB.",
+      "description": "Free disk space floor in GiB. The default is 10 GiB or 10% of the volume, whichever is smaller, with a minimum of 2 GiB.",
       "descriptionKey": "config.resourceDiskMinFreeGiB.description",
       "type": ["number", "null"],
       "default": null,
@@ -4144,15 +4734,15 @@
       },
       "id": "museSpark.resourceRelocate",
       "name": "museSpark.resourceRelocate",
-      "description": "Controls the missing-route note on resource pauses. No relocation route is bound; work stays on this machine.",
+      "description": "Where queued team tasks and checks may move when this machine is busy. Relocation needs a paired device or runner route and is not available yet, so work stays on this machine.",
       "descriptionKey": "config.resourceRelocate.description",
       "type": "string",
       "default": "paired",
       "enum": ["paired", "ask", "off"],
       "enumDescriptions": [
-        "Show the missing-route note when resource pressure pauses work; no paired-device route is bound.",
-        "Show the missing-route note when resource pressure pauses work; no relocation question or transfer runs.",
-        "Hide the missing-route note on resource pauses; work stays on this machine."
+        "Use an approved paired device with normal resource load once relocation is available.",
+        "Ask before moving queued work.",
+        "Keep work on this machine."
       ],
       "enumDescriptionKeys": [
         "config.resourceRelocate.enumDescriptions.paired",
@@ -4166,7 +4756,7 @@
               "when": "resourceRelocation=noRoute",
               "text": {
                 "fallbackKey": "config.resourceRelocate.enumDescriptions.paired",
-                "fallback": "Show the missing-route note when resource pressure pauses work; no paired-device route is bound."
+                "fallback": "Use an approved paired device with normal resource load once relocation is available."
               }
             }
           ]
@@ -4177,7 +4767,7 @@
               "when": "resourceRelocation=noRoute",
               "text": {
                 "fallbackKey": "config.resourceRelocate.enumDescriptions.ask",
-                "fallback": "Show the missing-route note when resource pressure pauses work; no relocation question or transfer runs."
+                "fallback": "Ask before moving queued work."
               }
             }
           ]
@@ -4188,7 +4778,7 @@
               "when": "resourceRelocation=off",
               "text": {
                 "fallbackKey": "config.resourceRelocate.enumDescriptions.off",
-                "fallback": "Hide the missing-route note on resource pauses; work stays on this machine."
+                "fallback": "Keep work on this machine."
               }
             }
           ]
@@ -4201,7 +4791,7 @@
     {
       "id": "museSpark.questions.deferAfterSeconds",
       "name": "museSpark.questions.deferAfterSeconds",
-      "description": "Seconds before an unanswered question is deferred so Muse can keep working. No limit unless you set one: 0 (the default) never defers; any other whole number of seconds is used as you set it. The question stays open and can be answered later. Only this machine’s setting is used.",
+      "description": "Seconds before an unanswered question is deferred so Muse can keep working. No limit unless you set one: 0 (the default) means never; any other whole number of seconds is used as set. The question stays open and can be answered later. Only this machine’s setting is used.",
       "descriptionKey": "config.questions.deferAfterSeconds.description",
       "type": "integer",
       "default": 0,
@@ -4217,6 +4807,17 @@
       "type": "string",
       "default": "",
       "scope": "window",
+      "refinements": [],
+      "schema": { "type": "string", "default": "" }
+    },
+    {
+      "id": "museSpark.grokClientId",
+      "name": "museSpark.grokClientId",
+      "description": "This app's own xAI OAuth client id for Grok subscription sign-in (Continue With Grok). Empty until xAI issues one; sign-in refuses until it is set. A client id is a public identifier, not a secret.",
+      "descriptionKey": "config.grokClientId.description",
+      "type": "string",
+      "default": "",
+      "scope": "machine",
       "refinements": [],
       "schema": { "type": "string", "default": "" }
     },
@@ -4238,6 +4839,38 @@
       "scope": "machine",
       "refinements": [],
       "schema": { "type": "boolean", "default": true }
+    },
+    {
+      "text": {
+        "conditions": [
+          { "when": "immediate", "text": { "setting": "modelApiAutoCompactThresholdTokens" } }
+        ]
+      },
+      "id": "museSpark.modelApiAutoCompactThresholdTokens",
+      "name": "museSpark.modelApiAutoCompactThresholdTokens",
+      "description": "Token count at which automatic compaction triggers on the Model API backend. 0 uses the selected provider’s recommended default (for example, 900,000 for Meta 1M, 150,000 for Anthropic, 85.5% of context for OpenAI, or 90% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.",
+      "descriptionKey": "config.modelApiAutoCompactThresholdTokens.description",
+      "type": "integer",
+      "default": 0,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "integer", "default": 0, "minimum": 0 }
+    },
+    {
+      "text": {
+        "conditions": [
+          { "when": "immediate", "text": { "setting": "modelApiAutoCompactTailTokens" } }
+        ]
+      },
+      "id": "museSpark.modelApiAutoCompactTailTokens",
+      "name": "museSpark.modelApiAutoCompactTailTokens",
+      "description": "Maximum trailing tokens kept verbatim when compacting on the Model API backend. 0 uses the selected provider’s recommended default (for example, 30% of context for Gemini, or up to 20,000 / 8% when a provider publishes none). Any positive integer overrides it with no hardcoded upper cap.",
+      "descriptionKey": "config.modelApiAutoCompactTailTokens.description",
+      "type": "integer",
+      "default": 0,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "integer", "default": 0, "minimum": 0 }
     },
     {
       "text": {
@@ -4293,13 +4926,46 @@
     {
       "id": "museSpark.modelApiMaxRetries",
       "name": "museSpark.modelApiMaxRetries",
-      "description": "Retry limit for failed Model API requests, per try after the first (0 never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries until its own wait or stop answer ends it.",
+      "description": "Retry limit for failed Model API requests, per try after the first (0 never retries). Unset by default: each provider's documented maximum governs (Anthropic 2, OpenAI 2, Gemini 4, Azure 10, xAI 4, Meta 4), and a provider that documents none retries twice, the official SDK default.",
       "descriptionKey": "config.modelApiMaxRetries.description",
       "type": ["integer", "null"],
       "default": null,
       "scope": "machine",
       "refinements": [],
       "schema": { "type": ["integer", "null"], "default": null, "minimum": 0 }
+    },
+    {
+      "id": "museSpark.museCodeMaxRetries",
+      "name": "museSpark.museCodeMaxRetries",
+      "description": "Retry limit for a retryable failed turn on the Muse Code backend: how many times the turn's own message is resent in the same session (0 never resends, Retry stays manual). Unset by default: two resends, the official SDK default.",
+      "descriptionKey": "config.museCodeMaxRetries.description",
+      "type": ["integer", "null"],
+      "default": null,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": ["integer", "null"], "default": null, "minimum": 0 }
+    },
+    {
+      "id": "museSpark.museCodeQuotaContinue",
+      "name": "museSpark.museCodeQuotaContinue",
+      "description": "Continue a Muse Code turn after its subscription usage window resets: a quota-exhausted turn waits out the provider's reset instant, however long, then resends its message, with Stop. Off by default: quota failures show with Retry instead, and automatic resends never fire before the reset.",
+      "descriptionKey": "config.museCodeQuotaContinue.description",
+      "type": "boolean",
+      "default": false,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": false }
+    },
+    {
+      "id": "museSpark.refusalFallback",
+      "name": "museSpark.refusalFallback",
+      "description": "A team task or solo chat turn an agent refuses moves to the next available agent in its role's preference list (a chat goes to its agent's main role), across providers and to other models on the same account, never to another account of the refusing provider; each agent gets one try, and a review never goes to the agent or model that wrote the work. A paid agent asks first, naming its model and price. Off by default: a refusal ends with its own words. Machine-scoped; exec --refusal-fallback turns it on for one headless --team run.",
+      "descriptionKey": "config.refusalFallback.description",
+      "type": "boolean",
+      "default": false,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": false }
     },
     {
       "id": "museSpark.usageHistory",
@@ -4371,7 +5037,7 @@
     {
       "id": "museSpark.syncPromptsAndBookmarks",
       "name": "museSpark.syncPromptsAndBookmarks",
-      "description": "Mirror prompts for all workspaces into Settings Sync. Workspace prompts stay local.",
+      "description": "Mirror prompts for all workspaces and bookmarks into Settings Sync. Workspace prompts stay local.",
       "descriptionKey": "config.syncPromptsAndBookmarks.description",
       "type": "boolean",
       "default": false,
@@ -4474,6 +5140,28 @@
       "schema": { "type": "string", "default": "", "maxLength": 4096 }
     },
     {
+      "id": "museSpark.serialPythonPath",
+      "name": "museSpark.serialPythonPath",
+      "description": "Absolute path to the Python 3 this machine uses for serial access to boards (macOS and Linux), for example the python3 of a virtual environment that has the pyserial package. Empty by default: python3 is found on your PATH, outside the workspace. A path set here is the only candidate: it must be a file that exists and must not be inside the workspace. Only this machine’s setting is used, never a workspace’s.",
+      "descriptionKey": "config.serialPythonPath.description",
+      "type": "string",
+      "default": "",
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "string", "default": "", "maxLength": 4096 }
+    },
+    {
+      "id": "museSpark.accounts.severalOnThisDevice",
+      "name": "museSpark.accounts.severalOnThisDevice",
+      "description": "Allow several accounts of one provider on this PC for testing, each in its own isolated local profile. Turning it on asks the provider’s vendor-terms confirmation first. Off by default; only this machine’s setting is used.",
+      "descriptionKey": "config.accounts.severalOnThisDevice.description",
+      "type": "boolean",
+      "default": false,
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "boolean", "default": false }
+    },
+    {
       "id": "museSpark.github.useGhLogin",
       "name": "museSpark.github.useGhLogin",
       "description": "Lets pull requests use your existing GitHub CLI sign-in (`gh auth token`), tried last, after the editor's own GitHub sign-in and Muse Spark's. The token is read for one request at a time and never stored. Off by default; user settings only, so a repository cannot turn it on.",
@@ -4513,6 +5201,17 @@
       "scope": "machine",
       "refinements": [],
       "schema": { "type": "boolean", "default": true }
+    },
+    {
+      "id": "museSpark.editorChatModels",
+      "name": "museSpark.editorChatModels",
+      "description": "Model references explicitly offered to editor chat. Any installed extension can spend your provider key through these models. Off by default; requires known prices or local models. Configure from Models & Agents.",
+      "descriptionKey": "config.editorChatModels.description",
+      "type": "array",
+      "default": [],
+      "scope": "machine",
+      "refinements": [],
+      "schema": { "type": "array", "items": { "type": "string" }, "default": [] }
     }
   ],
   "slash": [
@@ -4525,6 +5224,16 @@
       },
       "backends": ["museCode", "modelApi"],
       "syntax": ["/resume"]
+    },
+    {
+      "name": "sequences",
+      "description": "Prompt Sequences",
+      "descriptions": {
+        "museCode": { "ui": "referenceSequences" },
+        "modelApi": { "ui": "referenceSequences" }
+      },
+      "backends": ["museCode", "modelApi"],
+      "syntax": ["/sequences"]
     },
     {
       "name": "commit",
@@ -4683,7 +5392,7 @@
     },
     {
       "name": "compact",
-      "description": "Summarise older context to free the window",
+      "description": "Summarise older context to free the context window",
       "descriptions": {
         "museCode": { "ui": "compactDetail" },
         "modelApi": { "ui": "compactDetail" }
@@ -4856,6 +5565,24 @@
   ],
   "cli": [
     {
+      "route": "judge",
+      "name": "judge ask|calibrate|report|mcp|serve|lint",
+      "description": "Muse Judge: verdicts, calibration, reports, serving and lint.",
+      "text": { "ui": "judgeCliDescription" },
+      "invocations": [["judge"]]
+    },
+    {
+      "route": "judgeSetup",
+      "name": "judge scan|setup|remove",
+      "description": "Scan this machine and install a local judge model.",
+      "text": { "ui": "referenceJudgeSetup" },
+      "invocations": [
+        ["judge", "scan"],
+        ["judge", "setup"],
+        ["judge", "remove"]
+      ]
+    },
+    {
       "route": "usage",
       "name": "usage [summary|daily|models|limits|export|open|serve] [options] / --usage --json",
       "description": "Show usage and cost across models, or open the usage page.",
@@ -4880,7 +5607,7 @@
     {
       "route": "providersList",
       "name": "providers list",
-      "description": "List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
       "text": { "ui": "referenceProviders" },
       "invocations": [["providers", "list"]]
     },
@@ -4896,13 +5623,6 @@
       "invocations": [["openRouterConnect"]]
     },
     {
-      "route": "providerKeyUsage",
-      "name": "providers usage <id>",
-      "description": "API Key Usage",
-      "text": { "ui": "usageKeyUsage" },
-      "invocations": [["providerKeyUsage"]]
-    },
-    {
       "route": "providersAdd",
       "name": "providers add --preset <preset> [--as <id>] [--address <url>] [--model <model>] [--privacy <policy>] [--private-ok] [--key-stdin]",
       "description": "Add a model provider with an API key and pick a model.",
@@ -4912,23 +5632,51 @@
     {
       "route": "providersTest",
       "name": "providers test <id>",
-      "description": "List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
       "text": { "ui": "referenceProviders" },
       "invocations": [["providers", "test"]]
     },
     {
+      "route": "providersRefresh",
+      "name": "providers refresh <id>",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "text": { "ui": "referenceProviders" },
+      "invocations": [["providers", "refresh"]]
+    },
+    {
       "route": "providersRemove",
       "name": "providers remove <id>",
-      "description": "List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
       "text": { "ui": "referenceProviders" },
       "invocations": [["providers", "remove"]]
     },
     {
+      "route": "providersHeaders",
+      "name": "providers headers <id> [set|unset <name>]",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "text": { "ui": "referenceProviders" },
+      "invocations": [["providers", "headers"]]
+    },
+    {
       "route": "providersModels",
       "name": "providers models <entry> [--add <model>] [--remove <model>] [--force <reason>]",
-      "description": "List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
       "text": { "ui": "referenceProviders" },
       "invocations": [["providersModels"]]
+    },
+    {
+      "route": "providersUsage",
+      "name": "providers usage <id> [--days <n>] [--output json]",
+      "description": "Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.",
+      "text": { "ui": "referenceProvidersUsage" },
+      "invocations": [["providersUsage"]]
+    },
+    {
+      "route": "providersUsageTargets",
+      "name": "providers usage",
+      "description": "Show what the provider itself reports was spent, next to our own estimate. Admin report keys use the credential store and never pay for model requests.",
+      "text": { "ui": "referenceProvidersUsage" },
+      "invocations": [["providers", "usage"]]
     },
     {
       "route": "helpTopic",
@@ -4940,12 +5688,23 @@
     {
       "route": "chatGptProvider",
       "name": "providers add|remove|status chatgpt [--new-account]",
-      "description": "List, add, test or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
       "text": { "ui": "referenceProviders" },
       "invocations": [
         ["providers", "add", "chatgpt"],
         ["providers", "remove", "chatgpt"],
         ["providers", "status", "chatgpt"]
+      ]
+    },
+    {
+      "route": "grokProvider",
+      "name": "providers add|remove|status grok [--device] [--client-id <id>] [--scopes <scopes>]",
+      "description": "List, add, test, refresh or remove model providers. Keys use the credential store. Paid token probes require the editor; the CLI refuses them.",
+      "text": { "ui": "referenceProviders" },
+      "invocations": [
+        ["providers", "add", "grok"],
+        ["providers", "remove", "grok"],
+        ["providers", "status", "grok"]
       ]
     },
     {
@@ -5000,9 +5759,33 @@
     {
       "route": "exec",
       "name": "exec",
-      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
+      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
       "text": { "ui": "referenceExecContract" },
       "invocations": [["exec"]]
+    },
+    {
+      "route": "lsp",
+      "name": "lsp [--trust-workspace] [--tab] [options]",
+      "description": "Serve Tab completions to an editor over the Language Server Protocol on stdin and stdout.",
+      "invocations": [["lsp"]]
+    },
+    {
+      "route": "supervise",
+      "name": "supervise [<command> [options]]",
+      "description": "Run another command of this agent so that stop can end it, with every process it started.",
+      "invocations": [["supervise"]]
+    },
+    {
+      "route": "stop",
+      "name": "stop",
+      "description": "Stop every supervised run started in this folder, with every process it started.",
+      "invocations": [["stop"]]
+    },
+    {
+      "route": "panel",
+      "name": "panel (--stdio | --companion) [--workspace <directory>]",
+      "description": "Serve a Muse panel over MHP to an editor host (--stdio) or a browser window (--companion): its conversations, and this agent’s settings and storage, for the folder it starts in.",
+      "invocations": [["panel"]]
     },
     {
       "route": "scan-secrets",
@@ -5014,14 +5797,15 @@
     {
       "route": "accounts",
       "name": "providers accounts",
-      "description": "Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid consent stays per workspace for now.",
+      "description": "Manage the accounts of one provider: list, add, remove, order and thresholds. Credentials come only from standard input. Paid uses billed to the default account keep this workspace’s consent; another account’s first paid use asks for that account, naming its price and the shared daily budget.",
       "text": { "ui": "referenceAccounts" },
       "invocations": [
         ["providers", "accounts", "list"],
         ["providers", "accounts", "add"],
         ["providers", "accounts", "remove"],
         ["providers", "accounts", "order"],
-        ["providers", "accounts", "thresholds"]
+        ["providers", "accounts", "thresholds"],
+        ["providers", "accounts", "place"]
       ]
     },
     {
@@ -5093,13 +5877,32 @@
     },
     {
       "route": "playbook",
-      "name": "playbook [status|record|settings]",
-      "description": "Use `playbook status|record|settings`.",
+      "name": "playbook [status|record|settings|run <name>]",
+      "description": "Use `playbook status|record|settings|run <name> [--heavy] [--full-gate]`.",
       "text": { "ui": "playbookCommandUsage" },
       "invocations": [
         ["playbook", "status"],
         ["playbook", "record"],
-        ["playbook", "settings"]
+        ["playbook", "settings"],
+        ["playbook", "run"]
+      ]
+    },
+    {
+      "route": "watchdog",
+      "name": "watchdog [list|status|pause|resume|poll|policy|evidence|apply|decide|resolve]",
+      "description": "Watch GitHub issues from the terminal: list, status, pause, resume, poll, policy, evidence, apply, decide and resolve.",
+      "text": { "ui": "referenceWatchdog" },
+      "invocations": [
+        ["watchdog", "list"],
+        ["watchdog", "status"],
+        ["watchdog", "pause"],
+        ["watchdog", "resume"],
+        ["watchdog", "poll"],
+        ["watchdog", "policy"],
+        ["watchdog", "evidence"],
+        ["watchdog", "apply"],
+        ["watchdog", "decide"],
+        ["watchdog", "resolve"]
       ]
     },
     {
@@ -5226,6 +6029,34 @@
       "invocations": []
     },
     {
+      "route": "maker",
+      "name": "hardware enable|disable|status",
+      "description": "Enable hardware for this workspace",
+      "text": { "ui": "makerEnableHardware" },
+      "invocations": [["hardware"], ["machines"], ["stop-machine"]]
+    },
+    {
+      "route": "maker",
+      "name": "machines list|add|remove",
+      "description": "Devices and machines",
+      "text": { "ui": "makerDevicesTitle" },
+      "invocations": [["hardware"], ["machines"], ["stop-machine"]]
+    },
+    {
+      "route": "maker",
+      "name": "stop-machine [id|--all]",
+      "description": "A software stop does not replace the machine’s physical emergency stop.",
+      "text": { "ui": "makerSoftwareStopWarning" },
+      "invocations": [["hardware"], ["machines"], ["stop-machine"]]
+    },
+    {
+      "route": "maker",
+      "name": "machines panel",
+      "description": "Open panel",
+      "text": { "ui": "makerLaunchConnect" },
+      "invocations": [["hardware"], ["machines"], ["stop-machine"]]
+    },
+    {
       "route": "providersAdd",
       "name": "providersAdd: --preset <value>",
       "description": "--preset: Provider",
@@ -5304,6 +6135,32 @@
       "contract": { "type": "boolean", "repeatable": false, "default": false }
     },
     {
+      "route": "providersAdd",
+      "name": "providersAdd: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "providersAdd",
+      "name": "providersAdd: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "providersAdd",
+      "name": "providersAdd: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text"
+      }
+    },
+    {
       "route": "providersModels",
       "name": "providersModels: --add <value>",
       "description": "--add <model>: Offer this model on the entry; repeat the option for more models.",
@@ -5327,6 +6184,39 @@
     {
       "route": "providersModels",
       "name": "providersModels: --help / -h",
+      "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
+      "text": { "cli": "help" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "providersHeaders",
+      "name": "providersHeaders: --help / -h",
+      "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
+      "text": { "cli": "help" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "providersUsage",
+      "name": "providersUsage: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "providersUsage",
+      "name": "providersUsage: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text"
+      }
+    },
+    {
+      "route": "providersUsage",
+      "name": "providersUsage: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
       "contract": { "type": "boolean", "repeatable": false, "default": false }
@@ -5527,6 +6417,32 @@
     },
     {
       "route": "serve",
+      "name": "serve: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "serve",
+      "name": "serve: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "serve",
+      "name": "serve: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text"
+      }
+    },
+    {
+      "route": "serve",
       "name": "serve: --usage-history <value>",
       "description": "--usage-history: Track cost, tokens and limits across editors.",
       "text": { "cli": "usage-history" },
@@ -5654,6 +6570,13 @@
     },
     {
       "route": "serve",
+      "name": "serve: --hardware",
+      "description": "--hardware  Allow maker hardware tools (the workspace must also enable hardware)",
+      "text": { "cli": "hardware" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "serve",
       "name": "serve: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
@@ -5664,6 +6587,20 @@
       "name": "serve: --version / -v",
       "description": "Print the installed agent version.",
       "text": { "cli": "version" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "serve",
+      "name": "serve: --no-user-mcp-servers",
+      "description": "--no-user-mcp-servers            Serve only while your Muse Code settings turn on no MCP server (a team worker never inherits them)",
+      "text": { "cli": "no-user-mcp-servers" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "serve",
+      "name": "serve: --subscription",
+      "description": "--subscription                 Drive the Model API backend with the Muse Code subscription instead of a key (its calls count against the plan)",
+      "text": { "cli": "subscription" },
       "contract": { "type": "boolean", "repeatable": false, "default": false }
     },
     {
@@ -5679,6 +6616,13 @@
         "required": "modelApi",
         "unit": "USD"
       }
+    },
+    {
+      "route": "serve",
+      "name": "serve: --team",
+      "description": "--team: Offer the stored team in ACP sessions: the orchestrator can delegate to its workers, and merges ask in the editor.",
+      "text": { "cli": "serve-team" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
     },
     {
       "route": "login",
@@ -5753,6 +6697,38 @@
       "description": "auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin.",
       "text": { "cli": "key-stdin" },
       "contract": { "type": "boolean", "repeatable": false, "refused": true, "default": false }
+    },
+    {
+      "route": "login",
+      "name": "login: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false, "purpose": "acceptedUnused" }
+    },
+    {
+      "route": "login",
+      "name": "login: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "login",
+      "name": "login: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text",
+        "purpose": "acceptedUnused"
+      }
     },
     {
       "route": "login",
@@ -5932,6 +6908,18 @@
     },
     {
       "route": "login",
+      "name": "login: --hardware",
+      "description": "--hardware  Allow maker hardware tools (the workspace must also enable hardware)",
+      "text": { "cli": "hardware" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "login",
       "name": "login: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
@@ -6020,6 +7008,38 @@
         "type": "boolean",
         "repeatable": false,
         "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "setup",
+      "name": "setup: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false, "purpose": "acceptedUnused" }
+    },
+    {
+      "route": "setup",
+      "name": "setup: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "setup",
+      "name": "setup: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text",
         "purpose": "acceptedUnused"
       }
     },
@@ -6195,6 +7215,18 @@
     },
     {
       "route": "setup",
+      "name": "setup: --hardware",
+      "description": "--hardware  Allow maker hardware tools (the workspace must also enable hardware)",
+      "text": { "cli": "hardware" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "setup",
       "name": "setup: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
@@ -6280,6 +7312,38 @@
       "description": "auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin.",
       "text": { "cli": "key-stdin" },
       "contract": { "type": "boolean", "repeatable": false, "refused": true, "default": false }
+    },
+    {
+      "route": "authSet",
+      "name": "authSet: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false, "purpose": "acceptedUnused" }
+    },
+    {
+      "route": "authSet",
+      "name": "authSet: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "authSet",
+      "name": "authSet: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text",
+        "purpose": "acceptedUnused"
+      }
     },
     {
       "route": "authSet",
@@ -6478,6 +7542,18 @@
     },
     {
       "route": "authSet",
+      "name": "authSet: --hardware",
+      "description": "--hardware  Allow maker hardware tools (the workspace must also enable hardware)",
+      "text": { "cli": "hardware" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "authSet",
       "name": "authSet: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
@@ -6563,6 +7639,38 @@
       "description": "auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin.",
       "text": { "cli": "key-stdin" },
       "contract": { "type": "boolean", "repeatable": false, "refused": true, "default": false }
+    },
+    {
+      "route": "authStatus",
+      "name": "authStatus: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false, "purpose": "acceptedUnused" }
+    },
+    {
+      "route": "authStatus",
+      "name": "authStatus: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "authStatus",
+      "name": "authStatus: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text",
+        "purpose": "acceptedUnused"
+      }
     },
     {
       "route": "authStatus",
@@ -6754,6 +7862,18 @@
     },
     {
       "route": "authStatus",
+      "name": "authStatus: --hardware",
+      "description": "--hardware  Allow maker hardware tools (the workspace must also enable hardware)",
+      "text": { "cli": "hardware" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "authStatus",
       "name": "authStatus: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
@@ -6839,6 +7959,38 @@
       "description": "auth set: Reads your key in a terminal and keeps it in this computer’s credential store. The key is billed for the conversations. exec / scan-secrets --key-stdin: Read the key from a pipe, not a terminal. stdin → memory; prompt stdin + key stdin = Prompt and key cannot both use stdin.",
       "text": { "cli": "key-stdin" },
       "contract": { "type": "boolean", "repeatable": false, "refused": true, "default": false }
+    },
+    {
+      "route": "authClear",
+      "name": "authClear: --days <value>",
+      "description": "--days <n>: Spend report period in days",
+      "text": { "cli": "days" },
+      "contract": { "type": "string", "repeatable": false, "purpose": "acceptedUnused" }
+    },
+    {
+      "route": "authClear",
+      "name": "authClear: --admin",
+      "description": "--admin: Use the admin report key instead of the inference key",
+      "text": { "cli": "admin" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "authClear",
+      "name": "authClear: --output <value>",
+      "description": "Choose the result format: text, json or jsonl.",
+      "text": { "cli": "output" },
+      "contract": {
+        "type": "string",
+        "repeatable": false,
+        "enum": ["text", "json", "jsonl"],
+        "default": "text",
+        "purpose": "acceptedUnused"
+      }
     },
     {
       "route": "authClear",
@@ -7030,6 +8182,18 @@
     },
     {
       "route": "authClear",
+      "name": "authClear: --hardware",
+      "description": "--hardware  Allow maker hardware tools (the workspace must also enable hardware)",
+      "text": { "cli": "hardware" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "acceptedUnused"
+      }
+    },
+    {
+      "route": "authClear",
       "name": "authClear: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
@@ -7045,8 +8209,8 @@
     {
       "route": "exec",
       "name": "exec: --provider <value>",
-      "description": "--provider <id>                   The provider the account belongs to (auth set/status/clear).",
-      "text": { "cli": "provider" },
+      "description": "Run on this provider (Model API backend); --model is then <provider>/<model>.",
+      "text": { "cli": "exec-provider" },
       "contract": { "type": "string", "repeatable": false, "purpose": "provider" }
     },
     {
@@ -7181,13 +8345,25 @@
     {
       "route": "exec",
       "name": "exec: --account-pool",
-      "description": "--account-pool                  Request account pooling. Requires a bound resource owner; excludes key-stdin in CI.",
+      "description": "--account-pool                  Model API: pool at request boundaries; existing budgets still bind. Excludes key-stdin in CI.",
       "text": { "cli": "account-pool" },
       "contract": {
         "type": "boolean",
         "repeatable": false,
         "default": false,
         "purpose": "account-pool"
+      }
+    },
+    {
+      "route": "exec",
+      "name": "exec: --refusal-fallback",
+      "description": "--refusal-fallback: With --team, a task or chat turn an agent refuses moves to the next agent in its role; a paid one this run would have to ask about stops it instead.",
+      "text": { "cli": "refusal-fallback" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "refusal-fallback"
       }
     },
     {
@@ -7253,6 +8429,20 @@
     },
     {
       "route": "exec",
+      "name": "exec: --mcp-defer-tokens <value>",
+      "description": "Defer MCP tool schemas past this many estimated definition tokens, loading them through tool search; 0 always loads every schema.",
+      "text": { "cli": "mcp-defer-tokens" },
+      "contract": { "type": "string", "repeatable": false, "purpose": "mcp-defer-tokens" }
+    },
+    {
+      "route": "exec",
+      "name": "exec: --mcp-always-load <value>",
+      "description": "Keep this MCP server’s tools loaded while --mcp-defer-tokens defers the rest; repeat it for more servers.",
+      "text": { "cli": "mcp-always-load" },
+      "contract": { "type": "string", "repeatable": true, "purpose": "mcp-always-load" }
+    },
+    {
+      "route": "exec",
       "name": "exec: --max-output-tokens <value>",
       "description": "Lower the run’s output cap in tokens; absent is the model’s policy cap, never above it.",
       "text": { "cli": "max-output-tokens" },
@@ -7260,7 +8450,6 @@
         "type": "string",
         "repeatable": false,
         "minimum": 1,
-        "maximum": 32768,
         "unit": "tokens",
         "purpose": "max-output-tokens"
       }
@@ -7324,6 +8513,18 @@
     },
     {
       "route": "exec",
+      "name": "exec: --muse-voice",
+      "description": "--muse-voice                     Offer paid Muse Voice transcription of attached sound (Model API backend; its price is asked first)",
+      "text": { "cli": "muse-voice" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "muse-voice"
+      }
+    },
+    {
+      "route": "exec",
       "name": "exec: --auto-compaction",
       "description": "autoCompactionEvaluation: Offer paid automatic compaction; where the host can ask, it asks once before its first charge, with model rates and the daily budget. Headless exec never asks and needs --max-budget-usd.",
       "text": {
@@ -7376,6 +8577,18 @@
     },
     {
       "route": "exec",
+      "name": "exec: --subscription",
+      "description": "--subscription                 Drive the Model API backend with the Muse Code subscription instead of a key (its calls count against the plan)",
+      "text": { "cli": "subscription" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "default": false,
+        "purpose": "subscription"
+      }
+    },
+    {
+      "route": "exec",
       "name": "exec: --verbose",
       "description": "--verbose                        Log every detail on stderr",
       "text": { "cli": "verbose" },
@@ -7384,7 +8597,7 @@
     {
       "route": "exec",
       "name": "exec: --trust-workspace",
-      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
+      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
       "text": { "ui": "referenceExecContract" },
       "contract": {
         "type": "boolean",
@@ -7397,7 +8610,7 @@
     {
       "route": "exec",
       "name": "exec: --allow-dangerously-skip-permissions",
-      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
+      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
       "text": { "ui": "referenceExecContract" },
       "contract": {
         "type": "boolean",
@@ -7410,7 +8623,7 @@
     {
       "route": "exec",
       "name": "exec: --web-search",
-      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
+      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
       "text": { "ui": "referenceExecContract" },
       "contract": {
         "type": "boolean",
@@ -7458,8 +8671,8 @@
     {
       "route": "scan-secrets",
       "name": "scan-secrets: --timeout <value>",
-      "description": "Set the run deadline in seconds (any positive integer); without it the run has no deadline of its own.",
-      "text": { "cli": "timeout" },
+      "description": "Set the scan deadline in seconds; without it the scan runs until it finishes.",
+      "text": { "cli": "scan-timeout" },
       "contract": {
         "type": "string",
         "repeatable": false,
@@ -7534,6 +8747,166 @@
     {
       "route": "fontsInstall",
       "name": "fontsInstall: --help / -h",
+      "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
+      "text": { "cli": "help" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --workspace <value>",
+      "description": "Use this directory as the workspace.",
+      "text": { "cli": "cwd" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --tab",
+      "description": "Offer paid Tab completions on the stored Model API key; the editor asks first, naming the price.",
+      "text": { "cli": "tab" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --tab-model <value>",
+      "description": "The model Tab completions use.",
+      "text": { "cli": "tab-model" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --tab-daily-budget-usd <value>",
+      "description": "Stop Tab for the day at this many US dollars; 0, the default, sets no budget.",
+      "text": { "cli": "tab-daily-budget-usd" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --tab-max-output-tokens <value>",
+      "description": "Cap each Tab request at this many output tokens; 0, the default, is the model’s own maximum.",
+      "text": { "cli": "tab-max-output-tokens" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --tab-trigger <value>",
+      "description": "Serve Tab as you type (automatic) or only on request (onInvoke).",
+      "text": { "cli": "tab-trigger" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --trust-workspace",
+      "description": "Trust this folder: Tab reads its files, its hooks run, and Allow Always is offered.",
+      "text": { "cli": "lsp-trust-workspace" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --allow-contributor-models",
+      "description": "--allow-contributor-models       List contributor-tier models (Meta may train on their content)",
+      "text": { "cli": "allow-contributor-models" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --verbose",
+      "description": "--verbose                        Log every detail on stderr",
+      "text": { "cli": "verbose" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "lsp",
+      "name": "lsp: --help / -h",
+      "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
+      "text": { "cli": "help" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "stop",
+      "name": "stop: --help / -h",
+      "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
+      "text": { "cli": "help" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --stdio",
+      "description": "Speak MHP on standard input and output, one JSON message per line.",
+      "text": { "cli": "panel-stdio" },
+      "contract": {
+        "type": "boolean",
+        "repeatable": false,
+        "route": "usage serve",
+        "protocol": "usageCompanion",
+        "default": false
+      }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --companion",
+      "description": "Serve the portable panel as a loopback browser companion",
+      "text": { "cli": "panel-companion" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --workspace <value>",
+      "description": "Use this directory as the workspace.",
+      "text": { "cli": "cwd" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --verbose",
+      "description": "--verbose                        Log every detail on stderr",
+      "text": { "cli": "verbose" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --help / -h",
+      "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
+      "text": { "cli": "help" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "judge",
+      "name": "judge: --engine <value>",
+      "description": "Which judge answers: auto, same, separate or both.",
+      "text": { "cli": "engine" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "judge",
+      "name": "judge: --model <value>",
+      "description": "Choose the model for this run.",
+      "text": { "cli": "model" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "judge",
+      "name": "judge: --separate <value>",
+      "description": "The separate source id, without a credential.",
+      "text": { "cli": "separate" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "judge",
+      "name": "judge: --budget-usd <value>",
+      "description": "Run cap in USD, exact to nine decimals.",
+      "text": { "cli": "budget-usd" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "judge",
+      "name": "judge: --timeout-ms <value>",
+      "description": "Request timeout in milliseconds.",
+      "text": { "cli": "timeout-ms" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "judge",
+      "name": "judge: --help / -h",
       "description": "help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation.",
       "text": { "cli": "help" },
       "contract": { "type": "boolean", "repeatable": false, "default": false }
@@ -7702,7 +9075,7 @@
     {
       "route": "exec",
       "name": "exec <prompt> | exec - | exec --prompt-file <file>",
-      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --image-generation / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
+      "description": "Headless runs refuse workspace trust and bypass permissions. Headless runs permit only plan or acceptEdits. Hosted web search has no bounded allowance and is refused. Image generation requires acceptEdits. Choose exactly one prompt source. Prompt and key cannot both use stdin. Model API requires --max-budget-usd. modelApi: --max-budget-usd / --max-requests / --max-output-tokens / --ephemeral / --key-stdin / --subscription / --image-generation / --muse-voice / --auto-compaction; museCode: --muse-binary / --shell-sandbox; --untrusted-file: data; --fail-on-denial; --ephemeral: memory-only; --output: text/json/jsonl; --cwd: workspace. Automatic compaction runs only with --auto-compaction under --max-budget-usd.",
       "text": { "ui": "referenceExecContract" }
     },
     {
@@ -7719,7 +9092,7 @@
     },
     {
       "route": "mcp",
-      "name": "mcp [--connection ID] | mcp <grant|revoke|kill|resume|status ...>",
+      "name": "mcp [--connection ID] | mcp <grant|revoke|kill|resume|status|serve-http|client ...>",
       "description": "Serve Muse Spark Code’s tools to other agents (Codex, Claude Code, Gemini CLI) over MCP; every write waits for your approval.",
       "text": { "ui": "referenceMcpCommand" }
     }
@@ -7785,6 +9158,12 @@
       "key": "ctrl+alt+shift+j",
       "mac": "cmd+alt+shift+j",
       "when": "activeWebviewPanelId == 'museSpark.chatPanel' || focusedView == 'museSpark.chatView'"
+    },
+    {
+      "command": "team.pool",
+      "key": "Alt+ArrowUp / Alt+ArrowDown",
+      "when": "team.pool",
+      "text": { "ui": "referenceTeamPoolKeys" }
     },
     {
       "command": "models.table",
@@ -7857,6 +9236,12 @@
       "key": "Delete",
       "when": "history.archive",
       "text": { "ui": "referenceArchiveKeys" }
+    },
+    {
+      "command": "history.bookmark",
+      "key": "Alt+B",
+      "when": "history.bookmark",
+      "text": { "ui": "bookmarkAdd" }
     },
     {
       "command": "palette",
@@ -7935,6 +9320,72 @@
       "key": "Escape",
       "when": "bestOfN.close",
       "text": { "ui": "referenceModalKeys" }
+    },
+    {
+      "command": "devices.unlink",
+      "key": "Escape",
+      "when": "devices.unlink",
+      "text": { "ui": "referenceModalKeys" }
+    },
+    {
+      "command": "node.tree",
+      "key": "ArrowDown / ArrowUp / Home / End / Enter / Space / ArrowRight / ArrowLeft",
+      "when": "node.tree",
+      "text": { "ui": "referenceNodeTreeKeys" }
+    },
+    {
+      "command": "node.editor",
+      "key": "Ctrl+S / Cmd+S",
+      "when": "node.editor",
+      "text": { "ui": "referenceNodeEditorKeys" }
+    },
+    {
+      "command": "desktop.quickOpen",
+      "key": "Enter / Escape",
+      "when": "desktop.quickOpen",
+      "text": { "ui": "referenceMenuKeys" }
+    },
+    {
+      "command": "desktop.terminalSearch",
+      "key": "Enter / Shift+Enter / Escape",
+      "when": "desktop.terminalSearch",
+      "text": { "ui": "referenceDesktopTerminalSearchKeys" }
+    },
+    {
+      "command": "desktop.problems",
+      "key": "Enter / Space / ArrowDown / ArrowUp / Home / End",
+      "when": "desktop.problems",
+      "text": { "ui": "referenceDesktopProblemsKeys" }
+    },
+    {
+      "command": "desktop.panelTabs",
+      "key": "ArrowRight / ArrowDown / ArrowUp / ArrowLeft / Home / End / Ctrl+ArrowUp / Cmd+ArrowUp / Ctrl+ArrowDown / Cmd+ArrowDown",
+      "when": "desktop.panelTabs",
+      "text": { "ui": "referenceDesktopPanelTabsKeys" }
+    },
+    {
+      "command": "desktop.panelResize",
+      "key": "ArrowUp / ArrowDown / ArrowRight / ArrowLeft / Home / End",
+      "when": "desktop.panelResize",
+      "text": { "ui": "referenceDesktopResizeKeys" }
+    },
+    {
+      "command": "editor.group",
+      "key": "ArrowRight / ArrowLeft / Home / End / Enter / Space / Escape / Delete / Ctrl+PageDown / Cmd+PageDown / Ctrl+PageUp / Cmd+PageUp / Ctrl+1 / Cmd+1 / Ctrl+2 / Cmd+2 / Ctrl+3 / Cmd+3 / Ctrl+4 / Cmd+4 / Ctrl+5 / Cmd+5 / Ctrl+6 / Cmd+6 / Ctrl+7 / Cmd+7 / Ctrl+8 / Cmd+8 / Ctrl+9 / Cmd+9",
+      "when": "editor.group",
+      "text": { "ui": "referenceEditorGroupKeys" }
+    },
+    {
+      "command": "settings.nav",
+      "key": "ArrowDown / ArrowUp / Home / End / Enter / Space",
+      "when": "settings.nav",
+      "text": { "ui": "referenceSettingsKeys" }
+    },
+    {
+      "command": "settings.dialog",
+      "key": "Escape",
+      "when": "settings.dialog",
+      "text": { "ui": "referenceSettingsKeys" }
     }
   ]
 }

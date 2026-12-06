@@ -12,8 +12,21 @@ import type {
   ModelsPanelState,
   PanelToHostMessage,
 } from '../../shared/modelsPanel'
-import { CodeIcon, LockIcon, PlusIcon } from '../components/icons'
-import { DeferredModelsSection, DeferredProvidersSection } from './DeferredSections'
+import { BoltIcon, CodeIcon, LockIcon, PlusIcon } from '../components/icons'
+
+export async function loadTeamEnglish(): Promise<void> {
+  // The hidden team English travels with its readers, never with the
+  // panel's first paint. A dynamic import keeps this loader out of the
+  // panel body; in source and tests the module installs nothing.
+  const deferred = await import('../../shared/l10n/deferredEnglish')
+  await deferred.loadDeferredEnglish()
+}
+import { deferred } from '../components/DeferredSurface'
+import {
+  DeferredJudgeSection,
+  DeferredModelsSection,
+  DeferredProvidersSection,
+} from './DeferredSections'
 import { VaultSectionMount } from './sections/vault/VaultSectionMount'
 import type { PanelUiAction, PanelUiState, WizardLife } from './reducer'
 
@@ -30,9 +43,10 @@ export interface SectionProps {
   readonly highlightedItem: string | undefined
   /**
   The vault section's own channel (C-M109-1 P1): the host's latest vault
-  envelope and the vault post port. Both stay undefined until the host
-  offers the vault (`vaultOffered`); other sections never read them. The
-  mount validates the envelope before use, inside the lazy surface.
+  envelope and the vault post port. The envelope stays undefined until
+  the host's first answer (bound state or unbound reason); other sections
+  never read them. The mount validates the envelope before use, inside
+  the lazy surface.
   */
   readonly vaultRaw?: unknown
   readonly vaultPost?: ((message: VaultClientMessage) => void) | undefined
@@ -45,9 +59,9 @@ export interface PanelSectionDef {
   readonly icon: ComponentType<object>
   /**
   Whether the host offers this section in the given state. Absent means
-  always offered; the vault (C-M109-1 P1) is offered only while
-  `vaultOffered` is true, so its navigation stays hidden until the
-  broker binds.
+  always offered; no section gates on it any more (RLTESTDRIVE 10 keeps
+  the vault tab always present, with its state or its reason, instead of
+  hiding it until the broker binds).
   */
   readonly isOffered?: ((panelState: ModelsPanelState | undefined) => boolean) | undefined
   readonly Component: ComponentType<SectionProps>
@@ -96,6 +110,20 @@ function reduceModels(state: PanelUiState, _action: PanelUiAction): PanelUiState
 function reduceVault(state: PanelUiState, _action: PanelUiAction): PanelUiState {
   return state
 }
+const RolesSection = deferred(async () => {
+  await loadTeamEnglish()
+  const module = await import('./sections/roles/RolesSection')
+  return { default: module.RolesSection }
+})
+const AgentsSection = deferred(async () => {
+  await loadTeamEnglish()
+  const module = await import('./sections/agents/AgentsSection')
+  return { default: module.AgentsSection }
+})
+
+function reduceJudge(state: PanelUiState, _action: PanelUiAction): PanelUiState {
+  return state
+}
 
 export const MODEL_SECTIONS: readonly PanelSectionDef[] = [
   {
@@ -113,12 +141,32 @@ export const MODEL_SECTIONS: readonly PanelSectionDef[] = [
     reduceSection: reduceModels,
   },
   {
+    id: 'roles',
+    getTitle: () => UI_TEXT.teamRolesTitle,
+    icon: CodeIcon,
+    Component: RolesSection,
+    reduceSection: reduceModels,
+  },
+  {
+    id: 'agents',
+    getTitle: () => UI_TEXT.teamEditor.agents,
+    icon: CodeIcon,
+    Component: AgentsSection,
+    reduceSection: reduceModels,
+  },
+  {
     id: 'vault',
     getTitle: () => UI_TEXT.vaultSectionTitle,
     icon: LockIcon,
-    isOffered: (panelState) => panelState?.vaultOffered === true,
     Component: VaultSectionMount,
     reduceSection: reduceVault,
+  },
+  {
+    id: 'judge',
+    getTitle: () => UI_TEXT.paidJudgeName,
+    icon: BoltIcon,
+    Component: DeferredJudgeSection,
+    reduceSection: reduceJudge,
   },
 ]
 

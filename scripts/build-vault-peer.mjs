@@ -2,6 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import {
+  nativeCompileFlags,
+  nativeCompiler,
+  nativeCompilerEnv,
+  nativeLinkFlags,
+} from './lib/nativeBuildEnv.mjs'
 
 /**
 Build the shipped peer, process-identity and kernel-lock helper for this
@@ -16,17 +22,17 @@ export function buildVaultPeer(directory = path.join('native', 'linux', process.
     throw new Error('Unsupported vault helper architecture')
   mkdirSync(directory, { recursive: true })
   execFileSync(
-    '/usr/bin/cc',
+    nativeCompiler(),
     [
-      '-Os',
-      '-s',
-      '-Wall',
-      '-Wextra',
-      '-Werror',
+      ...nativeCompileFlags({
+        baseFlags: ['-Os', '-Wall', '-Wextra', '-Werror'],
+        stripWhenNoDebug: true,
+      }),
       'native/posix/vaultPeer.c',
+      ...nativeLinkFlags({}),
       '-o',
       path.join(directory, 'muse-vault-peer'),
     ],
-    { stdio: 'inherit', env: { PATH: '/usr/bin:/bin' } },
+    { stdio: 'inherit', env: nativeCompilerEnv() },
   )
 }

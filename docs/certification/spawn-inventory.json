@@ -236,15 +236,19 @@
     "reason": "Injected worker port is the admitted team engine-worker launcher."
   },
   {
-    "site": "src/core/team/workers/workerFence.ts#call:execFile:1",
-    "profile": "test-only",
-    "reason": "macOS lsof path probe inside WORKER_NATIVE_IO, which only tests use (proved by the guard).",
-    "testOnly": "openWorkerFile"
+    "site": "src/core/team/workers/workerOps.ts#call:execResourceFile:1",
+    "profile": "contained",
+    "reason": "Verified worker file helper (Linux muse-created, macOS muse-dictate --created-directory, Windows PowerShell job assembly): one admitted contained launch per file operation, fixed helper path, argument array, caller timeout and output cap; admission refusal is a typed create refusal. The launcher lives in the first-use worker-operations chunk so the create entry keeps its size row."
   },
   {
-    "site": "src/core/team/workers/workerFence.ts#import:1",
-    "profile": "test-only",
-    "reason": "macOS lsof path probe inside WORKER_NATIVE_IO, which only tests use (proved by the guard)."
+    "site": "src/core/resources/commands.ts#call:spawnResourceProcess:3",
+    "profile": "contained",
+    "reason": "execResourceFileBytes forwards the caller-named contained or probe profile with binary-safe output (team worktree git); one deadline covers admission and run; combined output cap."
+  },
+  {
+    "site": "src/core/team/workers/workerFence.ts#call:execResourceFile:1",
+    "profile": "probe",
+    "reason": "macOS lsof fd-name identity probe inside WORKER_NATIVE_IO: fixed absolute path, credential-scrubbed environment, caller timeout and output cap; admitted probe with an owned tree and no temp root."
   },
   {
     "site": "src/core/vault/broker/peer.ts#call:spawnResourceProcess:1",
@@ -387,6 +391,21 @@
     "reason": "gh auth token --hostname github.com for D104 source (c), only while museSpark.github.useGhLogin is on in user or machine settings: fixed arguments, credential-stripped environment, capped output; contained tree, no temp root."
   },
   {
+    "site": "src/host/playbook/containedJob.ts#call:spawn:1",
+    "profile": "contained",
+    "reason": "The playbook’s job helper (fixed Windows PowerShell text, the compiled MuseSparkJob type): containment for the policy’s git and hook calls, never a payload; it ends each call’s tree, and its whole job when the decision’s pipe closes."
+  },
+  {
+    "site": "src/host/playbook/containedJob.ts#call:spawnSync:1",
+    "profile": "contained",
+    "reason": "Ends a playbook job by its name (fixed Windows PowerShell text, the compiled MuseSparkJob type) when its helper cannot be asked, and returns once the job was seen empty: containment’s own cleanup, never a payload."
+  },
+  {
+    "site": "src/host/playbook/containedJob.ts#import:1",
+    "profile": "contained",
+    "reason": "The helper start above and its option types; every git and hook call of the playbook runs inside that helper’s job."
+  },
+  {
     "site": "src/host/processTree.ts#call:execFile:1",
     "profile": "bootstrap",
     "reason": "runProgram: fixed bounded runner for containment-helper self-tests, OS identity probes and emergency termination; it cannot be admitted through the helpers it verifies."
@@ -443,20 +462,18 @@
   },
   {
     "site": "src/host/team/processLifetime.ts#call:spawn:1",
-    "profile": "test-only",
-    "reason": "Native team lifetime driver: reachable only from startNativeTeamLifetime, which only tests call (proved by the guard).",
-    "testOnly": "createNativeTeamProcessDriver"
+    "profile": "contained",
+    "reason": "Native team lifetime driver: the only start of the team's Muse Code hosts and external agents (startNativeTeamLifetime, called by the team process-worker ports); admission, journal intent and OS containment (job object, systemd scope or process group) precede the command."
   },
   {
     "site": "src/host/team/processLifetime.ts#call:spawn:2",
-    "profile": "test-only",
-    "reason": "Native team lifetime driver: reachable only from startNativeTeamLifetime, which only tests call (proved by the guard).",
-    "testOnly": "windowsTeamDriver"
+    "profile": "contained",
+    "reason": "Native team lifetime driver: the only start of the team's Muse Code hosts and external agents (startNativeTeamLifetime, called by the team process-worker ports); admission, journal intent and OS containment (job object, systemd scope or process group) precede the command."
   },
   {
     "site": "src/host/team/processLifetime.ts#import:1",
-    "profile": "test-only",
-    "reason": "Native team lifetime driver: reachable only from startNativeTeamLifetime, which only tests call (proved by the guard)."
+    "profile": "contained",
+    "reason": "Native team lifetime driver: the only start of the team's Muse Code hosts and external agents (startNativeTeamLifetime, called by the team process-worker ports); admission, journal intent and OS containment (job object, systemd scope or process group) precede the command."
   },
   {
     "site": "src/host/vault/slots/windowsVaultBuild.ts#call:runBootstrap:1",
@@ -574,20 +591,49 @@
     "reason": "Admitted by the shared git runner (createGitProcess): admission, Windows job, then the caller's gate and the spawn in one synchronous turn, and the gate again at Windows GO (M123 lock protocol)."
   },
   {
-    "site": "src/runtime/panel/pullRequests/checkout.ts#call:execFile:1",
+    "site": "src/runtime/panel/pullRequests/checkout.ts#call:execResourceFile:1",
     "profile": "test-only",
-    "reason": "Pull-request checkout (M123 lane P): no production entry imports it in this release, so nothing can start these launches (proved by the guard). They move behind the governed launcher, with the gate in the spawn turn, before the panel binds the checkout.",
+    "reason": "Pull-request checkout (M123): behind the governed launcher since RLM123, with the gate in the spawn turn; still test-only, since no production entry imports it (proved by the guard). Only explicitly checked read-only argument forms take the probe.",
     "testOnly": "nodeGitProcesses"
   },
   {
-    "site": "src/runtime/panel/pullRequests/checkout.ts#call:spawn:1",
+    "site": "src/runtime/panel/pullRequests/checkout.ts#call:execResourceFile:2",
     "profile": "test-only",
-    "reason": "Pull-request checkout (M123 lane P): no production entry imports it in this release, so nothing can start these launches (proved by the guard). They move behind the governed launcher, with the gate in the spawn turn, before the panel binds the checkout.",
+    "reason": "Pull-request checkout (M123): behind the governed launcher since RLM123, with the gate in the spawn turn; still test-only, since no production entry imports it (proved by the guard). All other argument forms stay contained.",
+    "testOnly": "nodeGitProcesses"
+  },
+  {
+    "site": "src/runtime/panel/pullRequests/checkout.ts#call:spawnResourceProcess:1",
+    "profile": "test-only",
+    "reason": "Pull-request checkout (M123): behind the governed launcher since RLM123, with the gate in the spawn turn; still test-only, since no production entry imports it (proved by the guard). Explicitly checked held batch reads take the probe.",
+    "testOnly": "nodeGitProcesses"
+  },
+  {
+    "site": "src/runtime/panel/pullRequests/checkout.ts#call:spawnResourceProcess:2",
+    "profile": "test-only",
+    "reason": "Pull-request checkout (M123): behind the governed launcher since RLM123, with the gate in the spawn turn; still test-only, since no production entry imports it (proved by the guard). Any unlisted batch argument form stays contained.",
     "testOnly": "nodeGitProcesses"
   },
   {
     "site": "src/runtime/panel/pullRequests/checkout.ts#import:1",
     "profile": "test-only",
-    "reason": "Pull-request checkout (M123 lane P): no production entry imports it in this release, so nothing can start these launches (proved by the guard). They move behind the governed launcher, with the gate in the spawn turn, before the panel binds the checkout."
+    "reason": "Pull-request checkout (M123): type-only child_process import; the two start functions pass the caller gate through the governed beforeSpawn hook. Still test-only, since no production entry imports it (proved by the guard)."
+  },
+  {
+    "site": "src/runtime/panel/pullRequests/unconfiguredGit.ts#call:execFile:1",
+    "profile": "test-only",
+    "reason": "Direct git only when resource admission is absent, matching the shared git runner; the caller gate runs synchronously before the launch, argument array, no shell, bounded output and deadline. Reachable only through nodeGitProcesses, so test-only with it.",
+    "testOnly": "nodeGitProcesses"
+  },
+  {
+    "site": "src/runtime/panel/pullRequests/unconfiguredGit.ts#call:spawn:1",
+    "profile": "test-only",
+    "reason": "Direct git only when resource admission is absent, matching the shared git runner; the caller gate runs synchronously before the launch, argument array, no shell, bounded deadline, owned POSIX group. Reachable only through nodeGitProcesses, so test-only with it.",
+    "testOnly": "nodeGitProcesses"
+  },
+  {
+    "site": "src/runtime/panel/pullRequests/unconfiguredGit.ts#import:1",
+    "profile": "test-only",
+    "reason": "Direct git only when resource admission is absent, matching the shared git runner; the caller gate runs synchronously before each launch. Reachable only through nodeGitProcesses, so test-only with it."
   }
 ]

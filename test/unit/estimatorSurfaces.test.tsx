@@ -40,11 +40,12 @@ const runner = (diagnostic: EstimateDiagnostic) => {
   return {
     estimate: () => {
       calls += 1
-      if (calls === 1) return Promise.resolve(section)
       // The runner port refuses exactly as the production engine does: an
       // EstimateDiagnosticError carrying the code, which every surface
       // normalizes back to its installed-language sentence.
-      return Promise.reject(new EstimateDiagnosticError(diagnostic.estimateDiagnostic))
+      return calls === 1
+        ? Promise.resolve(section)
+        : Promise.reject(new EstimateDiagnosticError(diagnostic.estimateDiagnostic))
     },
   }
 }
@@ -216,7 +217,14 @@ describe('M117 diagnostic × real surface replacement table', () => {
         // the report's language (its factory snapshot, or the installed
         // table for factory-less readers).
         'src/core/reporting/sources/estimate.ts',
-        'src/host/views/webviewSetup.ts',
+        // M117's price loader fallback renders the installed failure
+        // template when dist/estimatePrices.js cannot load; every surface
+        // shows that sentence through its own adapter (matrix columns).
+        'src/host/estimator/priceCatalogBundle.ts',
+        // The history loader renders the same template when
+        // dist/estimateHistory.js cannot load (M117 C-M117-2).
+        'src/host/estimator/historyBundle.ts',
+        'src/host/vscode/views/webviewSetup.ts',
       ].toSorted(byText),
     )
   })

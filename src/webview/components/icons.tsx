@@ -130,6 +130,18 @@ export function HistoryIcon(props: IconProps) {
   )
 }
 
+/** The bookmark star (M88): outline until bookmarked, filled after. */
+export function StarIcon({ filled = false, ...rest }: IconProps & { readonly filled?: boolean }) {
+  return (
+    <Svg {...rest}>
+      <path
+        d="M8 2.4L9.41 6.46L13.71 6.55L10.28 9.14L11.53 13.25L8 10.8L4.47 13.25L5.72 9.14L2.29 6.55L6.59 6.46Z"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+    </Svg>
+  )
+}
+
 export function BoardIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -137,6 +149,15 @@ export function BoardIcon(props: IconProps) {
       <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
       <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
       <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </Svg>
+  )
+}
+
+export function ListsIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h8" />
+      <path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
     </Svg>
   )
 }
@@ -276,6 +297,14 @@ export function BackIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M10 3 5 8l5 5" />
+    </Svg>
+  )
+}
+
+export function ForwardIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 3l5 5-5 5" />
     </Svg>
   )
 }

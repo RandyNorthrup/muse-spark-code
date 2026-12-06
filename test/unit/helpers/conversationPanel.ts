@@ -1,16 +1,21 @@
 // The real conversation panel over the product's own Model API host and the
 // real file session store, shared by the suites that drive the panel
-// (`sessionDelete.test.ts`, `resumeFailureSend.test.ts`). What the editor
-// does around the controller is the test operator's part: capturing the
-// posted messages and answering a dialog the way the person would. Every
-// collaborator a suite's path never reaches fails closed: if it ever does
-// reach one, the test fails loudly instead of silently faking it.
+// (`sessionDelete.test.ts`, `resumeFailureSend.test.ts`); a suite that
+// drives the Muse Code backend hands its own live host instead
+// (RLF-AUTORETRY). What the editor does around the controller is the test
+// operator's part: capturing the posted messages and answering a dialog the
+// way the person would. Every collaborator a suite's path never reaches
+// fails closed: if it ever does reach one, the test fails loudly instead of
+// silently faking it.
 
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { expect } from 'vitest'
+import type { AgentHost, BackendKind } from '../../../src/core/agent/agentBackend'
+import type { AgentEvent } from '../../../src/shared/agentEvents'
 import { BestOfNCoordinator } from '../../../src/core/bestOfN/bestOfNCoordinator'
 import { PendingPrompts } from '../../../src/core/sessionBoard'
-import type { AuthPort } from '../../../src/host/auth/authService'
+import type { AuthPort, AuthSnapshot } from '../../../src/host/auth/authService'
 import { createCheckpointPort } from '../../../src/host/checkpoints/checkpointHost'
 import {
   ConversationController,
@@ -20,17 +25,21 @@ import {
   type MentionSearch,
   type SessionMemory,
 } from '../../../src/host/conversation/conversationController'
+import type { BookmarkPort, SequencePort } from '../../../src/host/conversation/featurePorts'
+import type { EstimatorRun } from '../../../src/host/estimator/estimatorBundle'
 import type { ConversationExports } from '../../../src/host/conversation/exportConversation'
 import type { SessionTransferFiles } from '../../../src/host/conversation/sessionImport'
 import type { EditReviewActions } from '../../../src/host/editor/editReview'
 import type { ReviewTurnFeatures } from '../../../src/host/review/reviewBundle'
 import type { ChatSurface } from '../../../src/host/views/chatSurface'
-import type { HostToWebviewMessage } from '../../../src/shared/protocol'
+import { parseHostToWebviewMessage, type HostToWebviewMessage } from '../../../src/shared/protocol'
 import {
   ModelApiHost,
   type ModelApiHostDeps,
 } from '../../../src/core/backends/modelapi/ModelApiHost'
+import type { ModelResolver } from '../../../src/core/backends/modelapi/modelPolicy'
 import { ModelApiClient } from '../../../src/core/backends/modelapi/client'
+import type { ExtensionHookDefinition } from '../../../src/core/backends/modelapi/extensionHooks'
 import { resolveShellSandbox } from '../../../src/core/backends/musecode/sandbox'
 import { fileContextIo } from '../../../src/host/backend/contextIo'
 import { createFileSessionStore } from '../../../src/host/backend/fileSessionStore'
@@ -40,17 +49,37 @@ import {
   MODEL_API_BASE_URL,
   SETTING_DEFAULTS,
 } from '../../../src/shared/constants'
-import { Usd } from '../../../src/shared/usd'
+import { Usd, type UsdAmount } from '../../../src/shared/usd'
+import { initialUiState, uiReducer, type UiState } from '../../../src/webview/state/uiState'
 
 // The spend ledger only serves key-digest accounts (`ACCOUNT_ID` in the
 // journal is 64 hex chars), so the test account is the real SHA-256 digest
 // of its name — a well-formed nobody, never a credential.
-const TEST_ACCOUNT_ID = createHash('sha256').update('session-delete-test-account').digest('hex')
+export const TEST_ACCOUNT_ID = createHash('sha256')
+  .update('session-delete-test-account')
+  .digest('hex')
 
 export interface ModelApiRig {
   readonly host: ModelApiHost
   readonly store: ReturnType<typeof createFileSessionStore>
   readonly warnings: string[]
+  /** What the host logged at error: a turn that died before reporting. */
+  readonly errors: string[]
+}
+
+/**
+The few variables a hook's shell needs from a real host, and nothing else
+(no credential reaches the rig's hooks). On Windows PowerShell starts
+cmd.exe by PATHEXT: without it PowerShell hands the file to the shell's
+file association instead, which starts it detached and without the hook's
+standard input.
+*/
+function hookShellEnvironment(): NodeJS.ProcessEnv {
+  if (process.platform !== 'win32') return { SHELL: '/bin/sh' }
+  const names: ReadonlySet<string> = new Set(['SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT'])
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => names.has(name.toUpperCase())),
+  )
 }
 
 /**
@@ -59,19 +88,38 @@ provider client is the product's own, constructed with no key: no Meta key
 is stored, which the host is told as the extension tells it
 (`hasMetaCredential`), so the model listing reads no network, and any
 request that would need the key fails on its missing key before a byte is
-sent. A loaded rig over the same folder (`loadedModelApiRig`) is the next
+sent. A suite that needs a turn to fail past the missing-key check (a
+failure the backend judges retryable, e.g. the credential store failing)
+hands its own `apiKey`: the request fails there, and no call is made. A
+loaded rig over the same folder (`loadedModelApiRig`) is the next
 window's host: it revives what this one saved.
 */
-export function modelApiRig(directory: string): ModelApiRig {
+export function modelApiRig(
+  directory: string,
+  loadExtensionHooks?: () => Promise<readonly ExtensionHookDefinition[]>,
+  hasHookShell?: boolean,
+  options?: {
+    apiKey?: () => Promise<string | undefined>
+    /** Configured providers' models (a real providers file), listed with no Meta key. */
+    models?: ModelResolver
+    /** The session's spend cap (M82); zero (no cap) unless the suite sets one. */
+    sessionBudgetUsd?: () => UsdAmount
+    /** RLF-PINNED's evaluation override, as the eval driver arms it. */
+    constraintPinning?: boolean
+  },
+): ModelApiRig {
   let ids = 0
   const warnings: string[] = []
+  const errors: string[] = []
   const log = {
     trace: () => undefined,
     info: () => undefined,
     warn: (message: string) => {
       warnings.push(message)
     },
-    error: () => undefined,
+    error: (message: string) => {
+      errors.push(message)
+    },
   }
   const store = createFileSessionStore({
     directory,
@@ -83,7 +131,7 @@ export function modelApiRig(directory: string): ModelApiRig {
   const client = new ModelApiClient({
     fetch: globalThis.fetch,
     baseUrl: MODEL_API_BASE_URL,
-    apiKey: () => Promise.resolve(undefined),
+    apiKey: options?.apiKey ?? (() => Promise.resolve(undefined)),
     sleep: () => Promise.resolve(),
     now: () => Date.now(),
     random: () => 0.5,
@@ -96,8 +144,11 @@ export function modelApiRig(directory: string): ModelApiRig {
     io: createToolIo({
       platform: process.platform,
       listFiles: () => Promise.resolve([]),
-      systemRoot: undefined,
-      env: () => ({}),
+      systemRoot:
+        hasHookShell === true && process.platform === 'win32'
+          ? process.env['SystemRoot']
+          : undefined,
+      env: () => (hasHookShell === true ? hookShellEnvironment() : {}),
       searchWorkerPath: path.join(directory, 'searchWorker.js'),
       log: () => undefined,
       unsavedFiles: () => [],
@@ -119,14 +170,19 @@ export function modelApiRig(directory: string): ModelApiRig {
     noteSubagentUsage: () => undefined,
     noteReviewerUsage: () => undefined,
     promptCacheRetention: () => SETTING_DEFAULTS.modelApiPromptCacheRetention,
-    sessionBudgetUsd: () => Usd.from(0).toAmount(),
+    sessionBudgetUsd: options?.sessionBudgetUsd ?? (() => Usd.from(0).toAmount()),
     showReplyUsage: () => false,
     memory: undefined,
     getAccountId: () => Promise.resolve(TEST_ACCOUNT_ID),
     hasMetaCredential: () => false,
     store,
+    ...(loadExtensionHooks !== undefined && { loadExtensionHooks }),
+    ...(options?.models !== undefined && { models: options.models }),
+    ...(options?.constraintPinning !== undefined && {
+      constraintPinning: () => options.constraintPinning === true,
+    }),
   }
-  return { host: new ModelApiHost(deps), store, warnings }
+  return { host: new ModelApiHost(deps), store, warnings, errors }
 }
 
 /**
@@ -151,6 +207,25 @@ export async function awaitSaved(rig: ModelApiRig, sessionId: string): Promise<v
   throw new Error(`session ${sessionId} was never saved; warnings: ${JSON.stringify(rig.warnings)}`)
 }
 
+/**
+Starts a session, names it and waits for its file: the conversation the
+panel suites resume, bookmark and run sequences against.
+*/
+export async function savedSession(
+  rig: ModelApiRig,
+  directory: string,
+  title: string,
+): ReturnType<ModelApiHost['startSession']> {
+  const live = await rig.host.startSession({
+    workspaceRoot: directory,
+    modelId: DEFAULT_MODEL_ID,
+    approvalMode: 'promptUnmatched',
+  })
+  await live.rename(title)
+  await awaitSaved(rig, live.sessionId)
+  return live
+}
+
 export function unused(name: string): (...args: unknown[]) => never {
   return (..._args: unknown[]) => {
     throw new Error(`the panel rig never uses ${name}`)
@@ -172,11 +247,55 @@ export function emptySessionMemory(): SessionMemory {
 export interface PanelOptions {
   readonly rig: ModelApiRig
   readonly directory: string
+  /**
+  The suite runs turns (RLF-ACPTURNS): the temp folder counts as known,
+  so the running mark publishes (nowhere, with no store). Absent, sends
+  refuse at the mark, as before.
+  */
+  readonly isNamespaceKnown?: boolean
   /** The model the person's picker holds when the panel opens. */
   readonly modelId?: string
   readonly sessions?: SessionMemory
   /** The person's answer to the panel's confirm dialog, when the path asks one. */
   readonly confirmFileAction?: () => Promise<boolean>
+  /** This workspace's bookmarks (M88); absent, the controller refuses bookmark messages. */
+  readonly bookmarks?: BookmarkPort
+  /** The prompt sequence library (M88); absent, the controller refuses sequence messages. */
+  readonly sequences?: SequencePort
+  /** `/estimate` runs against this engine instead of refusing without one. */
+  readonly estimator?: EstimatorRun
+  /** The credential-identity generation the estimate reads under, when bound. */
+  readonly estimatorGeneration?: () => string
+  /**
+  The host the panel runs on (RLF-AUTORETRY): a live replay host for the
+  Muse Code backend instead of `rig`'s Model API host. A suite that moves
+  hosts mid-test (a dead host's replacement) hands a function of its own.
+  */
+  readonly ensureHost?: () => Promise<AgentHost>
+  /** The backend the sign-in gate reports; `modelApi` unless moved. */
+  readonly backend?: Exclude<BackendKind, 'external'>
+  /** The person's Muse Code resend limit (D228), read live per decision. */
+  readonly museCodeMaxRetries?: () => number | undefined
+  /** The resend wait's clock (D228); the product's real wait absent. */
+  readonly resendSleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** The resend wait's jitter draw (D228); Math.random absent. */
+  readonly resendRandom?: () => number
+  /** The catalogue retry's clock (RLF-EMPTYCAT); the product's real wait absent. */
+  readonly catalogueRetrySleep?: ConversationDeps['catalogueRetrySleep']
+  /** The catalogue retry's jitter draw (RLF-EMPTYCAT); Math.random absent. */
+  readonly catalogueRetryRandom?: ConversationDeps['catalogueRetryRandom']
+  /** The person's quota-continue opt-in (D252); absent or false shows quota failures at once. */
+  readonly museCodeQuotaContinue?: () => boolean
+  /** The controller's clock; Date.now absent. A suite pins it to read a recorded instant. */
+  readonly now?: () => number
+  /** This window's schedule bridge (M115); absent, the controller refuses schedule messages. */
+  readonly schedulesBridge?: ConversationDeps['schedulesBridge']
+  /** The editor's answer to a host action (M88); absent, the path fails closed. */
+  readonly runHostAction?: ConversationDeps['runHostAction']
+  /** Told with the live session object when the controller attaches one. */
+  readonly onSessionAttached?: ConversationDeps['onSessionAttached']
+  /** Captures background attention notices; absent, they are dropped. */
+  readonly notifyAttention?: ConversationDeps['notifyAttention']
 }
 
 export interface PanelRig {
@@ -184,12 +303,15 @@ export interface PanelRig {
   readonly posted: HostToWebviewMessage[]
   /** What the controller wrote to the window's log, as the output channel shows it. */
   readonly logged: string[]
+  /** Backend errors reported to the sign-in gate (a host that refuses to run). */
+  readonly backendErrors: string[]
 }
 
 /** The real controller on `rig`'s host, as the editor builds it for one panel. */
 export function conversationPanel(options: PanelOptions): PanelRig {
   const posted: HostToWebviewMessage[] = []
   const logged: string[] = []
+  const backendErrors: string[] = []
   const record = (message: string) => {
     logged.push(message)
   }
@@ -206,9 +328,10 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     takeRestoredSessionId: () => undefined,
     dispose: () => undefined,
   }
+  const backend = options.backend ?? 'modelApi'
   const auth: AuthPort = {
-    current: { status: 'signedIn', detail: undefined, backend: 'modelApi' },
-    backend: 'modelApi',
+    current: { status: 'signedIn', detail: undefined, backend },
+    backend,
     admissionGeneration: 0,
     toMessage: unused('auth.toMessage'),
     signIn: unused('auth.signIn'),
@@ -218,12 +341,17 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     refresh: unused('auth.refresh'),
     checkAgain: unused('auth.checkAgain'),
     markAuthRequired: unused('auth.markAuthRequired'),
-    markBackendError: unused('auth.markBackendError'),
+    markBackendError: (detail: string): AuthSnapshot => {
+      backendErrors.push(detail)
+      return { status: 'signedIn', detail, backend }
+    },
   }
   // No path here drives git: every entry fails closed instead of pretending
   // git ran, except the session-changed notification, which the rig has no
-  // git panel to observe.
+  // git panel to observe, and the event feed, which the real port ignores
+  // while no generation waits for its reply (conversationGit.ts `onEvent`).
   const git: ConversationGitPort = {
+    onEvent: () => undefined,
     sessionChanged: () => undefined,
     postState: unused('git.postState'),
     handleAction: unused('git.handleAction'),
@@ -234,7 +362,6 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     isGenerationCurrent: unused('git.isGenerationCurrent'),
     generationSubmitted: unused('git.generationSubmitted'),
     generationFailed: unused('git.generationFailed'),
-    onEvent: unused('git.onEvent'),
     dispose: unused('git.dispose'),
   }
   const mentions: MentionSearch = {
@@ -276,7 +403,7 @@ export function conversationPanel(options: PanelOptions): PanelRig {
   const deps: ConversationDeps = {
     surface,
     auth,
-    ensureHost: () => Promise.resolve(options.rig.host),
+    ensureHost: options.ensureHost ?? (() => Promise.resolve(options.rig.host)),
     workspaceRoot: options.directory,
     modelId: options.modelId ?? DEFAULT_MODEL_ID,
     initialPermissionMode: 'manual',
@@ -316,6 +443,8 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     ideMcpEndpoint: unused('ideMcpEndpoint'),
     newAttachmentId: () => `test-attachment-${String((attachmentIds += 1))}`,
     sessions: options.sessions ?? emptySessionMemory(),
+    ...(options.bookmarks !== undefined && { bookmarks: options.bookmarks }),
+    ...(options.sequences !== undefined && { sequences: options.sequences }),
     accountFacts: unused('accountFacts'),
     usageInsights: unused('usageInsights'),
     isRestorable: false,
@@ -335,7 +464,10 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     allowsPaidUse: unused('allowsPaidUse'),
     checkpoints: createCheckpointPort({
       store: undefined,
-      isNamespaceKnown: () => false,
+      // The temp folder counts as known only where the suite runs turns;
+      // with no store their presence is unpublished, and units stay off.
+      // Default false: sends refuse at the running mark, as before.
+      isNamespaceKnown: () => options.isNamespaceKnown === true,
       isWorkspaceTrusted: () => true,
       isEnabled: () => true,
       hasGit: () => false,
@@ -354,11 +486,34 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     notePaidUse: () => undefined,
     buildAttemptHost: unused('buildAttemptHost'),
     realPath: unused('realPath'),
-    notifyAttention: () => undefined,
-    now: () => Date.now(),
+    notifyAttention: options.notifyAttention ?? (() => undefined),
+    now: options.now ?? (() => Date.now()),
     log: { trace: record, info: record, warn: record, error: record },
+    ...(options.estimator !== undefined && { estimator: options.estimator }),
+    ...(options.estimatorGeneration !== undefined && {
+      estimatorGeneration: options.estimatorGeneration,
+    }),
+    ...(options.museCodeMaxRetries !== undefined && {
+      museCodeMaxRetries: options.museCodeMaxRetries,
+    }),
+    ...(options.resendSleep !== undefined && { resendSleep: options.resendSleep }),
+    ...(options.resendRandom !== undefined && { resendRandom: options.resendRandom }),
+    ...(options.catalogueRetrySleep !== undefined && {
+      catalogueRetrySleep: options.catalogueRetrySleep,
+    }),
+    ...(options.catalogueRetryRandom !== undefined && {
+      catalogueRetryRandom: options.catalogueRetryRandom,
+    }),
+    ...(options.museCodeQuotaContinue !== undefined && {
+      museCodeQuotaContinue: options.museCodeQuotaContinue,
+    }),
+    ...(options.schedulesBridge !== undefined && { schedulesBridge: options.schedulesBridge }),
+    ...(options.runHostAction !== undefined && { runHostAction: options.runHostAction }),
+    ...(options.onSessionAttached !== undefined && {
+      onSessionAttached: options.onSessionAttached,
+    }),
   }
-  return { controller: new ConversationController(deps), posted, logged }
+  return { controller: new ConversationController(deps), posted, logged, backendErrors }
 }
 
 export function panelNotices(
@@ -370,4 +525,91 @@ export function panelNotices(
       level: message.level,
       text: message.text,
     }))
+}
+
+/** Every turn end the panel posted, in post order. */
+export function turnCompletions(posted: readonly HostToWebviewMessage[]) {
+  return posted.flatMap((message) =>
+    message.type === 'agentEvent' && message.event.type === 'turnCompleted' ? [message.event] : [],
+  )
+}
+
+/** Every turn acceptance the panel posted, in post order. */
+export function turnAcceptances(posted: readonly HostToWebviewMessage[]) {
+  return posted.flatMap((message) => (message.type === 'turnAccepted' ? [message] : []))
+}
+
+/**
+Waits until the panel has posted `count` collected rows, or fails naming
+what arrived: the posted transcript, so a missing row says what the
+panel showed instead.
+*/
+export async function awaitPosts<T>(
+  panel: PanelRig,
+  collect: (posted: readonly HostToWebviewMessage[]) => readonly T[],
+  count: number,
+  what: string,
+): Promise<readonly T[]> {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const found = collect(panel.posted)
+    if (found.length >= count) {
+      return found
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(
+    `only ${String(collect(panel.posted).length)} ${what}, wanted ${String(count)}; posted: ${JSON.stringify(panel.posted).slice(0, 2000)}`,
+  )
+}
+
+/**
+Folds every posted message through the webview reducer; each message
+parses, or the suite fails at the unparsable one.
+*/
+export function shownState(posted: readonly HostToWebviewMessage[]): UiState {
+  let state = initialUiState
+  for (const raw of posted) {
+    const parsed = parseHostToWebviewMessage(raw)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) state = uiReducer(state, { type: 'hostMessage', message: parsed.message, at: 0 })
+  }
+  return state
+}
+
+export type TurnCompleted = Extract<AgentEvent, { type: 'turnCompleted' }>
+
+/** The turn that ended at `index` (0-based) once `count` turns ended. */
+export async function endedTurn(
+  panel: PanelRig,
+  count: number,
+  index: number,
+): Promise<TurnCompleted> {
+  const ended = await awaitPosts(panel, turnCompletions, count, 'turns ended')
+  const turn = ended[index]
+  if (turn === undefined) throw new Error(`turn ${String(index + 1)} never ended`)
+  return turn
+}
+
+/**
+The transcript the person sees: the optimistic sends first, then every
+posted message, each folded through the webview reducer.
+*/
+export function shownTranscript(
+  panel: PanelRig,
+  sends: readonly { localId: string; text: string }[],
+): UiState['transcript'] {
+  let state = initialUiState
+  for (const send of sends) {
+    state = uiReducer(state, {
+      type: 'submitted',
+      localId: send.localId,
+      text: send.text,
+      attachments: [],
+      contextLabel: undefined,
+    })
+  }
+  for (const message of panel.posted) {
+    state = uiReducer(state, { type: 'hostMessage', message, at: 0 })
+  }
+  return state.transcript
 }

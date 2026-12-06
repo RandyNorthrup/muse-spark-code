@@ -52,7 +52,7 @@ export interface ResourceHistoryReader extends ResourceHistoryPort {
 interface JournalOptions {
   readonly historyDays?: (() => number | null) | undefined
   readonly onDropped?: () => void
-  readonly onRetentionError?: (() => void) | undefined
+  readonly onRetentionError?: ((error: unknown) => void) | undefined
 }
 
 function journal(dataFolder: string, isEnabled: () => boolean, options: JournalOptions = {}) {
@@ -90,7 +90,7 @@ function port(store: ResourceJournal, dataFolder: string): ResourceHistoryReader
 export function resourceHistoryReader(
   dataFolder: string,
   historyDays?: () => number | null,
-  onRetentionError?: () => void,
+  onRetentionError?: (error: unknown) => void,
 ): ResourceHistoryReader {
   return port(
     journal(dataFolder, () => false, { historyDays, onRetentionError }),
@@ -100,6 +100,8 @@ export function resourceHistoryReader(
 
 export interface ResourceHistoryRecorder {
   readonly history: ResourceHistoryPort
+  /** The host's recording flag and shared history choice; unreadable is off. */
+  readonly isConsented: () => boolean
   /** Call with each governor sample; a sample arriving while one is written is skipped. */
   sample(status: ResourceStatus): void
   event(event: ResourceEvent): void
@@ -150,9 +152,9 @@ export function resourceHistoryRecorder(
       typeof cause.code === 'string'
         ? cause.code
         : undefined
-    return code !== undefined && !(cause instanceof SyntaxError)
-      ? `unreadable:${code}`
-      : `invalid:${fingerprintChoiceContent()}`
+    return code === undefined || cause instanceof SyntaxError
+      ? `invalid:${fingerprintChoiceContent()}`
+      : `unreadable:${code}`
   }
   const choiceNoter = new DamageNoter(fileDamageMarkers(settingsFile), (identity) => {
     const damage = identity.startsWith('unreadable:') ? 'unreadable' : 'invalid'
@@ -188,7 +190,9 @@ export function resourceHistoryRecorder(
   const store = journal(binding.dataFolder, isConsented, {
     historyDays: binding.historyDays,
     onDropped: report,
-    onRetentionError: onError,
+    onRetentionError: () => {
+      onError(new Error('resource history retention failed'))
+    },
   })
   let records = new ResourceRecords(store, work)
   let boundary = readResourceReset(binding.dataFolder)
@@ -242,6 +246,7 @@ export function resourceHistoryRecorder(
   }
   return {
     history: port(store, binding.dataFolder),
+    isConsented,
     sample(status) {
       if (isSampling || !isAdmitted()) return
       isSampling = true

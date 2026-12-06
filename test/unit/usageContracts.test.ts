@@ -31,6 +31,8 @@ import {
   usagePageStateSchema,
 } from '../../src/shared/usagePage'
 import { parseWebviewToHostMessage } from '../../src/shared/protocol'
+import { legacyUsdSchema, type UsdAmount } from '../../src/shared/usdSchema'
+const usd = (value: number): UsdAmount => legacyUsdSchema.parse(value)
 
 const identity: Pick<
   UsageRecord,
@@ -122,6 +124,7 @@ describe('usage journal v1', () => {
       cacheWrite: 15,
       cacheWrite5m: 5,
       cacheWrite1h: 10,
+      cacheWrite12h: 0,
       output: 30,
       reasoning: 12,
       estimated: true,
@@ -239,7 +242,7 @@ describe('usage journal v1', () => {
       source: 'museCode',
       observedAt: identity.at,
       windows: [{ id: 'weekly', usedPercent: 125, resetsAt: identity.at }],
-      account: { period: 'daily', remainingUsd: Usd.from('0').toAmount() },
+      account: { period: 'daily', remainingUsd: usd(0) },
       raw: { 'retry-after': '10' },
     }
     expect(usageLimitSnapshotSchema.parse(snapshot)).toEqual(snapshot)

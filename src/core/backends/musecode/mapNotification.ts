@@ -43,7 +43,13 @@ export interface MuseCodeLifecycleReader {
     readonly method: string
     readonly params: unknown
   }): MuseCodeLifecycleEvent
-  parseDeleteAdmission(receipt: unknown, commandId: string): void
+  /**
+  Parses a `session/delete` admission receipt. Absent until that receipt is
+  captured from a CLI that serves `session/delete` (gone from 1.4.4 on, so
+  no served capture exists); the native reader omits it, and `deleteSession`
+  refuses without sending while it is absent.
+  */
+  parseDeleteAdmission?(receipt: unknown, commandId: string): void
 }
 
 export type MappedNotification =
@@ -89,6 +95,17 @@ const itemSchema = wireItemSchema
 
 const sessionScoped = { sessionId: z.string() }
 
+/**
+Which child the CLI's own reviewer decided for (2026-10-11,
+subagentRowsCapture): every field is optional, so a frame that names the
+child any of these ways still reads. Unknown fields strip, as elsewhere.
+*/
+const subagentOriginSchema = z.object({
+  childRunId: z.optional(z.string()),
+  childSessionId: z.optional(z.string()),
+  subagentId: z.optional(z.string()),
+})
+
 const schemas = {
   'turn/started': z.object({ ...sessionScoped, turnId: z.string() }),
   'item/started': z.object({ ...sessionScoped, item: itemSchema }),
@@ -106,7 +123,26 @@ const schemas = {
     terminal: z.string(),
     reason: z.optional(z.string()),
     durationMs: z.optional(z.number()),
-    error: z.optional(z.object({ kind: z.string(), message: z.string() })),
+    // The CLI's own retry judgment rides beside the kind (captured
+    // 2026-10-04, m91-captures/05-linux-msp-failure/turn-completed.jsonl);
+    // absent on older hosts, which never sent it.
+    error: z.optional(
+      z.object({
+        kind: z.string(),
+        message: z.string(),
+        retryable: z.optional(z.boolean()),
+        // The typed quota-exhaustion detail (ADR 50047 D2/D3, verified
+        // in CLI 1.4.10's offline schema export): present iff the
+        // stopping failure was the quota class. Both members are
+        // required on the wire, as the CLI's schema requires them.
+        quota: z.optional(
+          z.object({
+            limitKind: z.string(),
+            resetsAtMs: z.number(),
+          }),
+        ),
+      }),
+    ),
   }),
   'turn/retryScheduled': z.object({
     ...sessionScoped,
@@ -183,6 +219,18 @@ const schemas = {
     turnId: z.string(),
     blockingAgents: z.array(z.string()),
   }),
+  // A loaded session was unloaded from this host (1.4.11): the log stays
+  // on disk and `session/resume` reloads it. The reason is open (`leave`
+  // for a released handoff, also idle unload and host shutdown).
+  'session/closed': z.object({ ...sessionScoped, reason: z.string() }),
+  // A handoff nobody asked for (requested ones resolve the waiter in
+  // dispatchHostEvent and never reach here): outcome and reason are open.
+  'session/leaveCompleted': z.object({
+    ...sessionScoped,
+    commandId: z.string(),
+    outcome: z.string(),
+    reason: z.optional(z.string()),
+  }),
   // The session's running totals (D26): `cumulative` counts prompt tokens once
   // under the provider's cache convention. Since 1.4 the frame also carries
   // one completion's own counters (`usage`, counted-once `promptTokens`, the
@@ -256,6 +304,8 @@ const schemas = {
     subject: approvalSubjectSchema,
     availableChoices: z.array(approvalChoiceSchema),
     change: z.optional(z.object({ kind: z.string() })),
+    // The CLI reviewer's own frames for one child (2026-10-11, subagentRowsCapture).
+    subagentOrigin: z.optional(subagentOriginSchema),
   }),
   'approval/resolved': z.object({
     ...sessionScoped,
@@ -263,6 +313,8 @@ const schemas = {
     itemId: z.string(),
     decision: z.string(),
     resolvedBy: z.string(),
+    // The CLI reviewer's own frames for one child (2026-10-11, subagentRowsCapture).
+    subagentOrigin: z.optional(subagentOriginSchema),
   }),
   'userInput/requested': z.object({
     ...sessionScoped,
@@ -357,6 +409,15 @@ function rawNotification(notification: WireNotification): MapOutcome {
       const { sessionId, turnId, terminal, reason, durationMs, error } = params as z.infer<
         (typeof schemas)['turn/completed']
       >
+      // A spent subscription window (D252): the typed detail rides on
+      // only with a usable reset instant, so every reader branches on
+      // presence alone and no surface can name an "Invalid Date".
+      const quota =
+        error?.quota !== undefined &&
+        Number.isFinite(error.quota.resetsAtMs) &&
+        error.quota.resetsAtMs >= 0
+          ? { limitKind: error.quota.limitKind, resetsAtMs: error.quota.resetsAtMs }
+          : undefined
       return {
         sessionId,
         event: {
@@ -365,7 +426,11 @@ function rawNotification(notification: WireNotification): MapOutcome {
           terminal,
           ...(reason !== undefined && { reason }),
           ...(error !== undefined && { errorKind: error.kind }),
+          // Whether resubmitting may work (RLF-ACPTURNS, RLWINFIX2): the
+          // CLI's own judgment where it spoke; absent judgment stays absent.
+          ...(error?.retryable !== undefined && { retryable: error.retryable }),
           ...(durationMs !== undefined && { durationMs }),
+          ...(quota !== undefined && { quota }),
         },
       }
     }
@@ -485,9 +550,49 @@ function rawNotification(notification: WireNotification): MapOutcome {
       }
     }
     case 'turn/foregroundCompleted': {
+      const { sessionId, blockingAgents } = params as z.infer<
+        (typeof schemas)['turn/foregroundCompleted']
+      >
       return {
-        sessionId: params.sessionId,
-        event: { type: 'backendNotice', level: 'info', text: UI_TEXT.turnForegroundCompleted },
+        sessionId,
+        event: {
+          type: 'backendNotice',
+          level: 'info',
+          // The wire names who still holds the turn open (recorded:
+          // `goal-reminder`); the notice names them instead of calling
+          // every blocker a check (RLF-HARVEST).
+          text:
+            blockingAgents.length === 0
+              ? UI_TEXT.turnForegroundCompleted
+              : `${UI_TEXT.turnForegroundCompleted} (${blockingAgents.join(', ')})`,
+        },
+      }
+    }
+    case 'session/closed': {
+      const { sessionId, reason } = params as z.infer<(typeof schemas)['session/closed']>
+      return {
+        sessionId,
+        event: {
+          type: 'backendNotice',
+          level: 'info',
+          text: `${UI_TEXT.sessionClosed} (${reason})`,
+        },
+      }
+    }
+    case 'session/leaveCompleted': {
+      const { sessionId, outcome, reason } = params as z.infer<
+        (typeof schemas)['session/leaveCompleted']
+      >
+      return {
+        sessionId,
+        event: {
+          type: 'backendNotice',
+          level: 'info',
+          text:
+            reason === undefined
+              ? `${UI_TEXT.sessionLeaveCompleted} (${outcome})`
+              : `${UI_TEXT.sessionLeaveCompleted} (${outcome}: ${reason})`,
+        },
       }
     }
     case 'session/tokenUsage': {
@@ -600,16 +705,23 @@ function rawNotification(notification: WireNotification): MapOutcome {
           requirementId: p.currentRequirementId,
           subject: p.subject,
           availableChoices: choicesFor(p.subject, p.availableChoices),
+          ...(p.subagentOrigin !== undefined && { subagentOrigin: p.subagentOrigin }),
         },
       }
     }
     case 'approval/resolved': {
-      const { sessionId, approvalId, itemId, decision, resolvedBy } = params as z.infer<
-        (typeof schemas)['approval/resolved']
-      >
+      const { sessionId, approvalId, itemId, decision, resolvedBy, subagentOrigin } =
+        params as z.infer<(typeof schemas)['approval/resolved']>
       return {
         sessionId,
-        event: { type: 'approvalResolved', approvalId, itemId, decision, resolvedBy },
+        event: {
+          type: 'approvalResolved',
+          approvalId,
+          itemId,
+          decision,
+          resolvedBy,
+          ...(subagentOrigin !== undefined && { subagentOrigin }),
+        },
       }
     }
     case 'userInput/requested': {
@@ -681,6 +793,43 @@ export function mapNotification(notification: WireNotification): MapOutcome {
   return typeof mapped === 'string' || !('event' in mapped)
     ? mapped
     : { ...mapped, event: redactDiagnosticEvent(mapped.event) }
+}
+
+/** A parsed `session/branchChanged` observation; undefined for any other frame or shape. */
+export function branchObservationOf(
+  notification: WireNotification,
+): { readonly sessionId: string; readonly branch: string | null } | undefined {
+  if (notification.method !== 'session/branchChanged') {
+    return undefined
+  }
+  const parsed = schemas['session/branchChanged'].safeParse(notification.params)
+  return parsed.success
+    ? { sessionId: parsed.data.sessionId, branch: parsed.data.branch }
+    : undefined
+}
+
+/**
+Muse Code re-observes a session's branch without it moving (recorded
+1.4.9: the same branch at sequences 4 and 12), so the change notice shows
+once per branch per session, never once per observation (RLF-HARVEST:
+finals repeated "branch changed" naming the branch already shown).
+*/
+export class BranchObservationFilter {
+  private readonly shown = new Map<string, string | null>()
+
+  /** True the first time a session's branch reads `branch`; a repeat says nothing new. */
+  public shouldShow(sessionId: string, branch: string | null): boolean {
+    if (this.shown.has(sessionId) && this.shown.get(sessionId) === branch) {
+      return false
+    }
+    this.shown.set(sessionId, branch)
+    return true
+  }
+
+  /** The session is gone: a later session under the same id starts unread. */
+  public forget(sessionId: string): void {
+    this.shown.delete(sessionId)
+  }
 }
 
 /** Only a harness-deferred id changes M46's captured clarified outcome. Future words pass through. */

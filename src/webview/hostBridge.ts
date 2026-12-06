@@ -1,3 +1,4 @@
+import type { ModelAccountsRequest } from '../shared/modelAccountsProtocol'
 // The webview's one way to its host (M61, PLAN.md D60): posting to it, the
 // state a reload comes back with, and where its messages arrive. VS Code's
 // bridge wraps `acquireVsCodeApi()`, which a webview may call only once, and
@@ -5,6 +6,7 @@
 // (a JCEF or WebView2 panel) supplies a bridge of its own and the app does
 // not change.
 
+import type { JudgeSetupPanelToHost } from '../shared/judgeSetupPanel'
 import type { PanelToHostMessage } from '../shared/modelsPanel'
 import type { VaultClientMessage } from '../shared/hostApi/vaultMessages'
 import type { WebviewToHostMessage } from '../shared/protocol'
@@ -14,17 +16,23 @@ import type { WebviewState } from './state/snapshot'
 /** Where the host's messages arrive: `message` events whose `data` is the message. */
 export type MessageSource = Pick<Window, 'addEventListener' | 'removeEventListener'>
 
-export interface HostBridge {
+export interface HostBridge<
+  Message =
+    | WebviewToHostMessage
+    | PanelToHostMessage
+    | UsagePageToServiceMessage
+    | VaultClientMessage
+    | ModelAccountsRequest
+    | JudgeSetupPanelToHost,
+> {
   /**
-  Posts to the host. The chat panel's messages and the Models & Agents
-  panel's (M95) share this bridge; each side validates what it receives.
-  The panel's vault section (C-M109-1 P1) posts the vault's own messages
-  over the same bridge; the host routes them to the vault binding.
+  Posts to the host. The chat panel's messages, the Models & Agents
+  panel's (M95) and the setup wizard's (M125 lane W) share this bridge;
+  each side validates what it receives. The panel's vault section
+  (C-M109-1 P1) posts the vault's own messages over the same bridge;
+  the host routes them to the vault binding.
   */
-  post(
-    message:
-      WebviewToHostMessage | PanelToHostMessage | UsagePageToServiceMessage | VaultClientMessage,
-  ): void
+  post(message: Message): void
   /** The state saved before the document last went away, unvalidated (`restoredUiState` checks it). */
   savedState(): unknown
   saveState(state: WebviewState): void
@@ -32,7 +40,9 @@ export interface HostBridge {
 }
 
 /** VS Code's bridge; `messages` is the window VS Code posts the host's messages to. */
-export function vsCodeHostBridge(messages: MessageSource): HostBridge {
+export function vsCodeHostBridge<Message = WebviewToHostMessage>(
+  messages: MessageSource,
+): HostBridge<Message> {
   const api = acquireVsCodeApi()
   return {
     post: (message) => {

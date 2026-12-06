@@ -91,14 +91,16 @@ export interface AtomicWriteOptions {
 }
 
 // The bits `chmod` sets: setuid, setgid, sticky and the three rwx triads.
-const PERMISSION_BITS = 0o7777
+// Exported for the byte-range splice, which keeps the target's permission
+// bits exactly as the atomic whole-file write does.
+export const PERMISSION_BITS = 0o7777
 const EXECUTE_BITS = 0o111
 const READ_BITS = 0o444
 // A read bit two places left of its triad's execute bit.
 const READ_TO_EXECUTE_SHIFT = 2
 
 /** The permissions with the execute bits set where readable, or all cleared. */
-function withExecuteBits(mode: number, isExecutable: boolean): number {
+export function withExecuteBits(mode: number, isExecutable: boolean): number {
   return isExecutable ? mode | ((mode & READ_BITS) >> READ_TO_EXECUTE_SHIFT) : mode & ~EXECUTE_BITS
 }
 
@@ -348,11 +350,8 @@ export async function deleteFileIfUnchanged(
     throw error
   }
   await assertBoundPath(target, options.expectedCanonicalPath, options)
-  if (options.isReplaceable?.() === false) {
-    return 'changed'
-  }
   // Last, so only the owner's word and the removal itself follow it.
-  if (!(await isOwnedFile(target, held))) {
+  if (options.isReplaceable?.() === false || !(await isOwnedFile(target, held))) {
     return 'changed'
   }
   options.assertCanWrite?.()

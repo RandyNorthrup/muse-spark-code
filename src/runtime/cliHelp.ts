@@ -24,6 +24,8 @@ import {
   REPORT_EXIT_CODES,
   SETTING_DEFAULTS,
   SHELL_SANDBOX_MODES,
+  TAB_MODELS,
+  TAB_TRIGGER_MODES,
   THINKING_OFF_EFFORT,
   TIMER_MAX_DELAY_MS,
 } from '../shared/constants'
@@ -235,7 +237,11 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
     options: [
       ...SERVE_FAMILY_OPTIONS,
       { name: 'max-budget-usd', shape: '<amount>', fact: factFor('max-budget-usd') },
+      { name: 'subscription', shape: '' },
+      { name: 'team', shape: '' },
       { name: 'scheduled-prompts', shape: '' },
+      { name: 'hardware', shape: '' },
+      { name: 'no-user-mcp-servers', shape: '' },
       { name: 'help', shape: '' },
       { name: 'version', shape: '' },
     ],
@@ -266,6 +272,7 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
     options: [
       { name: 'provider', shape: '<id>' },
       { name: 'account', shape: '<id>' },
+      { name: 'admin', shape: '' },
       { name: 'help', shape: '' },
       { name: 'version', shape: '' },
     ],
@@ -280,10 +287,12 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
     purpose: (table) => table.cliHelp.purposeProviders,
     note: (table) => table.cliHelp.modelsCustomReadOnly,
     usage: [
-      (command) => `${command} providers list|add|test|remove`,
+      (command) => `${command} providers list|add|test|refresh|remove`,
       (command) => `${command} providers models <entry> [--add <model>] [--remove <model>]`,
+      (command) => `${command} providers headers <id> [set|unset <name>]`,
+      (command) => `${command} providers usage <id> [--days <n>] [--output json]`,
     ],
-    routes: ['providersAdd', 'providersModels'],
+    routes: ['providersAdd', 'providersModels', 'providersHeaders', 'providersUsage'],
     options: [
       { name: 'preset', shape: '<preset>' },
       { name: 'as', shape: '<id>' },
@@ -305,6 +314,8 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
       { name: 'add', shape: '<model>' },
       { name: 'remove', shape: '<model>' },
       { name: 'force', shape: '<reason>' },
+      { name: 'days', shape: '<n>' },
+      { name: 'output', shape: '<format>' },
       { name: 'help', shape: '' },
     ],
     examples: [
@@ -342,13 +353,17 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
       { name: 'attach', shape: '<file>' },
       { name: 'account', shape: '<id>' },
       { name: 'account-pool', shape: '' },
+      { name: 'team', shape: '' },
+      { name: 'refusal-fallback', shape: '' },
       { name: 'allow-contributor-models', shape: '' },
       { name: 'muse-binary', shape: '<path>' },
       { name: 'shell-sandbox', shape: '', fact: factFor('shell-sandbox') },
       { name: 'image-generation', shape: '' },
+      { name: 'muse-voice', shape: '' },
       { name: 'fail-on-denial', shape: '' },
       { name: 'ephemeral', shape: '' },
       { name: 'key-stdin', shape: '' },
+      { name: 'subscription', shape: '' },
       { name: 'vault', shape: '' },
       { name: 'verbose', shape: '' },
       { name: 'auto-compaction', shape: '' },
@@ -436,14 +451,108 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
     ...GENERIC_EXITS,
   },
   {
+    name: 'lsp',
+    purpose: (table) => table.cliHelp.purposeLsp,
+    note: (table) => table.cliHelp.noteLsp,
+    usage: [(command) => `${command} lsp [--trust-workspace] [--tab] [options]`],
+    routes: ['lsp'],
+    options: [
+      { name: 'workspace', shape: '<directory>' },
+      { name: 'trust-workspace', shape: '' },
+      { name: 'tab', shape: '' },
+      {
+        name: 'tab-model',
+        shape: '<model>',
+        fact: { kind: 'enum', values: TAB_MODELS, default: SETTING_DEFAULTS.tabModel },
+      },
+      { name: 'allow-contributor-models', shape: '' },
+      { name: 'tab-daily-budget-usd', shape: '<usd>' },
+      { name: 'tab-max-output-tokens', shape: '<tokens>' },
+      {
+        name: 'tab-trigger',
+        shape: '',
+        fact: { kind: 'enum', values: TAB_TRIGGER_MODES, default: SETTING_DEFAULTS.tabTrigger },
+      },
+      { name: 'verbose', shape: '' },
+      { name: 'help', shape: '' },
+    ],
+    examples: [
+      (command) => `${command} lsp --trust-workspace --tab`,
+      (command) => `${command} supervise lsp --trust-workspace --tab --tab-daily-budget-usd 2`,
+    ],
+    ...GENERIC_EXITS,
+  },
+  {
+    name: 'supervise',
+    purpose: (table) => table.cliHelp.purposeSupervise,
+    usage: [(command) => `${command} supervise [<command> [options]]`],
+    routes: [],
+    // Everything after the word is the supervised command's own.
+    options: [],
+    examples: [
+      (command) => `${command} supervise lsp --trust-workspace --tab`,
+      (command) => `${command} supervise --backend modelApi`,
+    ],
+    ...GENERIC_EXITS,
+  },
+  {
+    name: 'stop',
+    purpose: (table) => table.cliHelp.purposeStop,
+    usage: [(command) => `${command} stop`],
+    routes: ['stop'],
+    options: [{ name: 'help', shape: '' }],
+    examples: [(command) => `${command} stop`, (command) => `${command} stop --help`],
+    ...GENERIC_EXITS,
+  },
+  {
+    name: 'panel',
+    purpose: (table) => table.cliHelp.purposePanel,
+    note: (table) => table.cliHelp.notePanel,
+    usage: [(command) => `${command} panel (--stdio | --companion) [--workspace <directory>]`],
+    routes: ['panel'],
+    options: [
+      { name: 'stdio', shape: '' },
+      { name: 'companion', shape: '' },
+      { name: 'workspace', shape: '<directory>' },
+      { name: 'verbose', shape: '' },
+      { name: 'help', shape: '' },
+    ],
+    examples: [
+      (command) => `${command} panel --stdio`,
+      (command) => `${command} panel --companion --workspace .`,
+    ],
+    ...GENERIC_EXITS,
+  },
+  {
     name: 'playbook',
     purpose: (table) => table.cliHelp.purposePlaybook,
-    usage: [(command) => `${command} playbook <status|record|settings ...>`],
+    usage: [
+      (command) => `${command} playbook <status|record|settings ...>`,
+      (command) => `${command} playbook run <name> [--heavy] [--full-gate]`,
+    ],
     routes: [],
+    // The run flags parse downstream with the rest of the playbook
+    // grammar, so the usage line carries them, not the option rows.
     options: [],
     examples: [
       (command) => `${command} playbook status`,
-      (command) => `${command} playbook settings`,
+      (command) => `${command} playbook run checks`,
+    ],
+    exits: (table) => table.playbookExits,
+    exitCodes: [CLI_EXIT.ok, CLI_EXIT.failure, CLI_EXIT.usage],
+  },
+  {
+    name: 'watchdog',
+    purpose: (table) => table.cliHelp.purposeWatchdog,
+    usage: [
+      (command) =>
+        `${command} watchdog <list|status|pause|resume|poll|policy|evidence|apply|decide|resolve ...>`,
+    ],
+    routes: [],
+    options: [],
+    examples: [
+      (command) => `${command} watchdog list`,
+      (command) => `${command} watchdog poll owner/name`,
     ],
     ...GENERIC_EXITS,
   },
@@ -560,6 +669,29 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
       (command) => `${command} prompts use standup --var name=Ana --confirm`,
     ],
     ...SHARING_EXITS,
+  },
+  {
+    name: 'judge',
+    purpose: (table) => table.cliHelp.purposeJudge,
+    note: (table) => table.cliHelp.judgeServeLintNote,
+    usage: [
+      (command) => `${command} judge ask|calibrate|report|mcp [options] < request.json`,
+      (command) => `${command} judge serve|lint [options]`,
+    ],
+    routes: ['judge'],
+    options: [
+      { name: 'engine', shape: '<engine>' },
+      { name: 'model', shape: '<model>' },
+      { name: 'separate', shape: '<id>' },
+      { name: 'budget-usd', shape: '<usd>' },
+      { name: 'timeout-ms', shape: '<ms>' },
+      { name: 'help', shape: '' },
+    ],
+    examples: [
+      (command) => `${command} judge ask --engine separate --separate local:tev1 < request.json`,
+      (command) => `${command} judge lint --changed`,
+    ],
+    ...GENERIC_EXITS,
   },
 ]
 
@@ -791,6 +923,7 @@ const AUTH_STATUS_CLEAR_NON_TOPIC: readonly string[] = [
   'muse-voice',
   'verbose',
   'questions-defer-after',
+  'hardware',
   'account',
   'preset',
   'as',
@@ -801,6 +934,9 @@ const AUTH_STATUS_CLEAR_NON_TOPIC: readonly string[] = [
   'private-ok',
   'key-stdin',
   'context-window',
+  // PROVSPEND: parsed for the providers routes, refused on the auth route.
+  'days',
+  'output',
 ]
 
 export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> = {
@@ -817,6 +953,10 @@ export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> 
     'key-stdin',
     'context-window',
     'maintenance',
+    // PROVSPEND: parsed for the providers routes, refused on serve.
+    'days',
+    'admin',
+    'output',
   ],
   login: [
     'provider',
@@ -831,6 +971,11 @@ export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> 
     'key-stdin',
     'context-window',
     'maintenance',
+    // PROVSPEND: parsed for the providers routes, refused on login.
+    'days',
+    'admin',
+    'output',
+    'hardware',
   ],
   authSet: [
     'usage-history',
@@ -848,6 +993,7 @@ export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> 
     'muse-voice',
     'verbose',
     'questions-defer-after',
+    'hardware',
     'preset',
     'as',
     'address',
@@ -857,6 +1003,9 @@ export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> 
     'private-ok',
     'key-stdin',
     'context-window',
+    // PROVSPEND: parsed for the providers routes, refused on the auth route.
+    'days',
+    'output',
   ],
   authStatus: AUTH_STATUS_CLEAR_NON_TOPIC,
   authClear: AUTH_STATUS_CLEAR_NON_TOPIC,
@@ -884,6 +1033,11 @@ export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> 
     'image-generation',
     'muse-voice',
     'questions-defer-after',
+    // PROVSPEND: parsed for the providers routes, refused on setup.
+    'days',
+    'admin',
+    'output',
+    'hardware',
   ],
   exec: [
     'trust-workspace',
@@ -893,13 +1047,21 @@ export const CLI_NON_TOPIC_OPTIONS: Readonly<Record<string, readonly string[]>> 
     // Parsed and reference-documented, but off the one screen: the setting
     // text carries the guard/spill/removal description (lane TOOLCAP).
     'max-tool-output-bytes',
+    // 4-H4: same shape; the setting text carries the deferral description.
+    'mcp-defer-tokens',
+    'mcp-always-load',
   ],
-  providersAdd: [],
+  // PROVSPEND: `auth set|clear --admin` is shown on the auth topic, not here.
+  providersAdd: ['admin'],
   providersModels: [],
+  providersHeaders: [],
   usage: [],
   legal: [],
   report: [],
   resources: [],
   fontsInstall: [],
   'scan-secrets': [],
+  lsp: [],
+  stop: [],
+  panel: [],
 }
