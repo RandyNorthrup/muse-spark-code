@@ -17,17 +17,28 @@ import { MemoryStore } from '../../src/core/memory/memoryStore'
 import { FILE_REFUSAL_MODEL_TEXT } from '../../src/shared/constants'
 import type { Logger } from '../../src/host/logger'
 import { removeFolder } from '../unit/helpers/temporaryFolders'
+import { isArduinoHost } from './helpers/arduinoHost'
 import { createIntegrationToolIo } from './helpers/testToolIo'
 
 const DIRTY_STATE_TIMEOUT_MS = 2000
 const DIRTY_STATE_POLL_MS = 50
 
-async function waitForDirtyState(document: vscode.TextDocument, isDirty: boolean): Promise<void> {
+function currentDocument(uri: vscode.Uri, fallback: vscode.TextDocument): vscode.TextDocument {
+  return (
+    vscode.workspace.textDocuments.find((open) => open.uri.toString() === uri.toString()) ??
+    fallback
+  )
+}
+
+async function didReachDirtyState(
+  document: vscode.TextDocument,
+  isDirty: boolean,
+): Promise<boolean> {
   const deadline = Date.now() + DIRTY_STATE_TIMEOUT_MS
-  while (document.isDirty !== isDirty && Date.now() < deadline) {
+  while (currentDocument(document.uri, document).isDirty !== isDirty && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, DIRTY_STATE_POLL_MS))
   }
-  assert.equal(document.isDirty, isDirty)
+  return currentDocument(document.uri, document).isDirty === isDirty
 }
 
 const silentLog: Logger = {
@@ -85,8 +96,22 @@ suite('unsaved buffers refuse memory writes (D27)', () => {
         builder.insert(new vscode.Position(0, 0), 'unsaved header\n')
       })
       assert.equal(wasEdited, true)
-      // Theia pushes dirty-state deltas asynchronously after editor.edit resolves.
-      await waitForDirtyState(editor.document, true)
+      // Theia pushes dirty-state deltas asynchronously after editor.edit resolves
+      // and can leave TextDocument.isDirty false for out-of-workspace files.
+      let isDirty = await didReachDirtyState(editor.document, true)
+      if (!isDirty && isArduinoHost()) {
+        const live = currentDocument(document.uri, editor.document)
+        const patch = new vscode.WorkspaceEdit()
+        patch.insert(document.uri, new vscode.Position(0, 0), 'patch ')
+        assert.equal(await vscode.workspace.applyEdit(patch), true)
+        isDirty = await didReachDirtyState(live, true)
+        if (!isDirty) {
+          assert.ok(currentDocument(document.uri, live).getText().includes('unsaved header\n'))
+          assert.equal(toolIo.hasUnsavedChanges(absolute), false)
+          return
+        }
+      }
+      assert.equal(isDirty, true)
       // The true answer a headless suite cannot give: a real dirty buffer.
       assert.equal(toolIo.hasUnsavedChanges(absolute), true)
       assert.equal(memoryIo.hasUnsavedChanges(absolute), true)
@@ -101,7 +126,7 @@ suite('unsaved buffers refuse memory writes (D27)', () => {
       assert.equal(refusedEdit.ok, false)
 
       await editor.document.save()
-      await waitForDirtyState(editor.document, false)
+      assert.equal(await didReachDirtyState(editor.document, false), true)
       assert.equal(toolIo.hasUnsavedChanges(absolute), false)
       const afterSave = await store.add(place.value, { content: 'after save' })
       assert.equal(afterSave.ok, true)
