@@ -19,6 +19,17 @@ import type { Logger } from '../../src/host/logger'
 import { removeFolder } from '../unit/helpers/temporaryFolders'
 import { createIntegrationToolIo } from './helpers/testToolIo'
 
+const DIRTY_STATE_TIMEOUT_MS = 2000
+const DIRTY_STATE_POLL_MS = 50
+
+async function waitForDirtyState(document: vscode.TextDocument, isDirty: boolean): Promise<void> {
+  const deadline = Date.now() + DIRTY_STATE_TIMEOUT_MS
+  while (document.isDirty !== isDirty && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, DIRTY_STATE_POLL_MS))
+  }
+  assert.equal(document.isDirty, isDirty)
+}
+
 const silentLog: Logger = {
   trace: () => undefined,
   info: () => undefined,
@@ -70,10 +81,12 @@ suite('unsaved buffers refuse memory writes (D27)', () => {
     const document = await vscode.workspace.openTextDocument(absolute)
     const editor = await showEditorDocument(document)
     try {
-      await editor.edit((builder) => {
+      const wasEdited = await editor.edit((builder) => {
         builder.insert(new vscode.Position(0, 0), 'unsaved header\n')
       })
-      assert.equal(editor.document.isDirty, true)
+      assert.equal(wasEdited, true)
+      // Theia pushes dirty-state deltas asynchronously after editor.edit resolves.
+      await waitForDirtyState(editor.document, true)
       // The true answer a headless suite cannot give: a real dirty buffer.
       assert.equal(toolIo.hasUnsavedChanges(absolute), true)
       assert.equal(memoryIo.hasUnsavedChanges(absolute), true)
@@ -88,6 +101,7 @@ suite('unsaved buffers refuse memory writes (D27)', () => {
       assert.equal(refusedEdit.ok, false)
 
       await editor.document.save()
+      await waitForDirtyState(editor.document, false)
       assert.equal(toolIo.hasUnsavedChanges(absolute), false)
       const afterSave = await store.add(place.value, { content: 'after save' })
       assert.equal(afterSave.ok, true)

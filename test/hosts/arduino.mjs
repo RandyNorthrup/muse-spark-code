@@ -65,6 +65,7 @@ writeFileSync(
     'security.workspace.trust.enabled': false,
     'museSpark.showWhatsNewOnUpdate': false,
     'arduino.checkForUpdates': false,
+    'files.autoSave': 'off',
   }),
 )
 writeFileSync(
