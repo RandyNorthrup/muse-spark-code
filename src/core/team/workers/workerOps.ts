@@ -498,10 +498,24 @@ async function isOwnedDirectory(directory: string): Promise<boolean> {
   )
 }
 
+interface ReservationEntry {
+  readonly relative: string
+  readonly identity: string
+}
+
+async function readReservationEntries(
+  file: string,
+  folder: string,
+): Promise<readonly ReservationEntry[] | undefined> {
+  if (!(await isOwnedDirectory(path.dirname(file)))) return undefined
+  const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
+  return record.folder === folder ? record.reservations : undefined
+}
+
 async function writeReservationRecord(
   file: string,
   folder: string,
-  reservations: readonly { readonly relative: string; readonly identity: string }[],
+  reservations: readonly ReservationEntry[],
 ): Promise<void> {
   const directory = path.dirname(file)
   await mkdir(directory, { recursive: true, mode: OWNER_DIR_MODE })
@@ -512,13 +526,12 @@ async function writeReservationRecord(
 async function unrecordCreated(folder: string, relative: string, identity: string): Promise<void> {
   try {
     const file = reservationRecordFile(folder)
-    if (!(await isOwnedDirectory(path.dirname(file)))) return
-    const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
-    if (record.folder !== folder) return
-    const kept = record.reservations.filter(
+    const entries = await readReservationEntries(file, folder)
+    if (entries === undefined) return
+    const kept = entries.filter(
       (entry) => !(entry.relative === relative && entry.identity === identity),
     )
-    if (kept.length === record.reservations.length) return
+    if (kept.length === entries.length) return
     if (kept.length === 0) await rm(file)
     else await writeReservationRecord(file, folder, kept)
   } catch {
@@ -533,12 +546,10 @@ export async function recordCreated(
 ): Promise<void> {
   try {
     const file = reservationRecordFile(folder)
-    let reservations: { readonly relative: string; readonly identity: string }[] = []
+    let reservations: ReservationEntry[] = []
     try {
-      if (await isOwnedDirectory(path.dirname(file))) {
-        const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
-        if (record.folder === folder) reservations = [...record.reservations]
-      }
+      const existing = await readReservationEntries(file, folder)
+      if (existing !== undefined) reservations = [...existing]
     } catch {
       /* A missing or foreign record starts fresh. */
     }
@@ -568,11 +579,10 @@ export async function sweepAbandonedReservations(
 ): Promise<void> {
   try {
     const file = reservationRecordFile(folder)
-    if (!(await isOwnedDirectory(path.dirname(file)))) return
-    const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
-    if (record.folder !== folder || record.reservations.length === 0) return
-    const kept: { readonly relative: string; readonly identity: string }[] = []
-    for (const entry of record.reservations) {
+    const entries = await readReservationEntries(file, folder)
+    if (entries === undefined || entries.length === 0) return
+    const kept: ReservationEntry[] = []
+    for (const entry of entries) {
       const parts = entry.relative.split('/')
       if (
         entry.relative === '' ||
