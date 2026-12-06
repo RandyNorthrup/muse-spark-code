@@ -383,8 +383,10 @@ jobs:
           cp images-x86-64/build-a/x86-64/muse-node-x86-64.raw images-arm64/build-a/arm64/muse-node-arm64.raw assets/
           cp sbom/*.spdx.json assets/
           cp images-x86-64/build-a/x86-64/muse-node-x86-64.manifest images-arm64/build-a/arm64/muse-node-arm64.manifest assets/
-          cp images-x86-64/build-a/x86-64/inputs.json images-x86-64/build-a/x86-64/artifacts.json assets/inputs-x86-64.json assets/artifacts-x86-64.json
-          cp images-arm64/build-a/arm64/inputs.json images-arm64/build-a/arm64/artifacts.json assets/inputs-arm64.json assets/artifacts-arm64.json
+          cp images-x86-64/build-a/x86-64/inputs.json assets/inputs-x86-64.json
+          cp images-x86-64/build-a/x86-64/artifacts.json assets/artifacts-x86-64.json
+          cp images-arm64/build-a/arm64/inputs.json assets/inputs-arm64.json
+          cp images-arm64/build-a/arm64/artifacts.json assets/artifacts-arm64.json
           (cd assets && sha256sum muse-node-*.raw muse-node-*.spdx.json muse-node-*.manifest inputs-*.json artifacts-*.json > SHA256SUMS)
           node -e "
             const fs = require('node:fs');
