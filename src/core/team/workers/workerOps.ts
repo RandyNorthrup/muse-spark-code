@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import * as z from 'zod/mini'
-import { lstat, mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rm, rmdir } from 'node:fs/promises'
+import { writeFileAtomic } from '../../fs/atomicFile'
 import type { pathModule } from '../../workspaceRoot'
 import {
   BYTES_PER_MIB,
@@ -480,14 +481,38 @@ const reservationRecord = z.strictObject({
   reservations: z.array(z.strictObject({ relative: z.string(), identity: z.string() })),
 })
 
+const OWNER_DIR_MODE = 0o700
+
 function reservationRecordFile(folder: string): string {
   const digest = createHash('sha256').update(folder).digest('hex')
-  return path.join(tmpdir(), 'muse-spark-code-worker-reservations', `${digest}.json`)
+  const suffix = process.getuid === undefined ? '' : `-${String(process.getuid())}`
+  return path.join(tmpdir(), `muse-spark-code-worker-reservations${suffix}`, `${digest}.json`)
+}
+
+async function isOwnedDirectory(directory: string): Promise<boolean> {
+  const info = await lstat(directory)
+  return (
+    info.isDirectory() &&
+    !info.isSymbolicLink() &&
+    (process.getuid === undefined || info.uid === process.getuid())
+  )
+}
+
+async function writeReservationRecord(
+  file: string,
+  folder: string,
+  reservations: readonly { readonly relative: string; readonly identity: string }[],
+): Promise<void> {
+  const directory = path.dirname(file)
+  await mkdir(directory, { recursive: true, mode: OWNER_DIR_MODE })
+  if (!(await isOwnedDirectory(directory))) return
+  await writeFileAtomic(directory, path.basename(file), JSON.stringify({ folder, reservations }))
 }
 
 async function unrecordCreated(folder: string, relative: string, identity: string): Promise<void> {
   try {
     const file = reservationRecordFile(folder)
+    if (!(await isOwnedDirectory(path.dirname(file)))) return
     const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
     if (record.folder !== folder) return
     const kept = record.reservations.filter(
@@ -495,7 +520,7 @@ async function unrecordCreated(folder: string, relative: string, identity: strin
     )
     if (kept.length === record.reservations.length) return
     if (kept.length === 0) await rm(file)
-    else await writeFile(file, JSON.stringify({ folder, reservations: kept }))
+    else await writeReservationRecord(file, folder, kept)
   } catch {
     /* Bookkeeping only; the file operation never depends on it. */
   }
@@ -510,15 +535,16 @@ export async function recordCreated(
     const file = reservationRecordFile(folder)
     let reservations: { readonly relative: string; readonly identity: string }[] = []
     try {
-      const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
-      if (record.folder === folder) reservations = [...record.reservations]
+      if (await isOwnedDirectory(path.dirname(file))) {
+        const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
+        if (record.folder === folder) reservations = [...record.reservations]
+      }
     } catch {
       /* A missing or foreign record starts fresh. */
     }
     if (reservations.every((entry) => entry.relative !== relative || entry.identity !== identity))
       reservations = [...reservations, { relative, identity }]
-    await mkdir(path.dirname(file), { recursive: true })
-    await writeFile(file, JSON.stringify({ folder, reservations }))
+    await writeReservationRecord(file, folder, reservations)
   } catch {
     /* Bookkeeping only; the file operation never depends on it. */
   }
@@ -542,6 +568,7 @@ export async function sweepAbandonedReservations(
 ): Promise<void> {
   try {
     const file = reservationRecordFile(folder)
+    if (!(await isOwnedDirectory(path.dirname(file)))) return
     const record = reservationRecord.parse(JSON.parse(await readFile(file, 'utf8')))
     if (record.folder !== folder || record.reservations.length === 0) return
     const kept: { readonly relative: string; readonly identity: string }[] = []
@@ -586,7 +613,7 @@ export async function sweepAbandonedReservations(
     }
     try {
       if (kept.length === 0) await rm(file)
-      else await writeFile(file, JSON.stringify({ folder, reservations: kept }))
+      else await writeReservationRecord(file, folder, kept)
     } catch {
       /* The next start retries what this one could not settle. */
     }

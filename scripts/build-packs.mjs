@@ -1879,7 +1879,12 @@ async function latestUpstream(url, sources) {
     const tag = await githubLatestTag('rust-lang', 'rustup')
     return versionFromTag(tag) ?? tag
   }
-  if (url.includes('api.adoptium.net') || url.includes('github.com/adoptium/')) {
+  const parsedUrl = URL.parse(url)
+  if (
+    parsedUrl !== null &&
+    (parsedUrl.hostname === 'api.adoptium.net' ||
+      (parsedUrl.hostname === 'github.com' && parsedUrl.pathname.startsWith('/adoptium/')))
+  ) {
     const feature = /OpenJDK(\d+)U/.exec(url)?.[1] ?? /feature\/(\d+)/.exec(url)?.[1]
     if (feature === undefined) return
     sources.temurin ??= {}
