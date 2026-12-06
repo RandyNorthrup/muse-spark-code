@@ -269,13 +269,17 @@ describe('M110-U1 shared workspace UI', () => {
         name: fill(UI_TEXT.editorGroup.tabUnsaved, { title: 'example.txt' }),
       }),
     )
-    expect(editorText(ui.getByRole('textbox', { name: UI_TEXT.nodeLabels.editor }))).toBe('my edit')
+    expect(editorText(await ui.findByRole('textbox', { name: UI_TEXT.nodeLabels.editor }))).toBe(
+      'my edit',
+    )
     state.text = 'competing edit'
     fireEvent.click(ui.getByRole('button', { name: UI_TEXT.nodeWorkspace.save }))
     await waitFor(() => {
       expect(ui.getByRole('alert')).toHaveTextContent(UI_TEXT.nodeErrors.conflict)
     })
-    expect(editorText(ui.getByRole('textbox', { name: UI_TEXT.nodeLabels.editor }))).toBe('my edit')
+    expect(editorText(await ui.findByRole('textbox', { name: UI_TEXT.nodeLabels.editor }))).toBe(
+      'my edit',
+    )
     expect(state.text).toBe('competing edit')
   })
   it('reviews saved and edited text, then discards explicitly', async () => {
@@ -358,16 +362,12 @@ describe('M110-U1 shared workspace UI', () => {
     const file = new File(['uploaded bytes\n'], 'example.txt')
     fireEvent.change(ui.getByLabelText(UI_TEXT.nodeLabels.upload), { target: { files: [file] } })
     await ui.findByText(UI_TEXT.nodeWorkspace.saved)
-    // The editor shows the uploaded bytes and Save rests: the draft is
-    // clean against the reloaded digest, not the stale one.
-    expect(editorText(ui.getByRole('textbox', { name: UI_TEXT.nodeLabels.editor }))).toBe(
-      'uploaded bytes\n',
-    )
+    // The editor remounts on the bumped revision (key includes revision), so
+    // await its CodeMirror textbox before checking the reloaded bytes and Save.
+    const reloaded = await ui.findByRole('textbox', { name: UI_TEXT.nodeLabels.editor })
+    expect(editorText(reloaded)).toBe('uploaded bytes\n')
     expect(ui.getByRole('button', { name: UI_TEXT.nodeWorkspace.save })).toBeDisabled()
-    setEditorText(
-      ui.getByRole('textbox', { name: UI_TEXT.nodeLabels.editor }),
-      'uploaded bytes\nedited',
-    )
+    setEditorText(reloaded, 'uploaded bytes\nedited')
     fireEvent.click(ui.getByRole('button', { name: UI_TEXT.nodeWorkspace.save }))
     await waitFor(() => {
       expect(state.text).toBe('uploaded bytes\nedited')
