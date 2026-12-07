@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { clearTimeout, setTimeout } from 'node:timers'
 import { chromium } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findChrome } from '../../scripts/lib/chrome.mjs'
@@ -36,6 +37,8 @@ async function bootPacked(folder, workspace) {
   child.stdout.on('data', (chunk) => {
     output += chunk.toString('utf8')
   })
+  // Drain stderr so the child cannot block on a full pipe buffer.
+  child.stderr.resume()
   const exited = new Promise((resolve) => {
     child.on('exit', (code) => {
       resolve(code)
@@ -70,25 +73,38 @@ beforeAll(async () => {
   // Genuinely long: the packed agent boots its session before announcing.
 }, 30_000)
 
-afterAll(async () => {
-  if (runtime.page !== undefined) await runtime.page.close()
-  if (runtime.browser !== undefined) await runtime.browser.close()
-  const child = runtime.child
-  if (child !== undefined && child.exitCode === null && child.signalCode === null) {
+async function stopChild(child) {
+  if (child === undefined || child.exitCode !== null || child.signalCode !== null) return
+  await new Promise((resolve) => {
+    let isFinished = false
+    const done = () => {
+      if (isFinished) return
+      isFinished = true
+      clearTimeout(grace)
+      clearTimeout(hard)
+      resolve()
+    }
+    const grace = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }, 5000)
+    const hard = setTimeout(done, 10_000)
+    // Register before kill so a synchronous Windows termination cannot miss exit.
+    child.once('exit', done)
+    child.once('error', done)
     child.kill('SIGTERM')
-    await new Promise((resolve) => {
-      let isFinished = false
-      const done = () => {
-        if (isFinished) return
-        isFinished = true
-        resolve()
-      }
-      setTimeout(done, 10_000)
-      child.on('exit', done)
-      child.on('error', done)
-    })
+  })
+}
+
+afterAll(async () => {
+  try {
+    // Stop the loopback panel server first so open companion SSE streams drop
+    // instead of stalling Chromium's shutdown on Windows; browser.close() closes
+    // its pages without an extra sequential page.close() round-trip.
+    await stopChild(runtime.child)
+    if (runtime.browser !== undefined) await runtime.browser.close()
+  } finally {
+    if (runtime.folder !== undefined) await removeFolder(runtime.folder)
   }
-  if (runtime.folder !== undefined) await removeFolder(runtime.folder)
 })
 
 describe('portable page in real Chromium', () => {
