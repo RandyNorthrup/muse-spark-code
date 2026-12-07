@@ -485,3 +485,13 @@ describe('keyless check as a child process', () => {
     expect(outcome.stderr).toContain('one-word')
   })
 })
+
+describe('Linux-only live-receipt package jobs', () => {
+  it('pack the linux-x64 targeted ACP tarball instead of demanding cross-OS native helpers', () => {
+    for (const file of ['real-use.yml', 'action-live.yml']) {
+      const workflow = readFileSync(path.join(repoRoot, '.github', 'workflows', file), 'utf8')
+      expect(workflow, file).toMatch(/node scripts\/package-acp\.mjs --target linux-x64\b/)
+      expect(workflow, file).not.toMatch(/^\s*- run: npm run package:acp\s*$/m)
+    }
+  })
+})

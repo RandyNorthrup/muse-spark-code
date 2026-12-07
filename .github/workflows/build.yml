@@ -1215,8 +1215,9 @@ jobs:
       # entry proposes the bumps). `--config auto` still fetches the
       # registry's current rule set at scan time: new rules can find new
       # issues in an unchanged tree, which is the point of the job.
-      # `--no-deps` lets the lockfile override semgrep==1.187.0's hard pin on
-      # mcp==1.29.0 with patched mcp==1.30.0 (GHSA-qx49-fqc8-xw99); the full
+      # `--no-deps` lets the lockfile override semgrep==1.188.0's pins on
+      # mcp==1.29.0 (with mcp==1.30.0, GHSA-qx49-fqc8-xw99) and wcmatch~=8.3
+      # (with wcmatch==11.2 + bracex==3.2.4, GHSA-53pm-wgxf-c6qf); the full
       # 67-package Linux closure is explicitly listed and hash-verified.
       - run: pip install --require-hashes --no-deps -r .github/semgrep/requirements.txt
       - run: semgrep scan --config auto --error --exclude=dist --exclude=coverage --exclude=node_modules
