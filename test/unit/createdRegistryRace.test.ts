@@ -8,8 +8,9 @@
 // platform; every created entry must survive in the live manifest and no
 // save may fail. The driver (test/hosts/created-registry-race.mjs) is a
 // plain node script, so the lead can also run it by hand on any machine.
-import { mkdir, readFile, rename } from 'node:fs/promises'
+import { mkdir, open, readFile, rename } from 'node:fs/promises'
 import path from 'node:path'
+import process from 'node:process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { lstatIdentity } from '../../src/core/fs/fileIdentity'
 import { CreatedRegistry } from '../../src/core/resources/createdRegistry'
@@ -154,12 +155,34 @@ async function reasonOf(action: () => Promise<unknown>): Promise<string> {
   throw new Error('the save should have failed')
 }
 
+/**
+Publish from `other` with a genuinely distinct manifest inode. On POSIX (ext4),
+`other.createTemp` performs two atomic publishes (`pending` then `created`) and
+unlinks the displaced manifest after the first, letting the kernel recycle the
+sampled inode for the second so `fileIdentityKey` (`dev:ino`) aliases and a
+raced read appears uncontested. Holding a read-only fd across `createTemp` pins
+the sampled inode until the replacement manifest is in place; Windows skips the
+pin because NTFS file IDs carry a sequence number and a held handle blocks rename.
+*/
+async function publishDistinctInode(
+  other: CreatedRegistry,
+  file: string,
+): Promise<{ id: string; root: string }> {
+  if (process.platform === 'win32') return await other.createTemp('other')
+  const pin = await open(file, 'r')
+  try {
+    return await other.createTemp('other')
+  } finally {
+    await pin.close()
+  }
+}
+
 describe('a publish landing between the sample and the open', () => {
   it('is a lost race: the save merges and publishes, and both entries survive', async () => {
     const landed: string[] = []
-    const rig = await raced('lost-once', async (other) => {
+    const rig = await raced('lost-once', async (other, file) => {
       if (landed.length > 0) return
-      const { id } = await other.createTemp('other')
+      const { id } = await publishDistinctInode(other, file)
       landed.push(id)
     })
     try {
@@ -172,8 +195,8 @@ describe('a publish landing between the sample and the open', () => {
   }, 60_000)
 
   it('says contended, not unsafe, after the bound when every read loses', async () => {
-    const rig = await raced('lost-always', async (other) => {
-      await other.createTemp('other')
+    const rig = await raced('lost-always', async (other, file) => {
+      await publishDistinctInode(other, file)
     })
     try {
       await expect(reasonOf(rig.create)).resolves.toBe('contended')
