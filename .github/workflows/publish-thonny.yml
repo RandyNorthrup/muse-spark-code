@@ -44,6 +44,11 @@ jobs:
           name: thonny-dist
           path: dist/thonny/*
           retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thonny-publish-req
+          path: .github/thonny/requirements-publish.txt
+          retention-days: 30
 
   publish:
     name: publish to PyPI
@@ -63,11 +68,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-          sparse-checkout: .github/thonny
+          name: thonny-publish-req
+          path: thonny-publish-req
       - name: install the trusted-publishing uploader
-        run: python -m pip install --require-hashes -r .github/thonny/requirements-publish.txt
+        run: python -m pip install --require-hashes -r thonny-publish-req/requirements-publish.txt
       - name: upload using PyPI Trusted Publishing (OIDC only)
         run: python -m twine upload --non-interactive --trusted-publishing always dist/thonny/*
