@@ -274,8 +274,12 @@ describe.runIf(process.platform === 'linux' && doesProve)('a real Linux scope', 
       // The leader has ended, the escapee has not, and it is in another session.
       expect(ended).toMatchObject({ childExited: true, descendants: 'uncertain' })
       expect(isProcessAlive(pid)).toBe(true)
-      const session = execFileSync('ps', ['-o', 'sid=', '-p', String(pid)], { encoding: 'utf8' })
-      expect(Number(session)).toBe(pid)
+      // `/bin/sh` echoes `$!` right after fork, before the child finishes `setsid(2)`.
+      await expect
+        .poll(() =>
+          Number(execFileSync('ps', ['-o', 'sid=', '-p', String(pid)], { encoding: 'utf8' })),
+        )
+        .toBe(pid)
       // So the kernel still holds the scope, and says it is populated.
       const confirmation = await contained.confirmation
       const group = /^0::(.+)$/mu.exec(confirmation.cgroup ?? '')?.[1]
