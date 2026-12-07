@@ -11,7 +11,7 @@ mkdir -p temp/m103-x/{tools,images,rp2040}
 sudo -n apt-get install -y qemu-system-arm qemu-utils socat simavr libsimavr-dev avrdude gcc-avr avr-libc gcc-arm-none-eabi device-tree-compiler mtools e2fsprogs python3-venv kmod cpio cmake ninja-build git curl flex bison gperf libffi-dev libssl-dev dfu-util
 python3 scripts/emulators/prepare.py download
 python3 -m venv temp/m103-x/venv
-temp/m103-x/venv/bin/pip install --no-cache-dir esptool==5.0.2
+temp/m103-x/venv/bin/pip install --no-cache-dir --require-hashes -r scripts/emulators/requirements.txt
 npm info rp2040js@1.4.0 peerDependencies
 npm install --prefix temp/m103-x/rp2040 --save-exact --ignore-scripts rp2040js@1.4.0
 npm audit --prefix temp/m103-x/rp2040

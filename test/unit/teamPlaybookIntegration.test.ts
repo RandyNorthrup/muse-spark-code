@@ -73,7 +73,9 @@ const shared: { storage?: string; assembly?: string; templateRepo?: string } = {
 beforeAll(async () => {
   const templateRepo = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-template-'))
   // The policy's dispatch baseline reads git: the workspace is a real repo.
-  execFileSync('git', ['init', '-b', 'main'], { cwd: templateRepo })
+  // Omit default sample hooks (`--template=`) so per-test cpSync skips ~15 unused
+  // files on macOS APFS, and warm git's read path once inside beforeAll.
+  execFileSync('git', ['init', '--template=', '-b', 'main'], { cwd: templateRepo })
   execFileSync(
     'git',
     [
@@ -88,6 +90,7 @@ beforeAll(async () => {
     ],
     { cwd: templateRepo },
   )
+  execFileSync('git', ['status', '--porcelain'], { cwd: templateRepo })
   shared.templateRepo = templateRepo
   if (!IS_WINDOWS) return
   shared.storage = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-job-'))

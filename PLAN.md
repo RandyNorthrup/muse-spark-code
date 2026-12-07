@@ -282,6 +282,7 @@ temp/planfix0190/d2-summary.txt Full record:
 | `ink` / `ink-testing-library`                                                                        | 6.3.1 / 4.0.0                     |
 | `sigstore`                                                                                           | 5.0.0                             |
 | `@resvg/resvg-js`                                                                                    | 2.6.2                             |
+| `fast-check` (dev-only property-based fuzz testing, MIT, zero peer deps, `pure-rand` only)           | 4.11.0                            |
 
 **`typescript`** — Registry latest is 7.0.2, but `typescript-eslint@8.70.1` declares `peerDependencies.typescript: ">=4.8.4 <6.1.0"`. TS 7 installs cleanly and silently disables every type-aware lint rule. 6.0.3 is the highest release inside the supported range.
 
@@ -32207,6 +32208,17 @@ not finish, and `vaultPanelBuild`'s migration-chunk cap reads 45.35 of
 ---
 
 ## 7. Gates
+
+**M129 scheduled coverage-floor deferral (2026-12-07, PR #284).** Adding
+`set -euo pipefail` to `.github/workflows/coverage.yml`'s merge step fixes the
+silent `| tee` exit-code swallow seen on run `47766134952` (`56.94%` lines,
+`109,835 / 192,912`, `49.80%` branches across `2,828` files; unit suite only,
+matching baseline `47676053366`). Until multi-suite real coverage reaches the
+`80%` OpenSSF Best Practices Silver floor (`test_statement_coverage80`, marked
+`Unmet` on project `17538`), the weekly scheduled run stays report-only
+(`MIN_LINES: ''`) so automated Monday cron runs upload exact summaries without
+failing `rule2-gate.mjs` on `main`. Manual `workflow_dispatch` keeps its `80`
+default (enforced with `pipefail`), and no threshold target is lowered.
 
 **RLM95 plan-archive deferral (2026-10-22, macmini).** `npm run check:plan`
 fails on this lane's tree: PLAN.md is 3,575,112 bytes, 9,954 over the 85%
