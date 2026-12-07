@@ -271,7 +271,11 @@ describe('FeedbackDialog: the captured disclosure only', () => {
     gate.resolve('A wrong answer')
     await screen.findByRole('button', { name: UI_TEXT.feedbackSend })
     const dialog = screen.getByRole('dialog')
-    expect(dialog.contains(document.activeElement)).toBe(true)
+    // Focus is restored in a passive useEffect on `isSending` after React
+    // commits the enabled submit button (RVCM1063D #4).
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true)
+    })
     // Keyboard ownership is restored: Escape reaches the dialog and closes it.
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(closes()).toBe(1)
