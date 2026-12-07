@@ -71,16 +71,19 @@ function probe(script: string): Promise<unknown> {
     child.stdin.end(`${probeBundles.join('')}\n${script}`)
   })
 }
-// "Promptly" is measured as the probe's own CPU time: exponential work costs
-// seconds of it, while wall time also counts a busy runner's scheduling
-// (hosted macOS read 55 and 82 ms for milliseconds of work, CIFIX017).
+// "Promptly" is measured as the probe's own JS-thread CPU time after warming
+// `compile`/`parseAnswer` once (exponential work costs seconds, while wall time
+// counts host scheduling — CIFIX017 — and process-wide cpuUsage on Windows sums
+// all cold V8 compiler/GC threads in 15.625 ms GetProcessTimes ticks: 4 * 15.625 = 63 ms).
 const probePrelude = `
 const compile = module.exports.compileOutputSchema;
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const closed = properties => ({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
+compile(encode(closed({warm:{type:'boolean'}}))).parseAnswer('{"warm":true}');
+const cpuUsage = typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage.bind(process) : process.cpuUsage.bind(process);
 let timerFired = false;
 setTimeout(() => {timerFired = true}, 20);
-const started = process.cpuUsage();
+const started = cpuUsage();
 `
 
 const definitionNameSchema = (size: number) => ({
@@ -314,7 +317,7 @@ const defs = {d0: {type: 'boolean'}};
 for(let i=1;i<=5;i++) defs['d'+i] = {anyOf:Array.from({length:25},()=>({$ref:'#/$defs/d'+(i-1)}))};
 let error;
 try {compile(encode({...closed({answer:{$ref:'#/$defs/d5'}}),$defs:defs}))} catch(e) {error=e.message}
-const used = process.cpuUsage(started);
+const used = cpuUsage(started);
 const elapsed = (used.user + used.system) / 1000;
 setTimeout(()=>process.stdout.write(JSON.stringify({error,elapsed,timerFired})),30);
 `)
@@ -330,7 +333,7 @@ const schema=compile(encode(closed({value:{type:'string'},next:{anyOf:[{type:'nu
 let answer={value:1,next:null};
 for(let i=0;i<8;i++) answer={value:'a',next:answer};
 const result=schema.parseAnswer(JSON.stringify(answer));
-const used=process.cpuUsage(started);
+const used=cpuUsage(started);
 const elapsed=(used.user+used.system)/1000;
 setTimeout(()=>process.stdout.write(JSON.stringify({result,elapsed,timerFired})),30);
 `)
