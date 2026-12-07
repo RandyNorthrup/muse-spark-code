@@ -51,6 +51,16 @@ async function waitUntilWatching(
   clear()
 }
 
+function waitForNotificationsReady(folder: string, collected: Notification[]): Promise<void> {
+  return waitUntilWatching(
+    folder,
+    () => collected.some((item) => item.relativePath === READY_PROBE),
+    () => {
+      collected.length = 0
+    },
+  )
+}
+
 async function collectUntil(
   collected: Notification[],
   wanted: readonly string[],
@@ -84,13 +94,7 @@ describe('workspace file watcher', () => {
       expect(watcher.capability()).toEqual({ available: true })
       const { collected, subscription } = watchAll(watcher)
       try {
-        await waitUntilWatching(
-          folder,
-          () => collected.some((item) => item.relativePath === READY_PROBE),
-          () => {
-            collected.length = 0
-          },
-        )
+        await waitForNotificationsReady(folder, collected)
         await writeFile(path.join(folder, 'note.md'), 'hello')
         await mkdir(path.join(folder, 'docs'), { recursive: true })
         await writeFile(path.join(folder, 'docs', 'plan.md'), 'nested')
@@ -183,13 +187,7 @@ describe('workspace file watcher', () => {
       })
       const { collected, subscription } = watchAll(watcher)
       try {
-        await waitUntilWatching(
-          folder,
-          () => collected.some((item) => item.relativePath === READY_PROBE),
-          () => {
-            collected.length = 0
-          },
-        )
+        await waitForNotificationsReady(folder, collected)
         await unlink(path.join(folder, 'gone.txt'))
         const seen = await collectUntil(collected, ['gone.txt'])
         expect(seen.map((item) => item.relativePath)).toContain('gone.txt')
