@@ -34,6 +34,9 @@ const scenes = ['feedback-narrow', 'feedback-preview-narrow', 'feedback-sent-nar
 beforeAll(async () => {
   runtime.root = inject(PRODUCTION_BUILD_KEY)
   await prepareLang(runtime.root, 'pseudo')
+  runtime.pseudoUploaded = JSON.parse(
+    readFileSync(path.join(runtime.root, 'test/harness/l10n/ui.pseudo.json'), 'utf8'),
+  ).feedbackUploaded
   const served = await serveRepo(runtime.root)
   runtime.server = served.server
   runtime.port = served.port
@@ -55,6 +58,7 @@ beforeAll(async () => {
 // loaded macOS runners when each case creates a fresh renderer process).
 beforeAll(async () => {
   await open(scenes[0], themes[0])
+  runtime.preloadedKey = `${themes[0]}/${scenes[0]}`
 })
 afterAll(async () => {
   await runtime.page?.close()
@@ -64,10 +68,17 @@ afterAll(async () => {
 })
 
 async function open(scene, theme, lang = '') {
+  const key = `${theme}/${scene}${lang}`
+  if (runtime.preloadedKey === key && !runtime.page.isClosed()) {
+    runtime.preloadedKey = undefined
+    return runtime.page
+  }
+  runtime.preloadedKey = undefined
   if (runtime.page.isClosed()) runtime.page = await runtime.context.newPage()
   const page = runtime.page
   await page.goto(
     `http://${LOOPBACK}:${runtime.port}/${HARNESS_PATH}?scenario=${scene}&theme=${theme}${lang}`,
+    { waitUntil: 'domcontentloaded' },
   )
   await waitForHarness(page)
   await page.getByRole('dialog').waitFor()
@@ -80,12 +91,23 @@ describe('native feedback in production Chrome', () => {
       it(`${theme}/${scene}: usable modal, trapped Tab and focus return`, async () => {
         const page = await open(scene, theme)
         const dialog = page.getByRole('dialog')
-        expect(await dialog.evaluate((node) => node.closest('[inert]') === null)).toBe(true)
-        expect(
-          await dialog.evaluate((node) => node.contains(globalThis.document.activeElement)),
-        ).toBe(true)
-        expect(await page.locator('.header-area').evaluate((node) => node.inert)).toBe(true)
-        expect(await page.locator('.composer-area').evaluate((node) => node.inert)).toBe(true)
+        const initial = await page.evaluate(() => {
+          const modal = globalThis.document.querySelector('[role="dialog"]')
+          const header = globalThis.document.querySelector('.header-area')
+          const composer = globalThis.document.querySelector('.composer-area')
+          return {
+            modalUninert: modal !== null && modal.closest('[inert]') === null,
+            focusInsideModal: modal !== null && modal.contains(globalThis.document.activeElement),
+            headerInert: Boolean(header && 'inert' in header && header.inert),
+            composerInert: Boolean(composer && 'inert' in composer && composer.inert),
+          }
+        })
+        expect(initial).toEqual({
+          modalUninert: true,
+          focusInsideModal: true,
+          headerInert: true,
+          composerInert: true,
+        })
         await dialog.locator('#feedback-note').click()
         expect(
           await dialog
@@ -117,21 +139,23 @@ describe('native feedback in production Chrome', () => {
         )
         await page.keyboard.press('Escape')
         await dialog.waitFor({ state: 'detached' })
-        expect(
-          await page
-            .locator('[data-role="assistant"] .row-actions-button')
-            .evaluate((node) => node === globalThis.document.activeElement),
-        ).toBe(true)
-        expect(await page.locator('.header-area').evaluate((node) => node.inert)).toBe(false)
+        const restored = await page.evaluate(() => {
+          const trigger = globalThis.document.querySelector(
+            '[data-role="assistant"] .row-actions-button',
+          )
+          const header = globalThis.document.querySelector('.header-area')
+          return {
+            focusReturned: trigger !== null && trigger === globalThis.document.activeElement,
+            headerInert: Boolean(header && 'inert' in header && header.inert),
+          }
+        })
+        expect(restored).toEqual({ focusReturned: true, headerInert: false })
       })
     }
     it(`${theme}: pseudo receipt uses installed language`, async () => {
       const page = await open('feedback-sent-narrow', theme, '&lang=pseudo')
       const receipt = await page.getByRole('dialog').getByRole('status').textContent()
-      const expected = JSON.parse(
-        readFileSync(path.join(runtime.root, 'test/harness/l10n/ui.pseudo.json'), 'utf8'),
-      ).feedbackUploaded
-      expect(receipt).toBe(expected)
+      expect(receipt).toBe(runtime.pseudoUploaded)
       expect(receipt).not.toBe('Feedback uploaded.')
     })
   }
