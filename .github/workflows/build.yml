@@ -237,7 +237,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install -r .github/vsix-compress/requirements.txt
+      - run: pip install --require-hashes -r .github/vsix-compress/requirements.txt
       # The vault broker fixtures compile muse-created through the product's
       # own build script, which links -lcrypto: the same package the native
       # job installs below.
@@ -914,7 +914,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install -r .github/vsix-compress/requirements.txt
+      - run: pip install --require-hashes -r .github/vsix-compress/requirements.txt
       # One production build for every target; each target is packed from
       # its own filtered stage, plus the untargeted fallback (PLAN.md D209).
       - name: set deterministic SOURCE_DATE_EPOCH from HEAD commit
@@ -1215,5 +1215,5 @@ jobs:
       # entry proposes the bumps). `--config auto` still fetches the
       # registry's current rule set at scan time: new rules can find new
       # issues in an unchanged tree, which is the point of the job.
-      - run: pip install -r .github/semgrep/requirements.txt
+      - run: pip install --require-hashes -r .github/semgrep/requirements.txt
       - run: semgrep scan --config auto --error --exclude=dist --exclude=coverage --exclude=node_modules

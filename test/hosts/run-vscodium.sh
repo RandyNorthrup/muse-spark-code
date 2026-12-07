@@ -9,13 +9,23 @@ set -eu
 release="$1"
 work="$2"
 here="$(cd "$(dirname "$0")" && pwd)"
-if [ "$release" = latest ]; then
-  release="$(curl -fsSL https://raw.githubusercontent.com/VSCodium/versions/master/stable/linux/x64/latest.json \
-    | node -e 'let s="";process.stdin.on("data",(c)=>{s+=c}).on("end",()=>{process.stdout.write(JSON.parse(s).name)})')"
-fi
 mkdir -p "$work/vscodium"
+expected_sha=""
+if [ "$release" = latest ]; then
+  curl -fsSL -o "$work/latest.json" \
+    https://raw.githubusercontent.com/VSCodium/versions/master/stable/linux/x64/latest.json
+  release="$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).name)' "$work/latest.json")"
+  expected_sha="$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).sha256hash ?? "")' "$work/latest.json")"
+fi
+archive="VSCodium-linux-x64-$release.tar.gz"
 curl -fsSL -o "$work/vscodium.tar.gz" \
-  "https://github.com/VSCodium/vscodium/releases/download/$release/VSCodium-linux-x64-$release.tar.gz"
+  "https://github.com/VSCodium/vscodium/releases/download/$release/$archive"
+if [ -z "$expected_sha" ]; then
+  curl -fsSL -o "$work/vscodium.tar.gz.sha256" \
+    "https://github.com/VSCodium/vscodium/releases/download/$release/$archive.sha256"
+  expected_sha="$(awk '{print $1; exit}' "$work/vscodium.tar.gz.sha256")"
+fi
+printf '%s  %s\n' "$expected_sha" "$work/vscodium.tar.gz" | sha256sum -c -
 tar -xzf "$work/vscodium.tar.gz" -C "$work/vscodium"
 echo "VSCodium $release"
 cd "$here/../.."

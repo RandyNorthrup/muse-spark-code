@@ -282,6 +282,7 @@ temp/planfix0190/d2-summary.txt Full record:
 | `ink` / `ink-testing-library`                                                                        | 6.3.1 / 4.0.0                     |
 | `sigstore`                                                                                           | 5.0.0                             |
 | `@resvg/resvg-js`                                                                                    | 2.6.2                             |
+| `fast-check` (dev-only property-based fuzz testing, MIT, zero peer deps, `pure-rand` only)           | 4.11.0                            |
 
 **`typescript`** — Registry latest is 7.0.2, but `typescript-eslint@8.70.1` declares `peerDependencies.typescript: ">=4.8.4 <6.1.0"`. TS 7 installs cleanly and silently disables every type-aware lint rule. 6.0.3 is the highest release inside the supported range.
 

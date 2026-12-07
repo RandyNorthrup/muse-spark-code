@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { gzipSync } from 'node:zlib'
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   hasDebugFlag,
@@ -21,6 +22,14 @@ import {
   CRYPTO_ASSETS,
 } from '../../scripts/lib/cryptoInventory.mjs'
 import { mergeLcovTexts } from '../../scripts/lib/lcovMerge.mjs'
+
+function renderLcovSample(prefix, hits) {
+  return [
+    `SF:${prefix}src/core/sample.ts`,
+    ...hits.map((count, index) => `DA:${String(index + 1)},${String(count)}`),
+    'end_of_record',
+  ].join('\n')
+}
 
 function makeTarEntry(name, body, mode, mtime, uid) {
   const payload = Buffer.from(body, 'utf8')
@@ -150,6 +159,37 @@ describe('M129 D reproducible tar normalization and LCOV merge', () => {
     expect(merged.branchesHit).toBe(2)
     expect(merged.branchesFound).toBe(2)
     expect(merged.branchPct).toBe(100)
+  })
+
+  it('normalizes Linux, macOS, and Windows checkout roots onto a single relative src/ key', () => {
+    const merged = mergeLcovTexts([
+      'SF:/home/runner/work/muse-spark-code/muse-spark-code/src/core/a.ts\nDA:1,1\nDA:2,0\nend_of_record\n',
+      'SF:D:\\a\\muse-spark-code\\muse-spark-code\\src\\core\\a.ts\nDA:1,0\nDA:2,3\nend_of_record\n',
+      'SF:/Users/runner/work/muse-spark-code/muse-spark-code/src/core/a.ts\nDA:1,0\nDA:2,0\nend_of_record\n',
+    ])
+    expect(merged.files).toBe(1)
+    expect(merged.linesFound).toBe(2)
+    expect(merged.linesHit).toBe(2)
+    expect(merged.linePct).toBe(100)
+  })
+
+  it('merges LCOV reports commutatively, idempotently, and monotonically across OS roots', () => {
+    const lineHits = fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 1, maxLength: 12 })
+    fc.assert(
+      fc.property(lineHits, lineHits, (hitsA, hitsB) => {
+        const linux = renderLcovSample('/home/runner/work/repo/repo/', hitsA)
+        const windows = renderLcovSample('D:\\a\\repo\\repo\\', hitsB)
+        const ab = mergeLcovTexts([linux, windows])
+        const ba = mergeLcovTexts([windows, linux])
+        const aa = mergeLcovTexts([linux, linux])
+        const onlyA = mergeLcovTexts([linux])
+        expect(ab.files).toBe(1)
+        expect(ab).toEqual(ba)
+        expect(aa).toEqual(onlyA)
+        expect(ab.linesHit).toBeGreaterThanOrEqual(onlyA.linesHit)
+      }),
+      { numRuns: 100 },
+    )
   })
 })
 

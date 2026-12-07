@@ -31,6 +31,15 @@ export function collectLcovFiles(inputs) {
   return files
 }
 
+function normalizeSourceFile(rawPath) {
+  const slashed = rawPath.replaceAll('\\', '/')
+  // Strip runner checkout prefixes (Linux/macOS/Windows) so cross-OS shards merge onto one key.
+  const srcIndex = slashed.indexOf('/src/')
+  return srcIndex !== -1 && (slashed.startsWith('/') || /^[A-Za-z]:\//.test(slashed))
+    ? slashed.slice(srcIndex + 1)
+    : slashed
+}
+
 /** Merge LCOV texts by normalized source file path, taking the max hit count per line/branch. */
 export function mergeLcovTexts(texts) {
   const records = new Map()
@@ -47,7 +56,7 @@ export function mergeLcovTexts(texts) {
     for (const rawLine of text.split(/\r?\n/)) {
       const line = rawLine.trim()
       if (line.startsWith('SF:')) {
-        current = ensure(line.slice(3).replaceAll('\\', '/'))
+        current = ensure(normalizeSourceFile(line.slice(3)))
       } else if (line === 'end_of_record') {
         current = undefined
       } else if (current !== undefined && line.startsWith('DA:')) {
