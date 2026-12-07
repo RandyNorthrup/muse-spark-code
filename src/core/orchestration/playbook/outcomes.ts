@@ -7,6 +7,7 @@ import {
   realpathSync,
   writeFileSync,
   rmSync,
+  type Stats,
 } from 'node:fs'
 import path from 'node:path'
 import {
@@ -171,6 +172,22 @@ export class PlaybookOutcomes {
     return this.run(this.effect('git', cwd, args)).trimEnd()
   }
 
+  private readHookLocation(): {
+    readonly hookDir: string
+    readonly hooksPath: string
+    readonly root: string
+  } {
+    const hookDir = this.git(['rev-parse', '--path-format=absolute', '--git-path', 'hooks'])
+    const hooksPath = this.run(
+      this.effect('git', this.workspace, ['config', '--get', '--show-origin', 'core.hooksPath']),
+      true,
+    ).trimEnd()
+    // Wrapper directories named '_' share their containing hook set. Keep
+    // that byte boundary without interpreting any wrapper/body/startup code.
+    const root = hookDir.replaceAll('\\', '/').endsWith('/_') ? path.dirname(hookDir) : hookDir
+    return { hookDir, hooksPath, root }
+  }
+
   /** The checked-out branch, when there is one, and its commit: what a dispatch brief records. */
   head(): { readonly ref: string | undefined; readonly commit: string } {
     const ref = this.run(
@@ -259,59 +276,64 @@ export class PlaybookOutcomes {
   /** G17: the shared-config facts the hook digest covers, for drift reports.
   The effective hooks-path source line plus the sorted hook file list. */
   configSnapshot(): PlaybookConfigSnapshot {
-    const hookDir = this.git(['rev-parse', '--path-format=absolute', '--git-path', 'hooks'])
-    const hooksPath = this.run(
-      this.effect('git', this.workspace, ['config', '--get', '--show-origin', 'core.hooksPath']),
-      true,
-    ).trimEnd()
+    const { hookDir, hooksPath, root } = this.readHookLocation()
     const files: string[] = []
-    const visit = (entry: string): void => {
-      if (!existsSync(entry)) return
-      const stat = lstatSync(entry)
-      if (stat.isSymbolicLink()) return
-      if (stat.isDirectory()) {
-        const children = readdirSync(entry).toSorted((a, b) => a.localeCompare(b))
-        for (const child of children) visit(path.join(entry, child))
-      } else files.push(path.relative(hookDir, entry).replaceAll('\\', '/'))
-    }
-    visit(hookDir.replaceAll('\\', '/').endsWith('/_') ? path.dirname(hookDir) : hookDir)
+    walkHookTree(
+      root,
+      (entry, stat) => {
+        if (!stat.isDirectory()) files.push(path.relative(hookDir, entry).replaceAll('\\', '/'))
+      },
+      false,
+    )
     return playbookConfigSnapshotSchema.parse({
       hooksPath,
       files: files.toSorted((a, b) => a.localeCompare(b)),
     })
   }
 
-  /** Bind receipts to the exact configured hook bytes and exact push range.
-  Symlinks cannot silently replace the configured hook set. */
-  digest(range?: PlaybookPushRange): string {
-    const hookDir = this.git(['rev-parse', '--path-format=absolute', '--git-path', 'hooks'])
-    const config = this.run(
-      this.effect('git', this.workspace, ['config', '--get', '--show-origin', 'core.hooksPath']),
-      true,
-    ).trimEnd()
+  /** Bind receipts to the exact configured hook bytes and exact push range,
+  returning both the digest and matching G17 config snapshot from one git read
+  and directory walk so beginWork avoids duplicate git subprocesses and any gap
+  between digest and config. Symlinks cannot silently replace the hook set. */
+  digestAndConfig(range?: PlaybookPushRange): {
+    readonly hookDigest: string
+    readonly config: PlaybookConfigSnapshot
+  } {
+    const { hookDir, hooksPath, root } = this.readHookLocation()
     this.hookFolder = hookDir
     this.hasConfiguredHooks =
-      config.length > 0 ||
+      hooksPath.length > 0 ||
       (existsSync(hookDir) && readdirSync(hookDir).some((name) => !name.endsWith('.sample')))
     // Earlier receipts can attest to a skipped Husky body. An epoch change
     // rejects those receipts and their frozen work digest without erasing history.
     const hash = createHash('sha256')
       .update('playbook/source-hooks/v3')
-      .update(config.replaceAll('\\', '/'))
-    const visit = (entry: string): void => {
-      if (!existsSync(entry)) return
-      const stat = lstatSync(entry)
-      if (stat.isSymbolicLink()) throw new Error(UI_TEXT.playbookUnavailable)
-      hash.update(path.relative(hookDir, entry).replaceAll('\\', '/')).update(String(stat.mode))
-      if (stat.isDirectory()) {
-        const children = readdirSync(entry).toSorted((a, b) => a.localeCompare(b))
-        for (const child of children) visit(path.join(entry, child))
-      } else hash.update(readFileSync(entry))
+      .update(hooksPath.replaceAll('\\', '/'))
+    const files: string[] = []
+    walkHookTree(
+      root,
+      (entry, stat) => {
+        const relative = path.relative(hookDir, entry).replaceAll('\\', '/')
+        hash.update(relative).update(String(stat.mode))
+        if (stat.isDirectory()) return
+        files.push(relative)
+        hash.update(readFileSync(entry))
+      },
+      true,
+    )
+    return {
+      hookDigest: hookVerificationDigest(hash.digest('hex'), range),
+      config: playbookConfigSnapshotSchema.parse({
+        hooksPath,
+        files: files.toSorted((a, b) => a.localeCompare(b)),
+      }),
     }
-    // Wrapper directories named '_' share their containing hook set. Keep
-    // that byte boundary without interpreting any wrapper/body/startup code.
-    visit(hookDir.replaceAll('\\', '/').endsWith('/_') ? path.dirname(hookDir) : hookDir)
-    return hookVerificationDigest(hash.digest('hex'), range)
+  }
+
+  /** Bind receipts to the exact configured hook bytes and exact push range.
+  Symlinks cannot silently replace the configured hook set. */
+  digest(range?: PlaybookPushRange): string {
+    return this.digestAndConfig(range).hookDigest
   }
 
   verify(
@@ -444,4 +466,24 @@ export class PlaybookOutcomes {
       output: redactSecrets(output),
     }
   }
+}
+
+function walkHookTree(
+  root: string,
+  onEntry: (entry: string, stat: Stats) => void,
+  shouldRejectSymlinks: boolean,
+): void {
+  const visit = (entry: string): void => {
+    if (!existsSync(entry)) return
+    const stat = lstatSync(entry)
+    if (stat.isSymbolicLink()) {
+      if (shouldRejectSymlinks) throw new Error(UI_TEXT.playbookUnavailable)
+      return
+    }
+    onEntry(entry, stat)
+    if (!stat.isDirectory()) return
+    const children = readdirSync(entry).toSorted((a, b) => a.localeCompare(b))
+    for (const child of children) visit(path.join(entry, child))
+  }
+  visit(root)
 }
