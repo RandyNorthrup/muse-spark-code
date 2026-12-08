@@ -481,7 +481,7 @@ declare module '*/action/lib/inputs.mjs' {
 }
 
 declare module '*/action/lib/result.mjs' {
-  export function exitCodeFor(status: string, signal: string | null): number
+  export function exitCodeFor(status: string, signal: string | null, errorKind?: string): number
   export function microUsd(value: unknown): bigint | undefined
   export function isExecStatus(value: unknown): boolean
   export function isExecResult(value: unknown): boolean

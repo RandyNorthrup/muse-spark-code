@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { exitCodeFor, isExecResult } from '../../action/lib/result.mjs'
 import {
   buildExecArgs,
   checkNoLeak,
@@ -22,6 +23,7 @@ import {
   RealUseInputError,
   resolveStepsFile,
   stepBudgetUsd,
+  stepDiagnostics,
   verdictForStep,
 } from '../../scripts/lib/real-use.mjs'
 
@@ -497,5 +499,81 @@ describe('keyless check as a child process', () => {
     })
     expect(outcome.status).toBe(1)
     expect(outcome.stderr).toContain('one-word')
+  })
+})
+
+describe('exec result v2 parity and diagnostics', () => {
+  // Exact JSON line emitted on 2026-12-08 by `node dist/acp.js exec --key-stdin
+  // --backend modelApi --cwd <tmp> --permission-mode plan --output json
+  // --ephemeral --max-budget-usd 1 --max-requests 6 --timeout 30
+  // --model muse-spark-1.3-contributor --allow-contributor-models
+  // --prompt-file <tmp>/p.txt` (unauthenticated key shape, exit 3, 0 requests).
+  const capturedEphemeralResult = {
+    v: 2,
+    status: 'backend_unavailable',
+    exitCode: 3,
+    signal: null,
+    stopReason: null,
+    terminal: null,
+    incompleteReason: null,
+    backend: 'modelApi',
+    mode: 'plan',
+    model: null,
+    sessionId: null,
+    ephemeral: true,
+    usageHistory: 'omitted_ephemeral',
+    finalMessage: 'message withheld: the response did not complete',
+    finalMessageComplete: false,
+    filesChanged: [],
+    denials: [],
+    questionsDeclined: 0,
+    inputs: [],
+    usage: {
+      requests: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      costUsd: {
+        settled: '0',
+        uncertain: '0',
+        reserved: '0',
+        total: '0',
+        isUpperBound: false,
+      },
+      paid: {
+        imageAttempts: 0,
+        imagesReturned: 0,
+        imagesRefunded: 0,
+        imagesUncertain: 0,
+        transcriptionAttempts: 0,
+        transcriptionsReturned: 0,
+        transcriptionsRefunded: 0,
+        transcriptionsUncertain: 0,
+        transcribedSeconds: 0,
+        settledUsd: '0',
+        uncertainUsd: '0',
+      },
+    },
+    ledger: { capUsd: '1', breach: false, refusal: null, lastResponse: null },
+    limits: { budgetUsd: '1', maxRequests: 6, timeoutSeconds: 30 },
+    durationMs: 697,
+    error: {
+      kind: 'backend_unavailable',
+      message: 'That did not work (the Muse Spark log has the details)',
+    },
+  }
+
+  it('accepts the real ephemeral exec result with usageHistory and finalMessageComplete', () => {
+    expect(isExecResult(capturedEphemeralResult)).toBe(true)
+    expect(isExecResult({ ...capturedEphemeralResult, unexpected: true })).toBe(false)
+    expect(isExecResult({ ...capturedEphemeralResult, usageHistory: 'other' })).toBe(false)
+    expect(exitCodeFor('unpriced', null)).toBe(4)
+    expect(exitCodeFor('failed', null, 'output_schema_mismatch')).toBe(10)
+  })
+
+  it('formats bounded non-secret diagnostic tokens without echoing error prose', () => {
+    expect(stepDiagnostics(capturedEphemeralResult)).toBe('error=backend_unavailable')
+    expect(stepDiagnostics(capturedEphemeralResult)).not.toContain('Muse Spark log')
   })
 })
