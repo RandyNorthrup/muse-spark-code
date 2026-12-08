@@ -1,4 +1,4 @@
-# Hash-pinned twine==6.2.0 closure for .github/workflows/publish-thonny.yml (ubuntu-latest Python 3.14).
+# Hash-pinned twine==7.0.0 closure for .github/workflows/publish-thonny.yml (ubuntu-latest Python 3.14).
 
 certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
@@ -453,7 +453,7 @@ rich==15.0.0 \
 secretstorage==3.5.0 \
     --hash=sha256:0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137 \
     --hash=sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be
-twine==6.2.0 \
+twine==7.0.0 \
     --hash=sha256:418ebf08ccda9a8caaebe414433b0ba5e25eb5e4a927667122fbe8f829f985d8 \
     --hash=sha256:e5ed0d2fd70c9959770dce51c8f39c8945c574e18173a7b81802dab51b4b75cf
 urllib3==2.8.0 \
