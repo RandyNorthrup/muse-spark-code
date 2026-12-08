@@ -37406,10 +37406,14 @@ value read; older global PATs `Revoked`). PR `#300` first commit `92332cee96` pa
 `48/48` cross-OS unit shards, `Hosts`, all static gates, `integration`, `semgrep`,
 `gitleaks`, `Desktop`, `Faults`, `Native sanitizers`, `CodeQL` `6/6`, and `compile native
 helpers (linux arm64)` with `0` Codex review threads; `compile native helpers (linux x64)`
-(`147568588187`) was canceled at `10m15s` after repeated 30 s `apt-get` HTTP stalls on
-`us-east-1.ec2.archive.ubuntu.com` (timeout untouched; answered with a fresh commit per
-`AGENTS.md` rule 2). Ready to merge and tag `v0.19.1` immediately after push workflows go
-green (`rule2-gate.mjs`).
+(`147568588187`) and `cfad0cb88c` (`147594759056`, also `48/48` shards + `Hosts` green)
+were canceled at `10m15s` after repeated 30 s `apt-get` HTTP stalls on
+`us-east-1`/`us-west-2.ec2.archive.ubuntu.com` (`62.1 kB/s` vs `ports.ubuntu.com` `4.7 MB/s`
+and `azure.archive.ubuntu.com` `<1 s`). Rewrote `*.ec2.archive.ubuntu.com` in
+`linux-native-build` (`.github/workflows/build.yml`) to `https://archive.ubuntu.com/ubuntu`
+with `ForceIPv4=true`, `Pipeline-Depth=0`, `Languages=none`, and `--no-install-recommends`
+(leaving `timeout-minutes: 10` untouched per `AGENTS.md` rule 2). Ready to merge and tag
+`v0.19.1` immediately after push workflows go green (`rule2-gate.mjs`).
 
 **0.19.0 released (2026-10-21, tag `v0.19.0` on main's release merge `4e09cab6ea`, PR #257, release run 39720213044).**
 PR #257 (`release/0.19.2`, head `915f409fe4`) merged after first-attempt
