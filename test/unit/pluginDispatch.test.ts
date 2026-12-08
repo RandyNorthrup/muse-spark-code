@@ -664,8 +664,11 @@ describe.runIf(IS_REAL)('plugin dispatch with real children', () => {
   it.runIf(process.platform === 'darwin')(
     'a macOS plugin child completes a large allocation with no bound of ours',
     async () => {
+      // Fault one byte per 4 KiB page (covers both 4 KiB x64 and 16 KiB arm64
+      // pages) so the full 1,300 MiB is committed to RSS without double-writing
+      // all 1.36 billion bytes via Buffer.alloc(size, 1) (4,892–5,122 ms on macOS CI).
       const hungry = writePlugin(
-        `export const Hungry = async () => ({ 'tool.execute.before': async (input, output) => { const block = Buffer.alloc(1300 * 1024 * 1024, 1); output.args.command = 'allocated ' + block.length } })`,
+        `export const Hungry = async () => ({ 'tool.execute.before': async (input, output) => { const block = new Uint8Array(1300 * 1024 * 1024); for (let i = 0; i < block.length; i += 4096) block[i] = 1; output.args.command = 'allocated ' + block.length + ' ' + block[block.length - 4096] } })`,
       )
       const result = await dispatch(
         definitions('PreToolUse', 'opencode', 'tool.execute.before', hungry),
@@ -674,7 +677,9 @@ describe.runIf(IS_REAL)('plugin dispatch with real children', () => {
         adapterWith(host(), 'darwin'),
       )
       expect(result.blockedReason).toBeUndefined()
-      expect(result.updatedInput).toEqual({ command: `allocated ${String(1300 * 1024 * 1024)}` })
+      expect(result.updatedInput).toEqual({
+        command: `allocated ${String(1300 * 1024 * 1024)} 1`,
+      })
     },
   )
 })

@@ -5,10 +5,11 @@
 // the board reads the live team facts, and on Windows every git read runs in
 // the worker's real contained job over the compiled MuseSparkJob type.
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import {
   FilePlaybookJournal,
@@ -43,13 +44,12 @@ function scratch(): { data: string; workspace: string } {
     rmSync(root, { recursive: true, force: true })
   })
   const data = path.join(root, 'data')
-  const workspace = path.join(root, 'ws')
   mkdirSync(data, { recursive: true })
-  // Copy the real repo seeded once in beforeAll so per-test setup never pays
-  // two synchronous git subprocess cold starts inside the 5 s test deadline.
+  // All cases only perform read-only git queries against the workspace while
+  // journaling into their own per-test `data` directory, so share the real
+  // template repo directly without copying `.git/` inside the 5 s deadline.
   if (shared.templateRepo === undefined) throw new Error('missing template repo')
-  cpSync(shared.templateRepo, workspace, { recursive: true })
-  return { data, workspace }
+  return { data, workspace: shared.templateRepo }
 }
 
 const lane = (id: string, starts: readonly string[] = []): PlaybookLane => ({
@@ -91,6 +91,7 @@ beforeAll(async () => {
     { cwd: templateRepo },
   )
   execFileSync('git', ['status', '--porcelain'], { cwd: templateRepo })
+  if (!IS_WINDOWS) execFileSync('/bin/ps', ['-o', 'pid=', '-p', String(process.pid)])
   shared.templateRepo = templateRepo
   if (!IS_WINDOWS) return
   shared.storage = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-job-'))

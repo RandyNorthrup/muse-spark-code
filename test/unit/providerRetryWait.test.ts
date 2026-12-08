@@ -10,7 +10,7 @@
 // transport's dependency but `request` never runs, so it is never called.
 
 import { describe, expect, it } from 'vitest'
-import { realRecordingPacer } from './helpers/realPacer'
+import { assertSleptPause, realRecordingPacer } from './helpers/realPacer'
 import {
   providerRetryReason,
   providerWaitMs,
@@ -160,16 +160,6 @@ describe('a provider-named 429 wait', () => {
     expect(order).toEqual(['foreground'])
     await backgrounded
     expect(order).toEqual(['foreground', 'background'])
-    // Real timers (libuv uv_now vs Date.now) can wake 1 ms early and sleep the
-    // exact remainder (e.g. [250, 1], CI run 47618661935): require the first
-    // sleep alone to carry the derived wait (<= 250 ms, no polling) and every
-    // follow-up sleep to stay within the previous timer's early-wake shortfall.
-    expect(waits.length).toBeGreaterThanOrEqual(1)
-    expect(waits.every((ms) => ms > 0)).toBe(true)
-    expect(waits[0] ?? 0).toBeGreaterThan(200)
-    expect(waits[0] ?? 0).toBeLessThanOrEqual(250)
-    for (let index = 1; index < waits.length; index += 1) {
-      expect(waits[index] ?? 0).toBeLessThanOrEqual(earlyShortfalls[index - 1] ?? 0)
-    }
+    assertSleptPause(waits, earlyShortfalls, 200, 250)
   })
 })

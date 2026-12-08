@@ -1016,6 +1016,8 @@ export class OrchestratorPlaybook implements PlaybookPolicy {
     const outcomes = new PlaybookOutcomes(this.options.workspaceFolder, this.options.hookAdmission)
     outcomes.reachable(refs)
     const id = randomUUID()
+    const baseline = outcomes.snapshot()
+    const { hookDigest, config } = outcomes.digestAndConfig()
     this.publish([
       {
         kind: 'work',
@@ -1023,9 +1025,9 @@ export class OrchestratorPlaybook implements PlaybookPolicy {
           id,
           moduleId: module.id,
           refs: [...refs],
-          baseline: outcomes.snapshot(),
-          hookDigest: outcomes.digest(),
-          config: outcomes.configSnapshot(),
+          baseline,
+          hookDigest,
+          config,
           at: this.options.now(),
         },
       },

@@ -297,19 +297,21 @@ export async function checkReadmeBadges(documents, version, options = {}) {
 
 async function main() {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version
-  const documents = [
-    { name: 'README.md', markdown: readFileSync('README.md', 'utf8') },
-    ...[
-      ['docs/marketplace-readme.md', ['Marketplace', 'Open VSX']],
-      ['docs/npm-readme.md', ['npm', 'GitHub release']],
-    ].map(([name, labels]) => ({
-      name,
-      labels,
-      markdown: renderPackageReadme(readFileSync(name, 'utf8'), version),
-    })),
-  ]
   const args = process.argv.slice(2)
-  if (args.length > 0) {
+  let documents
+  if (args.length === 0) {
+    documents = [
+      { name: 'README.md', markdown: readFileSync('README.md', 'utf8') },
+      ...[
+        ['docs/marketplace-readme.md', ['Marketplace', 'Open VSX']],
+        ['docs/npm-readme.md', ['npm', 'GitHub release']],
+      ].map(([name, labels]) => ({
+        name,
+        labels,
+        markdown: renderPackageReadme(readFileSync(name, 'utf8'), version),
+      })),
+    ]
+  } else {
     const [kind, stage] = args
     if (args.length !== 2 || !['--packaged-vsix', '--packaged-acp'].includes(kind)) {
       throw new Error('Expected --packaged-vsix <stage> or --packaged-acp <stage>')
@@ -318,11 +320,16 @@ async function main() {
       readFileSync(path.join(stage, 'package.json'), 'utf8'),
     ).version
     if (packagedVersion !== version) throw new Error('Staged manifest version mismatch')
-    documents.push({
-      name: path.join(stage, 'README.md'),
-      markdown: readFileSync(path.join(stage, 'README.md'), 'utf8'),
-      labels: kind === '--packaged-vsix' ? ['Marketplace', 'Open VSX'] : ['npm', 'GitHub release'],
-    })
+    // Packaged runs check only the staged README the archive actually ships;
+    // `npm run check:badges` (no flags) verifies repo README.md and templates.
+    documents = [
+      {
+        name: path.join(stage, 'README.md'),
+        markdown: readFileSync(path.join(stage, 'README.md'), 'utf8'),
+        labels:
+          kind === '--packaged-vsix' ? ['Marketplace', 'Open VSX'] : ['npm', 'GitHub release'],
+      },
+    ]
   }
   console.log(
     await checkReadmeBadges(documents, version, {

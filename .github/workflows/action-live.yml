@@ -63,7 +63,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run package:acp
+      - run: |
+          set -euo pipefail
+          node scripts/build.mjs --production
+          node scripts/exec-schema.mjs --check
+          node scripts/package-acp.mjs --target linux-x64
         env:
           # The packaged-README badge check lists public main (GitHub API).
           GITHUB_TOKEN: ${{ github.token }}

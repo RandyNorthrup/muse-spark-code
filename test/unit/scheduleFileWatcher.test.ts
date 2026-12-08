@@ -30,6 +30,36 @@ function isNotification(value: unknown): value is Notification {
 // Events arrive in any order and a folder's own creation arrives too, so a
 // test waits for the paths it needs, never for a count of events.
 const WAIT_ATTEMPTS = 60
+const POLL_MS = 50
+const READY_PROBE = 'watch-ready.tmp'
+
+// macOS FSEvents registers kFSEventStreamEventIdSinceNow asynchronously on
+// libuv's background thread, so writes made immediately after `fs.watch`
+// returns can precede stream attachment and produce zero events. Touch a probe
+// file until the real kernel watcher delivers it, then clear before assertions.
+async function waitUntilWatching(
+  folder: string,
+  hasProbe: () => boolean,
+  clear: () => void,
+): Promise<void> {
+  const probe = path.join(folder, READY_PROBE)
+  for (let attempt = 0; attempt < WAIT_ATTEMPTS && !hasProbe(); attempt += 1) {
+    await writeFile(probe, String(attempt))
+    await delay(POLL_MS)
+  }
+  expect(hasProbe()).toBe(true)
+  clear()
+}
+
+function waitForNotificationsReady(folder: string, collected: Notification[]): Promise<void> {
+  return waitUntilWatching(
+    folder,
+    () => collected.some((item) => item.relativePath === READY_PROBE),
+    () => {
+      collected.length = 0
+    },
+  )
+}
 
 async function collectUntil(
   collected: Notification[],
@@ -37,7 +67,7 @@ async function collectUntil(
 ): Promise<Notification[]> {
   const hasAll = () => wanted.every((file) => collected.some((item) => item.relativePath === file))
   for (let attempt = 0; attempt < WAIT_ATTEMPTS && !hasAll(); attempt += 1) {
-    await delay(50)
+    await delay(POLL_MS)
   }
   return collected.splice(0)
 }
@@ -64,6 +94,7 @@ describe('workspace file watcher', () => {
       expect(watcher.capability()).toEqual({ available: true })
       const { collected, subscription } = watchAll(watcher)
       try {
+        await waitForNotificationsReady(folder, collected)
         await writeFile(path.join(folder, 'note.md'), 'hello')
         await mkdir(path.join(folder, 'docs'), { recursive: true })
         await writeFile(path.join(folder, 'docs', 'plan.md'), 'nested')
@@ -112,6 +143,13 @@ describe('workspace file watcher', () => {
         events.push(event)
       })
       try {
+        await waitUntilWatching(
+          folder,
+          () => events.some((event) => event.fields['path'] === READY_PROBE),
+          () => {
+            events.length = 0
+          },
+        )
         await writeFile(path.join(folder, 'root.txt'), 'root')
         await mkdir(path.join(folder, 'sub'), { recursive: true })
         await writeFile(path.join(folder, 'sub', 'nested.txt'), 'nested')
@@ -149,6 +187,7 @@ describe('workspace file watcher', () => {
       })
       const { collected, subscription } = watchAll(watcher)
       try {
+        await waitForNotificationsReady(folder, collected)
         await unlink(path.join(folder, 'gone.txt'))
         const seen = await collectUntil(collected, ['gone.txt'])
         expect(seen.map((item) => item.relativePath)).toContain('gone.txt')
