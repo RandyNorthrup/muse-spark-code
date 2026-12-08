@@ -607,12 +607,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: report node image outcome and require publication
-        env:
-          NODE_IMAGE_RESULT: ${{ needs.node-image.result }}
-        run: |
-          printf 'Node image: %s\n' "$NODE_IMAGE_RESULT" >> "$GITHUB_STEP_SUMMARY"
-          test "$NODE_IMAGE_RESULT" = success
       - name: report all channels and fail any incomplete job
         id: report
         env:
@@ -654,11 +648,23 @@ jobs:
             echo '::warning::M80 v0 update failed; admin move required. Published channel outcomes remain above.'
             printf '\nM80 Action major tag (`v0`): **admin move required** after the failed update for `%s`. Confirm its current target, then follow `docs/RELEASING.md`; channel outcomes above are unchanged.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: report node image outcome and require publication
+        if: ${{ !cancelled() }}
+        env:
+          NODE_IMAGE_RESULT: ${{ needs.node-image.result }}
+        run: |
+          printf 'Node image: %s\n' "$NODE_IMAGE_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          test "$NODE_IMAGE_RESULT" = success
 
   refresh-badges:
     name: refresh README badges
-    needs: summary
-    if: ${{ !cancelled() && needs.summary.result == 'success' && needs.summary.outputs.all-published == 'true' }}
+    needs: [release, publish, openvsx, npm, summary]
+    if: >-
+      ${{ !cancelled() &&
+      needs.release.result == 'success' && needs.release.outputs.outcome == 'published' &&
+      needs.publish.result == 'success' && needs.publish.outputs.outcome == 'published' &&
+      needs.openvsx.result == 'success' && needs.openvsx.outputs.outcome == 'published' &&
+      needs.npm.result == 'success' && needs.npm.outputs.outcome == 'published' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true

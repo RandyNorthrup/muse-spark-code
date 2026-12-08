@@ -382,7 +382,21 @@ with `GITHUB_TOKEN` is allowed. History: `v0` sat stuck at 0.12.1 from
 0.14.4 through 0.16.0 because the old ruleset refused the workflow's update
 (the owner's 0.12.1 observation, Release run `37225339230`, found HTTP 422);
 it has since been fast-forwarded to the 0.16.0 commit `4da4ef666`, and the
-normal path is the workflow moving it on each fully published release.
+normal path is the workflow moving it on each fully published release. On
+2026-12-08, after `v0.19.1` (`35f910e9da`, release run `48126503906`) published
+all four core channels, `v0` was found stuck on the pre-rewrite `0.18.0` commit
+`013e55102e` (same tree `56c1b7fa74` as `main` ancestor `3c8f660142`, left
+diverged by the 2026-11-19 history rewrite). With explicit owner direction to
+remain on `0.x.x` and re-anchor `v0`, ruleset `24701357` had only
+`non_fast_forward` temporarily removed (`deletion` stayed active throughout),
+`refs/tags/v0` was updated to `35f910e9da34457033e2444a1d3077bac67d8421`, and
+`non_fast_forward` was immediately restored (`2026-12-08T19:36:33Z`,
+`bypass_actors: []`). In `release.yml`, the `summary` job also now writes the
+four-channel table and advances `v0` (and `refresh-badges` gates directly on
+those four published channels) before the final M110 node-image check enforces
+`NODE_IMAGE_RESULT = success`, so a paused or failing node image never masks
+the channel table or skips a clean `v0` fast-forward while still failing the
+summary job loudly.
 
 A failed `v0` move is loud, never silent: the summary job keeps its channel
 results, adds a `**admin move required**` row naming the failed update, and

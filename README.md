@@ -38,7 +38,7 @@ key to the CLI.
 The [roadmap](ROADMAP.md) shows what is in the next release, what is being
 built, what is planned and what each release shipped.
 
-**Contents:** [What's new](#whats-new-in-0190) · [Roadmap](ROADMAP.md) ·
+**Contents:** [What's new](#whats-new-in-0191) · [Roadmap](ROADMAP.md) ·
 [Governance](GOVERNANCE.md) ·
 [Highlights](#highlights) · [Screenshots](#screenshots) ·
 [Get started](#get-started) · [Backends](#backends) · [Subscriptions](#subscriptions) ·
@@ -60,7 +60,40 @@ Candidate schedule budgets and consent, and rental cost evidence, use exact deci
 reports write money version 2; historical numeric reports retain their original
 hash verification and migrate when read.
 
-## What's new in 0.19.0
+## What's new in 0.19.1
+
+- **An MCP server cannot quietly change its tools.** The first listing pins
+  each tool's description and schema; later changes or added tools stay held
+  until you inspect the full text (hidden characters spelled out) and accept
+  them in MCP Servers, ending any "always allow in this session" grant, while
+  unpinned read-only claims ask in Auto and are refused in Plan and secret form
+  fields stay masked.
+- **Claude Agent never bills a Claude plan.** Claude's preset is named Claude
+  Agent and runs only on your Anthropic API key or Console account
+  (`--hide-claude-auth`, `@agentclientprotocol/claude-agent-acp` `0.115.0`);
+  plan tokens (`CLAUDE_CODE_OAUTH_TOKEN` and kin) are never forwarded to agents
+  or child commands.
+- **Hardened security posture and OpenSSF Best Practices Passing.** Registered
+  [OpenSSF Best Practices project `17538`](https://www.bestpractices.dev/en/projects/17538),
+  cleared all CodeQL, Dependabot, secret-scanning, `npm audit`, Rust, and
+  Python OSV advisories, hash-pinned Python CI toolchains, added repeatable
+  packaging, CycloneDX 1.6 CBOM generation (`cryptography.cdx.json`),
+  ASan/UBSan checks, `fast-check` property-based fuzzing, and post-quantum
+  TLS 1.3 hybrid `X25519MLKEM768` preference.
+- **Exact headless Meta accounting restored and verified live.** Removed a
+  stale `externalResponseAccounting: true` bypass in `execFetch`/`runExec` on
+  headless Meta `POST /v1/responses`, guarded `--team` default-model
+  accounting, synced `action/lib/result.mjs` with `execResultSchema` v2, and
+  fixed `BigInt` budget clamping in the live real-use launcher.
+- **Standard retries, windowed big files, and paged tool results.** Only
+  transient errors retry with exponential backoff, jitter, full `retry-after`
+  waits, and visible progress with Stop; `read_file` and `edit_file` support
+  `byteOffset`/`byteLength` windows; and `search`, `list_files`, diagnostics,
+  and web fetches page by offset.
+
+The full list is in the [CHANGELOG](CHANGELOG.md#0191---2026-12-08).
+
+### Earlier in 0.19.0
 
 - **Provider refusals read as the provider's refusal.** A wrong key reads as
   a rejected key and an unknown model as no such model; a quota or spend-cap
@@ -382,7 +415,7 @@ Muse Code's subscription and its existing explicit key-paid opt-ins are unchange
    [GitHub Release](https://github.com/RandyNorthrup/muse-spark-code/releases):
 
    ```bash
-   code --install-extension muse-spark-code-linux-x64-0.19.0.vsix
+   code --install-extension muse-spark-code-linux-x64-0.19.1.vsix
    ```
 
    Each release ships one `.vsix` per platform
