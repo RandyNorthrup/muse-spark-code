@@ -312,6 +312,33 @@ export function keepFinalMessage(message) {
     : { text: message.slice(0, FINAL_MESSAGE_KEEP_CHARS), truncated: true }
 }
 
+const SAFE_DIAGNOSTIC_TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/
+const safeToken = (value) =>
+  typeof value === 'string' && SAFE_DIAGNOSTIC_TOKEN.test(value) ? value : 'other'
+
+/** Bounded, non-secret enum/numeric wire facts from a validated exec result for step summaries. */
+export function stepDiagnostics(result) {
+  if (!isExecResult(result)) return ''
+  const parts = []
+  if (result.error !== null) parts.push(`error=${safeToken(result.error.kind)}`)
+  if (result.ledger !== null) {
+    if (result.ledger.refusal !== null) parts.push(`refusal=${safeToken(result.ledger.refusal)}`)
+    if (result.ledger.breach) parts.push('breach=true')
+    const last = result.ledger.lastResponse
+    if (last !== null) {
+      parts.push(
+        `terminal=${last.terminal === null ? 'null' : safeToken(last.terminal)}`,
+        `usage=${safeToken(last.usage)}`,
+        `settlement=${safeToken(last.settlement)}`,
+      )
+      if (last.httpStatus !== null) parts.push(`http=${String(last.httpStatus)}`)
+      if (last.transportError !== null) parts.push(`transport=${safeToken(last.transportError)}`)
+      if (last.endedWithoutTerminal) parts.push('eof=no-terminal')
+    }
+  }
+  return parts.join(', ')
+}
+
 /**
 The keyless check over one finished run: every transcript step re-reads its
 own result file (confined to the run folder), each result is valid and on

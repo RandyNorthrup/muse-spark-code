@@ -25,6 +25,7 @@ const STATUSES = new Set([
   'cancelled',
   'timeout',
   'budget_exceeded',
+  'unpriced',
   'request_cap',
   'denied',
   'auth_required',
@@ -39,12 +40,22 @@ const EXIT_CODES = Object.freeze({
   backend_unavailable: 3,
   failed: 4,
   budget_exceeded: 5,
+  unpriced: 4,
   request_cap: 5,
   timeout: 6,
   denied: 7,
   incomplete: 8,
   accounting_unverified: 9,
 })
+const OUTPUT_SCHEMA_MISMATCH_EXIT = 10
+const OUTPUT_SCHEMA_MISMATCH_KINDS = new Set([
+  'output_schema_mismatch',
+  'output_schema_validation_budget',
+])
+const SHA256_HEX = /^[a-f\d]{64}$/u
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const MAX_OUTPUT_DEPTH = 22
+const MAX_OUTPUT_NODES = 200_000
 const SIGNAL_CODES = Object.freeze({ SIGINT: 130, SIGTERM: 143 })
 const REFUSALS = new Set(['budget', 'requests', 'closed', 'unpriced', 'request_shape'])
 const ENDPOINTS = new Set(['responses', 'images.generations', 'images.edits', 'transcribe'])
@@ -98,9 +109,11 @@ const HTTP_MAX = 599
 const PRIVATE_FILE = 0o600
 
 /** exitCodeFor from the exec protocol: the status's code; cancelled by its signal. */
-export function exitCodeFor(status, signal) {
+export function exitCodeFor(status, signal, errorKind) {
   if (status === 'cancelled')
     return signal === 'SIGINT' ? SIGNAL_CODES.SIGINT : SIGNAL_CODES.SIGTERM
+  if (status === 'failed' && OUTPUT_SCHEMA_MISMATCH_KINDS.has(errorKind))
+    return OUTPUT_SCHEMA_MISMATCH_EXIT
   return EXIT_CODES[status]
 }
 
@@ -252,11 +265,75 @@ const isCap = (value) => isAmount(value) && microUsd(value) > 0n
 function isLedger(value) {
   return (
     value === null ||
-    (isObject(value, ['capUsd', 'breach', 'refusal', 'lastResponse']) &&
+    (isObject(value, ['capUsd', 'breach', 'refusal', 'lastResponse'], ['outputSchemaSha256']) &&
+      (!Object.hasOwn(value, 'outputSchemaSha256') ||
+        (typeof value.outputSchemaSha256 === 'string' &&
+          SHA256_HEX.test(value.outputSchemaSha256))) &&
       isCap(value.capUsd) &&
       typeof value.breach === 'boolean' &&
       (value.refusal === null || REFUSALS.has(value.refusal)) &&
       (value.lastResponse === null || isLastResponse(value.lastResponse)))
+  )
+}
+
+function isBudget(value) {
+  return (
+    isObject(value, [
+      'neededUsd',
+      'remainingUsd',
+      'admitCapUsd',
+      'maxOutputTokens',
+      'inputAloneExceeds',
+      'inputCostUsd',
+    ]) &&
+    isAmount(value.neededUsd) &&
+    isAmount(value.remainingUsd) &&
+    (value.admitCapUsd === null || isAmount(value.admitCapUsd)) &&
+    isNullableCounter(value.maxOutputTokens) &&
+    typeof value.inputAloneExceeds === 'boolean' &&
+    isAmount(value.inputCostUsd)
+  )
+}
+
+function isJsonValue(root) {
+  let nodes = 0
+  const walk = (item, depth) => {
+    nodes += 1
+    if (nodes > MAX_OUTPUT_NODES || depth > MAX_OUTPUT_DEPTH) return false
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return true
+    if (typeof item === 'number') return Number.isFinite(item)
+    if (Array.isArray(item)) return item.every((child) => walk(child, depth + 1))
+    if (typeof item !== 'object') return false
+    return Object.entries(item).every(
+      ([key, child]) => !FORBIDDEN_RECORD_KEYS.has(key) && walk(child, depth + 1),
+    )
+  }
+  return walk(root, 0)
+}
+
+function isOutput(value) {
+  return (
+    isObject(value, ['value', 'validation']) &&
+    (value.validation === 'provider' || value.validation === 'local') &&
+    isJsonValue(value.value)
+  )
+}
+
+function isErrorFacts(value) {
+  return (
+    isObject(value, ['scope'], ['file', 'errno']) &&
+    typeof value.scope === 'string' &&
+    (!Object.hasOwn(value, 'file') || typeof value.file === 'string') &&
+    (!Object.hasOwn(value, 'errno') || typeof value.errno === 'string')
+  )
+}
+
+function isErrorObject(value) {
+  return (
+    isObject(value, ['kind', 'message'], ['facts']) &&
+    typeof value.kind === 'string' &&
+    typeof value.message === 'string' &&
+    (!Object.hasOwn(value, 'facts') || isErrorFacts(value.facts))
   )
 }
 
@@ -362,9 +439,14 @@ function isBackendAccountingValid(value) {
   const cap = microUsd(ledger.capUsd)
   const total = microUsd(usage.costUsd.total)
   return (
-    cap !== undefined && total !== undefined && cap === microUsd(limits.budgetUsd) && total <= cap
+    cap !== undefined &&
+    total !== undefined &&
+    cap === microUsd(limits.budgetUsd) &&
+    (total <= cap || (ledger.breach && value.status === 'budget_exceeded'))
   )
 }
+
+const RESULT_OPTIONAL_KEYS = ['usageHistory', 'finalMessageComplete', 'output', 'budget']
 
 const RESULT_KEYS = [
   'v',
@@ -413,13 +495,19 @@ function isTotals(value) {
     typeof value.breach === 'boolean' &&
     (value.refusal === null || REFUSALS.has(value.refusal)) &&
     (value.lastResponse === null || isLastResponse(value.lastResponse)) &&
-    isSumEqual(value.capUsd, [
-      value.settledUsd,
-      value.uncertainUsd,
-      value.reservedUsd,
-      value.remainingUsd,
-    ])
+    isTotalsSumValid(value)
   )
+}
+
+function isTotalsSumValid(value) {
+  const cap = microUsd(value.capUsd)
+  const settled = microUsd(value.settledUsd)
+  const uncertain = microUsd(value.uncertainUsd)
+  const reserved = microUsd(value.reservedUsd)
+  const remaining = microUsd(value.remainingUsd)
+  if ([cap, settled, uncertain, reserved, remaining].includes(undefined)) return false
+  const used = settled + uncertain + reserved
+  return used > cap ? value.breach && remaining === 0n : used + remaining === cap
 }
 
 /** No prohibited ACP variant and no raw tool field, at any depth of an update. */
@@ -579,7 +667,7 @@ export function isExecEvent(value) {
 /** The ExecResult v2 invariants, field for field (SPEC §2.1, §2.3). */
 export function isExecResult(value) {
   return (
-    isObject(value, RESULT_KEYS) &&
+    isObject(value, RESULT_KEYS, RESULT_OPTIONAL_KEYS) &&
     value.v === 2 &&
     STATUSES.has(value.status) &&
     isCounter(value.exitCode) &&
@@ -592,7 +680,11 @@ export function isExecResult(value) {
     isNullableText(value.model) &&
     isNullableText(value.sessionId) &&
     typeof value.ephemeral === 'boolean' &&
+    (!Object.hasOwn(value, 'usageHistory') || value.usageHistory === 'omitted_ephemeral') &&
     typeof value.finalMessage === 'string' &&
+    (!Object.hasOwn(value, 'finalMessageComplete') ||
+      typeof value.finalMessageComplete === 'boolean') &&
+    (!Object.hasOwn(value, 'output') || isOutput(value.output)) &&
     isPathList(value.filesChanged) &&
     Array.isArray(value.denials) &&
     value.denials.every((denial) => isDenial(denial)) &&
@@ -601,17 +693,19 @@ export function isExecResult(value) {
     value.inputs.every((record) => isInput(record)) &&
     isUsage(value.usage) &&
     isLedger(value.ledger) &&
+    (!Object.hasOwn(value, 'budget') || isBudget(value.budget)) &&
     isLimits(value.limits) &&
     typeof value.durationMs === 'number' &&
     Number.isFinite(value.durationMs) &&
     value.durationMs >= 0 &&
-    (value.error === null ||
-      (isObject(value.error, ['kind', 'message']) &&
-        typeof value.error.kind === 'string' &&
-        typeof value.error.message === 'string')) &&
+    (value.error === null || isErrorObject(value.error)) &&
     hasCompletionEvidence(value) &&
     isBackendAccountingValid(value) &&
-    value.exitCode === exitCodeFor(value.status, value.signal) &&
+    value.exitCode === exitCodeFor(value.status, value.signal, value.error?.kind) &&
+    Object.hasOwn(value, 'output') ===
+      (value.ledger !== null &&
+        Object.hasOwn(value.ledger, 'outputSchemaSha256') &&
+        value.status === 'completed') &&
     (value.status === 'cancelled') === (value.signal !== null) &&
     (value.status === 'completed') === (value.error === null)
   )

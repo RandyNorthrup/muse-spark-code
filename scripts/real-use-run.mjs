@@ -36,6 +36,7 @@ import {
   RealUseInputError,
   resolveStepsFile,
   stepBudgetUsd,
+  stepDiagnostics,
   verdictForStep,
 } from './lib/real-use.mjs'
 
@@ -280,9 +281,14 @@ async function main() {
       )
       report.steps.push(entry)
       if (process.env.GITHUB_STEP_SUMMARY) {
+        const detail = valid && entry.verdict !== 'PASS' ? stepDiagnostics(result) : ''
+        const suffix =
+          entry.reason === ''
+            ? ''
+            : ` — ${entry.reason}${detail === '' ? '' : ` (${scrub(detail)})`}`
         appendFileSync(
           process.env.GITHUB_STEP_SUMMARY,
-          `- ${step.id}: ${entry.verdict} (status ${String(entry.status ?? 'none')}, exit ${String(code)}, ${String(entry.requests)} requests, $${entry.costUsd})${entry.reason === '' ? '' : ` — ${entry.reason}`}\n`,
+          `- ${step.id}: ${entry.verdict} (status ${String(entry.status ?? 'none')}, exit ${String(code)}, ${String(entry.requests)} requests, $${entry.costUsd})${suffix}\n`,
         )
       }
       if (entry.verdict !== 'PASS') {
