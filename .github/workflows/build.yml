@@ -790,11 +790,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # AWS EC2 Ubuntu mirrors intermittently stall pipelined apt requests for 30 s each
-          # (PR #300 jobs 147568588187 on us-east-1 and 147594759056 on us-west-2); switch only
-          # *.ec2.archive.ubuntu.com to Canonical's HTTPS archive mirror (still GPG-verified by apt).
-          sudo find /etc/apt -maxdepth 2 \( -name 'sources.list' -o -name '*.sources' -o -name '*.list' \) -type f \
+          # AWS EC2 Ubuntu mirrors intermittently stall apt requests for 30 s each
+          # (PR #300 jobs 147568588187, 147594759056, and 147623967507 where Ubuntu 24.04
+          # read EC2 URLs from file:/etc/apt/apt-mirrors.txt); rewrite *.ec2.archive.ubuntu.com
+          # across apt sources and apt-mirrors.txt to Canonical's HTTPS archive mirror (GPG-verified).
+          sudo find /etc/apt -maxdepth 2 \( -name 'sources.list' -o -name '*.sources' -o -name '*.list' -o -name 'apt-mirrors.txt' \) -type f \
             -exec sed -i -E 's|https?://[a-z0-9-]+\.ec2\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
+          if [ -f /etc/apt/apt-mirrors.txt ]; then cat /etc/apt/apt-mirrors.txt; fi
           apt_opts=(
             -o Acquire::ForceIPv4=true
             -o Acquire::http::Pipeline-Depth=0

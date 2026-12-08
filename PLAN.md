@@ -37409,8 +37409,11 @@ helpers (linux arm64)` with `0` Codex review threads; `compile native helpers (l
 (`147568588187`) and `cfad0cb88c` (`147594759056`, also `48/48` shards + `Hosts` green)
 were canceled at `10m15s` after repeated 30 s `apt-get` HTTP stalls on
 `us-east-1`/`us-west-2.ec2.archive.ubuntu.com` (`62.1 kB/s` vs `ports.ubuntu.com` `4.7 MB/s`
-and `azure.archive.ubuntu.com` `<1 s`). Rewrote `*.ec2.archive.ubuntu.com` in
-`linux-native-build` (`.github/workflows/build.yml`) to `https://archive.ubuntu.com/ubuntu`
+and `azure.archive.ubuntu.com` `<1 s`; on `e6ad15ed5f` job `147623967507` still read EC2
+via `file:/etc/apt/apt-mirrors.txt`, and `macos-latest shard 9` `147624787937` hit a 51 ms
+overrun in `teamPlaybookIntegration.test.ts:172` with timeout untouched). Rewrote
+`*.ec2.archive.ubuntu.com` in `linux-native-build` (`.github/workflows/build.yml`,
+including `/etc/apt/apt-mirrors.txt`) to `https://archive.ubuntu.com/ubuntu`
 with `ForceIPv4=true`, `Pipeline-Depth=0`, `Languages=none`, and `--no-install-recommends`
 (leaving `timeout-minutes: 10` untouched per `AGENTS.md` rule 2). Ready to merge and tag
 `v0.19.1` immediately after push workflows go green (`rule2-gate.mjs`).
