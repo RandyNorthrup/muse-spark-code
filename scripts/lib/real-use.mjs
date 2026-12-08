@@ -62,6 +62,18 @@ export function microUsdToString(units) {
     : `${String(whole)}.${String(fraction).padStart(6, '0').replace(/0+$/, '')}`
 }
 
+/** Effective CLI budget string for one step: the smaller of its optional cap and what remains. */
+export function stepBudgetUsd(stepMaxBudgetUsd, remainingMicroUsd) {
+  const stepCap =
+    stepMaxBudgetUsd === undefined
+      ? remainingMicroUsd
+      : (parseBudgetUsd(stepMaxBudgetUsd) ?? remainingMicroUsd)
+  // Both operands are BigInt micro-USD, so Math.min throws TypeError at runtime.
+  let chosen = remainingMicroUsd
+  if (stepCap < chosen) chosen = stepCap
+  return microUsdToString(chosen)
+}
+
 /**
 Resolve `wanted` under `root`, refusing escapes (`..`, absolute paths) and
 symlink redirections: both sides are canonicalised first, so a symlinked

@@ -21,6 +21,7 @@ import {
   REAL_USE_MODEL,
   RealUseInputError,
   resolveStepsFile,
+  stepBudgetUsd,
   verdictForStep,
 } from '../../scripts/lib/real-use.mjs'
 
@@ -119,6 +120,19 @@ describe('budget grammar', () => {
       '{"version":1,"steps":[{"id":"a","mode":"plan","prompt":"x","maxBudgetUsd":"1.00"}]}',
     )
     expect(steps[0].maxBudgetUsd).toBe('1.00')
+  })
+
+  it('clamps shipped step budgets against BigInt remaining micro-USD', () => {
+    // Recorded inputs from docs/real-use/rc-2026-10-17.json and workflow_dispatch
+    // run 47971535278 (2026-12-08, `gh workflow run real-use.yml --ref main -f ref=f852298034da790438b9f7e9d07bdc4e41bba37e -f steps-file=docs/real-use/rc-2026-10-17.json -f expected-calls=6 -f max-budget-usd=1.00`),
+    // where Math.min(stepCap, remainingBudget) threw TypeError on BigInt micro-USD.
+    const steps = parseStepsFile(readFileSync(path.join(repoRoot, shippedSteps), 'utf8'))
+    const dispatchedCap = parseBudgetUsd('1.00')
+    const belowMinimum = parseBudgetUsd(steps[2].maxBudgetUsd)
+    expect(stepBudgetUsd(steps[0].maxBudgetUsd, dispatchedCap)).toBe('1')
+    expect(stepBudgetUsd(steps[2].maxBudgetUsd, dispatchedCap)).toBe('0.01')
+    expect(stepBudgetUsd(steps[2].maxBudgetUsd, belowMinimum)).toBe('0.01')
+    expect(stepBudgetUsd(steps[2].maxBudgetUsd, belowMinimum - 1n)).toBe('0.009999')
   })
 })
 
