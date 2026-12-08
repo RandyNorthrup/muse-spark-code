@@ -37366,6 +37366,42 @@ the next release meets is **4800 KiB (4,915,200 bytes)**: 4,273,804 × 1.15,
 rounded up to the next 25 KiB multiple (D6, VSIXBUDGET; D209 amended). The
 release records that follow quote the measured size against this number.
 
+**0.19.1 released (2026-12-08, tag `v0.19.1` on main's release squash `35f910e9da`, PR #300, release run 48126503906).**
+PR `#300` (`release/0.19.1-prep`, head `159f8ed833`) passed first-attempt CI (`48113272629`, `45/45`
+green, `8` skipped, `0` review threads, `compile native helpers (linux x64)` down to `2m43s`) and
+was squash-merged as `35f910e9da34457033e2444a1d3077bac67d8421`. After the four post-merge `push`
+runs passed (`Scorecard` `48121847559`, `Native sanitizers` `48121847405`, `Hosts` `48121847530`,
+`CodeQL` `48121847379`), `rule2-gate.mjs release --sha 35f910e9da34457033e2444a1d3077bac67d8421`
+passed `10/10` first-attempt runs, and annotated tag `v0.19.1` (`c6c501d764`) was pushed at
+`10:07:46` PT (`18:07:46Z`). The release run reused CI `48113272629`'s verified packages (tree
+`a69bb61dbbc8e92b72f12faf9c3c8830bea9ea73`). All four core channels succeeded: GitHub Release
+(`147692210967`, published `18:10:42Z`, `58` assets: universal `muse-spark-code-0.19.1.vsix`
+`4,810,171` B / `4,697.4 KiB` and six platform VSIXs ranging from `linux-arm64` `4,772,356` B to
+`darwin-x64` `4,885,821` B / `4,771.3 KiB`, all under the `4,800 KiB` / `4,915,200` B ceiling;
+`muse-spark-code-acp-0.19.1.tgz` `6,166,792` B; `muse-spark-code.cdx.json`,
+`muse-spark-code-acp.cdx.json`, `cryptography.cdx.json`, `SHA256SUMS`, schemas, Linux helpers, and
+build provenance attestations), VS Code Marketplace (`147692851129`, `7/7` packages published and
+visible at `18:11:42Z`), npm (`147692851192`, `muse-spark-code-acp@0.19.1`, `latest`, OIDC trusted
+publishing, `sha512-4NPl4tdsNQ7iOsGabCsyn6BfKL1T8X+ojsAu5w/gPl+4STVMZt/3Tp0fE/IJ8U/msT/ocjpYqTvOET4UXWxWjw==`),
+and Open VSX (`147692851231`, `7/7` packages published and visible at `18:15:16Z`;
+`/universal/0.19.1` verified). Only `signed multi-arch node image / build` (`147704217342` amd64,
+`147704217329` arm64, paused M110 scope) failed by design (`Node runtime artifact missing:
+package-lock.json` at `scripts/package-node-image.mjs:58`; also pins `@napi-rs/keyring: 2.1.0` vs.
+`2.1.2`), stopping `release channel outcomes` (`147705020361`) before the `v0` move and badge
+refresh. Post-release on `2026-12-08`: `node scripts/refresh-badges.mjs` exited `0` (all four
+registries report `0.19.1 public`, 15/15 README badges HTTP `200`). With explicit owner direction
+to stay on `0.x.x` and fix `v0`, `refs/tags/v0` was re-anchored from diverged pre-rewrite `0.18.0`
+commit `013e55102e` (same tree `56c1b7fa74` as `main` ancestor `3c8f660142` from the `2026-11-19`
+history rewrite) to `35f910e9da34457033e2444a1d3077bac67d8421` by briefly removing only
+`non_fast_forward` from ruleset `24701357` (`deletion` active throughout) and immediately restoring
+it (`2026-12-08T19:36:33Z`, `bypass_actors: []`). Follow-up PR (`docs/0.19.1-released`) reorders
+`release.yml`'s `summary` job so the four-channel table and `v0` move run before the still-required
+M110 node-image check (`!cancelled()`, no `always()`), gates `refresh-badges` directly on those
+four published channels, and adds a regression test in `test/unit/manifest.test.ts` (observed red
+first: `expected 664 to be greater than 2307` at line 659). Live real-use receipt before tagging:
+`Real use` `48006726711` (`8211ede507`, `muse-spark-1.3-contributor`, `3/3 PASS`, `3/6` calls,
+`$0.000438` settled).
+
 **0.19.1 preparation (2026-12-08, branch `release/0.19.1-prep`, cut from `main` `a1cfde96e5`).**
 Bumps `package.json` and `package-lock.json` from `0.19.0` to `0.19.1` and curates
 `CHANGELOG.md` `## [0.19.1] - 2026-12-08` (`18,992` bytes Markdown, `32,138` bytes decoded

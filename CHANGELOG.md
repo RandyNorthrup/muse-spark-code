@@ -7,6 +7,10 @@ happened, not what was planned; superseded entries are kept.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Release summary ordering for `v0` and README badges:** Reordered the `summary` job in `.github/workflows/release.yml` so the four-channel outcome table renders and the `v0` Action major tag fast-forwards after all four core channels publish (`GitHub Release`, `VS Code Marketplace`, `Open VSX`, `npm`) — and gated `refresh-badges` directly on those four published channels — before enforcing the final M110 `signed multi-arch node image` status check (which remains required and still fails `summary` when red).
+
 ## [0.19.1] - 2026-12-08
 
 ### Highlights
