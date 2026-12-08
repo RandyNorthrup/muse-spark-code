@@ -1028,7 +1028,6 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
             return response
           },
           ledger,
-          externalResponseAccounting: true,
           get selectedModel() {
             return model ?? ''
           },
@@ -1128,6 +1127,7 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
                 // wrapper admits plan requests only, so a resolved Meta
                 // model is not counted twice (Codex on PR #213).
                 ...(providerRun === undefined &&
+                  !options.team &&
                   options.model === undefined && { admitOnlyPlan: true }),
                 refuse: (reason, message, details) => {
                   if (message !== undefined) error = message

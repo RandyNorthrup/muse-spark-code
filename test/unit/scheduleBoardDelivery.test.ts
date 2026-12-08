@@ -189,7 +189,9 @@ async function waitForCalls<T>(reads: () => readonly T[], count: number): Promis
 // One rig per engine/team shape, shared by every test: building a
 // schedule engine and a team host service costs seconds on fsync-backed
 // stores, and a per-test rig pushes multi-fire tests past the timeout.
-// Five engines at once: the builds wait on the disk, not the CPU.
+// Build sequentially so five FlushFileBuffers-heavy lease releases do not
+// oversubscribe Node's 4-thread libuv pool on Windows CI and trip
+// SCHEDULE_LEASE_RELEASE_TIMEOUT_MS (capacity CI run 48014263575).
 async function buildRigs(): Promise<{
   readonly local: BoardRig
   readonly noBoards: BoardRig
@@ -197,13 +199,11 @@ async function buildRigs(): Promise<{
   readonly keyQueue: BoardRig
   readonly launch: BoardRig
 }> {
-  const [local, noBoards, keyQuoted, keyQueue, launch] = await Promise.all([
-    boardRig({ pays: 'local', caps: QUEUE_CAPS }),
-    boardRig({ pays: 'local', caps: QUEUE_CAPS, boards: false }),
-    boardRig({ pays: 'key', caps: QUOTED_QUEUE_CAPS }),
-    boardRig({ pays: 'key', caps: QUEUE_CAPS }),
-    boardRig({ pays: 'key', caps: LAUNCH_CAPS }),
-  ] as const)
+  const local = await boardRig({ pays: 'local', caps: QUEUE_CAPS })
+  const noBoards = await boardRig({ pays: 'local', caps: QUEUE_CAPS, boards: false })
+  const keyQuoted = await boardRig({ pays: 'key', caps: QUOTED_QUEUE_CAPS })
+  const keyQueue = await boardRig({ pays: 'key', caps: QUEUE_CAPS })
+  const launch = await boardRig({ pays: 'key', caps: LAUNCH_CAPS })
   return { local, noBoards, keyQuoted, keyQueue, launch }
 }
 const rigs = await buildRigs()

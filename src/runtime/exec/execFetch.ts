@@ -67,7 +67,6 @@ export function execFetch(input: {
   fetch: typeof fetch
   ledger: RunLedger
   selectedModel: string
-  readonly externalResponseAccounting?: boolean
   imageGeneration: boolean
   /** Batch transcription of attached sound, admitted against the run ledger before its POST. */
   voiceTranscription?: boolean
@@ -240,8 +239,6 @@ export function execFetch(input: {
         : input.selectedModel,
     )
     if (isResponse && tier === undefined) return refuse('unpriced')
-    if (isResponse && input.externalResponseAccounting === true)
-      return await input.fetch(url, { ...init, redirect: 'error' })
     if (isResponse && input.responsesThroughEngine === true) {
       return isClosed || input.lifecycle.signal.aborted
         ? refuse('closed')
