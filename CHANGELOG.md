@@ -83,6 +83,8 @@ happened, not what was planned; superseded entries are kept.
 
 ### Fixed
 
+- **Fixed `BigInt` budget clamping in the live real-use launcher (`scripts/real-use-run.mjs`):** extracted `stepBudgetUsd` into `scripts/lib/real-use.mjs` so step budget clamping against remaining `BigInt` micro-USD no longer calls `Math.min` (which threw `TypeError: Cannot convert a BigInt value to a number` before step 1 in `Real use` run `47971535278`).
+- **Settled superseded periodic `tick` operations in the vault broker (`src/core/vault/broker/state.ts`):** overlapping 1-second timer ticks no longer reject with `'locked'` and trigger `emergency()` re-locking when `unlock`'s `installEpoch` or `lock()` supersedes them (PR `#294`; real `epoch.current()` errors and external epoch bumps remain fail-closed).
 - **Wired ACP `--hardware` maker tools cleanly (`makerTools` instead of overwritten `maker` in `src/runtime/main.ts`)** and cleaned up unmatchable `^` regex alternatives in `src/core/maker/guard/hardwareCommands.ts` and a duplicate `[` in `src/core/reporting/collect/playbook.ts`.
 - **Refreshed the browser check's Chrome for Testing pin to `158.0.8127.107` (r1727472, published `2026-12-01`)**, updated `.gitleaksignore` for the three rewritten historical test-fixture commit hashes after the `2026-11-19` history push, and pinned `cargo-deny@0.21.0` and `cargo-audit@0.23.0` in `.github/workflows/desktop.yml` for Rust `1.94.1` compatibility.
 - **A supervised run ends with its supervisor, whatever ended it.** On Linux and macOS, an
