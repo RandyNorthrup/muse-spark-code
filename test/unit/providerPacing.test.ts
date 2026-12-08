@@ -36,7 +36,7 @@ import { resolveAttemptBillingRoute } from '../../src/core/backends/modelapi/bil
 import type { CreateResponseBody } from '../../src/core/backends/modelapi/schemas'
 import { haikuRequestBody } from './helpers/haikuRequest'
 import { transportTestDeps } from './helpers/modelApiTransport'
-import { realRecordingPacer } from './helpers/realPacer'
+import { assertSleptPause, realRecordingPacer } from './helpers/realPacer'
 import {
   AZURE_BURST_WINDOW_LONG_MS,
   AZURE_BURST_WINDOW_SHORT_MS,
@@ -254,14 +254,13 @@ describe('pacing admission', () => {
     // teach the windows (stale under real time, so the buckets stand
     // full), the 2 s pause is fresh, and admitted background work really
     // sleeps it out over real timers while the user's turn never does.
-    const { pacing, waits } = realRecordingPacer()
+    const { pacing, waits, earlyShortfalls } = realRecordingPacer()
     pacing.observe('groq', openaiPacingLimits(capturedHeaders.groq), 2000)
     await pacing.acquire('groq', 'subagent', 0, AbortSignal.timeout(5000))
-    expect(waits).toHaveLength(1)
-    expect(waits[0] ?? 0).toBeGreaterThan(1900)
-    expect(waits[0] ?? 0).toBeLessThanOrEqual(2000)
+    assertSleptPause(waits, earlyShortfalls, 1900, 2000)
+    const afterBackground = waits.length
     await pacing.acquire('groq', 'foreground', 0, AbortSignal.timeout(5000))
-    expect(waits).toHaveLength(1)
+    expect(waits).toHaveLength(afterBackground)
   })
 })
 
