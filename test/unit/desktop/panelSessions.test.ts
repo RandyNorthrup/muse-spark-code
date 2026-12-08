@@ -193,7 +193,12 @@ describe('M111 lane BP terminal sessions', () => {
     // Octal escapes only: bash 3.2 (macOS /bin/bash) prints `\u2713` as text, and zsh
     // refuses it outside a UTF-8 locale and drops the rest of the line; every
     // shell's printf writes octal bytes as they are (`\342\234\223` is ✓ in UTF-8).
-    all.write(created.id, "printf '\\033[31mred\\033[0m \\342\\234\\223\\n'; exit\n")
+    // Wait for the executed printf's UTF-8 output (octal command echo has no literal ✓)
+    // before sending exit so closing the PTY slave cannot race ahead of reading the line
+    // (same wait-before-exit rule as the other interactive tests in this file).
+    all.write(created.id, "printf '\\033[31mred\\033[0m \\342\\234\\223\\n'\r")
+    await waitFor(() => events.chunks.join('').includes('✓'))
+    all.write(created.id, 'exit\r')
     await waitFor(() => events.exits.length === 1)
     const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
     try {
