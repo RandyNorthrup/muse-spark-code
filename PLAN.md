@@ -37366,6 +37366,58 @@ the next release meets is **4800 KiB (4,915,200 bytes)**: 4,273,804 × 1.15,
 rounded up to the next 25 KiB multiple (D6, VSIXBUDGET; D209 amended). The
 release records that follow quote the measured size against this number.
 
+**0.19.1 preparation (2026-12-08, branch `release/0.19.1-prep`, cut from `main` `a1cfde96e5`).**
+Bumps `package.json` and `package-lock.json` from `0.19.0` to `0.19.1` and curates
+`CHANGELOG.md` `## [0.19.1] - 2026-12-08` (`18,992` bytes Markdown, `32,138` bytes decoded
+JSON, 5 `### Highlights` bullets, preserving the two verbatim `WB-175` account-restore
+anchors, leaving a fresh empty `## [Unreleased]` above, and preserving `[0.19.0]` and
+earlier history byte for byte; because `[0.19.0]` alone decodes to `70,008` bytes and
+`0.19.1 + 0.19.0` totals `102,173 > 76,800`, `selectWhatsNewReleases` ships `0.19.1` full
+and `0.19.0` as Highlights plus full-notes link — `dist/whatsNew.json` is `34,414` bytes
+uncompressed within the unchanged `76,800`-byte decoded and `40 KiB` encoded budgets, and
+`test/unit/helpers/currentWhatsNew.ts` + `test/unit/whatsNewContent.test.ts` follow that
+shipped selection; full per-lane bullets stay in git history at `a1cfde96e5` and
+`docs/certification/`).
+Includes everything merged onto `main` since `v0.19.0`: the integrated `int/cifix-check` and
+`fix/landfix` (`CC-LANDFIX2`) tree, PR `#282` (`5755ca6cce`: `D264`/`M129`, `D266`/`M131`,
+Dependabot `#268`/`#273`/`#274`/`#280`, CodeQL hardening), PR `#283` (`0b515bcee3`:
+`RUSTSEC-2026-0592`, `coverage.yml` sharded V8 baseline `56.94%`), PR `#284` (`3423f1008f`:
+`--require-hashes` Python lockfiles, VSCodium SHA-256 checks, `fast-check@4.11.0` fuzzing),
+PR `#291` (`2ebbf81111`), PR `#294` (`f852298034`: zero OSV vulns, `VaultBroker` periodic-tick
+unlock race fix, Linux `--target linux-x64` ACP live packaging, 7 cross-OS test fixes),
+PR `#297` (`0efb7ead9a`: `BigInt` `stepBudgetUsd` clamp), PR `#298` (`dd5b2ccc54`:
+`action/lib/result.mjs` v2 parity and sanitized `stepDiagnostics`), and PR `#299`
+(`a1cfde96e5`: restored `execFetch` run-ledger accounting by removing stale
+`externalResponseAccounting: true`, guarded `admitOnlyPlan` with `!options.team`, plus
+`panelSessions.test.ts` and `scheduleBoardDelivery.test.ts` cross-OS fixes). Security posture
+on `a1cfde96e5` (all 5 post-merge runs green): `0` CodeQL alerts (full 6-language
+`security-extended,security-and-quality`), `0` Dependabot alerts, `0` secret-scanning alerts,
+OpenSSF Scorecard `7.0/10` (`Vulnerabilities 10/10`, `Fuzzing 10/10`, `Pinned-Dependencies 9/10`),
+OpenSSF Best Practices project `17538` Passing `100%` (Silver `98%`, Gold `65%`). Browser
+runtime pin verified current (`158.0.8127.107`, expires `2027-01-15`). Live packed-product
+receipt: `Real use` run `48006726711` on `8211ede507` (runtime and ACP package inputs
+byte-identical to `a1cfde96e5`; `muse-spark-code-acp-0.19.0-linux-x64.tgz`,
+`SHA-256: 71cc166ddfe816f5435bb021e137f6c0585de056f420c5018ed061c511d03f0f`,
+`muse-spark-1.3-contributor`, `docs/real-use/rc-2026-10-17.json`, `3/3 PASS`, `3/6` calls,
+`$0.000438` settled). `VSCE_PAT` verified via Azure DevOps PAT metadata (`securecoast`
+single-org `vsce publish muse-spark-code (marketplace environment)`, scope
+`Marketplace (Manage)`): `Active`, expires `2027-09-22` (uploaded `2026-09-24`; zero token
+value read; older global PATs `Revoked`). PR `#300` first commit `92332cee96` passed
+`48/48` cross-OS unit shards, `Hosts`, all static gates, `integration`, `semgrep`,
+`gitleaks`, `Desktop`, `Faults`, `Native sanitizers`, `CodeQL` `6/6`, and `compile native
+helpers (linux arm64)` with `0` Codex review threads; `compile native helpers (linux x64)`
+(`147568588187`) and `cfad0cb88c` (`147594759056`, also `48/48` shards + `Hosts` green)
+were canceled at `10m15s` after repeated 30 s `apt-get` HTTP stalls on
+`us-east-1`/`us-west-2.ec2.archive.ubuntu.com` (`62.1 kB/s` vs `ports.ubuntu.com` `4.7 MB/s`
+and `azure.archive.ubuntu.com` `<1 s`; on `e6ad15ed5f` job `147623967507` still read EC2
+via `file:/etc/apt/apt-mirrors.txt`, and `macos-latest shard 9` `147624787937` hit a 51 ms
+overrun in `teamPlaybookIntegration.test.ts:172` with timeout untouched). Rewrote
+`*.ec2.archive.ubuntu.com` in `linux-native-build` (`.github/workflows/build.yml`,
+including `/etc/apt/apt-mirrors.txt`) to `https://archive.ubuntu.com/ubuntu`
+with `ForceIPv4=true`, `Pipeline-Depth=0`, `Languages=none`, and `--no-install-recommends`
+(leaving `timeout-minutes: 10` untouched per `AGENTS.md` rule 2). Ready to merge and tag
+`v0.19.1` immediately after push workflows go green (`rule2-gate.mjs`).
+
 **0.19.0 released (2026-10-21, tag `v0.19.0` on main's release merge `4e09cab6ea`, PR #257, release run 39720213044).**
 PR #257 (`release/0.19.2`, head `915f409fe4`) merged after first-attempt
 green CI (39716712837) and Hosts (39716712802) runs; the merge commit's Hosts
