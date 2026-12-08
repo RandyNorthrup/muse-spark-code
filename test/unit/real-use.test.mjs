@@ -21,6 +21,7 @@ import {
   REAL_USE_MODEL,
   RealUseInputError,
   resolveStepsFile,
+  stepBudgetUsd,
   verdictForStep,
 } from '../../scripts/lib/real-use.mjs'
 
@@ -119,6 +120,13 @@ describe('budget grammar', () => {
       '{"version":1,"steps":[{"id":"a","mode":"plan","prompt":"x","maxBudgetUsd":"1.00"}]}',
     )
     expect(steps[0].maxBudgetUsd).toBe('1.00')
+  })
+
+  it('clamps an optional step budget against remaining BigInt micro-USD', () => {
+    expect(stepBudgetUsd(undefined, 1_000_000n)).toBe('1')
+    expect(stepBudgetUsd('0.01', 1_000_000n)).toBe('0.01')
+    expect(stepBudgetUsd('2.50', 750_000n)).toBe('0.75')
+    expect(stepBudgetUsd('0.5', 500_000n)).toBe('0.5')
   })
 })
 

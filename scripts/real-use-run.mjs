@@ -35,6 +35,7 @@ import {
   REAL_USE_STEP_TIMEOUT_SECONDS,
   RealUseInputError,
   resolveStepsFile,
+  stepBudgetUsd,
   verdictForStep,
 } from './lib/real-use.mjs'
 
@@ -212,11 +213,7 @@ async function main() {
         })
         continue
       }
-      const stepCap =
-        step.maxBudgetUsd === undefined
-          ? remainingBudget
-          : (parseBudgetUsd(step.maxBudgetUsd) ?? remainingBudget)
-      const budget = microUsdToString(Math.min(stepCap, remainingBudget))
+      const budget = stepBudgetUsd(step.maxBudgetUsd, remainingBudget)
       const stepDir = path.join(options.outDir, step.id)
       mkdirSync(stepDir, { recursive: true })
       const promptFile = path.join(stepDir, 'prompt.txt')
