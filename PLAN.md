@@ -37399,9 +37399,17 @@ receipt: `Real use` run `48006726711` on `8211ede507` (runtime and ACP package i
 byte-identical to `a1cfde96e5`; `muse-spark-code-acp-0.19.0-linux-x64.tgz`,
 `SHA-256: 71cc166ddfe816f5435bb021e137f6c0585de056f420c5018ed061c511d03f0f`,
 `muse-spark-1.3-contributor`, `docs/real-use/rc-2026-10-17.json`, `3/3 PASS`, `3/6` calls,
-`$0.000438` settled). Held as an open, verified PR awaiting owner confirmation/renewal of
-`VSCE_PAT` (last updated `2026-09-24`) before merging and tagging `v0.19.1` cleanly ahead of
-scheduled cron runs (`rule2-gate.mjs`).
+`$0.000438` settled). `VSCE_PAT` verified via Azure DevOps PAT metadata (`securecoast`
+single-org `vsce publish muse-spark-code (marketplace environment)`, scope
+`Marketplace (Manage)`): `Active`, expires `2027-09-22` (uploaded `2026-09-24`; zero token
+value read; older global PATs `Revoked`). PR `#300` first commit `92332cee96` passed
+`48/48` cross-OS unit shards, `Hosts`, all static gates, `integration`, `semgrep`,
+`gitleaks`, `Desktop`, `Faults`, `Native sanitizers`, `CodeQL` `6/6`, and `compile native
+helpers (linux arm64)` with `0` Codex review threads; `compile native helpers (linux x64)`
+(`147568588187`) was canceled at `10m15s` after repeated 30 s `apt-get` HTTP stalls on
+`us-east-1.ec2.archive.ubuntu.com` (timeout untouched; answered with a fresh commit per
+`AGENTS.md` rule 2). Ready to merge and tag `v0.19.1` immediately after push workflows go
+green (`rule2-gate.mjs`).
 
 **0.19.0 released (2026-10-21, tag `v0.19.0` on main's release merge `4e09cab6ea`, PR #257, release run 39720213044).**
 PR #257 (`release/0.19.2`, head `915f409fe4`) merged after first-attempt
