@@ -1036,15 +1036,22 @@ describe('bounded lossless What’s New artifact', () => {
     expect(() => encodeWhatsNewContent('{"schema":2,"releases":[]}')).toThrow()
   })
 
-  it('ships the same releases as today for the real CHANGELOG', () => {
+  it('ships the expected budget-aware plan for the real CHANGELOG', () => {
     const selection = selectWhatsNewReleases(realReleases, repositoryUrl(manifest))
+    const [newest, previous] = realReleases
     expect(selection.releases.map((release) => release.version)).toEqual(
       realReleases.slice(0, 2).map((release) => release.version),
     )
     expect(selection.releases.every((release) => release.sections.length > 0)).toBe(true)
-    expect(selection.shortened).toBe(false)
-    expect(selection.plan).toEqual(
-      selection.releases.map((release) => ({ version: release.version, full: true })),
+    // 0.19.1 (32,138 B) + 0.19.0 (70,008 B) decode to 102,173 B > 76,800 B, so
+    // the writer keeps 0.19.1 full and shortens 0.19.0 to Highlights + link.
+    expect(selection.shortened).toBe(true)
+    expect(selection.plan).toEqual([
+      { version: newest?.version, full: true },
+      { version: previous?.version, full: false },
+    ])
+    expect(envelopeBytes(selection.releases, selection.shortened)).toBeLessThanOrEqual(
+      WHATS_NEW_CONTENT_DECODE_MAX_BYTES,
     )
     expect(JSON.stringify(selectWhatsNewReleases(realReleases, repositoryUrl(manifest)))).toBe(
       JSON.stringify(selection),
@@ -1052,10 +1059,13 @@ describe('bounded lossless What’s New artifact', () => {
   })
 
   it(
-    'keeps both complete releases identical after generated artifact encoding',
+    'keeps the selected shipped releases identical after generated artifact encoding',
     () => {
-      const releases = realReleases.slice(0, 2)
-      const plain = JSON.stringify({ schema: 1, releases })
+      const selection = selectWhatsNewReleases(realReleases, repositoryUrl(manifest))
+      const envelope = selection.shortened
+        ? { schema: 1, releases: selection.releases, shortened: true }
+        : { schema: 1, releases: selection.releases }
+      const plain = JSON.stringify(envelope)
       const encoded = encodedText(plain)
       expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(40 * 1024)
       // Small notes ship as written; only notes over the cap are packed.

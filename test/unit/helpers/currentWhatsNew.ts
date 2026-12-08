@@ -1,3 +1,5 @@
+import manifest from '../../../package.json'
+import { repositoryUrl, selectWhatsNewReleases } from '../../../scripts/lib/whatsNewContent.mjs'
 import {
   encodeWhatsNewContent,
   parseWhatsNewContent,
@@ -5,18 +7,20 @@ import {
 } from '../../../src/core/whatsNew/whatsNewContent'
 
 /**
-The two newest releases as the build encodes them. The build publishes
-smaller notes when these do not fit (`selectWhatsNewReleases`); a regression
-that reads the published text must then follow that selection, so this
-throws rather than read notes nobody ships.
+The current shipped What's New notes as the build selects and encodes them
+(`selectWhatsNewReleases`): newest release always full, older window release
+shortened to Highlights plus full-notes link when both full releases exceed the
+76,800-byte decoded budget (measured on 0.19.1 + 0.19.0: 32,138 + 70,008 B).
 */
 export function currentWhatsNewEncoding(releases: readonly ReleaseNotes[]): string {
-  const encoded = encodeWhatsNewContent(
-    JSON.stringify({ schema: 1, releases: releases.slice(0, 2) }),
-  )
+  const selection = selectWhatsNewReleases(releases, repositoryUrl(manifest))
+  const envelope = selection.shortened
+    ? { schema: 1, releases: selection.releases, shortened: true }
+    : { schema: 1, releases: selection.releases }
+  const encoded = encodeWhatsNewContent(JSON.stringify(envelope))
   if (encoded.kind !== 'encoded')
     throw new Error(
-      `The two newest releases are ${String(encoded.bytes)} bytes of What’s New content; the budget is ${String(encoded.maxBytes)}`,
+      `The selected releases are ${String(encoded.bytes)} bytes of What’s New content; the budget is ${String(encoded.maxBytes)}`,
     )
   return encoded.text
 }
