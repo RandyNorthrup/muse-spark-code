@@ -645,32 +645,6 @@ describe('packaging (M26)', () => {
     }
   })
 
-  it('reports core channels, moves v0, and refreshes badges before enforcing node-image status', () => {
-    const workflow = read('.github', 'workflows', 'release.yml')
-    const summaryJob = workflow.split('\n  summary:\n', 2)[1]!.split('\n  refresh-badges:\n', 1)[0]!
-    const badgeJob = workflow.split('\n  refresh-badges:\n', 2)[1]!
-    const reportPos = summaryJob.indexOf('name: report all channels and fail any incomplete job')
-    const majorTagPos = summaryJob.indexOf('name: move the M80 v0 tag after all channels published')
-    const outcomePos = summaryJob.indexOf('name: report the M80 major-tag outcome')
-    const nodeImagePos = summaryJob.indexOf(
-      'name: report node image outcome and require publication',
-    )
-    expect(reportPos).toBeGreaterThan(-1)
-    expect(majorTagPos).toBeGreaterThan(reportPos)
-    expect(outcomePos).toBeGreaterThan(majorTagPos)
-    expect(nodeImagePos).toBeGreaterThan(outcomePos)
-    const nodeImageStep = summaryJob.slice(nodeImagePos)
-    expect(nodeImageStep).toContain('if: ${{ !cancelled() }}')
-    expect(nodeImageStep).toContain('test "$NODE_IMAGE_RESULT" = success')
-    expect(badgeJob).toContain('needs: [release, publish, openvsx, npm, summary]')
-    expect(badgeJob).toContain('!cancelled()')
-    for (const channel of ['release', 'publish', 'openvsx', 'npm']) {
-      expect(badgeJob).toContain(
-        `needs.${channel}.result == 'success' && needs.${channel}.outputs.outcome == 'published'`,
-      )
-    }
-  })
-
   it('starts the live Action receipt by the owner’s hand only, under a hard cap (M80 LA)', () => {
     const live = read('.github', 'workflows', 'action-live.yml')
     // The one trigger: no pull request, push, comment or schedule reaches the key.

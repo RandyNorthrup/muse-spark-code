@@ -3782,3 +3782,12 @@ Not run: no Muse request and no paid provider call in this lane.
 ### test/unit/helpers/fakeLsp.ts
 
 - Helper only: the scripted server the two tests above spawned.
+
+## Release 0.19.1: `release.yml` summary ordering and `refresh-badges` gating (2026-12-08)
+
+On PR `#301` (`docs/0.19.1-released`), `.github/workflows/release.yml` reordered `summary` so `report all channels and fail any incomplete job`, `move the M80 v0 tag after all channels published`, and `report the M80 major-tag outcome` run before `report node image outcome and require publication` (`if: ${{ !cancelled() }}`, keeping `test "$NODE_IMAGE_RESULT" = success`), and updated `refresh-badges` to depend on `[release, publish, openvsx, npm, summary]` checking all four core channels published (`!cancelled()`). A source-text assertion initially added to `test/unit/manifest.test.ts` was removed under the no-text-only-tests rule (`AGENTS.md` rule 3, Codex review thread `PRRT_kwDOUkzj5M7BZR0P`).
+
+`release.yml` triggers only on `v[0-9]+.[0-9]+.[0-9]+` tags (or tag-ref recovery dispatch), and no fake version tag is cut for CI (`docs/RELEASING.md`). `v0.19.1`'s `v0` tag re-anchor (`35f910e9da`) and local `node scripts/refresh-badges.mjs` (`exit 0`) are already proven live; the updated hosted workflow scheduling leaves this list on the next real `v0.x.x` release tag run once it shows:
+
+- `summary` writes the four-channel outcome table (`GitHub Release`, `Marketplace`, `Open VSX`, `npm (ACP)`), advances `refs/tags/v0` when all four publish, prints the `v0` outcome line, and still runs `report node image outcome and require publication` afterward (failing `summary` if `node-image` is not `success`);
+- `refresh-badges` runs after `summary` when all four core channels finish `success` with `outcome == 'published'` (even if `summary` failed only on `node-image`), and skips when cancelled or when any core channel fails or reports `skipped-no-secret`.

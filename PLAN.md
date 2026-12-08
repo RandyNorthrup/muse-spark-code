@@ -37394,11 +37394,12 @@ to stay on `0.x.x` and fix `v0`, `refs/tags/v0` was re-anchored from diverged pr
 commit `013e55102e` (same tree `56c1b7fa74` as `main` ancestor `3c8f660142` from the `2026-11-19`
 history rewrite) to `35f910e9da34457033e2444a1d3077bac67d8421` by briefly removing only
 `non_fast_forward` from ruleset `24701357` (`deletion` active throughout) and immediately restoring
-it (`2026-12-08T19:36:33Z`, `bypass_actors: []`). Follow-up PR (`docs/0.19.1-released`) reorders
-`release.yml`'s `summary` job so the four-channel table and `v0` move run before the still-required
-M110 node-image check (`!cancelled()`, no `always()`), gates `refresh-badges` directly on those
-four published channels, and adds a regression test in `test/unit/manifest.test.ts` (observed red
-first: `expected 664 to be greater than 2307` at line 659). Live real-use receipt before tagging:
+it (`2026-12-08T19:36:33Z`, `bypass_actors: []`). Follow-up PR (`#301`, `docs/0.19.1-released`) reorders `release.yml`'s `summary` job so the
+four-channel table and `v0` move run before the still-required M110 node-image check
+(`!cancelled()`, no `always()`), gates `refresh-badges` directly on those four published channels,
+and records the pending next-tag hosted workflow proof in `docs/real-life/unproven.md` (no fake
+version tag cut; initial source-text test in `test/unit/manifest.test.ts` removed under rule 3).
+Live real-use receipt before tagging:
 `Real use` `48006726711` (`8211ede507`, `muse-spark-1.3-contributor`, `3/3 PASS`, `3/6` calls,
 `$0.000438` settled).
 
