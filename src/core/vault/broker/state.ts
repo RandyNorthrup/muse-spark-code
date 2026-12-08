@@ -887,6 +887,12 @@ export function step(
         old.command.kind !== 'lock' &&
         !state.draining.has(old.id)
       ) {
+        // A periodic tick already ran its synchronous expiry sweep; failing it
+        // when a lock supersedes its epoch check only schedules a spurious emergency lock.
+        if (old.command.kind === 'tick' && old.phase !== 'bump') {
+          settle(old)
+          continue
+        }
         if (
           old.request &&
           ['request', 'answer', 'redeem', 'redeemDelegated'].includes(old.command.kind)
@@ -1570,8 +1576,15 @@ export function step(
                       old.phase === 'bump'
                     )
                       continue
-                    if (old.phase === 'waitingUnlock') old.generation = state.generation
-                    else fail(old, 'locked')
+                    if (old.phase === 'waitingUnlock') {
+                      old.generation = state.generation
+                    } else if (old.command.kind === 'tick') {
+                      // Unlock just verified installEpoch; failing an overlapping periodic
+                      // tick rejects broker.tick() and triggers emergency() to lock right back.
+                      settle(old)
+                    } else {
+                      fail(old, 'locked')
+                    }
                   }
                   state.key = op.resources.key
                   state.store = op.resources.store
