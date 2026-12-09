@@ -30,7 +30,8 @@ function entryLine(index: number, entry: TeamStableEntry): string {
 }
 
 function roleLines(role: TeamStableRole): readonly string[] {
-  const head = `- ${role.roleId} (${role.workspaceMode}; ${role.toolGroups.join(', ')})`
+  const shape = role.reportShape === undefined ? '' : `; report: ${role.reportShape}`
+  const head = `- ${role.roleId} (${role.workspaceMode}; ${role.toolGroups.join(', ')}${shape})`
   if (role.pool.length === 0) {
     return [
       head,

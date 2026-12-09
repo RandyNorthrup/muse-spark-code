@@ -46,7 +46,7 @@ export interface TaskCopyDeps {
 export interface TaskCopy {
   readonly repositoryRoot: string
   readonly builtin: ReturnType<typeof builtinRoles>[number] | undefined
-  readonly mode: 'read-only' | 'own-branch'
+  readonly mode: 'read-only' | 'own-branch' | 'review-fix'
   readonly previous: TeamWorkerOutcome | undefined
   readonly baseCommit: string
   readonly workspace: {

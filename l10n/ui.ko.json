@@ -6263,7 +6263,15 @@
     "engineering": "개발",
     "qa": "품질 보증",
     "code-review": "코드 검토",
-    "docs": "문서"
+    "docs": "문서",
+    "merge-share": "병합 분할",
+    "fix-round": "수정 라운드",
+    "branch-review": "브랜치 검토",
+    "real-use": "실사용 검증",
+    "suite-triage": "테스트 분류",
+    "test-truth-audit": "테스트 진실성 감사",
+    "security-audit": "보안 감사",
+    "notes-truth": "릴리스 노트 검증"
   },
   "referenceTeamPoolKeys": "Alt+위 / Alt+아래로 풀 안에서 이 항목을 이동합니다.",
   "referenceTeamConfiguration": "팀 에이전트와 구성 연결이 설치될 때까지 역할과 에이전트는 숨겨집니다.",
@@ -6277,6 +6285,7 @@
   "teamAccessModes": {
     "readOnly": "읽기 전용",
     "ownBranch": "전용 브랜치",
+    "reviewFix": "검토 및 수정",
     "inPlace": "제자리"
   },
   "teamInPlaceConfirm": "이 역할의 워커는 사용자 편집과 나란히 사용자 트리에 씁니다. 이렇게 동작하는 것은 사용자가 허용한 기록기뿐입니다. 리포지토리, 프로젝트 역할, 템플릿은 안 됩니다.",
@@ -6301,7 +6310,16 @@
   "teamReportShapes": {
     "summary": "요약",
     "review": "검토",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "판정",
+    "share": "병합 분할",
+    "fix": "수정 라운드",
+    "real-use": "실사용 검증",
+    "triage": "테스트 분류"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "병합 가능",
+    "notMergeable": "병합 불가"
   },
   "teamPoolFree": "무료",
   "teamAddEntry": "항목 추가",

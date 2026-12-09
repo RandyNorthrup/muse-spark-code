@@ -6263,7 +6263,15 @@
     "engineering": "工程",
     "qa": "品質保證",
     "code-review": "程式碼審查",
-    "docs": "文件"
+    "docs": "文件",
+    "merge-share": "合併分片",
+    "fix-round": "修復輪次",
+    "branch-review": "分支審查",
+    "real-use": "真實使用",
+    "suite-triage": "測試分診",
+    "test-truth-audit": "測試真實性稽核",
+    "security-audit": "安全性稽核",
+    "notes-truth": "發行說明核對"
   },
   "referenceTeamPoolKeys": "Alt+上 / Alt+下可在集區中移動此項目。",
   "referenceTeamConfiguration": "團隊代理和設定連線安裝完成之前，角色和代理維持隱藏。",
@@ -6277,6 +6285,7 @@
   "teamAccessModes": {
     "readOnly": "唯讀",
     "ownBranch": "獨立分支",
+    "reviewFix": "審查並修復",
     "inPlace": "原地"
   },
   "teamInPlaceConfirm": "此角色的工作器會直接寫入您自己的目錄樹，與您的編輯並存。只有經您允許的寫入者才可如此執行：儲存庫、專案角色或範本絕對不行。",
@@ -6301,7 +6310,16 @@
   "teamReportShapes": {
     "summary": "摘要",
     "review": "審查",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "裁決",
+    "share": "合併分片",
+    "fix": "修復輪次",
+    "real-use": "真實使用",
+    "triage": "測試分診"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "可合併",
+    "notMergeable": "不可合併"
   },
   "teamPoolFree": "免費",
   "teamAddEntry": "新增項目",

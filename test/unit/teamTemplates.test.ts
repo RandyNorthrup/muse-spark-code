@@ -20,7 +20,7 @@ const META: TeamAgentOffer = { modelRef: 'muse-spark-1.3', vendor: 'meta', payKi
 const CODEX: TeamAgentOffer = { modelRef: 'codex-cli', vendor: 'openai', payKind: 'subscription' }
 const LOCAL: TeamAgentOffer = { modelRef: 'ollama-qwen', vendor: 'ollama', payKind: 'local' }
 
-// Independent expectations from D75's enforced tool-set table.
+// Independent expectations from D75 and D266 enforced tool-set tables.
 const D75_GROUPS: Readonly<Record<TeamRoleKey, string>> = {
   research: 'read codeIntel readOnlyShell webFetch webSearch memoryRead skills report',
   design: 'read write webFetch images skills report',
@@ -30,6 +30,14 @@ const D75_GROUPS: Readonly<Record<TeamRoleKey, string>> = {
   qa: 'read codeIntel write testShell checks diagnostics skills report',
   'code-review': 'read codeIntel readOnlyShell diagnostics skills report',
   docs: 'read codeIntel write skills report',
+  'merge-share': 'read codeIntel rename write shell checks diagnostics memoryRead skills report',
+  'fix-round': 'read codeIntel rename write shell checks diagnostics memoryRead skills report',
+  'branch-review': 'read codeIntel write shell checks diagnostics skills report',
+  'real-use': 'read write shell checks diagnostics skills report',
+  'suite-triage': 'read codeIntel write testShell checks diagnostics skills report',
+  'test-truth-audit': 'read codeIntel readOnlyShell diagnostics skills report',
+  'security-audit': 'read codeIntel readOnlyShell diagnostics skills report',
+  'notes-truth': 'read codeIntel readOnlyShell skills report',
 }
 
 describe('templateRoles', () => {

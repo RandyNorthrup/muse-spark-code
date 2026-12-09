@@ -4,7 +4,13 @@ import { Buffer } from 'node:buffer'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { compressedModelText } from '../../scripts/lib/compressedModelText.mjs'
-import { MODEL_TEXT, MODEL_API_MODEL_TEXT, CODE_INTEL_MODEL_TEXT } from '../../src/shared/constants'
+import {
+  MODEL_TEXT,
+  MODEL_API_MODEL_TEXT,
+  CODE_INTEL_MODEL_TEXT,
+  TEAM_MODEL_TEXT,
+  TEAM_BUILTIN_ROLE_TEXT,
+} from '../../src/shared/constants'
 
 const require = createRequire(import.meta.url)
 function evaluate(text) {
@@ -29,10 +35,16 @@ async function encoded(isProduction, contents) {
 describe('production model text encoding', () => {
   it('retains every key and exact English byte while reducing the Node bundle', async () => {
     const source =
-      "export {MODEL_TEXT,MODEL_API_MODEL_TEXT,CODE_INTEL_MODEL_TEXT} from './src/shared/constants'"
+      "export {MODEL_TEXT,MODEL_API_MODEL_TEXT,CODE_INTEL_MODEL_TEXT,TEAM_MODEL_TEXT,TEAM_BUILTIN_ROLE_TEXT} from './src/shared/constants'"
     const packed = await encoded(true, source)
     const plain = await encoded(false, source)
-    const tables = { MODEL_TEXT, MODEL_API_MODEL_TEXT, CODE_INTEL_MODEL_TEXT }
+    const tables = {
+      MODEL_TEXT,
+      MODEL_API_MODEL_TEXT,
+      CODE_INTEL_MODEL_TEXT,
+      TEAM_MODEL_TEXT,
+      TEAM_BUILTIN_ROLE_TEXT,
+    }
     expect(evaluate(packed)).toEqual(tables)
     expect(JSON.stringify(evaluate(packed))).toBe(JSON.stringify(evaluate(plain)))
     expect(Buffer.byteLength(packed)).toBeLessThan(Buffer.byteLength(plain))

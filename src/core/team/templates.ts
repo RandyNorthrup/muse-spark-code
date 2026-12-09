@@ -17,12 +17,26 @@ import { UI_TEXT, TEAM_ROLE_TOOLSETS, TEAM_ROLE_TYPICAL_TASK_TOKENS } from '../.
 export { TEAM_ROLE_TYPICAL_TASK_TOKENS } from '../../shared/constants'
 import { fill } from '../../shared/l10n/text'
 
-/** The seven built-in role keys (D75). Custom roles add their own keys. */
+/** The built-in role keys (D75, D266). Custom roles add their own keys. */
 export type TeamRoleKey =
-  'research' | 'design' | 'marketing' | 'engineering' | 'qa' | 'code-review' | 'docs'
+  | 'research'
+  | 'design'
+  | 'marketing'
+  | 'engineering'
+  | 'qa'
+  | 'code-review'
+  | 'docs'
+  | 'merge-share'
+  | 'fix-round'
+  | 'branch-review'
+  | 'real-use'
+  | 'suite-triage'
+  | 'test-truth-audit'
+  | 'security-audit'
+  | 'notes-truth'
 
-/** Where a role's workers run (D75's workspace modes). */
-export type TeamWorkspaceMode = 'read-only' | 'own-branch' | 'in-place'
+/** Where a role's workers run (D75, D266 workspace modes). */
+export type TeamWorkspaceMode = 'read-only' | 'own-branch' | 'review-fix' | 'in-place'
 
 /** A cap on a pool entry: a measure, an amount and its window (D75). */
 export interface TeamCapDraft {
@@ -121,14 +135,24 @@ branches; reviewers and readers start read-only.
 export function defaultModeFor(role: TeamRoleKey): TeamWorkspaceMode {
   switch (role) {
     case 'research':
-    case 'code-review': {
+    case 'code-review':
+    case 'test-truth-audit':
+    case 'security-audit':
+    case 'notes-truth': {
       return 'read-only'
+    }
+    case 'branch-review': {
+      return 'review-fix'
     }
     case 'design':
     case 'marketing':
     case 'engineering':
     case 'qa':
-    case 'docs': {
+    case 'docs':
+    case 'merge-share':
+    case 'fix-round':
+    case 'real-use':
+    case 'suite-triage': {
       return 'own-branch'
     }
   }

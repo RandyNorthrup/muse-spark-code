@@ -6547,7 +6547,15 @@
     "engineering": "Développement",
     "qa": "Assurance qualité",
     "code-review": "Revue de code",
-    "docs": "Documentation"
+    "docs": "Documentation",
+    "merge-share": "Lot de fusion",
+    "fix-round": "Passe de correction",
+    "branch-review": "Revue de branche",
+    "real-use": "Usage réel",
+    "suite-triage": "Triage des tests",
+    "test-truth-audit": "Audit de vérité des tests",
+    "security-audit": "Audit de sécurité",
+    "notes-truth": "Véracité des notes"
   },
   "referenceTeamPoolKeys": "Alt+Haut / Alt+Bas déplace cette entrée dans son groupe.",
   "referenceTeamConfiguration": "Rôles et Agents restent masqués jusqu’à l’installation des connexions des agents de l’équipe et de la configuration.",
@@ -6561,6 +6569,7 @@
   "teamAccessModes": {
     "readOnly": "Lecture seule",
     "ownBranch": "Branche propre",
+    "reviewFix": "Revue et correction",
     "inPlace": "En place"
   },
   "teamInPlaceConfirm": "Un worker dans ce rôle écrit dans votre propre arborescence, à côté de vos modifications. Seuls les rédacteurs que vous autorisez fonctionnent ainsi : jamais un dépôt, un rôle de projet ni un modèle.",
@@ -6585,7 +6594,16 @@
   "teamReportShapes": {
     "summary": "Résumé",
     "review": "Révision",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Décision",
+    "share": "Lot de fusion",
+    "fix": "Passe de correction",
+    "real-use": "Usage réel",
+    "triage": "Triage des tests"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Fusionnable",
+    "notMergeable": "Non fusionnable"
   },
   "teamPoolFree": "Gratuit",
   "teamAddEntry": "Ajouter une entrée",

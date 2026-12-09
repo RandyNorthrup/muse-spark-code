@@ -1284,4 +1284,27 @@ export class TeamLanding {
     return await this.rollback(intent, taskId)
   }
 }
+
+/**
+Checks commit ancestry via `git merge-base --is-ancestor` (D266 candidate
+ancestry discipline): returns `true` when `ancestor` is reachable from
+`descendant`, `false` on git exit 1, and throws on any other failure so an
+unreadable repository fails closed instead of silently admitting an excluded branch.
+*/
+export async function isCommitAncestor(
+  runGit: TeamGit,
+  repositoryRoot: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  checkCommit(ancestor, 'ancestor')
+  checkCommit(descendant, 'descendant')
+  try {
+    await runGit(['merge-base', '--is-ancestor', ancestor, descendant], repositoryRoot)
+    return true
+  } catch (error: unknown) {
+    if (isTeamGitError(error) && error.exitCode === 1) return false
+    throw error
+  }
+}
 // --- End lane Q region. ---

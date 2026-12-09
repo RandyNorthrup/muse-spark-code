@@ -7,7 +7,41 @@ import { brotliCompressSync } from 'node:zlib'
 import ts from 'typescript'
 
 const SOURCE = 'src/shared/constants.ts'
-const BLOCKS = new Set(['MODEL_TEXT', 'MODEL_API_MODEL_TEXT', 'CODE_INTEL_MODEL_TEXT'])
+const BLOCKS = new Set([
+  'MODEL_TEXT',
+  'MODEL_API_MODEL_TEXT',
+  'CODE_INTEL_MODEL_TEXT',
+  'TEAM_MODEL_TEXT',
+  'TEAM_BUILTIN_ROLE_TEXT',
+])
+
+function propertyKeyText(name) {
+  if (ts.isIdentifier(name)) return name.text
+  if (ts.isStringLiteral(name)) return JSON.stringify(name.text)
+  throw new Error('Model text property key must be an identifier or string literal')
+}
+
+function packObjectLiteral(objectLiteral, values) {
+  const parts = objectLiteral.properties.map((property) => {
+    if (!ts.isPropertyAssignment(property)) {
+      throw new Error('Model text must contain property assignments only')
+    }
+    const key = propertyKeyText(property.name)
+    if (
+      ts.isStringLiteral(property.initializer) ||
+      ts.isNoSubstitutionTemplateLiteral(property.initializer)
+    ) {
+      const index = values.length
+      values.push(property.initializer.text)
+      return `${key}:values[${String(index)}]`
+    }
+    if (ts.isObjectLiteralExpression(property.initializer)) {
+      return `${key}:${packObjectLiteral(property.initializer, values)}`
+    }
+    throw new Error('Model text must contain literal strings or nested literal objects only')
+  })
+  return `{${parts.join(',')}}`
+}
 
 /** @param {boolean} isProduction @returns {import('esbuild').Plugin} */
 export function compressedModelText(isProduction) {
@@ -25,29 +59,20 @@ export function compressedModelText(isProduction) {
           for (const declaration of statement.declarationList.declarations) {
             if (!BLOCKS.has(declaration.name.getText(tree))) continue
             const literal = declaration.initializer
+            const objectLiteral =
+              literal !== undefined && ts.isAsExpression(literal) ? literal.expression : literal
             if (
               literal === undefined ||
-              !ts.isAsExpression(literal) ||
-              !ts.isObjectLiteralExpression(literal.expression)
+              objectLiteral === undefined ||
+              !ts.isObjectLiteralExpression(objectLiteral)
             )
               throw new Error('Model text must be a literal object')
-            const entries = literal.expression.properties.map((property) => {
-              if (
-                !ts.isPropertyAssignment(property) ||
-                !ts.isIdentifier(property.name) ||
-                (!ts.isStringLiteral(property.initializer) &&
-                  !ts.isNoSubstitutionTemplateLiteral(property.initializer))
-              )
-                throw new Error('Model text must contain literal strings only')
-              return [property.name.text, property.initializer.text]
-            })
-            const packed = brotliCompressSync(
-              JSON.stringify(entries.map(([, value]) => value)),
-            ).toString('base64')
-            const keys = entries.map(([key], index) => `${key}:values[${String(index)}]`).join(',')
+            const values = []
+            const shape = packObjectLiteral(objectLiteral, values)
+            const packed = brotliCompressSync(JSON.stringify(values)).toString('base64')
             // The IIFE is pure because its only input is our canonical literal table.
             // Unused blocks still disappear completely, including their decoder.
-            const contents = `/* @__PURE__ */(()=>{const values=unpackModelText(${JSON.stringify(packed)});return {${keys}}})()`
+            const contents = `/* @__PURE__ */(()=>{const values=unpackModelText(${JSON.stringify(packed)});return ${shape}})()`
             replacements.push({ start: literal.getStart(tree), end: literal.end, contents })
           }
         }

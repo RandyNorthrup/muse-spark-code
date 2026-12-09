@@ -35,7 +35,7 @@ const teamEntrySchema = z.object({
 
 const teamRoleSchema = z.object({
   role: z.string(),
-  mode: z.enum(['read-only', 'own-branch', 'in-place']),
+  mode: z.enum(['read-only', 'own-branch', 'review-fix', 'in-place']),
   toolGroups: z.array(z.string()),
   charterText: z.optional(z.string()),
   pool: z.array(teamEntrySchema),

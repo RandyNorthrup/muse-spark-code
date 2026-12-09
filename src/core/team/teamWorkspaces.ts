@@ -157,7 +157,7 @@ export function isSameTeamPath(
 /** Clones live under `<storage>/agents/`, never beside the repository. */
 const TEAM_STORAGE_DIRNAME = 'agents'
 
-export type TeamWorkspaceMode = 'own-branch' | 'read-only' | 'in-place'
+export type TeamWorkspaceMode = 'own-branch' | 'review-fix' | 'read-only' | 'in-place'
 
 export interface TeamWorkspaceSpec {
   readonly repositoryRoot: string
@@ -320,7 +320,7 @@ the checkout names one (`HEAD` reads as detached, never as a branch).
 export async function readDispatchHead(
   runGit: TeamGit,
   repositoryRoot: string,
-  mode: 'read-only' | 'own-branch' | 'in-place',
+  mode: TeamWorkspaceMode,
 ): Promise<{ readonly ref: string | undefined; readonly commit: string }> {
   const abbrev = decodeText(
     await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repositoryRoot),
@@ -345,7 +345,7 @@ export function dispatchHeadReader(
   runGit: TeamGit,
   repositoryRoot: () => string | undefined,
 ): (
-  mode: 'read-only' | 'own-branch' | 'in-place',
+  mode: TeamWorkspaceMode,
 ) => Promise<
   { readonly ref: string | undefined; readonly commit: string } | { readonly refused: string }
 > {
@@ -406,7 +406,7 @@ export async function startTeamWorkspace(
   const copyGit = teamProgramFreeGit(runGit)
   try {
     await removeRemote(copyGit, folder)
-    if (spec.mode === 'own-branch') {
+    if (spec.mode === 'own-branch' || spec.mode === 'review-fix') {
       await copyGit(['checkout', '-b', branch, spec.baseCommit], folder)
       const agentsRef = teamAgentsRef(branch)
       await runGit(
@@ -719,7 +719,7 @@ export interface TeamCheckoutGuard {
 export async function assertTeamCheckout(
   repositoryRoot: string,
   directory: string,
-  mode: 'read-only' | 'own-branch' | 'in-place',
+  mode: TeamWorkspaceMode,
   deps: TeamCheckoutGuard,
 ): Promise<void> {
   const root = await deps.canonicalPath(repositoryRoot)

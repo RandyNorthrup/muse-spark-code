@@ -4,6 +4,8 @@
 // explicit interface plus an injected dependency: production code here never
 // fakes what those lanes own, it refuses or stays single-model without them.
 
+import type { TeamReportShape } from '../../shared/constants'
+
 /** Where a pool entry's model runs (PLAN.md D75). */
 export type TeamAgentKind = 'engine' | 'musecode' | 'external'
 
@@ -64,7 +66,9 @@ export interface TeamStableEntry {
 /** One role as the roster's stable part shows it. */
 export interface TeamStableRole {
   readonly roleId: string
-  readonly workspaceMode: 'read-only' | 'own-branch' | 'in-place'
+  readonly workspaceMode: 'read-only' | 'own-branch' | 'review-fix' | 'in-place'
+  /** Optional declared report shape surfaced in the stable roster (D266). */
+  readonly reportShape?: TeamReportShape | undefined
   /** Tool groups, e.g. ["read", "codeIntel"]. */
   readonly toolGroups: readonly string[]
   readonly pool: readonly TeamStableEntry[]

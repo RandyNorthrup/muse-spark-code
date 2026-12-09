@@ -61,6 +61,7 @@ export function RoleEditor({
   const modeNames = {
     'read-only': UI_TEXT.teamAccessModes.readOnly,
     'own-branch': UI_TEXT.teamAccessModes.ownBranch,
+    'review-fix': UI_TEXT.teamAccessModes.reviewFix,
     'in-place': UI_TEXT.teamAccessModes.inPlace,
   }
   return (

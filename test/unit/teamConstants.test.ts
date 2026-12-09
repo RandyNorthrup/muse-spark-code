@@ -170,38 +170,83 @@ function refuses(
 }
 
 describe('team caps, intensity and machine values', () => {
-  it('starts autofill from D75 typical tokens per role', () => {
-    expect(TEAM_ROLE_TYPICAL_TASK_TOKENS).toEqual({
-      research: 150_000,
-      design: 80_000,
-      marketing: 40_000,
-      engineering: 400_000,
-      qa: 200_000,
-      'code-review': 120_000,
-      docs: 60_000,
-    })
+  it('starts autofill from D75 and D266 typical tokens per role', () => {
+    const expected: readonly [keyof typeof TEAM_ROLE_TYPICAL_TASK_TOKENS, number][] = [
+      ['research', 150_000],
+      ['design', 80_000],
+      ['marketing', 40_000],
+      ['engineering', 400_000],
+      ['qa', 200_000],
+      ['code-review', 120_000],
+      ['docs', 60_000],
+      ['merge-share', 250_000],
+      ['fix-round', 200_000],
+      ['branch-review', 180_000],
+      ['real-use', 120_000],
+      ['suite-triage', 160_000],
+      ['test-truth-audit', 120_000],
+      ['security-audit', 150_000],
+      ['notes-truth', 100_000],
+    ]
+    expect(Object.keys(TEAM_ROLE_TYPICAL_TASK_TOKENS)).toHaveLength(expected.length)
+    for (const [role, tokens] of expected) {
+      expect(TEAM_ROLE_TYPICAL_TASK_TOKENS[role]).toBe(tokens)
+    }
   })
 
-  it('refuses models below 32K and recommends 128K for research and review', () => {
+  it('refuses models below 32K and recommends 128K for wide-reading and audit roles', () => {
     expect(TEAM_ROLE_MIN_CONTEXT_TOKENS).toBe(32_768)
-    expect(TEAM_ROLE_RECOMMENDED_CONTEXT_TOKENS.research).toBe(131_072)
-    expect(TEAM_ROLE_RECOMMENDED_CONTEXT_TOKENS['code-review']).toBe(131_072)
-    for (const role of ['design', 'marketing', 'engineering', 'qa', 'docs'] as const) {
+    for (const role of [
+      'research',
+      'code-review',
+      'merge-share',
+      'branch-review',
+      'test-truth-audit',
+      'security-audit',
+      'notes-truth',
+    ] as const) {
+      expect(TEAM_ROLE_RECOMMENDED_CONTEXT_TOKENS[role]).toBe(131_072)
+    }
+    for (const role of [
+      'design',
+      'marketing',
+      'engineering',
+      'qa',
+      'docs',
+      'fix-round',
+      'real-use',
+      'suite-triage',
+    ] as const) {
       expect(TEAM_ROLE_RECOMMENDED_CONTEXT_TOKENS[role]).toBe(65_536)
     }
     expect(TEAM_ROLE_TEXT_MAX_CHARS).toBe(240)
   })
 
-  it('sets each role base effort from D75', () => {
-    expect(TEAM_ROLE_BASE_EFFORT).toEqual({
-      research: 'medium',
-      design: 'medium',
-      marketing: 'low',
-      engineering: 'high',
-      qa: 'medium',
-      'code-review': 'high',
-      docs: 'low',
-    })
+  it('sets each role base effort from D75 and D266', () => {
+    const high: readonly (keyof typeof TEAM_ROLE_BASE_EFFORT)[] = [
+      'engineering',
+      'code-review',
+      'merge-share',
+      'fix-round',
+      'branch-review',
+      'security-audit',
+    ]
+    const medium: readonly (keyof typeof TEAM_ROLE_BASE_EFFORT)[] = [
+      'research',
+      'design',
+      'qa',
+      'real-use',
+      'suite-triage',
+      'test-truth-audit',
+      'notes-truth',
+    ]
+    const low: readonly (keyof typeof TEAM_ROLE_BASE_EFFORT)[] = ['marketing', 'docs']
+    expect(Object.keys(TEAM_ROLE_BASE_EFFORT)).toHaveLength(
+      high.length + medium.length + low.length,
+    )
+    for (const role of high) expect(TEAM_ROLE_BASE_EFFORT[role]).toBe('high')
+    for (const role of medium) expect(TEAM_ROLE_BASE_EFFORT[role]).toBe('medium')
+    for (const role of low) expect(TEAM_ROLE_BASE_EFFORT[role]).toBe('low')
   })
 
   it('maps every intensity level to D75 counts, shifts and budgets', () => {
@@ -643,9 +688,18 @@ describe('team schemas', () => {
     expect(teamTreeWorkerSchema.safeParse({ ...worker, state: 'mailed' }).success).toBe(false)
     expect(teamTreeEntrySchema.safeParse({ ...entry, concurrent: 0 }).success).toBe(false)
     refuses(teamWorkspaceModeSchema, 'shared')
-    expect(teamWorkspaceModes).toEqual(['read-only', 'own-branch', 'in-place'])
-    expect(teamReportShapes).toEqual(['summary', 'review', 'qa'])
-    expect(teamReportShapeSchema.safeParse('qa').success).toBe(true)
+    expect(teamWorkspaceModes).toEqual(['read-only', 'own-branch', 'review-fix', 'in-place'])
+    expect(teamReportShapes).toEqual([
+      'summary',
+      'review',
+      'qa',
+      'verdict',
+      'share',
+      'fix',
+      'real-use',
+      'triage',
+    ])
+    expect(teamReportShapeSchema.safeParse('verdict').success).toBe(true)
   })
 
   it('RVM96RB2 R10: round-trips the orchestrator agent identity and model settings', () => {

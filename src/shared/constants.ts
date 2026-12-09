@@ -4930,7 +4930,7 @@ export const EXPLORE_AGENT_TOOLS: readonly string[] = /* @__PURE__ */ (() => [
 // parsed against. Lane 0 adopts this region: the English here is text the
 // model reads and stays English (AGENTS.md rule 5); what the user reads in
 // the panel is UI_TEXT.team* in src/shared/l10n/en.ts.
-/** The seven roles the extension ships (PLAN.md D75). */
+/** The fifteen roles the extension ships (PLAN.md D75, D266). */
 export const TEAM_BUILTIN_ROLE_IDS = [
   'research',
   'design',
@@ -4939,11 +4939,19 @@ export const TEAM_BUILTIN_ROLE_IDS = [
   'qa',
   'code-review',
   'docs',
+  'merge-share',
+  'fix-round',
+  'branch-review',
+  'real-use',
+  'suite-triage',
+  'test-truth-audit',
+  'security-audit',
+  'notes-truth',
 ] as const
 export type TeamBuiltinRoleId = (typeof TEAM_BUILTIN_ROLE_IDS)[number]
 
 /** The workspace modes a role runs in, narrowest first. */
-export const TEAM_WORKSPACE_MODES = ['read-only', 'own-branch', 'in-place'] as const
+export const TEAM_WORKSPACE_MODES = ['read-only', 'own-branch', 'review-fix', 'in-place'] as const
 export type TeamWorkspaceMode = (typeof TEAM_WORKSPACE_MODES)[number]
 /**
 Narrowest first: a project role's workspace must be no wider than the
@@ -4952,11 +4960,21 @@ role it shadows.
 export const TEAM_WORKSPACE_ORDER: Readonly<Record<TeamWorkspaceMode, number>> = {
   'read-only': 0,
   'own-branch': 1,
-  'in-place': 2,
+  'review-fix': 2,
+  'in-place': 3,
 }
 
-/** The report shapes a role hands back. */
-export const TEAM_REPORT_SHAPES = ['summary', 'review', 'qa'] as const
+/** The report shapes a role hands back (D75, D266). */
+export const TEAM_REPORT_SHAPES = [
+  'summary',
+  'review',
+  'qa',
+  'verdict',
+  'share',
+  'fix',
+  'real-use',
+  'triage',
+] as const
 export type TeamReportShape = (typeof TEAM_REPORT_SHAPES)[number]
 
 /** The named tool groups: the Model API's names (PLAN.md D75). */
@@ -5081,6 +5099,54 @@ export const TEAM_ROLE_TOOLSETS = {
   qa: ['read', 'codeIntel', 'write', 'testShell', 'checks', 'diagnostics', 'skills', 'report'],
   'code-review': ['read', 'codeIntel', 'readOnlyShell', 'diagnostics', 'skills', 'report'],
   docs: ['read', 'codeIntel', 'write', 'skills', 'report'],
+  'merge-share': [
+    'read',
+    'codeIntel',
+    'rename',
+    'write',
+    'shell',
+    'checks',
+    'diagnostics',
+    'memoryRead',
+    'skills',
+    'report',
+  ],
+  'fix-round': [
+    'read',
+    'codeIntel',
+    'rename',
+    'write',
+    'shell',
+    'checks',
+    'diagnostics',
+    'memoryRead',
+    'skills',
+    'report',
+  ],
+  'branch-review': [
+    'read',
+    'codeIntel',
+    'write',
+    'shell',
+    'checks',
+    'diagnostics',
+    'skills',
+    'report',
+  ],
+  'real-use': ['read', 'write', 'shell', 'checks', 'diagnostics', 'skills', 'report'],
+  'suite-triage': [
+    'read',
+    'codeIntel',
+    'write',
+    'testShell',
+    'checks',
+    'diagnostics',
+    'skills',
+    'report',
+  ],
+  'test-truth-audit': ['read', 'codeIntel', 'readOnlyShell', 'diagnostics', 'skills', 'report'],
+  'security-audit': ['read', 'codeIntel', 'readOnlyShell', 'diagnostics', 'skills', 'report'],
+  'notes-truth': ['read', 'codeIntel', 'readOnlyShell', 'skills', 'report'],
 } as const
 
 /** The shell commands a read-only role may run (PLAN.md D75). */
@@ -5105,6 +5171,14 @@ export const TEAM_ROLE_RECOMMENDED_CONTEXT_TOKENS: Readonly<Record<TeamBuiltinRo
   qa: 65_536,
   'code-review': 131_072,
   docs: 65_536,
+  'merge-share': 131_072,
+  'fix-round': 65_536,
+  'branch-review': 131_072,
+  'real-use': 65_536,
+  'suite-triage': 65_536,
+  'test-truth-audit': 131_072,
+  'security-audit': 131_072,
+  'notes-truth': 131_072,
 }
 
 /** A role's routing text and done text are each at most this long (PLAN.md D75). */
@@ -5250,6 +5324,70 @@ export const TEAM_BUILTIN_ROLE_TEXT: Readonly<
     whenToUse: 'Use for bringing the docs in line with a change. Writes docs and Markdown only.',
     done: 'The docs match the change, with nothing else touched, handed back as a diff.',
     body: 'Change only what the code change made untrue. Follow the existing docs voice and headings. Update examples that the change breaks. Stay inside your write paths.',
+  },
+  'merge-share': {
+    description:
+      'Joins an assigned slice of release candidates on its own branch, keeping both sides and regenerating generated files.',
+    whenToUse:
+      'Use when splitting a large release integration into independent candidate shares on isolated branches.',
+    done: 'Every assigned candidate is joined cleanly, conflicts keep both sides, generated files are regenerated, and checks pass.',
+    body: 'Join assigned candidates in candidate-number order. Refuse any candidate whose ancestry contains an excluded branch. Resolve conflicts keeping both sides and regenerate generated files rather than hand-merging them. Never merge or push to the user tree.',
+  },
+  'fix-round': {
+    description:
+      'Addresses every concrete review finding in one pass on its own branch with checks re-run.',
+    whenToUse:
+      'Use to fix concrete review findings on a candidate branch before independent re-review.',
+    done: 'Every blocking finding has a fix or recorded disposition, checks pass, and the fix commit range is handed back.',
+    body: 'Answer every finding id from the review in one pass. Fix root causes cleanly without weakening tests, gates or timeouts. Re-run the affected checks and report exact commands, results and the fix commit range.',
+  },
+  'branch-review': {
+    description:
+      'Reviews a candidate branch end to end, verifies checks and renders a machine-read mergeable verdict.',
+    whenToUse:
+      'Use for full branch review and verification before landing, ending in mergeable or not mergeable.',
+    done: 'Every covered tree is verified and the report ends with Verdict: mergeable or Verdict: not mergeable with blocking findings.',
+    body: 'Audit the complete diff against acceptance criteria, security boundaries and real check results. Verify claims against the checked-out branch rather than trusting summaries. End with Verdict: mergeable only when zero blocking findings remain.',
+  },
+  'real-use': {
+    description:
+      'Exercises the packed product in an empty workspace under a stated call count and dollar cap.',
+    whenToUse:
+      'Use to run end-to-end real-life checks on a packed release artifact with explicit call and spend caps.',
+    done: 'The packed artifact ran in an empty workspace, observed outcomes are recorded, and calls match the usage journal within cap.',
+    body: 'State the model, known tier, call cap and dollar cap before sending a request. Run the packed product in an empty workspace, record exact observed commands and results, and reconcile actual calls and spend against the usage journal afterward.',
+  },
+  'suite-triage': {
+    description:
+      'Diagnoses failing suites and gates and fixes root causes without skipping tests or widening timeouts.',
+    whenToUse:
+      'Use to diagnose red CI shards or local test failures and fix their real root causes.',
+    done: 'The failing test reproduces reliably, the root cause is fixed with no skipped tests or widened timeouts, and the suite passes.',
+    body: 'Reproduce the failure with the exact command first. Find the real cause in code or harness setup. Never skip a test, weaken an assertion, mock out the subject under test, or widen a timeout to hide slowness.',
+  },
+  'test-truth-audit': {
+    description:
+      'Audits test suites for fakes, mocks, tautologies and unproven assertions. Read-only.',
+    whenToUse:
+      'Use to verify test suites exercise real production code and actually fail when the guarded behavior breaks.',
+    done: 'Every audited test file is checked for mocks, stand-ins or weak assertions, and every gap is listed with file and line.',
+    body: 'Inspect test files for mocks, stubbed internals, invented provider payloads or assertions that pass even when production logic breaks. Report concrete file-and-line findings without editing files.',
+  },
+  'security-audit': {
+    description:
+      'Reviews trust boundaries, secrets, injection, permissions and supply-chain safety. Read-only.',
+    whenToUse:
+      'Use for dedicated security review of changes, boundaries, workflows and credentials. Findings only, never edits.',
+    done: 'Every security boundary in scope is checked and findings carry severity, file, line and concrete exploit or failure path.',
+    body: 'Check input validation, path confinement, secret handling, process execution, CI permissions and pin integrity. Report concrete severity-ranked findings with file and line; never edit files.',
+  },
+  'notes-truth': {
+    description:
+      'Verifies release notes, changelog, README and roadmap claims against shipped code and receipts. Read-only.',
+    whenToUse:
+      'Use before release to verify every user-facing claim in release notes and docs against actual code and checks.',
+    done: 'Every claim is checked against code or receipts and the report ends with Verdict: mergeable or Verdict: not mergeable.',
+    body: 'Compare every item in CHANGELOG, README, What’s New and ROADMAP against the actual shipped code and verification receipts. Flag any unshipped, overstated or stale claim as blocking.',
   },
 }
 // Import from Claude Code, Codex and Cursor (M83, PLAN.md D49): the other
@@ -10391,6 +10529,15 @@ export const TEAM_MODEL_TEXT = {
     'the question is answered, with sources for every claim that rests on one',
   teamDoneDefaultReview: 'every finding names its file and line, with a verdict',
   teamDoneDefaultQa: 'the commands ran, and results and repros are recorded',
+  teamDoneDefaultVerdict:
+    'every check is verified and the report ends with Verdict: mergeable or Verdict: not mergeable',
+  teamDoneDefaultShare:
+    'every assigned candidate joined cleanly, generated files regenerated, and excluded ancestry checked',
+  teamDoneDefaultFix: 'every blocking finding is addressed with its fix range and checks re-run',
+  teamDoneDefaultRealUse:
+    'the packed artifact ran in an empty workspace within stated call and dollar caps reconciled against the usage journal',
+  teamDoneDefaultTriage:
+    'root cause is fixed and verified with no skipped tests and no widened timeouts',
 
   // The charter's parts, in order (D75). The purpose, `done` and the role's
   // body are the user's words and come after the generated part.
@@ -10400,6 +10547,8 @@ export const TEAM_MODEL_TEXT = {
     'Your workspace is read-only: you read and report, and you change nothing. Your write tools are absent and any write is refused. Shell commands are limited to `{commands}`.',
   teamCharterWorkspaceOwnBranch:
     "Your workspace is your own branch: you work in a working copy of your own, on a branch the extension made for your task, from the orchestrator's base commit. Your changes are merged by the orchestrator, never by yourself: never merge, push, commit, switch or move a branch or ref, and never contact a remote.",
+  teamCharterWorkspaceReviewFix:
+    "Your workspace is an isolated review-fix branch copy from the orchestrator's base commit: you may review, run checks, and apply verified branch-local fixes there. Your changes are merged by the orchestrator, never directly into the user's tree.",
   teamCharterWorkspaceInPlace:
     'Your workspace is the user’s own tree, and you are its only writer while you run. Your edits land directly; every other writer, the orchestrator included, is held back until you finish.',
   // {tools}: the role's set met with the session's, in plain words, with
@@ -10423,6 +10572,18 @@ export const TEAM_MODEL_TEXT = {
     '`status` and `summary` are required, and `findings` holds the review in the `muse-review` shape with severities. `status` is one of `done`, `partial`, `blocked`, `failed`, `capped`.',
   teamReportContractQa:
     '`status` and `summary` are required, and `checks` holds the commands you ran with their results. `status` is one of `done`, `partial`, `blocked`, `failed`, `capped`.',
+  teamReportContractVerdict:
+    '`status`, `summary`, and `verdict` (`mergeable` or `not mergeable`) are required; `blockingFindings` must be non-empty when `not mergeable` and empty when `mergeable`. End prose with `Verdict: mergeable` or `Verdict: not mergeable`.',
+  teamReportContractShare:
+    '`status`, `summary`, and `share` (`shareId`, `candidates`, `baseCommit`, `excludedAncestryChecked`, plus `regeneratedFiles` and `conflictResolutions` where applicable) are required.',
+  teamReportContractFix:
+    '`status`, `summary`, and `fix` (`round`, `addressedFindings`, `checksRun`, and `fixRange` when commits exist) are required.',
+  teamReportContractRealUse:
+    '`status`, `summary`, and `realUse` (`packedArtifact`, `workspaceClean`, `modelId`, `tier`, `statedCallCap`, `statedUsdCap`, `actualCalls`, `actualUsd`, `observed`) are required.',
+  teamReportContractTriage:
+    '`status`, `summary`, and `triage` (`failingTests`, `rootCause`, `reproductionCommand`, `skippedAnyTest: false`, `widenedAnyTimeout: false`) are required.',
+  teamRereviewBrief:
+    'Re-review candidate `{candidate}` across fix range `{fixRange}` against the prior findings below. Verify each prior finding and check for regressions. End with a single verdict line: `Verdict: mergeable` or `Verdict: not mergeable` followed by blocking findings.',
   // The roster frame (D75): a stable part that never changes inside a
   // conversation, and the live numbers at the tail only.
   teamRosterLead: 'Team (stable for this conversation; live numbers ride at the tail):',
@@ -11207,6 +11368,14 @@ export const TEAM_ROLE_BASE_EFFORT = {
   qa: 'medium',
   'code-review': 'high',
   docs: 'low',
+  'merge-share': 'high',
+  'fix-round': 'high',
+  'branch-review': 'high',
+  'real-use': 'medium',
+  'suite-triage': 'medium',
+  'test-truth-audit': 'medium',
+  'security-audit': 'high',
+  'notes-truth': 'medium',
 } as const
 
 // One control from Minimal to Max (D75): each level sets the running caps,
@@ -11277,6 +11446,14 @@ export const TEAM_ROLE_TYPICAL_TASK_TOKENS = {
   qa: 200_000,
   'code-review': 120_000,
   docs: 60_000,
+  'merge-share': 250_000,
+  'fix-round': 200_000,
+  'branch-review': 180_000,
+  'real-use': 120_000,
+  'suite-triage': 160_000,
+  'test-truth-audit': 120_000,
+  'security-audit': 150_000,
+  'notes-truth': 100_000,
 } as const
 
 // A worker's own rate, used while the local record has none (D75): 80% of
@@ -11426,7 +11603,25 @@ export const TEAM_ROLE_REPORT_SHAPES = {
   qa: 'qa',
   'code-review': 'review',
   docs: 'summary',
+  'merge-share': 'share',
+  'fix-round': 'fix',
+  'branch-review': 'verdict',
+  'real-use': 'real-use',
+  'suite-triage': 'triage',
+  'test-truth-audit': 'summary',
+  'security-audit': 'review',
+  'notes-truth': 'verdict',
 } as const
+
+/** Generated files that release merge integration regenerates instead of hand-merging (D266). */
+export const TEAM_GENERATED_MERGE_PATHS = /* @__PURE__ */ (() => {
+  return [
+    { path: 'ROADMAP.md', command: 'npm run roadmap:generate' },
+    { path: 'docs/ide-compatibility/host-api.md', command: 'npm run check:host-api -- --write' },
+    { path: 'docs/reference/', command: 'npm run reference:generate' },
+    { path: 'src/shared/l10n/generated', command: 'npm run build' },
+  ] as const
+})()
 // The rubric's reason codes (D75): `delegate` requires one per task, and
 // `plan` records one per item the orchestrator keeps.
 export const TEAM_RUBRIC_REASON_CODES = [

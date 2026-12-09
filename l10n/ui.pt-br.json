@@ -6547,7 +6547,15 @@
     "engineering": "Engenharia",
     "qa": "Garantia de qualidade",
     "code-review": "Revisão de código",
-    "docs": "Documentação"
+    "docs": "Documentação",
+    "merge-share": "Fatia de mesclagem",
+    "fix-round": "Rodada de correção",
+    "branch-review": "Revisão de branch",
+    "real-use": "Uso real",
+    "suite-triage": "Triagem de testes",
+    "test-truth-audit": "Auditoria de testes",
+    "security-audit": "Auditoria de segurança",
+    "notes-truth": "Veracidade das notas"
   },
   "referenceTeamPoolKeys": "Alt+Cima / Alt+Baixo move esta entrada no grupo.",
   "referenceTeamConfiguration": "Papéis e Agentes ficam ocultos até que as conexões dos agentes da equipe e da configuração sejam instaladas.",
@@ -6561,6 +6569,7 @@
   "teamAccessModes": {
     "readOnly": "Somente leitura",
     "ownBranch": "Branch próprio",
+    "reviewFix": "Revisar e corrigir",
     "inPlace": "No local"
   },
   "teamInPlaceConfirm": "Um worker neste papel escreve na sua própria árvore, ao lado das suas edições. Só escritores que você permite funcionam assim: nunca um repositório, um papel de projeto ou um modelo.",
@@ -6585,7 +6594,16 @@
   "teamReportShapes": {
     "summary": "Resumo",
     "review": "Revisão",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Veredito",
+    "share": "Fatia de mesclagem",
+    "fix": "Rodada de correção",
+    "real-use": "Uso real",
+    "triage": "Triagem de testes"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Mesclável",
+    "notMergeable": "Não mesclável"
   },
   "teamPoolFree": "Grátis",
   "teamAddEntry": "Adicionar entrada",

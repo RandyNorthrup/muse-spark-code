@@ -23,7 +23,7 @@ export interface BoardSubmission {
   id: string
   parentSessionId: string
   roleId: string
-  workspaceMode: 'read-only' | 'own-branch' | 'in-place'
+  workspaceMode: 'read-only' | 'own-branch' | 'review-fix' | 'in-place'
   fields: TeamSchedulerFields
 }
 export interface BoardContext {
@@ -456,7 +456,8 @@ export class TaskBoard {
   */
   integrationRefreshDue(id: string): { base: string } | undefined {
     const task = this.requireTask(id)
-    if (task.integrationBase === undefined || this.context.workspaceMode(task.id) !== 'own-branch')
+    const mode = this.context.workspaceMode(task.id)
+    if (task.integrationBase === undefined || (mode !== 'own-branch' && mode !== 'review-fix'))
       return undefined
     const current = this.requireIntegrationHead(task.id)
     return task.integrationBase === current ? undefined : { base: current }
@@ -471,9 +472,10 @@ export class TaskBoard {
   */
   acknowledgeIntegrationRefresh(id: string, base: string): boolean {
     const task = this.requireTask(id)
+    const mode = this.context.workspaceMode(task.id)
     // Short-circuit: other modes never touch the integration provider.
     if (
-      this.context.workspaceMode(task.id) !== 'own-branch' ||
+      (mode !== 'own-branch' && mode !== 'review-fix') ||
       base !== this.requireIntegrationHead(task.id)
     )
       return false

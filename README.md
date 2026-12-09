@@ -261,6 +261,21 @@ the next review or the conversation closing ends it; a history repost ends
 nothing. A window with no playbook folder loads no playbook code for child
 work, including when the optional bundle is absent.
 
+### Release roles (M131)
+
+On top of the seven core team roles (`research`, `design`, `marketing`,
+`engineering`, `qa`, `code-review`, `docs`), eight built-in release roles ship
+through the same copy-and-narrow `AGENT.md` role keys: `merge-share`,
+`fix-round`, `branch-review` (using the isolated `review-fix` workspace mode),
+`real-use`, `suite-triage`, `test-truth-audit`, `security-audit`, and
+`notes-truth`. Five report shapes (`verdict`, `share`, `fix`, `real-use`,
+`triage`) validate machine-read `Verdict: mergeable` / `Verdict: not mergeable`
+decisions, forbid skipped tests or widened timeouts during triage, reconcile
+`real-use` runs against M102 usage journal records under a stated model tier,
+call cap and dollar cap, and enforce candidate ancestry discipline,
+generated-file regeneration, verify-the-verdict tree checks, and explicit
+not-taken records while keeping the orchestrator in charge of merging.
+
 ## Highlights
 
 - **Streaming chat with tools you can see.** Every read, edit, write and shell

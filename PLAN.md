@@ -10032,7 +10032,7 @@ cached: "0.15", currency: "USD" }`, `isDefault`, `isActive`, `releaseDate`.
 
 ### M131 — Release roles: the team learns the jobs that shipped 0.19.0 (D266)
 
-**Status 2026-10-18: planned.** Ported from PR #252 and renumbered from M128/D206 (M128 on `int` is deferred MCP loading); starts after `0.19.1` ships.
+**Status 2026-12-09: building.** Lanes 0, R, S, P, V and D implemented on `feat/m131-release-roles` with real-code tests, real-git ancestry checks, M102 usage journal reconciliation, and Rule-3 break-once drills (`docs/certification/m131.md`); live packed-product real-use run remains open before closing. Ported from PR #252 and renumbered from M128/D206 (M128 on `int` is deferred MCP loading).
 
 - **Goal.** D266: a person's team can run the flow that joined, fixed,
   reviewed and proved 0.19.0 — fix-round loops to a `mergeable` verdict,

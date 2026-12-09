@@ -13,7 +13,7 @@
 export type WorkerRoleId = string
 
 /** Where a worker may write (D75's workspace modes). */
-export type WorkerWorkspaceMode = 'read-only' | 'own-branch' | 'in-place'
+export type WorkerWorkspaceMode = 'read-only' | 'own-branch' | 'review-fix' | 'in-place'
 
 /** The tool groups D75 defines, in the Model API's names. */
 export type WorkerToolGroup =
@@ -33,8 +33,9 @@ export type WorkerToolGroup =
   | 'skills'
   | 'report'
 
-/** The report a role hands back (D75's `report` key). */
-export type WorkerReportShape = 'summary' | 'review' | 'qa'
+/** The report a role hands back (D75, D266 `report` key). */
+export type WorkerReportShape =
+  'summary' | 'review' | 'qa' | 'verdict' | 'share' | 'fix' | 'real-use' | 'triage'
 
 /**
 The role policy a worker runs under. Lane R resolves this from the role's

@@ -6547,7 +6547,15 @@
     "engineering": "Sviluppo",
     "qa": "Garanzia di qualità",
     "code-review": "Revisione codice",
-    "docs": "Documentazione"
+    "docs": "Documentazione",
+    "merge-share": "Quota di merge",
+    "fix-round": "Turno di correzione",
+    "branch-review": "Revisione branch",
+    "real-use": "Uso reale",
+    "suite-triage": "Triage dei test",
+    "test-truth-audit": "Audit veridicità test",
+    "security-audit": "Audit di sicurezza",
+    "notes-truth": "Verifica note"
   },
   "referenceTeamPoolKeys": "Alt+Su / Alt+Giù sposta questa voce nel gruppo.",
   "referenceTeamConfiguration": "Ruoli e Agenti restano nascosti finché non vengono installati i collegamenti per gli agenti del team e la configurazione.",
@@ -6561,6 +6569,7 @@
   "teamAccessModes": {
     "readOnly": "Sola lettura",
     "ownBranch": "Branch proprio",
+    "reviewFix": "Revisione e correzione",
     "inPlace": "Sul posto"
   },
   "teamInPlaceConfirm": "Un worker in questo ruolo scrive nel tuo stesso albero, accanto alle tue modifiche. Solo gli scrittori che autorizzi funzionano così: mai un repository, un ruolo di progetto o un modello.",
@@ -6585,7 +6594,16 @@
   "teamReportShapes": {
     "summary": "Riepilogo",
     "review": "Revisione",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Verdetto",
+    "share": "Quota di merge",
+    "fix": "Turno di correzione",
+    "real-use": "Uso reale",
+    "triage": "Triage dei test"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Pronto per il merge",
+    "notMergeable": "Non pronto per il merge"
   },
   "teamPoolFree": "Gratuito",
   "teamAddEntry": "Aggiungi voce",

@@ -47,17 +47,28 @@ const DONE_DEFAULTS: Readonly<Record<TeamReportShape, string>> = {
   summary: TEAM_MODEL_TEXT.teamDoneDefaultSummary,
   review: TEAM_MODEL_TEXT.teamDoneDefaultReview,
   qa: TEAM_MODEL_TEXT.teamDoneDefaultQa,
+  verdict: TEAM_MODEL_TEXT.teamDoneDefaultVerdict,
+  share: TEAM_MODEL_TEXT.teamDoneDefaultShare,
+  fix: TEAM_MODEL_TEXT.teamDoneDefaultFix,
+  'real-use': TEAM_MODEL_TEXT.teamDoneDefaultRealUse,
+  triage: TEAM_MODEL_TEXT.teamDoneDefaultTriage,
 }
 
 const REPORT_CONTRACTS: Readonly<Record<TeamReportShape, string>> = {
   summary: TEAM_MODEL_TEXT.teamReportContractSummary,
   review: TEAM_MODEL_TEXT.teamReportContractReview,
   qa: TEAM_MODEL_TEXT.teamReportContractQa,
+  verdict: TEAM_MODEL_TEXT.teamReportContractVerdict,
+  share: TEAM_MODEL_TEXT.teamReportContractShare,
+  fix: TEAM_MODEL_TEXT.teamReportContractFix,
+  'real-use': TEAM_MODEL_TEXT.teamReportContractRealUse,
+  triage: TEAM_MODEL_TEXT.teamReportContractTriage,
 }
 
 const WORKSPACE_TEXTS: Readonly<Record<TeamWorkspaceMode, string>> = {
   'read-only': TEAM_MODEL_TEXT.teamCharterWorkspaceReadOnly,
   'own-branch': TEAM_MODEL_TEXT.teamCharterWorkspaceOwnBranch,
+  'review-fix': TEAM_MODEL_TEXT.teamCharterWorkspaceReviewFix,
   'in-place': TEAM_MODEL_TEXT.teamCharterWorkspaceInPlace,
 }
 

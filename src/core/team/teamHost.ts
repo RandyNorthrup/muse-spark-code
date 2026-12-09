@@ -295,7 +295,7 @@ function playbookRefusalText(note: PlaybookWhyNote): string {
   })
 }
 
-function roleMode(role: TeamRoleConfig): 'read-only' | 'own-branch' | 'in-place' {
+function roleMode(role: TeamRoleConfig): 'read-only' | 'own-branch' | 'review-fix' | 'in-place' {
   return role.workspace ?? builtinRole(role.role)?.workspace ?? 'read-only'
 }
 

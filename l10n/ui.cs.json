@@ -6689,7 +6689,15 @@
     "engineering": "Vývoj",
     "qa": "Zajištění kvality",
     "code-review": "Revize kódu",
-    "docs": "Dokumentace"
+    "docs": "Dokumentace",
+    "merge-share": "Podíl sloučení",
+    "fix-round": "Kolo oprav",
+    "branch-review": "Revize větve",
+    "real-use": "Reálné použití",
+    "suite-triage": "Třídění testů",
+    "test-truth-audit": "Audit pravdivosti testů",
+    "security-audit": "Bezpečnostní audit",
+    "notes-truth": "Ověření poznámek"
   },
   "referenceTeamPoolKeys": "Alt+Nahoru / Alt+Dolů přesune tuto položku ve skupině.",
   "referenceTeamConfiguration": "Sekce Role a Agenti zůstanou skryté, dokud nejsou nainstalována propojení týmových agentů a konfigurace.",
@@ -6703,6 +6711,7 @@
   "teamAccessModes": {
     "readOnly": "Jen ke čtení",
     "ownBranch": "Vlastní větev",
+    "reviewFix": "Revize a opravy",
     "inPlace": "Na místě"
   },
   "teamInPlaceConfirm": "Worker v této roli zapisuje do vašeho vlastního stromu, vedle vašich úprav. Takto běží jen zapisovači, které povolíte: nikdy repozitář, projektová role ani šablona.",
@@ -6727,7 +6736,16 @@
   "teamReportShapes": {
     "summary": "Souhrn",
     "review": "Revize",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Verdikt",
+    "share": "Podíl sloučení",
+    "fix": "Kolo oprav",
+    "real-use": "Reálné použití",
+    "triage": "Třídění testů"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Připraveno ke sloučení",
+    "notMergeable": "Nelze sloučit"
   },
   "teamPoolFree": "Zdarma",
   "teamAddEntry": "Přidat záznam",

@@ -6263,7 +6263,15 @@
     "engineering": "開発",
     "qa": "品質保証",
     "code-review": "コードレビュー",
-    "docs": "文書"
+    "docs": "文書",
+    "merge-share": "マージ分割",
+    "fix-round": "修正ラウンド",
+    "branch-review": "ブランチレビュー",
+    "real-use": "実使用検証",
+    "suite-triage": "テストトリアージ",
+    "test-truth-audit": "テスト真正性監査",
+    "security-audit": "セキュリティ監査",
+    "notes-truth": "リリースノート検証"
   },
   "referenceTeamPoolKeys": "Alt+上 / Alt+下でプール内のこの項目を移動します。",
   "referenceTeamConfiguration": "チームのエージェントと設定の接続が実装されるまで、ロールとエージェントは非表示のままです。",
@@ -6277,6 +6285,7 @@
   "teamAccessModes": {
     "readOnly": "読み取り専用",
     "ownBranch": "専用ブランチ",
+    "reviewFix": "レビューと修正",
     "inPlace": "インプレース"
   },
   "teamInPlaceConfirm": "このロールのワーカーは、あなたの編集と並んで、あなた自身のツリーに書き込みます。このように動作するのは、あなたが許可したライターだけです。リポジトリ、プロジェクトロール、テンプレートが設定することはありません。",
@@ -6301,7 +6310,16 @@
   "teamReportShapes": {
     "summary": "要約",
     "review": "レビュー",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "判定",
+    "share": "マージ分割",
+    "fix": "修正ラウンド",
+    "real-use": "実使用検証",
+    "triage": "テストトリアージ"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "マージ可能",
+    "notMergeable": "マージ不可"
   },
   "teamPoolFree": "無料",
   "teamAddEntry": "エントリを追加",
