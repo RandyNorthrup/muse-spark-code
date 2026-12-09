@@ -35673,6 +35673,34 @@ the next release meets is **4800 KiB (4,915,200 bytes)**: 4,273,804 × 1.15,
 rounded up to the next 25 KiB multiple (D6, VSIXBUDGET; D209 amended). The
 release records that follow quote the measured size against this number.
 
+**0.19.2 preparation (2026-12-08, branch `release/0.19.2-prep`, cut from `main` `57aa58a6bf`).**
+Bumps `package.json` and `package-lock.json` from `0.19.1` to `0.19.2` and promotes
+`CHANGELOG.md` `## [Unreleased]` to `## [0.19.2] - 2026-12-08` (`5,309` bytes Markdown,
+`11,124` bytes decoded JSON, 4 `### Highlights` bullets, leaving a fresh empty
+`## [Unreleased]` above, and keeping `[0.19.1]` (`32,138` bytes decoded, with both
+verbatim `WB-175` account-restore anchors) and earlier history byte for byte; both
+`0.19.2` and `0.19.1` fit full in the two-release What's New window at `43,289` bytes
+decoded vs. the unchanged `76,800`-byte decoded and `40 KiB` encoded budgets, so
+`test/unit/whatsNewContent.test.ts` updates its measured plan from `shortened: true` to
+`shortened: false`). Includes PR `#301` (`746dfcf980`: `0.19.1 released` record, `v0` tag
+re-anchor notes, `release.yml` `summary` and `refresh-badges` ordering) and PR `#302`
+(`57aa58a6bf`, CI `48199201454` `31/31` green, `7` skipped, `0` unresolved review threads:
+pinned VS Code chat viewport fixing the double scrollbar, Meta `muse-ember-1.1` Standard-mode
+support plus full native Meta listing in **Models & Agents**, `2026-12-08` `models.dev`
+snapshot across 15 providers, `@agentclientprotocol/sdk` `2.13.2` and `claude-agent-acp`
+`0.115.1` pin while keeping `@muse-code/sdk` at `1.4.25`, owner-directed archival of
+`M110` Muse Node and `M111` Muse Desktop with `node-image` removed from `release.yml` and
+`desktop` smoke removed from `ci.yml`, and updated `M114:D`/`M114:N`/`M117:P` `Starts` +
+`plan-prerequisites.json` `415 → 318` + `resourceHandoffDeadline` cold-warmup fix). Live
+packed-product receipt before tagging: `Real use` `48193230476` (`2026-12-08`, ref
+`f6022795b7` — identical `src/`, `vendor/`, and runtime dependencies —
+`muse-spark-code-acp-0.19.1-linux-x64.tgz`, `SHA-256: bca2674138886cced1c1c35bd2ebb6a0d90e99be9524ddaacf9773669bd219cb`,
+`docs/real-use/rc-2026-10-17.json`, `muse-spark-1.3-contributor`, `3/3 PASS`, `3/6` calls,
+`$0.000455` settled). Pending owner-authorized Standard-tier `muse-ember-1.1` live wire
+capture and `release.yml` four-channel `v0`/badge ordering proof are recorded in
+`docs/real-life/unproven.md`; certification record in `docs/certification/hotfix-0192.md`.
+Owner confirmed remaining on `0.x.x` (`2026-12-08`).
+
 **0.19.1 released (2026-12-08, tag `v0.19.1` on main's release squash `35f910e9da`, PR #300, release run 48126503906).**
 PR `#300` (`release/0.19.1-prep`, head `159f8ed833`) passed first-attempt CI (`48113272629`, `45/45`
 green, `8` skipped, `0` review threads, `compile native helpers (linux x64)` down to `2m43s`) and

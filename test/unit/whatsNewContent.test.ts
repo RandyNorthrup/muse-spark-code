@@ -1043,12 +1043,12 @@ describe('bounded lossless What’s New artifact', () => {
       realReleases.slice(0, 2).map((release) => release.version),
     )
     expect(selection.releases.every((release) => release.sections.length > 0)).toBe(true)
-    // 0.19.1 (32,138 B) + 0.19.0 (70,008 B) decode to 102,173 B > 76,800 B, so
-    // the writer keeps 0.19.1 full and shortens 0.19.0 to Highlights + link.
-    expect(selection.shortened).toBe(true)
+    // 0.19.2 (11,124 B) + 0.19.1 (32,138 B) decode to 43,289 B <= 76,800 B, so
+    // the writer keeps both releases full without shortening the older entry.
+    expect(selection.shortened).toBe(false)
     expect(selection.plan).toEqual([
       { version: newest?.version, full: true },
-      { version: previous?.version, full: false },
+      { version: previous?.version, full: true },
     ])
     expect(envelopeBytes(selection.releases, selection.shortened)).toBeLessThanOrEqual(
       WHATS_NEW_CONTENT_DECODE_MAX_BYTES,
