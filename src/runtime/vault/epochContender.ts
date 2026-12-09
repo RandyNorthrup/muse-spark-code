@@ -11,6 +11,7 @@ import {
 } from '../../core/vault/broker/epoch'
 import {
   VAULT_CLAIM_PENDING_SUFFIX,
+  isVaultClaimPublishing,
   isVaultFileMissing,
   type VaultPrivateFilesPort,
 } from '../../core/vault/broker/files'
@@ -92,6 +93,10 @@ export type EpochWriterRead =
   | { readonly state: 'retry' }
   | { readonly state: 'unparsable' }
 
+function isEpochWriterRetryable(error: unknown): boolean {
+  return isVaultFileMissing(error) || isVaultClaimPublishing(error)
+}
+
 /** The writer's owner, read and parsed; releases reclaim, remnants retire. */
 export async function readEpochWriterOwner(
   files: Pick<VaultPrivateFilesPort, 'read'>,
@@ -101,8 +106,8 @@ export async function readEpochWriterOwner(
   try {
     raw = await files.read(writer)
   } catch (error: unknown) {
-    // Released between our claim and this read: reclaim on the next round.
-    if (isVaultFileMissing(error)) return { state: 'retry' }
+    // Released or mid-publish between our claim and this read: reclaim on the next round.
+    if (isEpochWriterRetryable(error)) return { state: 'retry' }
     throw error
   }
   try {
