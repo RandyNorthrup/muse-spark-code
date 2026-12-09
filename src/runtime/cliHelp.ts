@@ -508,18 +508,24 @@ export const CLI_HELP_TOPICS: readonly CliHelpTopic[] = [
     name: 'panel',
     purpose: (table) => table.cliHelp.purposePanel,
     note: (table) => table.cliHelp.notePanel,
-    usage: [(command) => `${command} panel (--stdio | --companion) [--workspace <directory>]`],
+    usage: [
+      (command) =>
+        `${command} panel (--stdio | --companion [--tailscale [--tailscale-port <443|8443|10000>] | --tailscale-origin <url>]) [--workspace <directory>]`,
+    ],
     routes: ['panel'],
     options: [
       { name: 'stdio', shape: '' },
       { name: 'companion', shape: '' },
+      { name: 'tailscale', shape: '' },
+      { name: 'tailscale-port', shape: '<443|8443|10000>' },
+      { name: 'tailscale-origin', shape: '<url>' },
       { name: 'workspace', shape: '<directory>' },
       { name: 'verbose', shape: '' },
       { name: 'help', shape: '' },
     ],
     examples: [
       (command) => `${command} panel --stdio`,
-      (command) => `${command} panel --companion --workspace .`,
+      (command) => `${command} panel --companion --tailscale --workspace .`,
     ],
     ...GENERIC_EXITS,
   },

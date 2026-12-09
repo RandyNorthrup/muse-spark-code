@@ -31,6 +31,7 @@ import {
   TAB_NO_BUDGET_USD,
   TAB_TRIGGER_MODES,
   type TabTrigger,
+  TAILSCALE_DEFAULT_HTTPS_PORT,
   TIMER_MAX_DELAY_MS,
   UI_TEXT,
   REPORT_KINDS,
@@ -53,6 +54,12 @@ import { resourceFlagOverrides } from './resources/args'
 import type { ResourceSettings } from '../shared/resources'
 import type { ResourceCommandAction } from './resources/port'
 import { parseLegalArgs, type LegalOptions } from './legal/legalArgs'
+import {
+  TailscaleCompanionError,
+  type TailscaleHttpsPort,
+  parseTailscaleHttpsPort,
+  parseTailscaleOrigin,
+} from './companion/tailscaleOrigin'
 import { parseJudgeArgs, type JudgeCliCommand } from './judge/args'
 import type { UsageQuery } from '../shared/usagePage'
 import type { UsageSection } from './usage/usageAdapter'
@@ -137,6 +144,11 @@ export interface ServeOptions {
   readonly mcpAlwaysLoad?: readonly string[] | undefined
 }
 
+/** M132 (D267): opt-in private Tailscale HTTPS exposure for `panel --companion`. */
+export type PanelTailscaleOptions =
+  | { readonly mode: 'serve'; readonly httpsPort: TailscaleHttpsPort }
+  | { readonly mode: 'origin'; readonly origin: string }
+
 /**
 `panel` (M104 lanes B and C, PLAN.md D84): the runtime's side of a Muse
 panel over MHP, bound to one workspace, on stdio or in a browser window.
@@ -148,6 +160,8 @@ export interface PanelOptions {
   readonly isVerbose: boolean
   /** `--stdio` for an editor's host, `--companion` for a loopback browser window. */
   readonly transport: 'stdio' | 'companion'
+  /** `--tailscale` or `--tailscale-origin`: opt-in private Tailscale phone control (M132). */
+  readonly tailscale?: PanelTailscaleOptions
 }
 
 /**
@@ -1881,12 +1895,52 @@ function parsePanel(argv: readonly string[]): RuntimeCommand {
   if (values.stdio === true && values.companion !== true) transport = 'stdio'
   else if (values.companion === true && values.stdio !== true) transport = 'companion'
   if (transport === undefined) return refused(UI_TEXT.hostService.needsTransport)
+  const hasTailscale =
+    values.tailscale === true ||
+    values['tailscale-port'] !== undefined ||
+    values['tailscale-origin'] !== undefined
+  if (hasTailscale && transport !== 'companion') {
+    return refused(UI_TEXT.hostService.tailscaleNeedsCompanion)
+  }
+  if (values.tailscale === true && values['tailscale-origin'] !== undefined) {
+    return refused(UI_TEXT.hostService.tailscaleModeConflict)
+  }
+  if (values['tailscale-port'] !== undefined && values.tailscale !== true) {
+    return refused(UI_TEXT.hostService.tailscalePortNeedsFlag)
+  }
+  let tailscale: PanelTailscaleOptions | undefined
+  if (values['tailscale-origin'] !== undefined) {
+    try {
+      tailscale = { mode: 'origin', origin: parseTailscaleOrigin(values['tailscale-origin']) }
+    } catch (error: unknown) {
+      // NARROW: origin parse errors become a usage refusal; anything else propagates.
+      if (error instanceof TailscaleCompanionError) {
+        return refused(UI_TEXT.hostService.tailscaleOriginInvalid)
+      }
+      throw error
+    }
+  } else if (values.tailscale === true) {
+    try {
+      const httpsPort =
+        values['tailscale-port'] === undefined
+          ? TAILSCALE_DEFAULT_HTTPS_PORT
+          : parseTailscaleHttpsPort(values['tailscale-port'])
+      tailscale = { mode: 'serve', httpsPort }
+    } catch (error: unknown) {
+      // NARROW: port parse errors become a usage refusal; anything else propagates.
+      if (error instanceof TailscaleCompanionError) {
+        return refused(UI_TEXT.hostService.tailscalePortInvalid)
+      }
+      throw error
+    }
+  }
   return {
     command: 'panel',
     options: {
       workspace: values.workspace ?? '.',
       isVerbose: values.verbose === true,
       transport,
+      ...(tailscale !== undefined && { tailscale }),
     },
   }
 }

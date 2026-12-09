@@ -9,6 +9,7 @@ import type * as Entry from './panelEntry'
 import type * as SessionEntry from './sessionEntry'
 import type * as PanelMediaBundle from '../panelMediaEntry'
 import type * as PanelSchedulesBundle from '../panelSchedulesEntry'
+import type * as PanelTailscaleBundle from '../companion/tailscaleEntry'
 
 interface PanelBundle {
   readonly runPanel: typeof Entry.runPanel
@@ -136,6 +137,31 @@ export function panelSchedulesLoader(bundlePath: string, log: Logger): () => Pan
     log,
     isBundle: isPanelSchedulesBundle,
     label: 'runtime panel schedules',
+    unavailable: () => UI_TEXT.hostService.unavailable,
+  })
+}
+
+interface PanelTailscale {
+  readonly prepareTailscaleCompanion: typeof PanelTailscaleBundle.prepareTailscaleCompanion
+}
+
+/** Same-build signature, trusted after checking the exported function (PLAN §8). */
+function isPanelTailscaleBundle(value: unknown): value is PanelTailscale {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'prepareTailscaleCompanion' in value &&
+    typeof value.prepareTailscaleCompanion === 'function'
+  )
+}
+
+/** The panel companion's Tailscale phone-control bridge, loaded only with --tailscale / --tailscale-origin (M132). */
+export function panelTailscaleLoader(bundlePath: string, log: Logger): () => PanelTailscale {
+  return lazyBundleLoader({
+    bundlePath,
+    log,
+    isBundle: isPanelTailscaleBundle,
+    label: 'runtime panel tailscale',
     unavailable: () => UI_TEXT.hostService.unavailable,
   })
 }

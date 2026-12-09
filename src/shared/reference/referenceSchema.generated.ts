@@ -437,6 +437,9 @@ export const textKeys = [
   'tab-trigger',
   'panel-stdio',
   'panel-companion',
+  'panel-tailscale',
+  'panel-tailscale-port',
+  'panel-tailscale-origin',
 ] as const
 
 const plainTextSchema = z.union([
@@ -557,6 +560,9 @@ const plainTextSchema = z.union([
       textKeys[432],
       textKeys[433],
       textKeys[434],
+      textKeys[435],
+      textKeys[436],
+      textKeys[437],
     ]),
   }),
   z.object({

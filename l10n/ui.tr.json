@@ -974,7 +974,10 @@
     "tab-max-output-tokens": "Her Tab isteğini bu kadar çıktı token’ıyla sınırlar; varsayılan 0 modelin kendi üst sınırıdır.",
     "tab-trigger": "Tab yazarken (automatic) ya da yalnızca istediğinizde (onInvoke) sunulur.",
     "panel-stdio": "Standart giriş ve çıkışta MHP konuşur, satır başına bir JSON iletisi.",
-    "panel-companion": "Taşınabilir paneli bir geri döngü tarayıcı eşlikçisi olarak sun"
+    "panel-companion": "Taşınabilir paneli bir geri döngü tarayıcı eşlikçisi olarak sun",
+    "panel-tailscale": "Loopback eşlikçisini Tailscale Serve üzerinden telefonunuza gizli olarak açar (Funnel’ı reddeder) ve tek kullanımlık başlatma QR kodu yazdırır.",
+    "panel-tailscale-port": "Tailscale Serve için HTTPS bağlantı noktası (443, 8443 veya 10000; varsayılan 8443). --tailscale gerektirir.",
+    "panel-tailscale-origin": "tailscale serve’ü kendiniz çalıştırırken tek bir tam gizli Tailscale HTTPS kaynağına (https://<machine>.<tailnet>.ts.net[:port]) güvenir."
   },
   "referenceScanSecrets": "UTF-8 yama dosyasında gizli bilgileri arar ve bulursa başarısız olur. --key-stdin bellekteki Model API anahtarının tam değerini de arar; anahtar saklanmaz.",
   "referenceVault": "Kullanıcı başına kimlik bilgisi kasasıyla bir terminalden çalışın: kurulum, kurtarma, sıfırlama, durum, kilit açma, kilitleme, liste, ekleme, izinler, denetim, içe aktarma ve izleme. Değerler asla yazdırılmaz; aracı tutar. Açık onaydan sonra sıfırlama, sahibi bilinmeyen yazma kilidini de değiştirebilir.",
@@ -7241,7 +7244,21 @@
   "hostService": {
     "unavailable": "Çalışma zamanı paneli bu kurulumda kullanılamıyor.",
     "needsTransport": "panel için tam olarak bir aktarım gerekir: --stdio standart giriş ve çıkışta MHP konuşur; --companion paneli bir tarayıcıya sunar.",
-    "notAvailable": "Bu özellik bu düzenleyicide henüz kullanılamıyor."
+    "notAvailable": "Bu özellik bu düzenleyicide henüz kullanılamıyor.",
+    "tailscaleNeedsCompanion": "--tailscale, --tailscale-port ve --tailscale-origin yalnızca panel --companion için geçerlidir.",
+    "tailscaleModeConflict": "İkisini birlikte değil, ya --tailscale (yönetilen tailscale serve) ya da --tailscale-origin (kendi tailscale serve’ünüz) kullanın.",
+    "tailscalePortNeedsFlag": "--tailscale-port için --tailscale gerekir.",
+    "tailscalePortInvalid": "--tailscale-port değeri 443, 8443 veya 10000 olmalıdır.",
+    "tailscaleOriginInvalid": "--tailscale-origin, yol, sorgu veya kimlik bilgisi içermeyen tam bir gizli https://<machine>.<tailnet>.ts.net[:port] kaynağı olmalıdır.",
+    "tailscaleMissing": "PATH içinde Tailscale CLI bulunamadı. Tailscale kurun veya --tailscale seçeneğini kaldırın.",
+    "tailscaleStopped": "Tailscale bu makinede çalışmıyor veya oturum açılmamış. Tailscale’i başlatıp yeniden deneyin.",
+    "tailscaleNoDns": "Bu makine için Tailscale MagicDNS kullanılamıyor. Tailnet’inizde MagicDNS ve HTTPS sertifikalarını etkinleştirip yeniden deneyin.",
+    "tailscaleFunnel": "Reddedildi: Bu ana bilgisayar ve bağlantı noktası için Tailscale Funnel (herkese açık internet erişimi) etkin. Muse Spark sohbet kontrolünü açmadan önce Funnel’ı kapatın.",
+    "tailscalePortBusy": "Reddedildi: Tailscale Serve bağlantı noktası {port} zaten başka bir hizmete eşlenmiş. Başka bir --tailscale-port seçin (443, 8443 veya 10000).",
+    "tailscaleServeBad": "Tailscale Serve durumu doğrulanamadı. Funnel’ın kapalı olduğu doğrulanmadan başlatma reddediliyor.",
+    "tailscaleServeExit": "tailscale serve, loopback eşlikçisini açmadan sonlandı. Tailnet’inizde HTTPS sertifikalarının etkin olduğunu denetleyin.",
+    "tailscaleScanPrompt": "Bu tek kullanımlık QR kodunu özel Tailscale tailnet’iniz üzerinden telefonunuzla tarayın:",
+    "tailscaleLoopbackNote": "Yerel loopback sunucusu: {url}"
   },
   "acpConnector": {
     "title": "Bağlayıcı isteklerini onayla",

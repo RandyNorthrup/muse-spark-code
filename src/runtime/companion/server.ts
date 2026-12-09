@@ -20,6 +20,7 @@ import { CompanionEvents } from './events'
 import { isSameOrigin, readJson, secureHeaders, sessionBearer, singleHeader } from './guard'
 import { launchPage } from './page'
 import { CompanionSessions, type CompanionSession } from './sessions'
+import { parseTailscaleOrigin } from './tailscaleOrigin'
 
 /** The runtime supplies its real schemas and controller; transport owns no MHP methods. */
 export interface CompanionHandler<Input, Output> {
@@ -65,6 +66,8 @@ export interface CompanionOptions<Input, Output> {
   /** The owner records failures the client cannot be told about; the client still gets its error. */
   readonly report?: (error: unknown) => void
   readonly host?: string
+  /** Optional verified Tailscale HTTPS origins (`https://<node>.<tailnet>.ts.net[:port]`, M132 D267). */
+  readonly allowedOrigins?: readonly string[]
   readonly signal?: AbortSignal
 }
 
@@ -122,6 +125,7 @@ export async function startCompanionServer<Input, Output>(
 ) {
   const host = options.host ?? IDE_MCP_LOOPBACK_HOST
   if (host !== IDE_MCP_LOOPBACK_HOST && host !== '::1') throw new Error('EPANEL_BIND')
+  const extraOrigins = (options.allowedOrigins ?? []).map((entry) => parseTailscaleOrigin(entry))
   if (Object.values(options.limits).some((limit) => !Number.isSafeInteger(limit) || limit <= 0))
     throw new Error('EPANEL_LIMITS')
   options.signal?.throwIfAborted()
@@ -135,6 +139,7 @@ export async function startCompanionServer<Input, Output>(
   const serviceEvents = new CompanionEvents(limits.maxEventBytes)
   const calls = new Map<AbortController, string | undefined>()
   let origin = ''
+  let origins: readonly string[] = []
   let idle: ReturnType<typeof setTimeout> | undefined
   let closing: Promise<void> | undefined
   const ending = new AbortController()
@@ -208,7 +213,7 @@ export async function startCompanionServer<Input, Output>(
       request.url === '/events' ||
       request.url === '/panel/events' ||
       request.url === '/host/events'
-    if (!isSameOrigin(request, origin, isPrivileged)) {
+    if (!isSameOrigin(request, origins, isPrivileged)) {
       reply(response, HTTP_STATUS.forbidden, 'EPANEL_ORIGIN')
       return
     }
@@ -478,14 +483,17 @@ export async function startCompanionServer<Input, Output>(
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('EPANEL_BIND')
     origin = `http://${host === '::1' ? '[::1]' : host}:${String(address.port)}`
+    origins = [origin, ...extraOrigins]
     armHttpServerShutdown(options.signal, onSignal)
     activity()
     if (earlySignal.signal.aborted) await close()
     return {
       url: `${origin}/`,
-      launchUrl: (context?: string) => {
+      launchUrl: (context?: string, targetOrigin?: string) => {
         if (closing !== undefined) throw new Error('EPANEL_CLOSED')
-        return `${origin}/#k=${sessions.issue(context)}`
+        const base = targetOrigin ?? origin
+        if (!origins.includes(base)) throw new Error('EPANEL_ORIGIN')
+        return `${base}/#k=${sessions.issue(context)}`
       },
       retireContext: (context: string) => {
         for (const id of sessions.retireContext(context)) {

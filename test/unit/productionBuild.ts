@@ -42,6 +42,8 @@ const PRODUCTION_BUILD_SUITES: ReadonlySet<string> = new Set([
   'test/unit/runtimePanelSessions.test.ts',
   // M104 lane LC: the packed panel's companion runs from dist/acp.js.
   'test/unit/runtimePanelCompanion.test.ts',
+  // M132 (D267): the packed Tailscale phone companion runs from dist/acp.js and dist/runtimePanelTailscale.js.
+  'test/unit/companionTailscale.test.ts',
   // M104 lane B: git in the runtime panel loads dist/nativeGit.js.
   'test/unit/runtimePanelGit.test.ts',
   // M123 (D104 §2): the editor's GitHub lease loads dist/nativeGit.js.

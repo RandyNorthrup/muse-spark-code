@@ -4790,6 +4790,9 @@ These are defaults; editor customizations take precedence.
 - `stop: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`
 - `panel: --stdio`: Speak MHP on standard input and output, one JSON message per line. `{"type":"boolean","repeatable":false,"route":"usage serve","protocol":"usageCompanion","default":false}`
 - `panel: --companion`: Serve the portable panel as a loopback browser companion `{"type":"boolean","repeatable":false,"default":false}`
+- `panel: --tailscale`: Expose the loopback companion privately to your phone over Tailscale Serve (refuses Funnel) and print a one-time QR launch code. `{"type":"boolean","repeatable":false,"default":false}`
+- `panel: --tailscale-port <value>`: HTTPS port for Tailscale Serve (443, 8443 or 10000; default 8443). Requires --tailscale. `{"type":"string","repeatable":false}`
+- `panel: --tailscale-origin <value>`: Trust one exact private Tailscale HTTPS origin (https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net[:port]) for a user-managed tailscale serve proxy. `{"type":"string","repeatable":false}`
 - `panel: --workspace <value>`: Use this directory as the workspace. `{"type":"string","repeatable":false}`
 - `panel: --verbose`: --verbose Log every detail on stderr `{"type":"boolean","repeatable":false,"default":false}`
 - `panel: --help / -h`: help / --help / -h: ACP / CLI. help --all: Commands, settings and features, with descriptions and documentation. `{"type":"boolean","repeatable":false,"default":false}`

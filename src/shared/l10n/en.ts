@@ -1177,6 +1177,12 @@ export const EN = {
     'tab-trigger': 'Serve Tab as you type (automatic) or only on request (onInvoke).',
     'panel-stdio': 'Speak MHP on standard input and output, one JSON message per line.',
     'panel-companion': 'Serve the portable panel as a loopback browser companion',
+    'panel-tailscale':
+      'Expose the loopback companion privately to your phone over Tailscale Serve (refuses Funnel) and print a one-time QR launch code.',
+    'panel-tailscale-port':
+      'HTTPS port for Tailscale Serve (443, 8443 or 10000; default 8443). Requires --tailscale.',
+    'panel-tailscale-origin':
+      'Trust one exact private Tailscale HTTPS origin (https://<machine>.<tailnet>.ts.net[:port]) for a user-managed tailscale serve proxy.',
   },
   referenceScanSecrets:
     'Scan a UTF-8 patch file for secrets and fail on detection. --key-stdin also checks for the exact in-memory Model API key; no key is stored.',
@@ -9324,6 +9330,30 @@ export const EN = {
     needsTransport:
       'panel needs exactly one transport: --stdio speaks MHP on standard input and output; --companion serves the panel to a browser.',
     notAvailable: 'This is not available through this editor yet.',
+    tailscaleNeedsCompanion:
+      '--tailscale, --tailscale-port and --tailscale-origin apply only to panel --companion.',
+    tailscaleModeConflict:
+      'Use either --tailscale (managed tailscale serve) or --tailscale-origin (your own tailscale serve), not both.',
+    tailscalePortNeedsFlag: '--tailscale-port requires --tailscale.',
+    tailscalePortInvalid: '--tailscale-port must be 443, 8443 or 10000.',
+    tailscaleOriginInvalid:
+      '--tailscale-origin must be an exact private https://<machine>.<tailnet>.ts.net[:port] origin with no path, query or credentials.',
+    tailscaleMissing: 'Tailscale CLI was not found on PATH. Install Tailscale or omit --tailscale.',
+    tailscaleStopped:
+      'Tailscale is not running or signed in on this machine. Start Tailscale and try again.',
+    tailscaleNoDns:
+      'Tailscale MagicDNS is not available for this machine. Enable MagicDNS and HTTPS certificates in your tailnet and try again.',
+    tailscaleFunnel:
+      'Refused: Tailscale Funnel (public internet access) is enabled for this host and port. Disable Funnel before exposing Muse Spark chat control.',
+    tailscalePortBusy:
+      'Refused: Tailscale Serve port {port} is already mapped to another service. Pick another --tailscale-port (443, 8443 or 10000).',
+    tailscaleServeBad:
+      'Could not verify Tailscale Serve status. Refusing to start without confirming Funnel is off.',
+    tailscaleServeExit:
+      'tailscale serve exited before exposing the loopback companion. Check that HTTPS certificates are enabled on your tailnet.',
+    tailscaleScanPrompt:
+      'Scan this one-time QR code on your phone over your private Tailscale tailnet:',
+    tailscaleLoopbackNote: 'Local loopback server: {url}',
   },
   acpConnector: {
     title: 'Approve connector requests',

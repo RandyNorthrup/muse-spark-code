@@ -7,6 +7,14 @@ happened, not what was planned; superseded entries are kept.
 
 ## [Unreleased]
 
+### Added
+
+- **Tailscale phone chat control without an OS or container image (`M132` / `D267`):** Added opt-in `--tailscale`, `--tailscale-port` (`443`, `8443`, `10000`; default `8443`), and `--tailscale-origin` flags to `muse-spark-code-acp panel --companion`. The companion keeps its loopback-only bind (`127.0.0.1`), refuses Tailscale Funnel (`AllowFunnel`) and port collisions through guarded `tailscale status --json` / `tailscale serve status --json` probing behind a lazy `dist/runtimePanelTailscale.js` bundle (`0` bytes added to VS Code activation or non-Tailscale companion startup), tears down foreground `tailscale serve` on exit, enforces atomic per-origin `Host`/`Origin` validation across loopback and the verified `https://*.ts.net` origin with zero auth bypass and unbuffered SSE (`X-Accel-Buffering: no`), prints a compact UTF-8 QR code for the one-time `#k=` launch URL, and adds phone viewport/touch-target polish (`viewport-fit=cover`, `100dvh`, `safe-area-inset-bottom`, `44px` coarse-pointer buttons, `16px` composer input font).
+
+### Changed
+
+- **Synced `M88` status to built (`0.19.1`):** Updated `PLAN.md` and `ROADMAP.md` (`docs/roadmap/entries.json`) to mark `M88` (Prompts, bookmarks and timed sends) built and released in `0.19.1` per `docs/certification/rlm88.md` and `docs/certification/rlf-m88.md`.
+
 ### Fixed
 
 - **Fresh-install in-panel Muse Code sign-in (`Could not start in-panel sign-in`):** Fixed two root causes on fresh VS Code installs and Windows Muse Code `1.4.28+`. First, `resolveCheckpointNamespace` (`src/host/checkpoints/checkpointLocation.ts`, wired in `src/extension.ts`) now treats a folder-less VS Code window (`workspaceRoot === undefined`) as a known empty namespace (`availability: noFolder`) while keeping fail-closed enforcement (`isNamespaceKnown: false`) when an open workspace folder cannot be canonicalized — previously `checkpointRoot !== undefined` caused `checkpoints.markNativeBackend()` to throw `checkpointsNativeUnsafe` before `muse serve` could even start (breaking in-panel sign-in, terminal sign-in, installer launch, and chat turns whenever no folder was open). Second, the short-lived experimental account host (`src/host/auth/accountHost.ts`, `accountServeArguments`) now passes `--no-session-log` (supported since Muse Code `1.3.0`) so Windows Muse Code `1.4.28+` exits cleanly on stdin EOF (~`14 ms`) instead of hanging for the `30 s` shutdown deadline and throwing `Muse Code shutdown force-stopped its registered tree`, and `closeAccountHost` wraps both `deviceSignIn.ts` `finally` and `connectAccountSession` `catch` so a non-clean teardown never overwrites a sign-in outcome or startup error. `AuthService` also logs fixed causes via `causeForLog`.

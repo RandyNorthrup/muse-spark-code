@@ -967,7 +967,10 @@
     "tab-max-output-tokens": "각 Tab 요청의 출력 토큰을 이 수로 제한합니다. 기본값 0은 모델 자체의 최대값입니다.",
     "tab-trigger": "입력하는 동안 Tab을 제공할지(automatic), 요청할 때만 제공할지(onInvoke) 정합니다.",
     "panel-stdio": "표준 입력과 출력으로 MHP를 주고받습니다. 한 줄에 JSON 메시지 하나입니다.",
-    "panel-companion": "휴대용 패널을 루프백 브라우저 컴패니언으로 제공"
+    "panel-companion": "휴대용 패널을 루프백 브라우저 컴패니언으로 제공",
+    "panel-tailscale": "Tailscale Serve를 통해 루프백 컴패니언을 휴대폰에 비공개로 노출하고(Funnel 거부) 일회용 실행 QR 코드를 출력합니다.",
+    "panel-tailscale-port": "Tailscale Serve용 HTTPS 포트(443, 8443 또는 10000, 기본값 8443). --tailscale이 필요합니다.",
+    "panel-tailscale-origin": "tailscale serve를 직접 실행할 때 정확한 비공개 Tailscale HTTPS 원본(https://<machine>.<tailnet>.ts.net[:port]) 하나를 신뢰합니다."
   },
   "referenceScanSecrets": "UTF-8 패치 파일에서 비밀 정보를 검색하고 발견하면 실패로 종료합니다. --key-stdin은 메모리에 있는 정확한 Model API 키도 검색하며 키를 저장하지 않습니다.",
   "referenceVault": "터미널에서 사용자별 자격 증명 Vault로 작업합니다: 설정, 복구, 재설정, 상태, 잠금 해제, 잠금, 목록, 추가, 부여, 감사, 가져오기 및 감시. 값은 절대 인쇄되지 않으며 브로커가 보관합니다. 명시적으로 확인하면 초기화를 통해 소유자를 알 수 없는 쓰기 잠금도 교체할 수 있습니다.",
@@ -7057,7 +7060,21 @@
   "hostService": {
     "unavailable": "이 설치에서는 런타임 패널을 사용할 수 없습니다.",
     "needsTransport": "panel에는 전송 수단이 정확히 하나 필요합니다. --stdio는 표준 입력과 출력으로 MHP를 말합니다. --companion은 패널을 브라우저에 제공합니다.",
-    "notAvailable": "이 기능은 아직 이 편집기에서 사용할 수 없습니다."
+    "notAvailable": "이 기능은 아직 이 편집기에서 사용할 수 없습니다.",
+    "tailscaleNeedsCompanion": "--tailscale, --tailscale-port 및 --tailscale-origin은 panel --companion에서만 사용할 수 있습니다.",
+    "tailscaleModeConflict": "--tailscale(관리형 tailscale serve) 또는 --tailscale-origin(직접 실행한 tailscale serve) 중 하나만 사용하세요.",
+    "tailscalePortNeedsFlag": "--tailscale-port에는 --tailscale이 필요합니다.",
+    "tailscalePortInvalid": "--tailscale-port는 443, 8443 또는 10000이어야 합니다.",
+    "tailscaleOriginInvalid": "--tailscale-origin은 경로, 쿼리, 자격 증명이 없는 정확한 비공개 원본 https://<machine>.<tailnet>.ts.net[:port]여야 합니다.",
+    "tailscaleMissing": "PATH에서 Tailscale CLI를 찾을 수 없습니다. Tailscale을 설치하거나 --tailscale을 생략하세요.",
+    "tailscaleStopped": "이 컴퓨터에서 Tailscale이 실행 중이 아니거나 로그인되어 있지 않습니다. Tailscale을 시작한 뒤 다시 시도하세요.",
+    "tailscaleNoDns": "이 컴퓨터에서 Tailscale MagicDNS를 사용할 수 없습니다. tailnet에서 MagicDNS와 HTTPS 인증서를 활성화한 뒤 다시 시도하세요.",
+    "tailscaleFunnel": "거부됨: 이 호스트와 포트에 Tailscale Funnel(공용 인터넷 접근)이 활성화되어 있습니다. Muse Spark 채팅 제어를 노출하기 전에 Funnel을 비활성화하세요.",
+    "tailscalePortBusy": "거부됨: Tailscale Serve 포트 {port}이(가) 이미 다른 서비스에 매핑되어 있습니다. 다른 --tailscale-port(443, 8443 또는 10000)를 선택하세요.",
+    "tailscaleServeBad": "Tailscale Serve 상태를 확인할 수 없습니다. Funnel이 꺼져 있음을 확인하지 못해 시작을 거부합니다.",
+    "tailscaleServeExit": "루프백 컴패니언을 노출하기 전에 tailscale serve가 종료되었습니다. tailnet에서 HTTPS 인증서가 활성화되어 있는지 확인하세요.",
+    "tailscaleScanPrompt": "비공개 Tailscale tailnet에 연결된 휴대폰으로 이 일회용 QR 코드를 스캔하세요:",
+    "tailscaleLoopbackNote": "로컬 루프백 서버: {url}"
   },
   "acpConnector": {
     "title": "커넥터 요청 승인",

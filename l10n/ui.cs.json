@@ -988,7 +988,10 @@
     "tab-max-output-tokens": "Omezit každý požadavek Tab na tento počet výstupních tokenů; 0, výchozí hodnota, je vlastní maximum modelu.",
     "tab-trigger": "Poskytovat Tab během psaní (automatic) nebo jen na vyžádání (onInvoke).",
     "panel-stdio": "Mluvit MHP na standardním vstupu a výstupu, jedna zpráva JSON na řádek.",
-    "panel-companion": "Poskytovat přenosný panel jako smyčkového společníka prohlížeče"
+    "panel-companion": "Poskytovat přenosný panel jako smyčkového společníka prohlížeče",
+    "panel-tailscale": "Zpřístupnit loopback doprovodný panel soukromě pro telefon přes Tailscale Serve (odmítá Funnel) a vypsat jednorázový QR kód ke spuštění.",
+    "panel-tailscale-port": "Port HTTPS pro Tailscale Serve (443, 8443 nebo 10000; výchozí 8443). Vyžaduje --tailscale.",
+    "panel-tailscale-origin": "Důvěřovat jednomu přesnému soukromému HTTPS původu Tailscale (https://<machine>.<tailnet>.ts.net[:port]), když tailscale serve spouštíte sami."
   },
   "referenceScanSecrets": "Prohledejte soubor opravy v UTF-8 na tajné údaje; při nálezu skončí příkaz chybou. --key-stdin také hledá přesný klíč Model API držený v paměti; klíč se neukládá.",
   "referenceVault": "Pracujte s trezorem pověření pro jednotlivé uživatele z terminálu: nastavení, obnova, obnovení výchozího stavu, stav, odemknutí, uzamknutí, seznam, přidání, granty, audit, import a sledování. Hodnoty se nikdy netisknou; drží je zprostředkovatel. Reset může po výslovném potvrzení také nahradit neznámou vlastnickou blokaci zápisu.",
@@ -7609,7 +7612,21 @@
   "hostService": {
     "unavailable": "Běhový panel není v této instalaci k dispozici.",
     "needsTransport": "panel potřebuje právě jeden přenos: --stdio mluví MHP na standardním vstupu a výstupu; --companion poskytuje panel prohlížeči.",
-    "notAvailable": "Tato funkce zatím není v tomto editoru dostupná."
+    "notAvailable": "Tato funkce zatím není v tomto editoru dostupná.",
+    "tailscaleNeedsCompanion": "Volby --tailscale, --tailscale-port a --tailscale-origin platí pouze pro panel --companion.",
+    "tailscaleModeConflict": "Použijte buď --tailscale (spravované tailscale serve), nebo --tailscale-origin (vlastní tailscale serve), ne obojí.",
+    "tailscalePortNeedsFlag": "Volba --tailscale-port vyžaduje --tailscale.",
+    "tailscalePortInvalid": "Volba --tailscale-port musí být 443, 8443 nebo 10000.",
+    "tailscaleOriginInvalid": "Volba --tailscale-origin musí být přesný soukromý původ https://<machine>.<tailnet>.ts.net[:port] bez cesty, dotazu a přihlašovacích údajů.",
+    "tailscaleMissing": "Rozhraní příkazového řádku Tailscale nebylo nalezeno v PATH. Nainstalujte Tailscale nebo vynechejte --tailscale.",
+    "tailscaleStopped": "Tailscale na tomto počítači neběží nebo není přihlášený. Spusťte Tailscale a zkuste to znovu.",
+    "tailscaleNoDns": "Tailscale MagicDNS není pro tento počítač dostupné. Zapněte v tailnetu MagicDNS a certifikáty HTTPS a zkuste to znovu.",
+    "tailscaleFunnel": "Odmítnuto: pro tohoto hostitele a port je zapnutý Tailscale Funnel (veřejný přístup z internetu). Před zpřístupněním ovládání chatu Muse Spark vypněte Funnel.",
+    "tailscalePortBusy": "Odmítnuto: port Tailscale Serve {port} je už namapovaný na jinou službu. Vyberte jiný --tailscale-port (443, 8443 nebo 10000).",
+    "tailscaleServeBad": "Nepodařilo se ověřit stav Tailscale Serve. Spuštění bylo odmítnuto bez potvrzení, že je Funnel vypnutý.",
+    "tailscaleServeExit": "Příkaz tailscale serve skončil dříve, než zpřístupnil loopback doprovodný panel. Ověřte, že máte v tailnetu zapnuté certifikáty HTTPS.",
+    "tailscaleScanPrompt": "Naskenujte tento jednorázový QR kód v telefonu přes soukromý tailnet Tailscale:",
+    "tailscaleLoopbackNote": "Místní loopback server: {url}"
   },
   "acpConnector": {
     "title": "Schválit požadavky konektoru",

@@ -49,6 +49,7 @@ export class CompanionEvents {
     response.writeHead(HTTP_STATUS.ok, {
       'Content-Type': 'text/event-stream',
       Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
     })
     response.write(': connected\n\n')
     try {

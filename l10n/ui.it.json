@@ -981,7 +981,10 @@
     "tab-max-output-tokens": "Limita ogni richiesta Tab a questo numero di token di output; 0, il valore predefinito, è il massimo proprio del modello.",
     "tab-trigger": "Serve Tab mentre si digita (automatic) o solo su richiesta (onInvoke).",
     "panel-stdio": "Parlare MHP su standard input e output, un messaggio JSON per riga.",
-    "panel-companion": "Servire il pannello portatile come companion del browser loopback"
+    "panel-companion": "Servire il pannello portatile come companion del browser loopback",
+    "panel-tailscale": "Espone privatamente il companion di loopback al telefono tramite Tailscale Serve (rifiuta Funnel) e stampa un codice QR di avvio monouso.",
+    "panel-tailscale-port": "Porta HTTPS per Tailscale Serve (443, 8443 o 10000; predefinita 8443). Richiede --tailscale.",
+    "panel-tailscale-origin": "Considera attendibile un’origine HTTPS Tailscale privata esatta (https://<machine>.<tailnet>.ts.net[:port]) quando avvii tailscale serve autonomamente."
   },
   "referenceScanSecrets": "Analizza un file patch UTF-8 alla ricerca di segreti e termina con errore se li rileva. --key-stdin cerca anche la chiave Model API esatta in memoria; nessuna chiave viene salvata.",
   "referenceVault": "Lavora con il vault delle credenziali per utente da un terminale: configurazione, recupero, reimpostazione, stato, sblocco, blocco, elenco, aggiunta, concessioni, audit, importazione e osservazione. I valori non vengono mai stampati; li detiene il broker. Dopo una conferma esplicita, il ripristino può anche sostituire un blocco di scrittura di proprietario sconosciuto.",
@@ -7425,7 +7428,21 @@
   "hostService": {
     "unavailable": "Il pannello di runtime non è disponibile in questa installazione.",
     "needsTransport": "panel richiede esattamente un trasporto: --stdio parla MHP su standard input e output; --companion serve il pannello a un browser.",
-    "notAvailable": "Questo non è ancora disponibile in questo editor."
+    "notAvailable": "Questo non è ancora disponibile in questo editor.",
+    "tailscaleNeedsCompanion": "--tailscale, --tailscale-port e --tailscale-origin si applicano solo a panel --companion.",
+    "tailscaleModeConflict": "Usa --tailscale (tailscale serve gestito) oppure --tailscale-origin (il tuo tailscale serve), non entrambi.",
+    "tailscalePortNeedsFlag": "--tailscale-port richiede --tailscale.",
+    "tailscalePortInvalid": "--tailscale-port deve essere 443, 8443 o 10000.",
+    "tailscaleOriginInvalid": "--tailscale-origin deve essere un’origine privata esatta https://<machine>.<tailnet>.ts.net[:port] senza percorso, query o credenziali.",
+    "tailscaleMissing": "CLI Tailscale non trovata in PATH. Installa Tailscale oppure ometti --tailscale.",
+    "tailscaleStopped": "Tailscale non è in esecuzione o non ha effettuato l’accesso su questo computer. Avvia Tailscale e riprova.",
+    "tailscaleNoDns": "Tailscale MagicDNS non è disponibile su questo computer. Abilita MagicDNS e i certificati HTTPS nella tua tailnet e riprova.",
+    "tailscaleFunnel": "Rifiutato: Tailscale Funnel (accesso pubblico da Internet) è abilitato per questo host e questa porta. Disabilita Funnel prima di esporre il controllo chat di Muse Spark.",
+    "tailscalePortBusy": "Rifiutato: la porta Tailscale Serve {port} è già associata a un altro servizio. Scegli un altro --tailscale-port (443, 8443 o 10000).",
+    "tailscaleServeBad": "Impossibile verificare lo stato di Tailscale Serve. Avvio rifiutato senza la conferma che Funnel sia disattivato.",
+    "tailscaleServeExit": "tailscale serve è terminato prima di esporre il companion di loopback. Verifica che i certificati HTTPS siano abilitati nella tua tailnet.",
+    "tailscaleScanPrompt": "Scansiona questo codice QR monouso dal telefono sulla tua tailnet privata Tailscale:",
+    "tailscaleLoopbackNote": "Server loopback locale: {url}"
   },
   "acpConnector": {
     "title": "Approva le richieste del connettore",

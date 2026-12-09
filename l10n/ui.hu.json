@@ -974,7 +974,10 @@
     "tab-max-output-tokens": "Minden Tab-kérés korlátozása ennyi kimeneti tokenre; a 0, az alapértelmezés, a modell saját maximuma.",
     "tab-trigger": "Tab gépelés közben (automatic) vagy csak kérésre (onInvoke).",
     "panel-stdio": "MHP-t beszél a szabványos bemeneten és kimeneten, soronként egy JSON-üzenet.",
-    "panel-companion": "A hordozható panel kiszolgálása loopback böngészőtársként"
+    "panel-companion": "A hordozható panel kiszolgálása loopback böngészőtársként",
+    "panel-tailscale": "A loopback kísérő privát elérése telefonról Tailscale Serve segítségével (a Funnel elutasítva), egyszer használatos QR-indítókód kiírásával.",
+    "panel-tailscale-port": "HTTPS-port a Tailscale Serve számára (443, 8443 vagy 10000; alapértelmezett: 8443). A --tailscale szükséges hozzá.",
+    "panel-tailscale-origin": "Egy pontos privát Tailscale HTTPS-eredet (https://<machine>.<tailnet>.ts.net[:port]) megbízhatóvá tétele, ha maga futtatja a tailscale serve parancsot."
   },
   "referenceScanSecrets": "Titkokat keres egy UTF-8 javításfájlban, és találat esetén hibával kilép. A --key-stdin a memóriában lévő pontos Model API-kulcsot is keresi; nem tárol kulcsot.",
   "referenceVault": "Dolgozzon a terminálból a felhasználónkénti hitelesítőadat-tárolóval: beállítás, helyreállítás, alaphelyzetbe állítás, állapot, feloldás, zárolás, lista, hozzáadás, engedélyek, naplózás, importálás és figyelés. Az értékek soha nem jelennek meg; a közvetítő őrzi őket. Kifejezett megerősítés után az alaphelyzetbe állítás az ismeretlen tulajdonosú írási zárolást is lecserélheti.",
@@ -7241,7 +7244,21 @@
   "hostService": {
     "unavailable": "A futtatókörnyezeti panel ebben a telepítésben nem érhető el.",
     "needsTransport": "a panelnek pontosan egy átvitel kell: --stdio MHP-t beszél a szabványos bemeneten és kimeneten; --companion kiszolgálja a panelt egy böngészőnek.",
-    "notAvailable": "Ez még nem érhető el ebben a szerkesztőben."
+    "notAvailable": "Ez még nem érhető el ebben a szerkesztőben.",
+    "tailscaleNeedsCompanion": "A --tailscale, a --tailscale-port és a --tailscale-origin csak a panel --companion paranccsal használható.",
+    "tailscaleModeConflict": "Vagy a --tailscale (kezelt tailscale serve), vagy a --tailscale-origin (saját tailscale serve) opciót használja, ne mindkettőt.",
+    "tailscalePortNeedsFlag": "A --tailscale-port használatához a --tailscale szükséges.",
+    "tailscalePortInvalid": "A --tailscale-port értéke 443, 8443 vagy 10000 lehet.",
+    "tailscaleOriginInvalid": "A --tailscale-origin értékének pontos privát https://<machine>.<tailnet>.ts.net[:port] eredetnek kell lennie elérési út, lekérdezés és hitelesítő adatok nélkül.",
+    "tailscaleMissing": "A Tailscale CLI nem található a PATH-ban. Telepítse a Tailscale-t, vagy hagyja el a --tailscale kapcsolót.",
+    "tailscaleStopped": "A Tailscale nem fut vagy nincs bejelentkezve ezen a gépen. Indítsa el a Tailscale-t, majd próbálja újra.",
+    "tailscaleNoDns": "A Tailscale MagicDNS nem érhető el ezen a gépen. Engedélyezze a MagicDNS-t és a HTTPS-tanúsítványokat a tailnetben, majd próbálja újra.",
+    "tailscaleFunnel": "Elutasítva: a Tailscale Funnel (nyilvános internetes elérés) engedélyezve van ezen a gépen és porton. Kapcsolja ki a Funnelt a Muse Spark csevegésvezérlés megosztása előtt.",
+    "tailscalePortBusy": "Elutasítva: a Tailscale Serve {port} portja már egy másik szolgáltatáshoz van rendelve. Válasszon másik --tailscale-port értéket (443, 8443 vagy 10000).",
+    "tailscaleServeBad": "Nem sikerült ellenőrizni a Tailscale Serve állapotát. A rendszer elutasítja az indítást, amíg nem biztos, hogy a Funnel ki van kapcsolva.",
+    "tailscaleServeExit": "A tailscale serve kilépett, mielőtt elérhetővé tette volna a loopback kísérőt. Ellenőrizze, hogy a HTTPS-tanúsítványok engedélyezve vannak-e a tailnetben.",
+    "tailscaleScanPrompt": "Olvassa be ezt az egyszer használatos QR-kódot a telefonján a privát Tailscale tailneten keresztül:",
+    "tailscaleLoopbackNote": "Helyi loopback kiszolgáló: {url}"
   },
   "acpConnector": {
     "title": "Összekötő-kérések jóváhagyása",

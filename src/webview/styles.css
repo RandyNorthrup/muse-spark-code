@@ -5206,3 +5206,26 @@ li:focus-within > .row-actions .row-actions-button,
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
+
+/* M132 (D267): phone-friendly companion viewport, safe-area inset and touch
+   targets. Scoped to the portable companion document so desktop VS Code stays
+   untouched. */
+body[data-bridge='companion']:has(.app) {
+  height: 100dvh;
+}
+
+body[data-bridge='companion'] .composer-area {
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+@media (pointer: coarse) {
+  body[data-bridge='companion'] .composer-input {
+    font-size: 16px;
+  }
+
+  body[data-bridge='companion'] .composer button,
+  body[data-bridge='companion'] .header button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

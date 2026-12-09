@@ -14,22 +14,31 @@ export function isSameSecret(supplied: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-/** Initial navigation may omit Origin/metadata; privileged routes may not omit Origin. */
+/** Initial navigation may omit Origin/metadata; privileged routes may not omit Origin.
+When multiple origins are permitted (loopback plus an opted-in Tailscale HTTPS
+origin, M132 D267), Host and Origin must match the same single origin atomically. */
 export function isSameOrigin(
   request: IncomingMessage,
-  origin: string,
+  origins: string | readonly string[],
   isPrivileged: boolean,
 ): boolean {
-  if (singleHeader(request, 'host') !== new URL(origin).host) return false
+  const host = singleHeader(request, 'host')
+  if (host === undefined) return false
   const supplied = singleHeader(request, 'origin')
-  if (supplied !== origin && request.headersDistinct['origin'] !== undefined) return false
-  if (isPrivileged && supplied !== origin) return false
+  if (supplied === undefined && request.headersDistinct['origin'] !== undefined) return false
+  if (isPrivileged && supplied === undefined) return false
   const site = singleHeader(request, 'sec-fetch-site')
-  return (
+  const isSiteAllowed =
     request.headersDistinct['sec-fetch-site'] === undefined ||
     site === 'same-origin' ||
-    (site === 'none' && !isPrivileged)
-  )
+    (!isPrivileged && site === 'none')
+  if (!isSiteAllowed) return false
+  const allowed = typeof origins === 'string' ? [origins] : origins
+  for (const origin of allowed) {
+    if (host !== new URL(origin).host) continue
+    if (supplied === undefined || supplied === origin) return true
+  }
+  return false
 }
 
 export function sessionBearer(request: IncomingMessage): string | undefined {

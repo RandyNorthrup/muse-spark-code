@@ -967,7 +967,10 @@
     "tab-max-output-tokens": "將每個 Tab 要求的輸出權杖限制為此數量；預設值 0 表示模型本身的上限。",
     "tab-trigger": "在輸入時提供 Tab（automatic），或僅在要求時提供（onInvoke）。",
     "panel-stdio": "透過標準輸入與輸出使用 MHP 通訊，每行一則 JSON 訊息。",
-    "panel-companion": "將可攜式面板作為回送瀏覽器同伴提供"
+    "panel-companion": "將可攜式面板作為回送瀏覽器同伴提供",
+    "panel-tailscale": "透過 Tailscale Serve 將本機迴環伴隨介面私密提供給手機（拒絕 Funnel），並印出一次性啟動 QR 碼。",
+    "panel-tailscale-port": "Tailscale Serve 的 HTTPS 連接埠（443、8443 或 10000；預設為 8443）。需要搭配 --tailscale。",
+    "panel-tailscale-origin": "當您自行執行 tailscale serve 時，信任一個精確的私密 Tailscale HTTPS 來源（https://<machine>.<tailnet>.ts.net[:port]）。"
   },
   "referenceScanSecrets": "掃描 UTF-8 修補檔案中的秘密資訊，偵測到時以失敗結束。--key-stdin 也會檢查記憶體中的 Model API 金鑰原值；不儲存金鑰。",
   "referenceVault": "從終端機使用按使用者 credential 保管庫：設定、復原、重設、狀態、解鎖、鎖定、清單、新增、授權、稽核、匯入和監視。值永遠不會列印；由代理持有。 明確確認後，重設也可替換擁有者未知的寫入鎖。",
@@ -7057,7 +7060,21 @@
   "hostService": {
     "unavailable": "此安裝中無法使用執行階段面板。",
     "needsTransport": "panel 需要恰好一種傳輸方式：--stdio 透過標準輸入與輸出講 MHP；--companion 將面板提供給瀏覽器。",
-    "notAvailable": "此功能在此編輯器中暫時無法使用。"
+    "notAvailable": "此功能在此編輯器中暫時無法使用。",
+    "tailscaleNeedsCompanion": "--tailscale、--tailscale-port 與 --tailscale-origin 僅適用於 panel --companion。",
+    "tailscaleModeConflict": "請使用 --tailscale（受管理的 tailscale serve）或 --tailscale-origin（自行執行的 tailscale serve），請勿同時使用。",
+    "tailscalePortNeedsFlag": "--tailscale-port 需要搭配 --tailscale。",
+    "tailscalePortInvalid": "--tailscale-port 必須是 443、8443 或 10000。",
+    "tailscaleOriginInvalid": "--tailscale-origin 必須是精確的私密來源 https://<machine>.<tailnet>.ts.net[:port]，不得包含路徑、查詢或憑證。",
+    "tailscaleMissing": "在 PATH 中找不到 Tailscale CLI。請安裝 Tailscale 或省略 --tailscale。",
+    "tailscaleStopped": "此電腦上的 Tailscale 尚未執行或尚未登入。請啟動 Tailscale 後再試一次。",
+    "tailscaleNoDns": "此電腦無法使用 Tailscale MagicDNS。請在您的 tailnet 中啟用 MagicDNS 與 HTTPS 憑證後再試一次。",
+    "tailscaleFunnel": "已拒絕：此主機與連接埠已啟用 Tailscale Funnel（公開網際網路存取）。開放 Muse Spark 聊天控制前請先關閉 Funnel。",
+    "tailscalePortBusy": "已拒絕：Tailscale Serve 連接埠 {port} 已對應至其他服務。請選擇其他 --tailscale-port（443、8443 或 10000）。",
+    "tailscaleServeBad": "無法驗證 Tailscale Serve 狀態。在確認 Funnel 已關閉前拒絕啟動。",
+    "tailscaleServeExit": "tailscale serve 在提供迴環伴隨介面之前即已結束。請確認您的 tailnet 已啟用 HTTPS 憑證。",
+    "tailscaleScanPrompt": "請透過您的私密 Tailscale tailnet 在手機上掃描此一次性 QR 碼：",
+    "tailscaleLoopbackNote": "本機迴環伺服器：{url}"
   },
   "acpConnector": {
     "title": "核准連接器要求",
