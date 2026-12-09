@@ -304,17 +304,24 @@ describe('windows screen recorder removal', () => {
       // launches first, the test meets the reservation on the filesystem,
       // and only then locks the parent; the child fails on the lock
       // itself, and the first failed attempt lifts it before the wait ends.
-      const lock: { restore?: () => Promise<void>; isRestored?: boolean } = {}
+      const lockReady = Promise.withResolvers<() => Promise<void>>()
+      let isRestored = false
       const restoreOnce = async (): Promise<void> => {
-        if (lock.isRestored === true || lock.restore === undefined) return
-        lock.isRestored = true
-        await lock.restore()
+        const restore = await lockReady.promise
+        if (isRestored) return
+        isRestored = true
+        await restore()
       }
       const { base, attempts } = mechanical(folder, async (count) => {
         if (count === 1) await restoreOnce()
       })
       const { run, directory } = await startLockedRun(folder, base)
-      lock.restore = await denyRemoval(path.join(folder, 'temp'), directory)
+      try {
+        lockReady.resolve(await denyRemoval(path.join(folder, 'temp'), directory))
+      } catch (error) {
+        lockReady.reject(error)
+        throw error
+      }
       try {
         await expect(run.result).resolves.toEqual({ ok: false, reason: expect.any(String) })
         expect(attempts).toHaveLength(2)
