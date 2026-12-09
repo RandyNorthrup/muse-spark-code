@@ -445,9 +445,37 @@ and restored the production file byte-exact (verified by SHA-256).
   `controlsFor` -> `test/unit/agentMapContentWorkflow.test.tsx` failed (`RED_EXIT=1`); restored
   SHA-256 `8c0b7a3cad47…`.
 
+## Batch 17 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                | Production target(s)                                                                             | Baseline lines           | Measured after                                                                                                                                                                   | Tests    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/codeIntelWorkflow.test.ts`                | `src/core/codeIntel/codeIntelQuery.ts`, `codeIntelTools.ts`, `repoMap.ts`, `codeIntelRefusal.ts` | `0.0%`–`30%` (`505` mis) | `codeIntelTools.ts` `91.54%` (`93.87%` funcs), `repoMap.ts` `88.67%`, `codeIntelQuery.ts` `82.38%` (`89.65%` funcs), `codeIntelRefusal.ts` `100%` (real disk workspace)          | 3 passed |
+| `test/unit/uploadLedgerWorkflow.test.ts`             | `src/core/media/uploadLedger.ts`                                                                 | `27.8%` (`159` missed)   | `69.42%` (`72.00%` funcs; dedup, 404 re-upload + digest check, `UploadCleanupPendingError`, pins/unpins, read-only report, foreign confirm, isolated retry backoff + notice)     | 2 passed |
+| `test/unit/nativeScheduleBackgroundWorkflow.test.ts` | `src/runtime/schedules/nativeBackground.ts`, `effectiveDefinition.ts`, `registration.ts`         | `22.6%` (`137` missed)   | `nativeBackground.ts` `85.45%` (`100%` funcs), `effectiveDefinition.ts` `88.31%` (`90%` funcs), `registration.ts` `87.80%` (real disk files across linux/darwin/win32)           | 4 passed |
+| `test/unit/browserPageCheckWorkflow.test.ts`         | `src/core/browser/pageCheck.ts`, `src/core/browser/cdpPipe.ts`, `src/core/browser/requestLog.ts` | `9.9%` (`245` missed)    | `pageCheck.ts` `83.09%` (`92.85%` funcs), `cdpPipe.ts` `73.33%`, `requestLog.ts` `73.33%` (real NUL-delimited CDP pipes, Fetch gate, probe/actions/PNG, leak/target/nav guards)  | 3 passed |
+| `test/unit/resourceProcessWorkflow.test.ts`          | `src/core/resources/process.ts`, `src/core/resources/admission.ts`                               | `30.2%` (`125` missed)   | `process.ts` `61.23%`, `admission.ts` `53.33%`, `governor.ts` `51.98%` (real Node OS child processes across bootstrap/handoff/interactive/contained profiles & admission guards) | 3 passed |
+
+### Batch 17 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D81 (`src/core/codeIntel/codeIntelTools.ts`):** disabled `isHeldBack` outside-definition hold in
+  `hover` -> `test/unit/codeIntelWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `899fa73f9d0d…`.
+- **D82 (`src/core/media/uploadLedger.ts`):** removed `pinCountOf(state, entry.file.fileId) > 0` pin
+  protection in `cleanup` -> `test/unit/uploadLedgerWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `24b3c9649b94…`.
+- **D83 (`src/runtime/schedules/nativeBackground.ts`):** disabled `consent.choice !== 'yes'` refusal
+  in `register` -> `test/unit/nativeScheduleBackgroundWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `95f6028053ab…`.
+- **D84 (`src/core/browser/pageCheck.ts`):** disabled proxy endpoint verification in `#isLeak` ->
+  `test/unit/browserPageCheckWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `a19ebdc9fc31…`.
+- **D85 (`src/core/resources/process.ts`):** removed `withoutCredentials(options.env)` credential
+  stripping on `bootstrap` spawn -> `test/unit/resourceProcessWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `78abaaba7ea3…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 80 suites.
+- `eslint --max-warnings=0`: `0` errors across all 85 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 80 suites: `203/203` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`).
+- All 85 suites: `218/218` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`).
