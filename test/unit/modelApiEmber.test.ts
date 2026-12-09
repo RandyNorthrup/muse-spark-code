@@ -216,3 +216,105 @@ describe('muse-ember-1.0 on the Model API backend', () => {
     expect(record.cost).toMatchObject({ certainty: 'computed', usd: '0.1812003' })
   })
 })
+
+describe('muse-ember-1.1 on the Model API backend', () => {
+  it('recognizes muse-ember-1.1 as flat Standard-only tier with no contributor variant', () => {
+    expect(isModelApiModelId('muse-ember-1.1')).toBe(true)
+    expect(modelApiPaidTier('muse-ember-1.1')).toBe('ember11')
+    expect(modelApiPaidTier('muse-ember-1.1-contributor')).toBeUndefined()
+    expect(metaTierPrice('ember11')).not.toHaveProperty('longContextTier')
+    const flatCard = {
+      input: 0.00000007,
+      cachedInput: 0.000000002,
+      output: 0.00000035,
+      source: 'catalogue' as const,
+    }
+    expect(modelPolicyFor('muse-ember-1.1').pricing).toEqual({ kind: 'priced', card: flatCard })
+    expect(resolveAutoCompactModel('muse-ember-1.1')?.pricing).toEqual({
+      kind: 'priced',
+      card: flatCard,
+    })
+  })
+
+  it('keeps flat $0.07/$0.002/$0.35 pricing past 200K input tokens with 524,288 output max', () => {
+    expect(
+      estimateCostUsd(
+        { inputTokens: 200_000, cachedTokens: 100_000, outputTokens: 100_000 },
+        'muse-ember-1.1',
+      ),
+    ).toBe('0.0422')
+    expect(
+      estimateCostUsd(
+        { inputTokens: 200_001, cachedTokens: 100_000, outputTokens: 100_000 },
+        'muse-ember-1.1',
+      ),
+    ).toBe('0.04220007')
+    expect(
+      estimateCostUsd(
+        { inputTokens: 500_000, cachedTokens: 100_000, outputTokens: 100_000 },
+        'muse-ember-1.1',
+      ),
+    ).toBe('0.0632')
+    expect(tokenRatePrice('ember11')).toBe(
+      '$0.070/1M input, $0.0020/1M cached input, $0.350/1M output tokens',
+    )
+    const policy = modelPolicyFor('muse-ember-1.1')
+    expect(policy.output.maxTokens).toBe(MODEL_API_EMBER_MAX_OUTPUT_TOKENS)
+    expect(outputLimitFor(policy, 600_000)).toBe(524_288)
+    expect(effortLevelsFor('muse-ember-1.1', undefined, 'modelApi')).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(metaModelFacts('muse-ember-1.1')?.capabilities).toEqual({
+      toolCalling: true,
+      vision: true,
+      reasoning: true,
+      parallelToolCalls: true,
+    })
+    expect(judgePriceOf('muse-ember-1.1')).toEqual({
+      input: '0.07',
+      cachedInput: '0.002',
+      output: '0.35',
+    })
+    expect(
+      fitRequest({
+        modelId: 'muse-ember-1.1',
+        estimatedInputTokens: 200_000,
+        maxOutputTokens: 100_000,
+        capUsd: Usd.from('1').toAmount(),
+        spentUsd: Usd.from('0').toAmount(),
+      }).estimateUsd,
+    ).toBe('0.049')
+    expect(
+      fitRequest({
+        modelId: 'muse-ember-1.1',
+        estimatedInputTokens: 500_000,
+        maxOutputTokens: 100_000,
+        capUsd: Usd.from('1').toAmount(),
+        spentUsd: Usd.from('0').toAmount(),
+      }).estimateUsd,
+    ).toBe('0.07')
+    expect(
+      quoteKeyTasksUsd([{ role: 'worker', modelId: 'muse-ember-1.1', taskCeilingTokens: 200_000 }]),
+    ).toBe('0.07')
+    expect(
+      quoteKeyTasksUsd([{ role: 'worker', modelId: 'muse-ember-1.1', taskCeilingTokens: 400_000 }]),
+    ).toBe('0.14')
+    const ledger = createRunLedger({
+      capUsd: Usd.from('10').toAmount(),
+      maxRequests: 5,
+      outputCap: () => MODEL_API_EMBER_MAX_OUTPUT_TOKENS,
+    })
+    const ticket = ledger.admitResponse({
+      model: 'muse-ember-1.1',
+      maxOutputTokens: 100_000,
+      price: metaTierPrice('ember11'),
+    })
+    if ('refused' in ticket) throw new Error(`unexpected refusal: ${ticket.refused}`)
+    expect(ticket.reserveUsd).toBe('0.101401')
+  })
+})

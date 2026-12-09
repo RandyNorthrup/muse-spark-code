@@ -27,6 +27,20 @@ body {
   background: var(--ms-surface);
 }
 
+/* Pin the chat webview shell to the viewport so only the transcript and open
+   menus scroll, never the outer document. Scoped with :has(.app) so document
+   surfaces (tasks, devices, reporting) keep normal page scrolling. */
+html:has(.app),
+body:has(.app) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+:where(body:has(.app) > div:has(> .app)) {
+  height: 100%;
+  overflow: clip;
+}
+
 /* M115: shared schedule surface, including a 320 px editor panel. */
 .schedule-v2-surface {
   box-sizing: border-box;
@@ -148,7 +162,10 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  overflow: clip;
 }
 
 .icon {
@@ -206,8 +223,10 @@ body {
   align-items: center;
   justify-content: center;
   gap: calc(var(--ms-gap) * 2);
+  min-height: 0;
   padding: var(--ms-gap);
   overflow: auto;
+  overscroll-behavior: contain;
   scroll-padding-block: var(--ms-space-8);
 }
 
@@ -572,6 +591,7 @@ body {
    palette and popovers move as one; narrower panels keep the full width. */
 .composer-area {
   position: relative;
+  flex-shrink: 0;
   margin-inline: var(--ms-column-inset);
 }
 
@@ -912,6 +932,7 @@ body {
   left: 0;
   max-height: 240px;
   overflow: auto;
+  overscroll-behavior: contain;
   scroll-padding: var(--ms-space-4);
   padding: var(--ms-space-4);
 }
@@ -1044,6 +1065,7 @@ body {
   flex-direction: column;
   max-height: 60vh;
   margin-bottom: 0;
+  overflow: hidden;
 }
 
 /* Shown by a "/" in the prompt (M38): as wide as the box, as the @ list is. */
@@ -1085,7 +1107,10 @@ body {
 }
 
 .palette-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   scroll-padding: var(--ms-space-4);
   padding: var(--ms-space-4);
 }
@@ -2775,6 +2800,7 @@ body {
 
 .header-area {
   position: relative;
+  flex-shrink: 0;
 }
 
 /* The History dialog hangs down from the header. */

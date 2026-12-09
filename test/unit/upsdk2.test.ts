@@ -23,8 +23,8 @@ describe('RLF-UPSDK2 SDK upgrades and muse serve shell key drop', () => {
     ).toBe('1')
   })
 
-  it('pins compatibility epoch 0 for @muse-code/sdk 1.4.25 and claude-agent-acp 0.115.0', () => {
+  it('pins compatibility epoch 0 for @muse-code/sdk 1.4.25 and claude-agent-acp 0.115.1', () => {
     expect(EXPECTED_SCHEMA_COMPATIBILITY_EPOCH).toBe(0)
-    expect(CLAUDE_AGENT_ACP_VERSION).toBe('0.115.0')
+    expect(CLAUDE_AGENT_ACP_VERSION).toBe('0.115.1')
   })
 })

@@ -12,15 +12,12 @@
 # the current Debian 13 cloud image and installs Hyprland from
 # trixie-backports; M111os images take that place when OS1 lands.
 
+# ARCHIVED (2026-12-08, owner direction): M111 (Muse Desktop) is archived;
+# preserved for manual workflow_dispatch only (PR, push, and schedule triggers
+# removed).
 name: Desktop
 
 on:
-  workflow_call:
-    inputs:
-      mode:
-        description: smoke (harness suites) or full (every leg)
-        type: string
-        default: full
   workflow_dispatch:
     inputs:
       mode:
@@ -28,39 +25,6 @@ on:
         type: choice
         options: [full, smoke]
         default: full
-  pull_request:
-    paths:
-      - 'test/desktop/**'
-      - 'test/unit/desktop/**'
-      - 'scripts/desktop-harness.mjs'
-      - 'scripts/qemu-desktop-test.mjs'
-      - 'scripts/lib/harnessServer.mjs'
-      - 'scripts/readme-shots.mjs'
-      - 'src/shared/desktopContracts.ts'
-      - 'src/shared/l10n/**'
-      - 'l10n/**'
-      - 'design/tokens/**'
-      - 'os/desktop/**'
-      - 'desktop/crates/compositor/**'
-      - 'desktop/shell/theme/hyprland-theme.json'
-      - 'scripts/build-tokens-desktop.mjs'
-      - 'test/fixtures/m111cp/**'
-      - '.github/workflows/desktop.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'os/desktop/**'
-      - 'desktop/crates/compositor/**'
-      - 'desktop/shell/theme/hyprland-theme.json'
-      - 'scripts/build-tokens-desktop.mjs'
-      - 'test/unit/desktop/**'
-      - 'test/fixtures/m111cp/**'
-      - '.github/workflows/desktop.yml'
-  schedule:
-    # Nightly: full legs and review shots in every language.
-    - cron: '41 3 * * *'
-    # Weekly: a backports drift that moves the Hyprland pin must go loud.
-    - cron: '23 5 * * 1'
 
 permissions:
   contents: read
