@@ -93,9 +93,37 @@ beforeAll(async () => {
   execFileSync('git', ['status', '--porcelain'], { cwd: templateRepo })
   if (!IS_WINDOWS) execFileSync('/bin/ps', ['-o', 'pid=', '-p', String(process.pid)])
   shared.templateRepo = templateRepo
-  if (!IS_WINDOWS) return
-  shared.storage = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-job-'))
-  shared.assembly = await compiledJobAssembly(shared.storage)
+  if (IS_WINDOWS) {
+    shared.storage = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-job-'))
+    shared.assembly = await compiledJobAssembly(shared.storage)
+  } else {
+    // Warm the real policy git baseline, FilePlaybookJournal I/O, and zod
+    // schema parsers once inside beforeAll so the first case keeps its 5 s
+    // budget on loaded macOS runners (observed 6236 ms on run 48222250844
+    // while later cases took 31-50 ms).
+    const warmData = await mkdtemp(path.join(tmpdir(), 'm116-team-playbook-warm-'))
+    try {
+      const warmPolicy = createTeamPlaybookIntegration({
+        agentDataFolder: warmData,
+        workspaceFolder: templateRepo,
+        teamId: 'team',
+        laneId: 'team',
+        checkAdmission: createCapacityAdmission(createReadingHolder<ResourceStatus>()),
+        hookAdmission: { admit: () => true },
+        facts: noFacts,
+        events: {
+          note: () => undefined,
+          offerRedesign: () => undefined,
+          hookOutput: () => undefined,
+          failure: () => undefined,
+        },
+      })
+      warmPolicy.start({ ...work, brief: { ...work.brief }, module: { ...work.module } }).cancel()
+      validatedRecords(new FilePlaybookJournal(warmData, templateRepo).read())
+    } finally {
+      rmSync(warmData, { recursive: true, force: true })
+    }
+  }
 }, GOVERNED_ROUND_TIMEOUT_MS)
 afterAll(async () => {
   if (shared.templateRepo !== undefined) await removeFolder(shared.templateRepo)

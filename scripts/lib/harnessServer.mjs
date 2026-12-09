@@ -451,8 +451,10 @@ export async function serveRepo(repoRoot) {
         await scheduleBuild
       }
       const body = await readFile(target)
+      const isHashedChunk = url.pathname.startsWith('/dist/webview/chunks/')
       response.writeHead(200, {
         'content-type': CONTENT_TYPES[path.extname(target)] ?? 'application/octet-stream',
+        ...(isHashedChunk && { 'cache-control': 'public, max-age=300, immutable' }),
       })
       response.end(body)
     } catch {

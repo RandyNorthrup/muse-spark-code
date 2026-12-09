@@ -109,10 +109,11 @@ twice: its pull request's CI run was on its second attempt, and the Hosts run
 on the released commit was red (`docs/certification/rule2-gate.md`).
 
 A tag does not move, so a tag this step refuses is a version number spent:
-the answer is a new commit and the next version. Read the runs before pushing
-the tag; the same reading, changing nothing, is
+the answer is a new commit and the next version. Run both read-only checks
+before pushing the tag:
 
 ```sh
+node scripts/check-browser-runtime-pin.mjs
 GITHUB_REPOSITORY=RandyNorthrup/muse-spark-code node scripts/rule2-gate.mjs release --sha <the merge commit>
 ```
 

@@ -7,7 +7,7 @@ happened, not what was planned; superseded entries are kept.
 
 ## [Unreleased]
 
-## [0.19.2] - 2026-12-08
+## [0.19.3] - 2026-12-08
 
 ### Highlights
 
@@ -29,6 +29,7 @@ happened, not what was planned; superseded entries are kept.
 
 - **Pinned chat viewport (fixed double scrollbar in VS Code):** Locked the chat webview shell (`html:has(.app)`, `body:has(.app)`, `:where(body:has(.app) > div:has(> .app))`, and `.app` with `height: 100%; overflow: clip`) so only the inner transcript (`main.body` with `min-height: 0; overscroll-behavior: contain`) and bounded popovers scroll — never the outer document. Added `flex-shrink: 0` on `.header-area` and `.composer-area`, `overflow: hidden` on `.palette`, and `flex: 1 1 auto; min-height: 0; overscroll-behavior: contain` on `.palette-body` (eliminating `palette`'s `2,634 px` outer overflow that scrolled the header off-screen and left blank space below the composer).
 - **Release summary ordering for `v0` and README badges:** Reordered the `summary` job in `.github/workflows/release.yml` so the four-channel outcome table renders and the `v0` Action major tag fast-forwards after all four core channels publish (`GitHub Release`, `VS Code Marketplace`, `Open VSX`, `npm`) — and gated `refresh-badges` directly on those four published channels — followed by archiving M110 above, which removes the `node-image` job from `release.yml`.
+- **Browser check runtime pin split-patch handling (unpublished `v0.19.2`):** Tag `v0.19.2` (`84026755dc` on `a1fff74dfc`, release run `48214918715`) stopped at `tag checks` before building or publishing any package because Chrome for Testing promoted split-patch Stable `159.0.8154.59` (published on Windows and Mac) while Linux Stable shipped sibling `159.0.8154.58` on the same `159.0.8154` branch (`no single dated Linux Stable record for 159.0.8154.59`). Per `docs/RELEASING.md`, `v0.19.2` stays untouched and this release ships as `0.19.3`. Updated `scripts/lib/browserRuntimeSources.mjs` and `scripts/check-browser-runtime-pin.mjs` to validate same-branch earlier Stable siblings on split-patch desktop releases while keeping `publishedAtMs` strictly on exact-version desktop records (`EXPIRY_DAYS = 45` and `LAG_DAYS = 14` unchanged; duplicate, undated, and missing-branch feeds still fail closed).
 
 ## [0.19.1] - 2026-12-08
 

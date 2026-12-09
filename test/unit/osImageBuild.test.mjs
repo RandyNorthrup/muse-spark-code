@@ -37,12 +37,18 @@ try {
 // OpenPGP framing helpers for the minted-key test below: pure packet
 // layout with no key state, so they live at module scope.
 function openpgpMpi(bytes) {
-  let value = BigInt(`0x${bytes.length > 0 ? bytes.toString('hex') : '00'}`)
+  // RFC 4880 §3.2: MPI body length is ceil(bits / 8) with no leading zero
+  // octets. Raw RSA signatures start with 0x00 ~1/256 of the time; keeping
+  // that byte leaves body.length > ceil(bits / 8) and gpgv rejects the packet.
+  let start = 0
+  while (start < bytes.length && bytes[start] === 0) start += 1
+  const trimmed = bytes.subarray(start)
+  const value = BigInt(`0x${trimmed.length > 0 ? trimmed.toString('hex') : '00'}`)
   let bits = 0
   for (let rest = value; rest > 0n; rest >>= 1n) bits += 1
   const head = Buffer.alloc(2)
   head.writeUInt16BE(bits)
-  return Buffer.concat([head, bytes])
+  return Buffer.concat([head, trimmed])
 }
 function openpgpPacket(tag, body) {
   let len
@@ -1627,7 +1633,7 @@ for attempt, ring, marker in (
         assert 'gpgv' in calls and 'depmod' in calls
         print('minted-key staging verified through real gpgv')
 `)
-      expect(result.status).toBe(0)
+      expect(result.status, result.stderr).toBe(0)
       expect(result.stdout).toContain('wrong keyring refused by real gpgv')
       expect(result.stdout).toContain('minted-key staging verified through real gpgv')
     },
@@ -1647,7 +1653,7 @@ digest, size = entries[indexes[0]]
 assert len(digest) == 64 and size > 0
 print('real rig index parses: %d entries, %d Packages.gz' % (len(entries), len(indexes)))
 `)
-      expect(result.status).toBe(0)
+      expect(result.status, result.stderr).toBe(0)
       expect(result.stdout).toMatch(/real rig index parses: \d+ entries, \d+ Packages\.gz/)
     },
   )
@@ -1734,7 +1740,7 @@ except ValueError as error:
 else:
     raise AssertionError('admitted an absolute link target')
 `)
-      expect(result.status).toBe(0)
+      expect(result.status, result.stderr).toBe(0)
       expect(result.stdout).toContain('planted ancestor refused')
       expect(result.stdout).toContain('symlink root refused')
       expect(result.stdout).toContain('redirected destination refused')

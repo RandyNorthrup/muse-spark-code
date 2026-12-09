@@ -32,7 +32,7 @@ import {
   dashUrl,
   DESKTOP,
   LAST_KNOWN_GOOD,
-  stableRecordTime,
+  resolveDesktopStableDate,
 } from './lib/browserRuntimeSources.mjs'
 
 const { AbortSignal } = globalThis
@@ -74,18 +74,21 @@ function compareVersions(left, right) {
   return 0
 }
 
-/** The earliest Stable desktop record's `time` for exactly `version`, or failure. */
+/**
+The earliest exact desktop Stable record's `time` for `version`, confirming any
+split-patch platform carries a single dated earlier sibling in the same
+`MAJOR.MINOR.BUILD` branch, or failing closed.
+*/
 async function publishedAt(version) {
-  const times = []
+  const releasesByPlatform = {}
   for (const platform of DESKTOP) {
-    const releases = await getJson(dashUrl(platform), DASH_RELEASES)
-    const time = stableRecordTime(releases, version)
-    if (time === undefined) {
-      fail(`no single dated ${platform} Stable record for ${version}`)
-    }
-    times.push(time)
+    releasesByPlatform[platform] = await getJson(dashUrl(platform), DASH_RELEASES)
   }
-  return Math.min(...times)
+  const resolved = resolveDesktopStableDate(releasesByPlatform, version)
+  if (!resolved.ok) {
+    fail(resolved.error)
+  }
+  return resolved
 }
 
 const pin = JSON.parse(readFileSync(PIN, 'utf8'))
@@ -108,13 +111,18 @@ if (compareVersions(newest, pin.version) <= 0) {
   )
   process.exit(0)
 }
-const newestAt = await publishedAt(newest)
+const resolved = await publishedAt(newest)
+const newestAt = resolved.publishedAtMs
+const siblings = DESKTOP.filter((platform) => resolved.matched[platform].kind === 'sibling').map(
+  (platform) => `${platform} ${resolved.matched[platform].version}`,
+)
+const siblingNote = siblings.length > 0 ? `; split-patch sibling(s): ${siblings.join(', ')}` : ''
 const lag = newestAt - pinned
 if (lag > LAG_DAYS * DAY_MS) {
   fail(
-    `${newest} was published ${(lag / DAY_MS).toFixed(3)} days after the pinned ${pin.version}: pin it in a release`,
+    `${newest} was published ${(lag / DAY_MS).toFixed(3)} days after the pinned ${pin.version}: pin it in a release${siblingNote}`,
   )
 }
 console.log(
-  `ok   ${newest} is ${(lag / DAY_MS).toFixed(3)} days newer than the pinned ${pin.version} (at most ${String(LAG_DAYS)})`,
+  `ok   ${newest} is ${(lag / DAY_MS).toFixed(3)} days newer than the pinned ${pin.version} (at most ${String(LAG_DAYS)})${siblingNote}`,
 )
