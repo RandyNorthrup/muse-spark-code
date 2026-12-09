@@ -7759,9 +7759,15 @@
       // A fixed delay raced the first render
       // on a loaded machine (M40: `agents` and `dictation` found no composer).
       let hasPlayedScenario = false
+      const findStep = (name) => {
+        if (typeof name !== 'string') return undefined
+        for (const [key, fn] of Object.entries(steps)) {
+          if (key === name && typeof fn === 'function') return fn
+        }
+        return undefined
+      }
       const playScenario = () => {
-        const runStep =
-          scenario !== null && Object.hasOwn(steps, scenario) ? steps[scenario] : undefined
+        const runStep = findStep(scenario)
         if (
           !hasPageLoaded ||
           !(
@@ -7769,7 +7775,7 @@
             (scenario?.startsWith('schedules-v2') && hasScheduleHarnessMounted)
           ) ||
           hasPlayedScenario ||
-          typeof runStep !== 'function'
+          runStep === undefined
         )
           return
         hasPlayedScenario = true
@@ -7800,7 +7806,7 @@
         'DOMContentLoaded',
         () => {
           hasPageLoaded = true
-          if (scenario !== null && Object.hasOwn(steps, scenario)) {
+          if (findStep(scenario) !== undefined) {
             playScenario()
           }
         },
