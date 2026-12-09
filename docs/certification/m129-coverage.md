@@ -473,9 +473,37 @@ and restored the production file byte-exact (verified by SHA-256).
   stripping on `bootstrap` spawn -> `test/unit/resourceProcessWorkflow.test.ts` failed
   (`RED_EXIT=1`); restored SHA-256 `78abaaba7ea3…`.
 
+## Batch 18 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                     | Production target(s)                                                                                        | Baseline lines          | Measured after                                                                                                                                                                  | Tests    |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/memoryStoreWorkflow.test.ts`   | `src/core/memory/memoryStore.ts`, `memoryIndex.ts`, `memoryLocation.ts`                                     | `0.0%` (`750+` missed)  | `memoryLocation.ts` `93.93%`, `memoryIndex.ts` `85.33%` (`94.44%` funcs), `memoryStore.ts` `78.84%` (`86.27%` funcs; real disk workspace/personal/personal_project CRUD/index)  | 2 passed |
+| `test/unit/connectorWorkflow.test.ts`     | `src/core/connector/operations.ts`, `approval.ts`, `audit.ts`                                               | `0.0%` (`550+` missed)  | `approval.ts` `100.00%` (`100%` funcs), `operations.ts` `96.15%`, `audit.ts` `95.23%` (`100%` funcs; state machine, writeAhead, started-write guard, ledger CAS, audit backlog) | 3 passed |
+| `test/unit/o11yWorkflow.test.ts`          | `src/core/o11y/export.ts`, `signals.ts`, `crash.ts`, `electron.ts`                                          | `0.0%` (`850+` missed)  | `export.ts` `100.00%`, `electron.ts` `100.00%`, `crash.ts` `95.65%`, `signals.ts` `93.00%` (`100%` funcs across all 4; OTLP ingest/export round-trips, crash scrub, loopback)   | 2 passed |
+| `test/unit/mcpConnectionWorkflow.test.ts` | `src/core/backends/modelapi/mcp/connection.ts`, `protocol.ts`, `changes.ts`, `headers.ts`, `elicitation.ts` | `39.4%` (`241+` missed) | `protocol.ts` `100.00%`, `changes.ts` `86.66%`, `connection.ts` `80.65%`, `headers.ts` `74.32%`, `elicitation.ts` `64.93%` (legacy/modern MCP, renewal, MRTR, HTTP subscribe)   | 2 passed |
+| `test/unit/browserRunWorkflow.test.ts`    | `src/core/browser/browserRun.ts`, `browserLaunch.ts`, `workLifetime.ts`, `cdpPipe.ts`                       | `5.1%` (`204+` missed)  | `browserRun.ts` `86.97%` (`93.47%` funcs), `browserLaunch.ts` `79.22%`, `workLifetime.ts` `78.12%` (real temp folders, CDP pipes, 3 canary phases, cookie tripwire, restart)    | 2 passed |
+
+### Batch 18 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D86 (`src/core/memory/memoryStore.ts`):** disabled `segments.includes(PARENT_SEGMENT)` path
+  traversal refusal in `memoryPathProblem` -> `test/unit/memoryStoreWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `ea0b2570b54d…`.
+- **D87 (`src/core/connector/operations.ts`):** disabled `isStartedWrite` protection in
+  `Operation.cancel` -> `test/unit/connectorWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `4dd8820a6941…`.
+- **D88 (`src/core/o11y/export.ts`):** disabled `url.protocol === 'https:'` guard in
+  `o11yExportEndpoint` -> `test/unit/o11yWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `31fe70a29934…`.
+- **D89 (`src/core/backends/modelapi/mcp/connection.ts`):** disabled `if (!scanned.ok)` invalid
+  `x-mcp-header` tool exclusion in `listTools` -> `test/unit/mcpConnectionWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `87ba5369bc40…`.
+- **D90 (`src/core/browser/browserRun.ts`):** disabled `cookies.length > 0` fresh-context cookie
+  tripwire -> `test/unit/browserRunWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `270d6315d02d…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 85 suites.
+- `eslint --max-warnings=0`: `0` errors across all 90 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 85 suites: `218/218` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`).
+- All 90 suites: `229/229` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`).
