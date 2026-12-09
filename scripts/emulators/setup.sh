@@ -12,8 +12,8 @@ sudo -n apt-get install -y qemu-system-arm qemu-utils socat simavr libsimavr-dev
 python3 scripts/emulators/prepare.py download
 python3 -m venv temp/m103-x/venv
 temp/m103-x/venv/bin/pip install --no-cache-dir --require-hashes -r scripts/emulators/requirements.txt
-npm info rp2040js@1.4.0 peerDependencies
-npm install --prefix temp/m103-x/rp2040 --save-exact --ignore-scripts rp2040js@1.4.0
+cp scripts/emulators/rp2040/package.json scripts/emulators/rp2040/package-lock.json temp/m103-x/rp2040/
+npm ci --prefix temp/m103-x/rp2040 --ignore-scripts
 npm audit --prefix temp/m103-x/rp2040
 # ESP-IDF and every tool stay under this lane; no user shell/profile changes.
 root="$base/temp/m103-x"
