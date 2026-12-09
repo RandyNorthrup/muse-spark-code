@@ -91,9 +91,36 @@ and restored the production file byte-exact (verified by SHA-256).
   `parseHookAnswer` -> `test/unit/hooksDispatchWorkflow.test.ts` failed (`RED_EXIT=1`); restored
   SHA-256 `d66ebbf2d7c6…`.
 
+## Batch 4 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                           | Production target(s)                       | Baseline lines         | Measured after                                                                              | Tests    |
+| ----------------------------------------------- | ------------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/authServiceWorkflow.test.ts`         | `src/host/auth/authService.ts`             | `0.0%` (`321` missed)  | `81.91%` (`92.72%` funcs, over real `CliAccount`, temp `auth.json`, Map `SecretStore`)      | 5 passed |
+| `test/unit/agentImportCommandsWorkflow.test.ts` | `src/host/commands/agentImportCommands.ts` | `0.0%` (`322` missed)  | `68.94%` (`96.00%` funcs, over real `fileImportIo`, `fileImportWriter`, temp disk files)    | 3 passed |
+| `test/unit/watchdogCommandWorkflow.test.ts`     | `src/runtime/watchdog/command.ts`          | `7.8%` (`200` missed)  | `71.88%` (`90.69%` funcs, over real `createWatchdogStore(createNodeScheduleFs(...))`)       | 2 passed |
+| `test/unit/paidConsentWorkflow.test.ts`         | `src/core/paid/paidConsent.ts`             | `29.9%` (`218` missed) | `84.88%` (`93.61%` funcs, over real `PaidUseConsent`, `PaidAuthority`, schedule paid scope) | 2 passed |
+| `test/unit/devicePairingWorkflow.test.ts`       | `src/host/devices/devicePairing.ts`        | `1.5%` (`198` missed)  | `90.54%` (`95.00%` funcs, over real `DeviceStore`, `DeviceSecrets`, real device crypto)     | 2 passed |
+
+### Batch 4 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D16 (`src/host/auth/authService.ts`):** forced `'keyRefused'` instead of
+  `MODEL_API_KEY_PATTERN.test(key.trim()) ? 'keyRefused' : 'keyInvalid'` ->
+  `test/unit/authServiceWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `f449e75ca12a…`.
+- **D17 (`src/host/commands/agentImportCommands.ts`):** disabled `if (isOpen)` re-entry guard in
+  `createImportGate` -> `test/unit/agentImportCommandsWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `0de852fe97d2…`.
+- **D18 (`src/runtime/watchdog/command.ts`):** forced `requiresWatchdogGitHub` to return `false` ->
+  `test/unit/watchdogCommandWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `6009daddf620…`.
+- **D19 (`src/core/paid/paidConsent.ts`):** disabled `consent.modelId !== identity.modelId` check in
+  `scheduleConsentFailure` -> `test/unit/paidConsentWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `9dd6251087de…`.
+- **D20 (`src/host/devices/devicePairing.ts`):** disabled stale `grantRevision` check in
+  `DevicePairing.grant` -> `test/unit/devicePairingWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `571036215e2e…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 15 suites.
+- `eslint --max-warnings=0`: `0` errors across all 20 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 15 suites: `73/73` passed (Batch 1+2 `46/46`, Batch 3 `27/27`).
+- All 20 suites: `87/87` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`).
