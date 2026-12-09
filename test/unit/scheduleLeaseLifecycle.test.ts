@@ -504,6 +504,12 @@ describe('loser cleanup beside a live successor', () => {
     expect(hintRetired).toBeGreaterThanOrEqual(0)
     expect(released).toBeGreaterThanOrEqual(0)
     expect(hintRetired).toBeLessThan(released)
+    // A short lock that never wrote a heartbeat pulse skips the wasted pulse
+    // removal during cleanup so release keeps its full timeout budget on
+    // busy Windows runners (capacity CI run 48348501063).
+    expect(fs.operations.some((op) => op.startsWith('remove:') && op.endsWith('.heartbeat'))).toBe(
+      false,
+    )
   })
   it('keeps its own hint when the work never completed', async () => {
     const fs = make()
@@ -573,7 +579,7 @@ it('allows no raw awaited filesystem call outside the structural wrapper', () =>
 
 it('certification identifies the actual filesystem-port bytes', async () => {
   const record = await readFile('docs/certification/m113-playbook-schedules-c-m113-4.md', 'utf8')
-  const recorded = /<!-- CM1134AR8 port SHA-256: ([a-f0-9]{64}) -->/.exec(record)?.[1]
+  const recorded = /<!-- CM1134AR9 port SHA-256: ([a-f0-9]{64}) -->/.exec(record)?.[1]
   const actual = createHash('sha256').update(source.replaceAll('\r\n', '\n')).digest('hex')
   expect(recorded).toBe(actual)
 })
