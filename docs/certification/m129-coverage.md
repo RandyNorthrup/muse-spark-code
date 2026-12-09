@@ -309,9 +309,36 @@ and restored the production file byte-exact (verified by SHA-256).
   branch in `ScheduleBody` -> `test/unit/toolBodiesAndPopoverUi.test.tsx` failed (`RED_EXIT=1`);
   restored SHA-256 `63fdd119f5d3…`.
 
+## Batch 12 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                            | Production target(s)                        | Baseline lines        | Measured after                                                                                                                                                   | Tests    |
+| ------------------------------------------------ | ------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/teamMcpBridgeWorkflow.test.ts`        | `src/host/team/mcpBridge.ts`                | `21.1%` (`95` missed) | `90.83%` (`94.11%` funcs; real loopback HTTP JSON-RPC `TeamMcpBridge`, auth/scope/readOnly guards, real `ResourceRegistry`, `bridgeRunChecks`)                   | 2 passed |
+| `test/unit/deviceWorkerHostWorkflow.test.ts`     | `src/host/devices/deviceWorkerHost.ts`      | `10.4%` (`86` missed) | `85.41%` (real `DeviceWorkerHost`, `selectDeviceWorkerDriver`, `admittedProcessLimit`, capacity/desktop-heap/refused/uncertain/cancel/win32)                     | 2 passed |
+| `test/unit/nodeBackgroundIoWorkflow.test.ts`     | `src/runtime/schedules/nodeBackgroundIo.ts` | `13.4%` (`88` missed) | `81.18%` (real disk `nodeBackgroundFiles`, `waitForScheduleWake`, `beginScheduleWake` real Node child, `trustedBackgroundPath`, `verifyScheduleWake`)            | 2 passed |
+| `test/unit/accountRequestWriterWorkflow.test.ts` | `src/core/accounts/requestWriter.ts`        | `0.7%` (`133` missed) | `74.62%` (real `AccountRequestWriter`/`AccountPool`/`AccountRequestJournal`/`AccountStore` + real `ModelApiClient`, promise & generator leases, paid guards)     | 2 passed |
+| `test/unit/egressServerWorkflow.test.ts`         | `src/runtime/node/egress/server.ts`         | `1.1%` (`177` missed) | `53.03%` (real loopback TCP `startEgressServer` CONNECT framing `400`/`405`/`431`, `unknown-source`, `deny-policy`, `deny-private`, `deny-metadata`, `.invalid`) | 1 passed |
+
+### Batch 12 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D56 (`src/host/team/mcpBridge.ts`):** disabled `caller.readOnly && !ref.isPinnedReadOnly` write
+  guard -> `test/unit/teamMcpBridgeWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `898b8587f4a2…`.
+- **D57 (`src/host/devices/deviceWorkerHost.ts`):** disabled `!Number.isSafeInteger(limit) || limit < 1`
+  preflight guard in `admittedProcessLimit` -> `test/unit/deviceWorkerHostWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `b4bc1ab9f4c0…`.
+- **D58 (`src/runtime/schedules/nodeBackgroundIo.ts`):** disabled non-win32 root-UID refusal in
+  `verifyScheduleWake` -> `test/unit/nodeBackgroundIoWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `393697dc5f1a…`.
+- **D59 (`src/core/accounts/requestWriter.ts`):** disabled `wasRateLimited && cost === null` zero-cost
+  refund settlement -> `test/unit/accountRequestWriterWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `c249242a3eca…`.
+- **D60 (`src/runtime/node/egress/server.ts`):** disabled `method !== 'CONNECT'` `405` refusal ->
+  `test/unit/egressServerWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `efcdcd1779b2…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 55 suites.
+- `eslint --max-warnings=0`: `0` errors across all 60 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 55 suites: `154/154` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`).
+- All 60 suites: `163/163` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`).
