@@ -5,6 +5,7 @@
 // is complete on its own. With no injected encoder the approved built-in
 // encoder renders the text; an encoder that throws or returns a non-matrix
 // renders nothing.
+import type { ReactNode } from 'react'
 import { DEVICE_LIMITS, UI_TEXT } from '../../../../../shared/constants'
 import { isQrModuleMatrix, type QrEncoder } from './encoder'
 import { qrGeneratorEncoder } from './qrGeneratorEncoder'
@@ -38,20 +39,29 @@ export default function QrFigure({
   if (!isQrModuleMatrix(matrix)) return null
   const quiet = DEVICE_LIMITS.qrQuietZoneModules
   const cells = matrix.size + quiet * 2
-  const rects = []
+  const rects: ReactNode[] = []
+  const pushRun = (row: number, start: number, end: number) => {
+    rects.push(
+      <rect
+        key={`${String(row)}-${String(start)}`}
+        x={start + quiet}
+        y={row + quiet}
+        width={end - start}
+        height={1}
+      />,
+    )
+  }
   for (const [row, line] of matrix.modules.entries()) {
+    let runStart = -1
     for (const [column, dark] of line.entries()) {
-      if (dark)
-        rects.push(
-          <rect
-            key={`${String(row)}-${String(column)}`}
-            x={column + quiet}
-            y={row + quiet}
-            width={1}
-            height={1}
-          />,
-        )
+      if (dark && runStart === -1) {
+        runStart = column
+      } else if (!dark && runStart !== -1) {
+        pushRun(row, runStart, column)
+        runStart = -1
+      }
     }
+    if (runStart !== -1) pushRun(row, runStart, line.length)
   }
   const extent = String(cells)
   return (

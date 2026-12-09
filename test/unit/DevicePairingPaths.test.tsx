@@ -96,4 +96,31 @@ describe('M100 invitation paths', () => {
     ])
     expect(decodeScannedInviteText(typed, NOW)).toEqual(invitation)
   })
+
+  it('coalesces contiguous horizontal dark runs in QrFigure instead of one rect per module', () => {
+    const size = 177
+    const full = Array.from({ length: size }, () => Array.from({ length: size }, () => true))
+    const { container } = render(<QrFigure text="full" encode={() => ({ size, modules: full })} />)
+    const rects = [...container.querySelectorAll(':scope svg[role="img"] rect')]
+    // 1 quiet-zone field rect + 1 run-length rect per dark row (not 177*177 = 31,329).
+    expect(rects).toHaveLength(1 + size)
+    expect(rects[1]?.getAttribute('x')).toBe(String(DEVICE_LIMITS.qrQuietZoneModules))
+    expect(rects[1]?.getAttribute('y')).toBe(String(DEVICE_LIMITS.qrQuietZoneModules))
+    expect(rects[1]?.getAttribute('width')).toBe(String(size))
+    expect(rects[1]?.getAttribute('height')).toBe('1')
+
+    // Mixed row: two separate dark runs separated by a light module produce 2 rects for that row.
+    const row21 = Array.from({ length: 21 }, (_, idx) => idx < 3 || idx >= 18)
+    const mixed = Array.from({ length: 21 }, (_, r) =>
+      r === 0 ? row21 : Array.from({ length: 21 }, () => false),
+    )
+    const { container: mixedRoot } = render(
+      <QrFigure text="mixed" encode={() => ({ size: 21, modules: mixed })} />,
+    )
+    const mixedRects = [...mixedRoot.querySelectorAll(':scope svg[role="img"] rect')]
+    expect(mixedRects).toHaveLength(3)
+    expect(mixedRects[1]?.getAttribute('width')).toBe('3')
+    expect(mixedRects[2]?.getAttribute('x')).toBe(String(18 + DEVICE_LIMITS.qrQuietZoneModules))
+    expect(mixedRects[2]?.getAttribute('width')).toBe('3')
+  })
 })
