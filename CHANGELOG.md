@@ -7,8 +7,18 @@ happened, not what was planned; superseded entries are kept.
 
 ## [Unreleased]
 
+### Added
+
+- **Meta `muse-ember-1.1` support & full Meta Models panel listing:** Added `muse-ember-1.1` (Standard mode only, `1,048,576` context window, `524,288` max output tokens, reasoning effort `minimal` through `max`, flat single-tier published rates `$0.07` input / `$0.002` cached input / `$0.35` output per 1M tokens with no `>200K` long-context surcharge; free promotional week runs `2026-12-08` through `2026-12-15` 23:59 PT while the price card retains standard rates so hard budgets and paid consent stay safe afterward). Also updated the **Models & Agents** panel's native Meta model list (`modelsPanelEntry.ts`) to surface `muse-wonder-1.0`, `muse-ember-1.0`, and `muse-ember-1.1` alongside `muse-spark-1.1`–`1.3` with each tier's own price card and fingerprint.
+- **Provider catalog & agent SDK refresh (`2026-12-08`):** Synced the vendored `models.dev` snapshot (`SHA-256: 682a8c4da92125953d94da6f4ce4600a0bbfebacd73f0136f1e1026d5ded6183`, `341,146` B) adding `13` OpenRouter models (including `meta/muse-ember-1.1:free`, `google/gemini-nano-banana-3`, `baidu/ernie-5.5-flash-preview`, and `inclusionai/ling-3.2-flash`), removing `11` retired OpenRouter models, adding `2` Hugging Face models, and refreshing rates across OpenRouter and Hugging Face (all direct Anthropic, OpenAI, Google Gemini, xAI, DeepSeek, Mistral, Groq, Fireworks, Moonshot, Together, Azure, Ollama Cloud, and Z.AI catalogs verified current). Bumped `@agentclientprotocol/sdk` to `2.13.2` and `@agentclientprotocol/claude-agent-acp` pin to `0.115.1` (`--hide-claude-auth` guard verified). `@muse-code/sdk` stays pinned at `1.4.25` pending follow-up because `1.4.28` introduced a strict `exports` map blocking deep subpath imports and omitting `ChildStdioTransport` from its barrel.
+
+### Changed
+
+- **Archived M110 (Muse Node) and M111 (Muse Desktop):** Per owner direction (`2026-12-08`), moved `M110` (`136,717` B) and `M111` (`122,561` B) byte-for-byte into `docs/plan-archive/milestones.md` with SHA-256 markers (reducing `PLAN.md` from `82.5%` to `76.3%` of its reader bound), removed both from active `ROADMAP.md`, removed the archived `node-image` caller from `.github/workflows/release.yml` and the non-required `desktop` smoke caller from `.github/workflows/ci.yml`, and switched `desktop.yml`, `node-image.yml`, `node-os.yml`, and `node-packs.yml` to manual `workflow_dispatch` only. Existing files stay preserved on disk and in git history.
+
 ### Fixed
 
+- **Pinned chat viewport (fixed double scrollbar in VS Code):** Locked the chat webview shell (`html:has(.app)`, `body:has(.app)`, `:where(body:has(.app) > div:has(> .app))`, and `.app` with `height: 100%; overflow: clip`) so only the inner transcript (`main.body` with `min-height: 0; overscroll-behavior: contain`) and bounded popovers scroll — never the outer document. Added `flex-shrink: 0` on `.header-area` and `.composer-area`, `overflow: hidden` on `.palette`, and `flex: 1 1 auto; min-height: 0; overscroll-behavior: contain` on `.palette-body` (eliminating `palette`'s `2,634 px` outer overflow that scrolled the header off-screen and left blank space below the composer).
 - **Release summary ordering for `v0` and README badges:** Reordered the `summary` job in `.github/workflows/release.yml` so the four-channel outcome table renders and the `v0` Action major tag fast-forwards after all four core channels publish (`GitHub Release`, `VS Code Marketplace`, `Open VSX`, `npm`) — and gated `refresh-badges` directly on those four published channels — before enforcing the final M110 `signed multi-arch node image` status check (which remains required and still fails `summary` when red).
 
 ## [0.19.1] - 2026-12-08

@@ -2229,7 +2229,7 @@
     "{*.{json,jsonc,md,yml,yaml},!(vendor)/**/*.{json,jsonc,md,yml,yaml}}": "prettier --write"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "2.12.1",
+    "@agentclientprotocol/sdk": "2.13.2",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-javascript": "6.2.5",

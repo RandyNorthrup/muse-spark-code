@@ -148,7 +148,11 @@ export function modelApiPaidTier(modelId: string): MetaPaidTier | undefined {
     return 'wonder'
   }
   const ember: readonly string[] = MODEL_API_PRICED_MODELS.ember
-  return ember.includes(modelId) ? 'ember' : undefined
+  if (ember.includes(modelId)) {
+    return 'ember'
+  }
+  const ember11: readonly string[] = MODEL_API_PRICED_MODELS.ember11
+  return ember11.includes(modelId) ? 'ember11' : undefined
 }
 
 /** The features that are on (setting on and price accepted), and the tally. */

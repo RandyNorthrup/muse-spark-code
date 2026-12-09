@@ -191,7 +191,9 @@ export function modelPolicyFor(model: string, evidence: ModelPolicyEvidence = {}
       tier === undefined ? { kind: 'unpriced' } : { kind: 'priced', card: metaPriceCard(tier) }
   }
   const metaMaxOutput =
-    tier === 'ember' ? MODEL_API_EMBER_MAX_OUTPUT_TOKENS : MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS
+    tier === 'ember' || tier === 'ember11'
+      ? MODEL_API_EMBER_MAX_OUTPUT_TOKENS
+      : MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS
   return {
     input: { images: knownFlag(capabilities?.vision) },
     identity: {

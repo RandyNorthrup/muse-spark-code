@@ -580,11 +580,10 @@ describe('packaging (M26)', () => {
     expect(reuse).toContain('needs: verify')
     expect(reuse).toContain('actions: read')
     // Rule 2 adds two: the verify job reads other runs, and the build
-    // caller grants what build.yml's first-attempt job asks. M110-C's
-    // node-image caller grants what node-image.yml's build job asks (its
-    // ACP-artifact download): least privilege, one grant per need
-    // (docs/certification/cc-notices.md).
-    expect(count(release, /^ {6}actions: read$/gm)).toBe(8)
+    // caller grants what build.yml's first-attempt job asks. Exact count moved
+    // from 8 to 7 when M110's archived node-image caller left release.yml
+    // (2026-12-08, owner direction).
+    expect(count(release, /^ {6}actions: read$/gm)).toBe(7)
     expect(reuse).toContain('FORCE_REBUILD: ${{ vars.RELEASE_FORCE_REBUILD }}')
     // D140: the reuse job also downloads the two Linux helper builds, so
     // every per-download count moves from four to six.

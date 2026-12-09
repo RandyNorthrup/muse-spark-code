@@ -301,7 +301,7 @@ describe('journal records', () => {
       certainty: 'uncertain',
       usd: '0.000125',
       source: 'meta-published',
-      date: '2026-12-05',
+      date: '2026-12-08',
     })
     expect(createUsageRecord({ output_tokens: 20 }, meta).cost.usd).toBe('0.000085')
     expect(
@@ -317,21 +317,28 @@ describe('journal records', () => {
       certainty: 'computed',
       usd: '0.00021',
       source: 'meta-published',
-      date: '2026-12-05',
+      date: '2026-12-08',
     })
     const wonder = { ...context, provider: 'meta', model: 'muse-wonder-1.0' }
     expect(createUsageRecord({ input_tokens: 100, output_tokens: 20 }, wonder).cost).toEqual({
       certainty: 'computed',
       usd: '0.0008',
       source: 'meta-published',
-      date: '2026-12-05',
+      date: '2026-12-08',
     })
     const ember = { ...context, provider: 'meta', model: 'muse-ember-1.0' }
     expect(createUsageRecord({ input_tokens: 100, output_tokens: 20 }, ember).cost).toEqual({
       certainty: 'computed',
       usd: '0.00002',
       source: 'meta-published',
-      date: '2026-12-05',
+      date: '2026-12-08',
+    })
+    const ember11 = { ...context, provider: 'meta', model: 'muse-ember-1.1' }
+    expect(createUsageRecord({ input_tokens: 100, output_tokens: 20 }, ember11).cost).toEqual({
+      certainty: 'computed',
+      usd: '0.000014',
+      source: 'meta-published',
+      date: '2026-12-08',
     })
     expect(createUsageRecord(usage, { ...meta, model: 'future-contributor' }).cost).toEqual({
       certainty: 'unpriced',

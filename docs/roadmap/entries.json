@@ -806,15 +806,13 @@
     },
     {
       "id": "M110",
-      "title": "Muse Node",
-      "summary": "A headless node on a home PC, container, virtual machine, rented server or Raspberry Pi that works as a worker or orchestrator, reached from a browser, phone, terminal or editor over end-to-end encrypted links.",
-      "area": "devices"
+      "public": false,
+      "note": "archived by owner (2026-12-08); code preserved on disk and in git history"
     },
     {
       "id": "M111",
-      "title": "Muse Desktop",
-      "summary": "Boot a machine from a flash drive into a Muse desktop with an installer, a workbench with chat, tabbed editors and live previews, and updates that roll back on their own if they break.",
-      "area": "platform"
+      "public": false,
+      "note": "archived by owner (2026-12-08); code preserved on disk and in git history"
     },
     {
       "id": "M112",

@@ -11,40 +11,11 @@
 # (the publish job warns loudly and records the assets unsigned).
 # The reproducibility comparison blocks: two builds of each image
 # match byte for byte (measured 2026-10-30, REPRO_ENFORCE below).
+# ARCHIVED (2026-12-08, owner direction): M110 (Muse Node OS) is archived;
+# preserved for manual workflow_dispatch only (PR and push triggers removed).
 name: Node OS
 
 on:
-  pull_request:
-    paths:
-      - 'os/**'
-      - 'scripts/os-boot-test.mjs'
-      - 'scripts/os-repro-check.mjs'
-      - 'scripts/os-sbom.mjs'
-      - 'scripts/lib/osBootTest.mjs'
-      - 'scripts/lib/osReproCheck.mjs'
-      - 'scripts/lib/osSbom.mjs'
-      - 'scripts/package-acp.mjs'
-      - 'scripts/lib/acpBundles.mjs'
-      - 'test/unit/nodeOs*.test.ts'
-      - 'test/unit/osImageBuild*.test.mjs'
-      - 'test/fixtures/nodeos-*/**'
-      - '.github/workflows/node-os.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'os/**'
-      - 'scripts/os-boot-test.mjs'
-      - 'scripts/os-repro-check.mjs'
-      - 'scripts/os-sbom.mjs'
-      - 'scripts/lib/osBootTest.mjs'
-      - 'scripts/lib/osReproCheck.mjs'
-      - 'scripts/lib/osSbom.mjs'
-      - 'scripts/package-acp.mjs'
-      - 'scripts/lib/acpBundles.mjs'
-      - 'test/unit/nodeOs*.test.ts'
-      - 'test/unit/osImageBuild*.test.mjs'
-      - 'test/fixtures/nodeos-*/**'
-      - '.github/workflows/node-os.yml'
   workflow_dispatch:
 
 permissions:

@@ -185,6 +185,11 @@ Optional Model API explanation: {price}. Each use asks for consent and shares th
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -291,6 +296,11 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -455,6 +465,11 @@ immediate: Maximum trailing tokens kept verbatim when compacting on the Model AP
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -580,6 +595,7 @@ Choose how much effort Muse puts into each reply.
     "muse-wonder-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
     "muse-wonder-full-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
     "muse-ember-1.0": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+    "muse-ember-1.1": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
     "muse-spark-1.3-contributor": ["minimal", "low", "medium", "high", "xhigh"],
     "muse-spark-1.2": ["minimal", "low", "medium", "high", "xhigh"],
     "muse-spark-1.2-contributor": ["minimal", "low", "medium", "high", "xhigh"],
@@ -1251,6 +1267,11 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1321,6 +1342,11 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1390,6 +1416,11 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1478,6 +1509,11 @@ Attach files by selecting or dropping them, and paste images into the composer. 
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1551,6 +1587,11 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1614,6 +1655,11 @@ Interactive Model API extras ask before spending and share the daily budget. Mus
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1675,6 +1721,11 @@ Turn paid model hooks on or off.
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1746,6 +1797,11 @@ Tab uses the stored Model API key on either chat backend. The default trigger is
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "paidFeature": "tab",
@@ -1782,6 +1838,11 @@ Tab uses the stored Model API key on either chat backend. The default trigger is
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",
@@ -1875,6 +1936,11 @@ The background safety check did not finish, so no advisory is attached to this a
       "input": "0.1",
       "cachedInput": "0.004",
       "output": "0.5"
+    },
+    "ember11": {
+      "input": "0.07",
+      "cachedInput": "0.002",
+      "output": "0.35"
     }
   },
   "billing": "storedModelApiKey",

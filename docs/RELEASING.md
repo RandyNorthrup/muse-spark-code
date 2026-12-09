@@ -391,12 +391,12 @@ remain on `0.x.x` and re-anchor `v0`, ruleset `24701357` had only
 `non_fast_forward` temporarily removed (`deletion` stayed active throughout),
 `refs/tags/v0` was updated to `35f910e9da34457033e2444a1d3077bac67d8421`, and
 `non_fast_forward` was immediately restored (`2026-12-08T19:36:33Z`,
-`bypass_actors: []`). In `release.yml`, the `summary` job also now writes the
-four-channel table and advances `v0` (and `refresh-badges` gates directly on
-those four published channels) before the final M110 node-image check enforces
-`NODE_IMAGE_RESULT = success`, so a paused or failing node image never masks
-the channel table or skips a clean `v0` fast-forward while still failing the
-summary job loudly.
+`bypass_actors: []`). Later on 2026-12-08, M110 (Muse Node) was archived by
+owner direction, removing the `node-image` caller job from `release.yml`
+(`node-image.yml` remains available via manual `workflow_dispatch` only);
+`summary` evaluates the four live release channels (`release`, `publish`,
+`openvsx`, `npm`), advances `v0`, and `refresh-badges` runs once all four report
+`published`.
 
 A failed `v0` move is loud, never silent: the summary job keeps its channel
 results, adds a `**admin move required**` row naming the failed update, and

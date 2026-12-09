@@ -1,22 +1,10 @@
+# ARCHIVED (2026-12-08, owner direction): M110 (Muse Node) is archived;
+# preserved for manual workflow_dispatch only (release.yml, PR, and schedule
+# triggers removed).
 name: Node image
 
 on:
-  workflow_call:
   workflow_dispatch:
-  pull_request:
-    paths:
-      [
-        'deploy/container/**',
-        'deploy/compose/**',
-        'deploy/quadlet/**',
-        'scripts/*node-image*.mjs',
-        'test/node-image/**',
-        'test/fixtures/node-image/**',
-        'test/unit/nodeImage*.test.mjs',
-        '.github/workflows/node-image.yml',
-      ]
-  schedule:
-    - cron: '43 5 * * 0'
 
 permissions:
   contents: read

@@ -6,11 +6,11 @@
 # The Fulcio identity this workflow signs with is pinned in the node
 # (PACKS_SIGN_IDENTITY): this file's name and the main branch are part
 # of the trust contract. Rename it and the node refuses the index.
+# ARCHIVED (2026-12-08, owner direction): M110 (Muse Node packs) is archived;
+# preserved for manual workflow_dispatch only (schedule trigger removed).
 name: Node packs
 
 on:
-  schedule:
-    - cron: '13 6 * * 4'
   workflow_dispatch:
     inputs:
       pack:

@@ -21,6 +21,7 @@ import { providerSetupSchema } from '../../../shared/providerSetup'
 import type { ChatSurface } from '../../views/chatSurface'
 import type { WebviewBundleResolution } from '../../views/webviewBundle'
 import { fill, setUiText } from '../../../shared/l10n/text'
+import { metaTierPrice } from '../../../shared/tokenRatePrice'
 import type { SecretStore } from '../../auth/credentialStore'
 import type { JudgeSetupSectionPort } from '../judgeSetup/judgeSetupPanel'
 import type { MigrationShell } from '../../vault/migrationShell'
@@ -468,20 +469,24 @@ export function createModelsPanelFeatures(
         metaModels: async () =>
           (await credentials.getApiKey()) === undefined
             ? []
-            : MODEL_API_PRICED_MODELS.standard.map((id) => ({
-                id,
-                label: id,
-                toolCapable: true,
-                vision: true,
-                reasoning: true,
-                context: MODEL_API_CONTEXT_WINDOW,
-                inputPerMillion: Number(MODEL_API_PRICES_PER_MILLION.standard.input),
-                outputPerMillion: Number(MODEL_API_PRICES_PER_MILLION.standard.output),
-                cachedPerMillion: Number(MODEL_API_PRICES_PER_MILLION.standard.cachedInput),
-                isFree: false,
-                isLocal: false,
-                priceFingerprint: JSON.stringify(MODEL_API_PRICES_PER_MILLION.standard),
-              })),
+            : (['standard', 'wonder', 'ember', 'ember11'] as const).flatMap((tier) => {
+                const rates = MODEL_API_PRICES_PER_MILLION[tier]
+                const priceFingerprint = JSON.stringify(metaTierPrice(tier))
+                return MODEL_API_PRICED_MODELS[tier].map((id) => ({
+                  id,
+                  label: id,
+                  toolCapable: true,
+                  vision: true,
+                  reasoning: true,
+                  context: MODEL_API_CONTEXT_WINDOW,
+                  inputPerMillion: Number(rates.input),
+                  outputPerMillion: Number(rates.output),
+                  cachedPerMillion: Number(rates.cachedInput),
+                  isFree: false,
+                  isLocal: false,
+                  priceFingerprint,
+                }))
+              }),
         connectChatGpt: host.connectChatGpt,
         connectCopilot: host.connectCopilot,
         connectGrok: host.connectGrok,

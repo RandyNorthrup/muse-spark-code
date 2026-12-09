@@ -841,7 +841,7 @@ reconciliation names it as the catalogue our estimate's prices come
 from. Pinned by test against `vendor/models-dev/VENDOR.json`
 (`fetchedAt`); bump both together when the snapshot refreshes.
 */
-export const MODELS_DEV_CATALOGUE_DATE = '2026-12-05'
+export const MODELS_DEV_CATALOGUE_DATE = '2026-12-08'
 /** The OAuth loopback's one-shot callback lasts ten minutes (D74). */
 export const OAUTH_LOOPBACK_TIMEOUT_MS = 10 * 60 * 1000
 /**
@@ -2519,7 +2519,7 @@ export const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'
 export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 // The tiers each model actually serves, keyed by exact model id: `max` is
 // served by muse-spark-1.3, Muse Wonder, and Muse Ember (dev.meta.ai/docs/
-// reasoning, read 2026-12-05: not available on muse-spark-1.3-contributor;
+// reasoning, read 2026-12-08: not available on muse-spark-1.3-contributor;
 // verified live 2026-09-21, Muse Code 1.3.0: muse-spark-1.2 rejects `max` with
 // "Supported values: [minimal, low, medium, high, xhigh]"). `ultra` is Muse
 // Code's client-side top tier and rides only the Muse Code backend
@@ -2537,6 +2537,7 @@ export const MODEL_EFFORT_LEVELS: Readonly<Record<string, readonly EffortLevel[]
   'muse-wonder-1.0': EFFORT_LEVELS,
   'muse-wonder-full-1.0': EFFORT_LEVELS,
   'muse-ember-1.0': EFFORT_LEVELS,
+  'muse-ember-1.1': EFFORT_LEVELS,
   'muse-spark-1.3-contributor': EFFORT_LEVELS_THROUGH_XHIGH,
   'muse-spark-1.2': EFFORT_LEVELS_THROUGH_XHIGH,
   'muse-spark-1.2-contributor': EFFORT_LEVELS_THROUGH_XHIGH,
@@ -3776,7 +3777,7 @@ export function isModelApiModelId(model: string | undefined): boolean {
 }
 export const CONTRIBUTOR_MODEL_SUFFIX = '-contributor'
 // Meta's published Model API prices per million tokens (dev.meta.ai/docs/
-// pricing-rate-limits, read 2026-12-05). Finite admission uses only the
+// pricing-rate-limits, read 2026-12-08). Finite admission uses only the
 // exact MODEL_API_PRICED_MODELS whitelist below. A suffix display fallback
 // for a future model is not a verified tariff or capped spending.
 export const MODEL_API_PRICES_PER_MILLION = {
@@ -3799,6 +3800,15 @@ export const MODEL_API_PRICES_PER_MILLION = {
     input: /* @__PURE__ */ usdAmountSchema.parse('0.1'),
     cachedInput: /* @__PURE__ */ usdAmountSchema.parse('0.004'),
     output: /* @__PURE__ */ usdAmountSchema.parse('0.5'),
+  },
+  // Muse Ember 1.1: flat rate at every context length (no >200K surcharge).
+  // Free promo week runs 2026-12-08 through 2026-12-15 23:59 PT (150 RPM,
+  // 3M TPM); published standard rates stay on the card so hard caps and
+  // consent never under-reserve once promo billing ends.
+  ember11: {
+    input: /* @__PURE__ */ usdAmountSchema.parse('0.07'),
+    cachedInput: /* @__PURE__ */ usdAmountSchema.parse('0.002'),
+    output: /* @__PURE__ */ usdAmountSchema.parse('0.35'),
   },
 } as const
 // Long-context tariff per million tokens when a request's total input tokens
@@ -3825,7 +3835,7 @@ export const MODEL_API_LONG_CONTEXT_PRICES_PER_MILLION: Readonly<
     output: /* @__PURE__ */ usdAmountSchema.parse('1.5'),
   },
 }
-export const MODEL_API_PRICES_VERIFIED_ON = '2026-12-05'
+export const MODEL_API_PRICES_VERIFIED_ON = '2026-12-08'
 export const MODEL_API_PRICE_DECIMALS = 3
 /** Decimal currency coefficients stay integers; no binary USD arithmetic in admission. */
 export const USD_USAGE_DISPLAY_DECIMALS = 4
@@ -3838,6 +3848,8 @@ export const MODEL_API_PRICED_MODELS = {
   wonder: ['muse-wonder-1.0'],
   // Standard mode only with >200K long-context rates above; no Contributor variant.
   ember: ['muse-ember-1.0'],
+  // Standard mode only, flat rate at any context length; no Contributor variant.
+  ember11: ['muse-ember-1.1'],
 } as const
 /** A consent grant covers actual child HTTP attempts, including all retries. */
 // D121 (owner 2026-10-16): no request bound of ours on a child task — a
@@ -3860,8 +3872,8 @@ export const BEST_OF_N_MIN_GIT_MINOR = 36
 /** Bump when the accepted rates or child-task limit changes. */
 export const SUBAGENT_PRICE_ACCEPTANCE_VERSION = '2026-10-19:unbounded:v1'
 export const TOKENS_PER_MILLION = 1_000_000
-// dev.meta.ai/docs/models & /docs/muse-ember (read 2026-12-05): Muse Spark,
-// Muse Wonder 1.0, and Muse Ember 1.0 share this 1M context window.
+// dev.meta.ai/docs/models & /docs/muse-ember (read 2026-12-08): Muse Spark,
+// Muse Wonder 1.0, and Muse Ember 1.0 / 1.1 share this 1M context window.
 export const MODEL_API_CONTEXT_WINDOW = 1_048_576
 /** Verified legacy ids only; an installed registry resolver always owns its rows. */
 export const MODEL_API_LEGACY_CONTEXT_MODELS: readonly string[] = [
@@ -3872,6 +3884,7 @@ export const MODEL_API_LEGACY_CONTEXT_MODELS: readonly string[] = [
   'muse-spark-1.3-contributor',
   'muse-wonder-1.0',
   'muse-ember-1.0',
+  'muse-ember-1.1',
 ]
 // U8/U10 captured selected model; other models retain unknown capability states.
 export const M106_CAPTURED_META_MODEL = 'muse-spark-1.3-contributor'
@@ -3928,7 +3941,7 @@ export const READ_FILE_CONTEXT_CHAR_FRACTION = 1 / 2
 // The legacy cap above stays until lane L2 applies each model's record and
 // budget clamp. These defaults are fixed for the session, never cache inputs.
 export const MODEL_API_RECOMMENDED_MAX_OUTPUT_TOKENS = 131_072
-// Documented Muse Ember 1.0 output limit (dev.meta.ai/docs/muse-ember, read 2026-12-05).
+// Documented Muse Ember 1.0 / 1.1 output limit (dev.meta.ai/docs/muse-ember, read 2026-12-08).
 export const MODEL_API_EMBER_MAX_OUTPUT_TOKENS = 524_288
 export const MODEL_API_PARALLEL_READS = 4
 // D121 (owner 2026-10-16): no continuation bound of ours — a reply cut at
