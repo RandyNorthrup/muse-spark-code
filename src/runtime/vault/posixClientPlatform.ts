@@ -3,7 +3,11 @@ import path from 'node:path'
 import os, { homedir } from 'node:os'
 import { createConnection } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { UnixVaultPrivateFiles, isVaultFileMissing } from '../../core/vault/broker/files'
+import {
+  UnixVaultPrivateFiles,
+  isVaultClaimPublishing,
+  isVaultFileMissing,
+} from '../../core/vault/broker/files'
 import {
   expectedVaultSocketLocations,
   isExpectedVaultSocket,
@@ -37,68 +41,72 @@ export async function posixVaultClientPlatform(
     return found ?? { processId: pid, userId: '', startedAt: 0, executable: '' }
   }
   class PosixDiscovery extends VaultBrokerDiscovery {
+    private async tryDiscoverOnce(identify: typeof identity) {
+      try {
+        const location = await super.discover(identify)
+        if (!location) return { ok: true as const, location: null }
+        // The broker record carries the socket path: speak only to a
+        // socket inside this data folder's own bounded location, owned by
+        // this user. A foreign record never directs this client elsewhere.
+        const expected = expectedVaultSocketLocations(vaultBrokerDataDir(context.dataDir), {
+          platform: process.platform,
+          env: process.env,
+          tmpdir: os.tmpdir(),
+          homeDir: homedir(),
+        })
+        if (!(await isExpectedVaultSocket(location.lock.socket, expected)))
+          throw new Error(UI_TEXT.vault.noAccess)
+        await verifyVaultSocketFile(location.lock.socket)
+        // Discovery is published before listen; a real socket connection proves readiness.
+        await new Promise<void>((resolve, reject) => {
+          const socket = createConnection(location.lock.socket)
+          socket.once('error', reject)
+          socket.once('connect', () => {
+            socket.destroy()
+            resolve()
+          })
+        })
+        return { ok: true as const, location }
+      } catch (error: unknown) {
+        return { ok: false as const, cause: error }
+      }
+    }
     override async discover(identify: typeof identity) {
       const deadline = Date.now() + VAULT_BROKER_NATIVE_TIMEOUT_MS
       for (;;) {
-        try {
-          const location = await super.discover(identify)
-          if (!location) return null
-          // The broker record carries the socket path: speak only to a
-          // socket inside this data folder's own bounded location, owned by
-          // this user. A foreign record never directs this client elsewhere.
-          const expected = expectedVaultSocketLocations(vaultBrokerDataDir(context.dataDir), {
-            platform: process.platform,
-            env: process.env,
-            tmpdir: os.tmpdir(),
-            homeDir: homedir(),
-          })
-          if (!(await isExpectedVaultSocket(location.lock.socket, expected)))
-            throw new Error(UI_TEXT.vault.noAccess)
-          await verifyVaultSocketFile(location.lock.socket)
-          // Discovery is published before listen; a real socket connection proves readiness.
-          await new Promise<void>((resolve, reject) => {
-            const socket = createConnection(location.lock.socket)
-            socket.once('error', reject)
-            socket.once('connect', () => {
-              socket.destroy()
-              resolve()
-            })
-          })
-          return location
-        } catch (error: unknown) {
-          // Only proven death permits launch. Missing token/socket during live startup waits.
-          // A refused dial needs no second identity probe: the lock record,
-          // the owner's identity and the socket path all verified this
-          // iteration before the dial, so the owner is alive and the recheck
-          // below could only repeat that answer. Any other failure still
-          // rechecks, so a dead or replaced owner launches its successor.
-          const isRefused =
-            error !== null &&
-            typeof error === 'object' &&
-            'code' in error &&
-            error.code === 'ECONNREFUSED'
-          if (
-            !isRefused &&
-            (await isBrokerLockGone(
-              new UnixVaultPrivateFiles(),
-              this.directory,
-              userSession,
-              async (processId) => {
-                const live = await vaultProcessIdentity(helper, processId)
-                return live?.startedAt
-              },
-            ))
-          )
-            return null
-          const isStarting =
-            isVaultFileMissing(error) ||
-            (error !== null &&
-              typeof error === 'object' &&
-              'code' in error &&
-              error.code === 'ECONNREFUSED')
-          if (!isStarting || Date.now() >= deadline) throw error
-          await delay(VAULT_BROKER_NATIVE_TIMEOUT_MS / 100)
-        }
+        const attempt = await this.tryDiscoverOnce(identify)
+        if (attempt.ok) return attempt.location
+        const error = attempt.cause
+        // Only proven death permits launch. Missing token/socket or an in-flight
+        // `.pending` claim publish during live startup waits.
+        // A refused dial needs no second identity probe: the lock record,
+        // the owner's identity and the socket path all verified this
+        // iteration before the dial, so the owner is alive and the recheck
+        // below could only repeat that answer. Any other failure still
+        // rechecks, so a dead or replaced owner launches its successor.
+        const isRefused =
+          error !== null &&
+          typeof error === 'object' &&
+          'code' in error &&
+          error.code === 'ECONNREFUSED'
+        const isPublishing = isVaultClaimPublishing(error)
+        if (
+          !isRefused &&
+          !isPublishing &&
+          (await isBrokerLockGone(
+            new UnixVaultPrivateFiles(),
+            this.directory,
+            userSession,
+            async (processId) => {
+              const live = await vaultProcessIdentity(helper, processId)
+              return live?.startedAt
+            },
+          ))
+        )
+          return null
+        const isStarting = isVaultFileMissing(error) || isRefused || isPublishing
+        if (!isStarting || Date.now() >= deadline) throw error
+        await delay(VAULT_BROKER_NATIVE_TIMEOUT_MS / 100)
       }
     }
   }

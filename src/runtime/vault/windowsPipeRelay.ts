@@ -160,6 +160,7 @@ export class PipeRelay {
   private size = 0
   private isSettled = false
   private queryId = 0
+  private openedId = 0
   private readonly pending = new Map<number, PendingQuery>()
   private readonly connections = new Map<number, WindowsVaultPipeConnection>()
   private readonly clients = new Map<WindowsVaultPipeConnection, WindowsVaultPipeClient>()
@@ -243,8 +244,8 @@ export class PipeRelay {
           return
         }
         case WINDOWS_VAULT_PIPE_FRAME.data: {
-          const connection = this.connections.get(id)
-          if (!connection || this.mode !== 'serve') throw new Error(UI_TEXT.vault.noAccess)
+          const connection = this.liveConnection(id)
+          if (!connection) return
           // The stream keeps a pushed chunk by reference until the channel
           // reads it (a connection paused until its peer is verified, or
           // not yet read once, buffers it), so it gets its own copy: the
@@ -255,7 +256,7 @@ export class PipeRelay {
           return
         }
         case WINDOWS_VAULT_PIPE_FRAME.end: {
-          const connection = this.connections.get(id)
+          const connection = this.liveConnection(id)
           if (connection) {
             this.connections.delete(id)
             this.clients.delete(connection)
@@ -313,6 +314,19 @@ export class PipeRelay {
       payload.fill(0)
     }
   }
+  /**
+  Validate a serve-mode connection id: never-opened ids fail the relay closed;
+  already-closed ids return undefined so late Data/End frames crossing Close
+  drop their bytes (mirroring MuseSparkVaultPipe.cs OnSend) without crashing
+  the broker or sibling live connections.
+  */
+  private liveConnection(id: number): WindowsVaultPipeConnection | undefined {
+    if (this.mode !== 'serve' || id <= 0 || id > this.openedId) {
+      this.fail(new Error(UI_TEXT.vault.noAccess))
+      return undefined
+    }
+    return this.connections.get(id)
+  }
   private onReady(payload: Buffer): void {
     let ready: unknown
     try {
@@ -333,7 +347,7 @@ export class PipeRelay {
     this.readyReject = undefined
   }
   private onOpen(id: number, payload: Buffer): void {
-    if (this.mode !== 'serve' || id <= 0 || this.connections.has(id)) {
+    if (this.mode !== 'serve' || id <= this.openedId || this.connections.has(id)) {
       this.fail(new Error(UI_TEXT.vault.noAccess))
       return
     }
@@ -345,6 +359,9 @@ export class PipeRelay {
       this.fail(new Error(UI_TEXT.vault.noAccess))
       return
     }
+    // Record the monotonic id before the capacity check: the helper already
+    // started ReadPump, so late Data or End frames before Close arrives drop cleanly.
+    this.openedId = id
     if (this.connections.size >= WINDOWS_VAULT_PIPE_MAX_CONNECTIONS) {
       this.writeFrame(WINDOWS_VAULT_PIPE_FRAME.close, id, Buffer.alloc(0))
       return

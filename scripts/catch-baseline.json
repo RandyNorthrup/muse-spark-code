@@ -9,7 +9,7 @@
     "core": {
       "SWALLOW": 64,
       "GENERIC": 239,
-      "CLEANUP": 236
+      "CLEANUP": 235
     },
     "host": {
       "SWALLOW": 18,
@@ -23,7 +23,7 @@
     },
     "runtime": {
       "SWALLOW": 26,
-      "GENERIC": 167,
+      "GENERIC": 166,
       "CLEANUP": 130
     },
     "shared": {
@@ -2526,11 +2526,6 @@
     {
       "file": "src/core/vault/broker/files.ts",
       "identity": "d763d9e59803c72ed7fae1924ee2019ded2539e0c40709114a4237aa8fe0a5ab",
-      "class": "CLEANUP"
-    },
-    {
-      "file": "src/core/vault/broker/files.ts",
-      "identity": "ca239c1e9d09c5de2b42dce6b525e071cf66a137c0d2fd13ebd7bde842f7c6e3",
       "class": "CLEANUP"
     },
     {
@@ -5076,11 +5071,6 @@
     {
       "file": "src/runtime/vault/keyringAnchor.ts",
       "identity": "e771bcf63b8177df07d1be59a6b9b0ae2e167ec5736b98553580749381485b3b",
-      "class": "GENERIC"
-    },
-    {
-      "file": "src/runtime/vault/posixClientPlatform.ts",
-      "identity": "821395d03ee457b2f6678c8fcf15cda07d3d2d2e835448ea46059015ec9b8668",
       "class": "GENERIC"
     },
     {

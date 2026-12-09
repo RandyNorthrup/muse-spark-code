@@ -3,12 +3,13 @@ import {
   openSync,
   closeSync,
   fstatSync,
+  linkSync,
   writeSync,
   fsyncSync,
   renameSync,
   unlinkSync,
 } from 'node:fs'
-import { open, mkdir, lstat, link, rename, unlink } from 'node:fs/promises'
+import { open, mkdir, lstat, rename, unlink, type FileHandle } from 'node:fs/promises'
 import pathModule from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { UI_TEXT, VAULT_LIMITS } from '../../../shared/constants'
@@ -35,6 +36,40 @@ export async function vaultPrivateDirectory(path: string): Promise<void> {
   if (!sample.isDirectory() || sample.isSymbolicLink()) throw new Error(UI_TEXT.vault.noAccess)
   checkOwner(sample.mode, sample.uid)
 }
+class VaultClaimPublishingError extends Error {
+  public constructor() {
+    super(UI_TEXT.vault.noAccess)
+    this.name = 'VaultClaimPublishingError'
+  }
+}
+
+/** True when an open vault file briefly had two links from an in-flight `.pending` claim publish. */
+export function isVaultClaimPublishing(error: unknown): boolean {
+  return error instanceof VaultClaimPublishingError
+}
+
+function missingVaultFileError(): NodeJS.ErrnoException {
+  const error: NodeJS.ErrnoException = new Error(UI_TEXT.vault.noAccess)
+  error.code = 'ENOENT'
+  return error
+}
+
+async function isClaimPublicationInFlight(filePath: string, file: FileHandle): Promise<boolean> {
+  const current = await file.stat()
+  if (current.nlink === 1) return true
+  if (current.nlink !== 2) return false
+  try {
+    return sameFile(
+      await handleIdentity(file),
+      await lstatIdentity(`${filePath}${VAULT_CLAIM_PENDING_SUFFIX}`),
+    )
+  } catch (error: unknown) {
+    if (!isVaultFileMissing(error)) throw error
+    const after = await file.stat()
+    return after.nlink === 1
+  }
+}
+
 export async function readVaultFile(
   path: string,
   maxBytes = VAULT_LIMITS.frameBytes,
@@ -46,9 +81,14 @@ export async function readVaultFile(
   try {
     try {
       const sample = await file.stat()
-      if (!sample.isFile() || sample.nlink !== 1 || sample.size > maxBytes)
-        throw new Error(UI_TEXT.vault.noAccess)
+      if (!sample.isFile() || sample.size > maxBytes) throw new Error(UI_TEXT.vault.noAccess)
       checkOwner(sample.mode, sample.uid)
+      if (sample.nlink === 0) throw missingVaultFileError()
+      if (sample.nlink !== 1) {
+        if (sample.nlink === 2 && (await isClaimPublicationInFlight(path, file)))
+          throw new VaultClaimPublishingError()
+        throw new Error(UI_TEXT.vault.noAccess)
+      }
       result = Buffer.alloc(sample.size)
       let offset = 0
       while (offset < result.length) {
@@ -137,12 +177,13 @@ export async function vaultExclusiveFile(
     await file.sync()
     // The physical publication boundary: the crash table parks here.
     await onReady?.()
-    await link(temporary, path)
+    // Publish and drop the staging name back-to-back without yielding across
+    // the event loop so concurrent discovery readers rarely observe nlink === 2.
+    linkSync(temporary, path)
     try {
-      await unlink(temporary)
-    } catch {
-      /* The complete record is published; a leftover temporary older than a
-         contender's mutex hold is retired by its recovery rule. */
+      unlinkSync(temporary)
+    } catch (error: unknown) {
+      if (!isVaultFileMissing(error)) throw error
     }
     // The temporary is gone before the directory sync, so a concurrent
     // reader observes the extra link only inside this link/unlink pair

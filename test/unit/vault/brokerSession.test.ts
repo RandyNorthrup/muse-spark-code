@@ -1,14 +1,36 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Buffer } from 'node:buffer'
 import { execFileSync, fork, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  link,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import * as z from 'zod/mini'
 import { setTimeout as delay } from 'node:timers/promises'
 import { vaultBrokerLockSchema } from '../../../src/shared/vaultProtocol'
-import { isVaultFileMissing } from '../../../src/core/vault/broker/files'
-import { DICTATION_HELPER_DIR, darwinDictationHelperSegments } from '../../../src/shared/constants'
+import {
+  VAULT_CLAIM_PENDING_SUFFIX,
+  isVaultClaimPublishing,
+  isVaultFileMissing,
+  readVaultFile,
+  vaultExclusiveFile,
+  vaultPrivateDirectory,
+} from '../../../src/core/vault/broker/files'
+import {
+  DICTATION_HELPER_DIR,
+  UI_TEXT,
+  darwinDictationHelperSegments,
+} from '../../../src/shared/constants'
 import { buildBrokerChildren } from '../helpers/vault/sessionBrokerBuild'
 import { vaultPeerExecutable } from '../../../src/runtime/vault/posixNative'
 import { stopFixtureChild } from '../helpers/vault/fixtureChildren'
@@ -226,3 +248,58 @@ describe.skipIf(!hasSocketFit || process.platform === 'win32')('session-owned PO
     expect(await readdir(path.join(dataDir, 'run', broker))).toEqual(['startup.lock'])
   })
 })
+
+async function captureReadError(filePath: string): Promise<unknown> {
+  try {
+    await readVaultFile(filePath)
+    return undefined
+  } catch (error: unknown) {
+    return error
+  }
+}
+
+describe.skipIf(process.platform === 'win32')(
+  'POSIX exclusive claim nlink publication race',
+  () => {
+    it('classifies an in-flight .pending hardlink as retryable publishing while refusing unrelated hardlinks', async () => {
+      const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vs-nlink-')))
+      try {
+        const privateDir = path.join(dir, 'run')
+        await vaultPrivateDirectory(privateDir)
+        const lockPath = path.join(privateDir, 'broker.lock')
+        const pendingPath = `${lockPath}${VAULT_CLAIM_PENDING_SUFFIX}`
+        const payload = Buffer.from('{"v":1}', 'utf8')
+        await writeFile(pendingPath, payload, { mode: 0o600 })
+        await link(pendingPath, lockPath)
+
+        const publishingError = await captureReadError(lockPath)
+        expect(isVaultClaimPublishing(publishingError)).toBe(true)
+        expect(publishingError).toBeInstanceOf(Error)
+        if (publishingError instanceof Error)
+          expect(publishingError.message).toBe(UI_TEXT.vault.noAccess)
+
+        await unlink(pendingPath)
+        expect(await readVaultFile(lockPath)).toEqual(payload)
+
+        const unrelatedAlias = `${lockPath}.alias`
+        await link(lockPath, unrelatedAlias)
+        const aliasError = await captureReadError(lockPath)
+        expect(isVaultClaimPublishing(aliasError)).toBe(false)
+        expect(aliasError).toBeInstanceOf(Error)
+        if (aliasError instanceof Error) expect(aliasError.message).toBe(UI_TEXT.vault.noAccess)
+
+        await unlink(unrelatedAlias)
+        await unlink(lockPath)
+
+        const release = await vaultExclusiveFile(lockPath, payload)
+        try {
+          expect(await readVaultFile(lockPath)).toEqual(payload)
+        } finally {
+          await release()
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+  },
+)
