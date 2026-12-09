@@ -1447,7 +1447,8 @@
       "id": "RLVAULTANCHOR",
       "title": "Vault rollback record isolated per vault",
       "summary": "Each vault keeps its own rollback record in the system credential store, so a vault can never report itself lost because of another vault.",
-      "area": "security"
+      "area": "security",
+      "release": "0.19.1"
     },
     {
       "id": "RVCRED",
@@ -1458,19 +1459,22 @@
       "id": "RLWINFIX",
       "title": "Windows defects found in real use",
       "summary": "Fixes five Windows defects found using 0.19.0 for real: the Resources view, CPU readings, usage history, judge cleanup, and stale helper builds.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLWINFIX2",
       "title": "Fleet defects found in real use",
       "summary": "Fixes four defects found running 0.19.0 as the fleet overnight: concurrent starts sharing the registry, failure words instead of bare errors, recoverable service timeouts, and honest usage records.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "RLFAUTORETRY",
       "title": "Transient failures retry themselves",
       "summary": "A transiently failed request retries automatically with industry-standard backoff, showing Retrying in Ns with Stop; the per-backend retry maxima are person-settable.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "RLFSECDEFAULTS",
@@ -1482,13 +1486,15 @@
       "id": "RLFQUOTA",
       "title": "A spent subscription window is said with its reset time",
       "summary": "A subscription window that ran out ends the turn as its own outcome, never an internal error, with the reset time in words on every surface; continuing at the reset is the person's opt-in.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "RLFFALLBACK",
       "title": "A refused team task moves to the next agent in its role",
       "summary": "Turn it on and a team task an agent refuses moves to the next agent in its role, across accounts and providers: one try each, a paid agent asks first, and the transcript says who refused and who took over; off, it ends with the refusal.",
-      "area": "models-providers"
+      "area": "models-providers",
+      "release": "0.19.1"
     },
     {
       "id": "ACPDOG",
@@ -1504,61 +1510,71 @@
       "id": "RLFHYGIENE",
       "title": "Build and test defects found along the way",
       "summary": "The release build ignores leftover downloads and bundles, the headless subcommands show their own flag words, and the integration suite passes on the oldest supported editor.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLFA11Y",
       "title": "Accessibility gates green, sandboxes' axe runs done",
       "summary": "Fixes the failing axe rules and no-result pages so both a11y gates exit 0, and runs the handed-off axe scenes and the companion look on a browser rig.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLFGOVFORK",
       "title": "The governor's per-job fork limit against supervised agents",
       "summary": "Decides the runaway-only fork bound with cited industry values that say why when they stop something, and governs supervised runs like every other launch.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLFACPHONEST",
       "title": "What the agent tells editors is true",
       "summary": "Editors hear the approval mode the CLI runs, closing a conversation stops its background tasks first, and started sessions appear in the list.",
-      "area": "editors"
+      "area": "editors",
+      "release": "0.19.1"
     },
     {
       "id": "RLFSHUTDOWN",
       "title": "The ACP agent ends when its client leaves, even while Muse Code is starting",
       "summary": "Closing the editor, stopping the agent or a crashed editor ends the agent and the Muse Code it started in every state, with no process left behind.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLFSMALLFIX1",
       "title": "A missing native helper says what is missing; the serial helper starts a python3 found by its full path",
       "summary": "A shipped helper that is missing or will not run is named with the way out (reinstall, or the build command), and serial access no longer runs a python3 planted in the project.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLFSMALLFIX2",
       "title": "A session that cannot start says why; more missing helpers are said; the serial Python is a machine setting",
       "summary": "Editors hear why a session could not start (Muse Code's sign-in file, its exit, the folder), the Linux portal helper, the Mac group check and the judge peer say when they are missing, and museSpark.serialPythonPath names the Python for serial access.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "RLFOUTPUTCAP",
       "title": "Output-token ceilings follow the provider and the person",
       "summary": "Headless --max-output-tokens, session budgets and judge reservations use the model's own documented output maximum, and the 32,768 legacy cap stays a default only.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "RLFEDITFUZZ",
       "title": "Fuzzy edit parity plus overflow and strict-tool error sync",
       "summary": "Edits land when quotes, dashes or spacing differ slightly; over-long requests read as full context windows, including LiteLLM and 413 answers; a strict-tool-limit refusal is sent once more with plain schemas.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "RLFEMPTYCAT",
       "title": "An empty model list is said, not obeyed",
       "summary": "When Meta’s list comes back empty, the last known models stay on display with one plain sentence, retries ask again on Meta’s backoff, and the panel recovers without a restart when the list returns.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "RLFFIRSTRUN",
@@ -1574,7 +1590,8 @@
       "id": "RSCHPERF",
       "title": "Faster agent startup, measured against the alternatives",
       "summary": "The terminal agent starts without loading the Model API engine, and a performance survey records measured startup, memory, token and disk figures beside six rival CLIs.",
-      "area": "platform"
+      "area": "platform",
+      "release": "0.19.1"
     },
     {
       "id": "M129",
@@ -1586,7 +1603,8 @@
       "id": "M128",
       "title": "Deferred MCP loading and prefix meters",
       "summary": "MCP tools are always offered in one sorted, cache-stable order, and past a threshold you set their schemas load on demand through tool search instead of riding every request; Account & usage shows what tool definitions and rules files cost per request.",
-      "area": "models-providers"
+      "area": "models-providers",
+      "release": "0.19.1"
     },
     {
       "id": "M130",

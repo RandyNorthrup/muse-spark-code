@@ -35673,6 +35673,34 @@ the next release meets is **4800 KiB (4,915,200 bytes)**: 4,273,804 × 1.15,
 rounded up to the next 25 KiB multiple (D6, VSIXBUDGET; D209 amended). The
 release records that follow quote the measured size against this number.
 
+**0.19.3 released (2026-12-09, tag `v0.19.3` on main's release squash `d6384b0281`, PR #304, release run 48281106451).**
+PR `#304` (`release/0.19.3-prep`, head `08bbecc9fe`) passed first-attempt CI (`48235337646`,
+`31/31` green, `7` skipped, `0` unresolved review threads, CodeQL `#996`/`#997` fixed) and was
+squash-merged as `d6384b0281881d2e0371224673c29d6e539cbc53` (tree
+`01948d432d7153b8a7b007c2db21d75739df15c8`). All four post-merge `push` runs passed on attempt 1
+(`Scorecard` `48264735835`, `Native sanitizers` `48264735861`, `CodeQL` `48264735991`, `Hosts`
+`48264736121`), live `node scripts/check-browser-runtime-pin.mjs` passed (`159.0.8154.59`, `1.041`
+days lag vs pinned `158.0.8127.107`, split-patch sibling `Linux 159.0.8154.58`), and
+`rule2-gate.mjs release --sha d6384b0281881d2e0371224673c29d6e539cbc53` passed `10/10`
+first-attempt runs. Annotated tag `v0.19.3` (`5d825d8f18`) was pushed at `2026-12-09T10:26:15Z`.
+Release run `48281106451` finished **100% green** on its first attempt, reusing CI `48235337646`'s
+verified packages (`148226922364`, fallback `build` skipped): GitHub Release (`148233037190`,
+published `10:44:57Z`, `58` assets: universal `muse-spark-code-0.19.3.vsix` `4,813,119` B /
+`4,700.3 KiB` and six platform VSIXs ranging from `linux-arm64` `4,775,306` B to `darwin-x64`
+`4,888,802` B / `4,774.2 KiB`, all under the `4,800 KiB` / `4,915,200` B ceiling;
+`muse-spark-code-acp-0.19.3.tgz` `6,165,365` B; `muse-spark-code.cdx.json`,
+`muse-spark-code-acp.cdx.json`, `cryptography.cdx.json`, `SHA256SUMS`, schemas, Linux helpers, and
+build provenance attestations), VS Code Marketplace (`148234811082`, `7/7` published and visible
+in `49s`), Open VSX (`148234811031`, `7/7` published and visible in `4m49s`, `/universal/0.19.3`
+verified), npm (`148234811025`, `muse-spark-code-acp@0.19.3`, `latest`, OIDC trusted publishing,
+`sha512-P/qLXOxUOEYhQOhHtWNZK2qt/fPOj6Gt6tSPJo75QDU9+csrks7i0HCgp0kIKo/bsBbbq7/QFa6AEPLFdwUxBQ==`),
+`release channel outcomes` (`148254389848`, `all-published=true`, automatically fast-forwarded
+`refs/tags/v0` with `force=false` to `d6384b0281881d2e0371224673c29d6e539cbc53`), and `refresh
+README badges` (`148261044707`, `15/15` badges HTTP `200`). Clears the `release.yml` hosted-run
+backlog entry in `docs/real-life/unproven.md`. Live packed-product receipt before tagging:
+`Real use` `48193230476` (`f6022795b7`, zero `src/`/`vendor/`/dependency changes since,
+`muse-spark-1.3-contributor`, `3/3 PASS`, `3/6` calls, `$0.000455` settled).
+
 **0.19.3 preparation (2026-12-08, branch `release/0.19.3-prep`, cut from `main` `a1fff74dfc`).**
 Supersedes unpublished tag `v0.19.2` (below), bumping `package.json` and `package-lock.json`
 from `0.19.2` to `0.19.3`, renaming `CHANGELOG.md` `## [0.19.2] - 2026-12-08` to
