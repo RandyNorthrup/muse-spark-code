@@ -63,9 +63,37 @@ and restored the production file byte-exact (verified by SHA-256).
   `ExitConfirmDialog` -> `test/unit/bottomPanelUi.test.tsx` failed (`RED_EXIT=1`); restored
   SHA-256 `1cf038a7f976…`.
 
+## Batch 3 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                     | Production target(s)                                                                    | Baseline lines         | Measured after                                                                                | Tests    |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/judgeProvidersRun.test.ts`     | `src/core/judge/providers/run.ts`                                                       | `2.0%` (`291` missed)  | `95.95%` (`100%` funcs, using real captured Ollama fixture `localJudgeCapture.json`)          | 9 passed |
+| `test/unit/bestOfNRunnerWorkflow.test.ts` | `src/core/bestOfN/bestOfNRunner.ts`                                                     | `18.5%` (`325` missed) | `81.70%` (`96.29%` funcs, over real temporary `git` repos/worktrees and `BestOfNCoordinator`) | 3 passed |
+| `test/unit/toolIoWorkflow.test.ts`        | `src/host/backend/toolIo.ts`, `src/host/backend/toolRangeIo.ts`                         | `53.7%` (`247` missed) | `70.41%` (`76.92%` `toolRangeIo.ts`, over real files, WAV/PDF sniff, Node/shell/hook procs)   | 8 passed |
+| `test/unit/desktopAppWorkflow.test.tsx`   | `src/webview/desktop/DesktopApp.tsx`, `desktop/app/{files,layoutStore,output,problems}` | `0.0%` (`507` missed)  | `61.53%` standalone over real `LayoutStore`, `files.ts`, `ProblemsStore`, and `OutputStore`   | 3 passed |
+| `test/unit/hooksDispatchWorkflow.test.ts` | `src/core/backends/modelapi/hooks.ts`                                                   | `57.6%` (`266` missed) | `57.48%` standalone (`70.96%` funcs, over real `fileContextIo`, `createToolIo`, Node hooks)   | 4 passed |
+
+### Batch 3 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D11 (`src/core/judge/providers/run.ts`):** disabled `isValidPriceCard(pricing.card)` guard in
+  `byoPriceFingerprint` -> `test/unit/judgeProvidersRun.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `c23e07975de7…`.
+- **D12 (`src/core/bestOfN/bestOfNRunner.ts`):** disabled `status !== '' || head !== run.baseRef || hasDirtyEditors()`
+  guard in `BestOfNRunner.take` -> `test/unit/bestOfNRunnerWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `7d8c8b98310c…`.
+- **D13 (`src/host/backend/toolIo.ts`):** disabled `command.includes('secret://')` guard in
+  `createToolIo.runShell` -> `test/unit/toolIoWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `2746695dbdf7…`.
+- **D14 (`src/webview/desktop/DesktopApp.tsx`):** disabled `setLayoutNotice(UI_TEXT.desktop.workbenchLayoutUnreadable)`
+  on `ZodError` in `DesktopApp` -> `test/unit/desktopAppWorkflow.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `9a77ae9a0f9a…`.
+- **D15 (`src/core/backends/modelapi/hooks.ts`):** disabled exit-code-2 block handling in
+  `parseHookAnswer` -> `test/unit/hooksDispatchWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `d66ebbf2d7c6…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 10 suites.
+- `eslint --max-warnings=0`: `0` errors across all 15 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 10 suites: `46/46` passed.
+- All 15 suites: `73/73` passed (Batch 1+2 `46/46`, Batch 3 `27/27`).
