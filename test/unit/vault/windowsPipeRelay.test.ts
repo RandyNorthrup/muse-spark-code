@@ -4,8 +4,13 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import type { Duplex } from 'node:stream'
 import * as z from 'zod/mini'
-import { windowsVaultPipeName } from '../../../src/runtime/vault/windowsPipeRelay'
+import {
+  PipeRelay,
+  windowsVaultPipeName,
+  type PipeRelayChild,
+} from '../../../src/runtime/vault/windowsPipeRelay'
 import { WINDOWS_VAULT_HOOK_TIMEOUT_MS } from '../helpers/fixtureBudget'
 import {
   awaitFixtureMessage,
@@ -14,14 +19,45 @@ import {
   trackFixtureChild,
 } from '../helpers/vault/fixtureChildren'
 import {
+  WINDOWS_VAULT_PIPE_FRAME,
+  WINDOWS_VAULT_PIPE_HEADER_BYTES,
+  WINDOWS_VAULT_PIPE_ID_OFFSET,
+  WINDOWS_VAULT_PIPE_LENGTH_OFFSET,
+  WINDOWS_VAULT_PIPE_RELAY_VERSION,
   isVaultPipeServerTrusted,
   windowsVaultPipeNameSchema,
   windowsVaultPipeServerResultSchema,
 } from '../../../src/core/vault/broker/windowsPipe'
+import { UI_TEXT } from '../../../src/shared/constants'
 
 const EXAMPLE_PID = 4242
 const STARTED_AT = 1_700_000_000_000
 const EXAMPLE_EXE = String.raw`C:\Windows\System32\peer.exe`
+const NEVER_OPENED_CONNECTION_ID = 99
+
+function relayFrame(type: number, id: number, payload: Buffer): Buffer {
+  const header = Buffer.alloc(WINDOWS_VAULT_PIPE_HEADER_BYTES)
+  header[0] = type
+  header.writeUInt32BE(id, WINDOWS_VAULT_PIPE_ID_OFFSET)
+  header.writeUInt32BE(payload.length, WINDOWS_VAULT_PIPE_LENGTH_OFFSET)
+  return Buffer.concat([header, payload])
+}
+
+function noopRelayChild(): PipeRelayChild {
+  return {
+    stdin: {
+      write: () => undefined,
+      end: () => undefined,
+    },
+    stdout: { on: () => undefined },
+    stderr: { on: () => undefined },
+    on: () => undefined,
+  }
+}
+
+function relayStop(): Promise<void> {
+  return Promise.resolve()
+}
 
 describe('Windows pipe relay', () => {
   it('minted pipe names match the contract and never repeat', () => {
@@ -60,6 +96,105 @@ describe('Windows pipe relay', () => {
         ownerSid,
       ),
     ).toBe(false)
+  })
+
+  it('drops late Data and End frames for closed connections while failing closed on never-opened or reused ids', async () => {
+    const ownerSid = 'S-1-5-21-1-2-3-1001'
+    const pipe = windowsVaultPipeName()
+    const relay = new PipeRelay(noopRelayChild(), relayStop, 'serve', pipe)
+    const ready = relay.awaitReady()
+    relay.onStdout(
+      relayFrame(
+        WINDOWS_VAULT_PIPE_FRAME.ready,
+        0,
+        Buffer.from(JSON.stringify({ v: WINDOWS_VAULT_PIPE_RELAY_VERSION, pipe, ownerSid })),
+      ),
+    )
+    await ready
+
+    const accepted: Duplex[] = []
+    relay.listen(pipe, (socket) => {
+      accepted.push(socket)
+    })
+
+    const clientFrame = Buffer.from(
+      JSON.stringify({
+        v: WINDOWS_VAULT_PIPE_RELAY_VERSION,
+        processId: EXAMPLE_PID,
+        userId: ownerSid,
+        startedAt: STARTED_AT,
+        executable: EXAMPLE_EXE,
+        remote: false,
+        ownerOnlyDacl: true,
+      }),
+    )
+    relay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.open, 1, clientFrame))
+    relay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.open, 2, clientFrame))
+    expect(accepted).toHaveLength(2)
+
+    const [first, second] = accepted
+    if (first === undefined || second === undefined) throw new Error('missing relayed sockets')
+
+    const received: string[] = []
+    second.on('data', (chunk: Buffer) => {
+      received.push(chunk.toString('utf8'))
+    })
+    second.on('error', () => undefined)
+
+    // Broker destroys connection 1 while helper ReadPump still has Data(1) and End(1) in flight.
+    const closed = once(first, 'close')
+    first.destroy()
+    await closed
+
+    relay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.data, 1, Buffer.from('late-bytes', 'utf8')))
+    relay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.end, 1, Buffer.alloc(0)))
+    relay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.data, 2, Buffer.from('still-live', 'utf8')))
+    expect(received).toEqual(['still-live'])
+    expect(second.destroyed).toBe(false)
+
+    // A never-opened connection id fails the relay closed and tears down live connections.
+    relay.onStdout(
+      relayFrame(
+        WINDOWS_VAULT_PIPE_FRAME.data,
+        NEVER_OPENED_CONNECTION_ID,
+        Buffer.from('forged', 'utf8'),
+      ),
+    )
+    expect(second.destroyed).toBe(true)
+    expect(() =>
+      relay.query(WINDOWS_VAULT_PIPE_FRAME.process, {
+        v: WINDOWS_VAULT_PIPE_RELAY_VERSION,
+        processId: EXAMPLE_PID,
+      }),
+    ).toThrow(UI_TEXT.vault.noAccess)
+
+    // Reusing an already-opened connection id also fails closed.
+    const reuseRelay = new PipeRelay(noopRelayChild(), relayStop, 'serve', pipe)
+    const reuseReady = reuseRelay.awaitReady()
+    reuseRelay.onStdout(
+      relayFrame(
+        WINDOWS_VAULT_PIPE_FRAME.ready,
+        0,
+        Buffer.from(JSON.stringify({ v: WINDOWS_VAULT_PIPE_RELAY_VERSION, pipe, ownerSid })),
+      ),
+    )
+    await reuseReady
+    const reuseAccepted: Duplex[] = []
+    reuseRelay.listen(pipe, (socket) => {
+      socket.on('error', () => undefined)
+      reuseAccepted.push(socket)
+    })
+    reuseRelay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.open, 1, clientFrame))
+    const reuseClosed = once(reuseAccepted[0]!, 'close')
+    reuseAccepted[0]!.destroy()
+    await reuseClosed
+    reuseRelay.onStdout(relayFrame(WINDOWS_VAULT_PIPE_FRAME.open, 1, clientFrame))
+    expect(() =>
+      reuseRelay.query(WINDOWS_VAULT_PIPE_FRAME.process, {
+        v: WINDOWS_VAULT_PIPE_RELAY_VERSION,
+        processId: EXAMPLE_PID,
+      }),
+    ).toThrow(UI_TEXT.vault.noAccess)
   })
 })
 
