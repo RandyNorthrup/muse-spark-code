@@ -257,10 +257,10 @@ and restored the production file byte-exact (verified by SHA-256).
 
 | Suite                                            | Production target(s)                                                                                              | Baseline lines         | Measured after                                                                                                                                   | Tests    |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
-| `test/unit/extensionHooksRunnerWorkflow.test.ts` | `src/host/extensionHooksRunner.ts`                                                                                | `0.0%` (`99` missed)   | `91.91%` (`100.00%` funcs; real disk `.muse/spark-hooks.json` & `.muse/settings.json` + real `headlessToolIo` Node hook processes)               | 2 passed |
-| `test/unit/browserCanariesWorkflow.test.ts`      | `src/core/browser/canaries.ts`                                                                                    | `11.0%` (`88` missed)  | `96.93%` (`97.43%` funcs; real Node loopback HTTP/TCP/UDP fixture + `phasePlan` + `phaseVerdict`)                                                | 2 passed |
+| `test/unit/extensionHooksRunnerWorkflow.test.ts` | `src/host/extensionHooksRunner.ts`                                                                                | `0.0%` (`99` missed)   | `91.91%` (`100.00%` funcs; real disk `.muse/spark-hooks.json` & `.muse/settings.json` + real `headlessToolIo` Node hook processes)               | 1 passed |
+| `test/unit/browserCanariesWorkflow.test.ts`      | `src/core/browser/canaries.ts`                                                                                    | `11.0%` (`88` missed)  | `96.93%` (`97.43%` funcs; real Node loopback HTTP/TCP/UDP fixture + `phasePlan` + `phaseVerdict`)                                                | 1 passed |
 | `test/unit/resourceWindowWorkflow.test.ts`       | `src/host/resources/resourceWindow.ts`, `src/host/resources/resourceStatus.ts`                                    | `0.0%` (`125` missed)  | `91.20%` (`resourceWindow.ts`), `73.33%` (`resourceStatus.ts`, real `ResourceGovernor` + `createResourceWindow`)                                 | 1 passed |
-| `test/unit/modelsAndResourcesUi.test.tsx`        | `src/webview/resources/ResourceSurface.tsx`, `SignIn.tsx`, `models/components/DataTable.tsx`, `ModelsSection.tsx` | `0.0%` (`256+` missed) | `ResourceSurface` `97.26%`, `SignIn` `94.11%`, `DataTable` `94.00%` (`100%` funcs), `ModelsSection` `90.16%`                                     | 1 passed |
+| `test/unit/modelsAndResourcesUi.test.tsx`        | `src/webview/resources/ResourceSurface.tsx`, `SignIn.tsx`, `models/components/DataTable.tsx`, `ModelsSection.tsx` | `0.0%` (`256+` missed) | `ResourceSurface` `97.26%`, `SignIn` `94.11%`, `DataTable` `94.00%` (`100%` funcs), `ModelsSection` `90.16%`                                     | 3 passed |
 | `test/unit/chatDialogsAndCardsUi.test.tsx`       | `ElicitationCard`, `PlanUi`, `PromptLibrary`, `SessionBoardDialog`, `GoalPanel`, `ReviewPane`, `BestOfNDialog`    | `0.0%` (`390+` missed) | `ElicitationCard` `86.53%`, `PlanUi` `84.61%`, `PromptLibrary` `79.31%`, `SessionBoardDialog` `76.31%`, `GoalPanel` `75.86%`, `ReviewPane` `75%` | 2 passed |
 
 ### Batch 10 Rule-3 red/green drill receipts (2026-12-09)
@@ -281,9 +281,37 @@ and restored the production file byte-exact (verified by SHA-256).
   dispatch on submit -> `test/unit/chatDialogsAndCardsUi.test.tsx` failed (`RED_EXIT=1`);
   restored SHA-256 `a55fa81ecf8b…`.
 
+## Batch 11 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                           | Production target(s)                                                                                                    | Baseline lines         | Measured after                                                                                                                                              | Tests    |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/promptCommandsWorkflow.test.ts`      | `src/host/prompts/promptCommands.ts`                                                                                    | `0.0%` (`145` missed)  | `98.62%` (`100%` funcs; over real disk `PromptStore`, `PromptLibrary`, `PromptImporter`, `PromptSharer`)                                                    | 2 passed |
+| `test/unit/reportingAndJudgeSetupUi.test.tsx`   | `ReportApp.tsx`, `DestinationPicker.tsx`, `JudgeSetupApp.tsx`, `judgeSetup/steps.tsx`                                   | `0.0%` (`178+` missed) | `ReportApp` `100.00%`, `DestinationPicker` `100.00%`, `steps.tsx` `100.00%`, `JudgeSetupApp` `97.67%` (`100%` funcs)                                        | 3 passed |
+| `test/unit/usageLimitsAndAccountsUi.test.tsx`   | `LimitsSection.tsx`, `BurnLine.tsx`, `StepLines.tsx`, `AccountsSurface.tsx`, `CompanionMedia.tsx`                       | `0.0%` (`300+` missed) | `LimitsSection` `98.36%`, `BurnLine` `100.00%`, `StepLines` `83.33%`, `AccountsSurface` `89.83%` (real `AccountsPanelHandler`), `CompanionMedia` `92.56%`   | 3 passed |
+| `test/unit/fallbacksAndPresentationUi.test.tsx` | `fallbacks/{services,SettingsPage,DiffPage,ManagerPage,Walkthrough,Dialog,Picker,StatusStrip,Toasts}`, `presentation/*` | `0.0%` (`400+` missed) | `SettingsPage`/`Dialog`/`StatusStrip`/`Toasts`/`Walkthrough` `100%`, `PlanPage` `94.73%`, `RoleTrafficPage` `89.47%`, `DiffPage` `88.88%`, `services` `73%` | 3 passed |
+| `test/unit/toolBodiesAndPopoverUi.test.tsx`     | `src/webview/components/ToolBodies.tsx`, `PopoverMenu.tsx`, `src/webview/desktop/panel/ProblemsView.tsx`                | `0.0%` (`149+` missed) | `ProblemsView` `100.00%`, `ToolBodies` `98.14%` (`100%` funcs), `PopoverMenu` `96.49%` (`100%` funcs)                                                       | 3 passed |
+
+### Batch 11 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D51 (`src/host/prompts/promptCommands.ts`):** disabled assistant/non-own message refusal in
+  `promptContextText` -> `test/unit/promptCommandsWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `deb4df8fdb17…`.
+- **D52 (`src/webview/reporting/ReportApp.tsx`):** removed initial `bridge.post({ type: 'reportingReady' })`
+  handshake -> `test/unit/reportingAndJudgeSetupUi.test.tsx` failed (`RED_EXIT=1`); restored
+  SHA-256 `078f5a84bae1…`.
+- **D53 (`src/webview/usage/LimitsSection.tsx`):** disabled `budget.stopped` warning banner ->
+  `test/unit/usageLimitsAndAccountsUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `4ff923f5b914…`.
+- **D54 (`src/webview/fallbacks/services.tsx`):** disabled `isDisposed` guard in `request` ->
+  `test/unit/fallbacksAndPresentationUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `3f1927193b30…`.
+- **D55 (`src/webview/components/ToolBodies.tsx`):** disabled empty `cron_list` `scheduleNone`
+  branch in `ScheduleBody` -> `test/unit/toolBodiesAndPopoverUi.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `63fdd119f5d3…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 50 suites.
+- `eslint --max-warnings=0`: `0` errors across all 55 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 50 suites: `140/140` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`).
+- All 55 suites: `154/154` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`).
