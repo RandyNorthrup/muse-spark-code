@@ -35673,8 +35673,45 @@ the next release meets is **4800 KiB (4,915,200 bytes)**: 4,273,804 × 1.15,
 rounded up to the next 25 KiB multiple (D6, VSIXBUDGET; D209 amended). The
 release records that follow quote the measured size against this number.
 
-**0.19.2 preparation (2026-12-08, branch `release/0.19.2-prep`, cut from `main` `57aa58a6bf`).**
-Bumps `package.json` and `package-lock.json` from `0.19.1` to `0.19.2` and promotes
+**0.19.3 preparation (2026-12-08, branch `release/0.19.3-prep`, cut from `main` `a1fff74dfc`).**
+Supersedes unpublished tag `v0.19.2` (below), bumping `package.json` and `package-lock.json`
+from `0.19.2` to `0.19.3`, renaming `CHANGELOG.md` `## [0.19.2] - 2026-12-08` to
+`## [0.19.3] - 2026-12-08` (`6,216` bytes Markdown, `12,787` bytes decoded JSON, 4
+`### Highlights` bullets, preserving `[0.19.1]` (`32,138` bytes decoded, both verbatim
+`WB-175` account-restore anchors) and earlier history byte for byte; both `0.19.3` and
+`0.19.1` fit full in What's New at `44,952` bytes decoded vs. unchanged `76,800`-byte
+decoded and `40 KiB` encoded budgets), and adding `resolveDesktopStableDate` to
+`scripts/lib/browserRuntimeSources.mjs` + `scripts/check-browser-runtime-pin.mjs` so Chrome
+Desktop split-patch Stable releases (where Windows and Mac ship a companion patch such as
+`159.0.8154.59` mirrored by Chrome for Testing while Linux Stable stays on earlier sibling
+`159.0.8154.58` of the same `MAJOR.MINOR.BUILD` branch — 9 of the past 12 Windows Stable
+entries in ChromiumDash) validate each missing platform against its single highest dated
+earlier sibling in that exact `MAJOR.MINOR.BUILD` branch while keeping `publishedAtMs`
+strictly on exact-version desktop records (`Math.min(...exactTimes)`, so an older sibling
+cannot lower the date or conceal lag; `EXPIRY_DAYS = 45` and `LAG_DAYS = 14` unchanged;
+duplicate, undated, zero-exact, and missing-branch feeds still fail closed). Updates
+`docs/RELEASING.md` to run `node scripts/check-browser-runtime-pin.mjs` alongside
+`rule2-gate.mjs release` before pushing any release tag. Zero `src/`, `vendor/`, or
+runtime-dependency changes since `Real use` `48193230476` (`f6022795b7`,
+`muse-spark-1.3-contributor`, `3/3 PASS`, `3/6` calls, `$0.000455` settled). Live
+`node scripts/check-browser-runtime-pin.mjs` passed (`159.0.8154.59` is `1.041` days newer
+than pinned `158.0.8127.107`, split-patch sibling `Linux 159.0.8154.58`, `8/8` fail-closed
+drills in `docs/certification/hotfix-0192.md`). Owner confirmed remaining on `0.x.x`
+(`2026-12-08`).
+
+**0.19.2 never published (2026-12-08, tag `v0.19.2` / `84026755dc` on `a1fff74dfc`, PR #303, release run 48214918715).**
+PR `#303` (`release/0.19.2-prep`, head `afc68baaa8`, CI `48206503990` `31/31` green, `7`
+skipped, `0` unresolved review threads) merged to `main` as `a1fff74dfc`; all four
+post-merge `push` runs passed on attempt 1 (`Scorecard` `48212133226`, `Native sanitizers`
+`48212133156`, `Hosts` `48212132978`, `CodeQL` `48212133164`), and `rule2-gate.mjs release`
+passed `10/10`. Release run `48214918715` stopped in `tag checks` (`148000180206`) at
+`node scripts/check-browser-runtime-pin.mjs` (`no single dated Linux Stable record for
+159.0.8154.59`) after Google promoted Chrome 159 Stable at `2026-12-08T19:47:09Z` with
+`159.0.8154.59` on Windows/Mac/CfT and `159.0.8154.58` on Linux. Zero packages were built,
+downloaded, or published (`GitHub Release`, `VS Code Marketplace`, `Open VSX`, and `npm`
+all skipped). Tag `v0.19.2` stays untouched per `docs/RELEASING.md` (tag ruleset `23893754`
+preserved); release carries forward as `0.19.3`. Original preparation record:
+bumped `package.json` and `package-lock.json` from `0.19.1` to `0.19.2` and promoted
 `CHANGELOG.md` `## [Unreleased]` to `## [0.19.2] - 2026-12-08` (`5,309` bytes Markdown,
 `11,124` bytes decoded JSON, 4 `### Highlights` bullets, leaving a fresh empty
 `## [Unreleased]` above, and keeping `[0.19.1]` (`32,138` bytes decoded, with both

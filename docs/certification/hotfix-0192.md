@@ -52,3 +52,25 @@ Branch: `fix/0.19.2-hotfix` (cut from `main` `746dfcf980`).
   - Fix: run one unmeasured cold warmup call before timing warm `admissionMs`, and size the adapter's marker delay to `deadlineMs + SLOW_ADAPTER_MS / 2` so a faster second-run admission cannot finish before `deadlineMs` (no production or runner timeout raised).
   - Red → green (`AGENTS.md` rule 3): omitting `timeoutMs: deadlineMs` in `resourceHandoffDeadline.test.ts` failed `detaches at an explicit deadline` (`DRILL_EXIT=1`, `AssertionError: expected true to be false`, `4133 ms`); restored, `resourceHandoffDeadline.test.ts` passed `3/3` (`8057 ms`, `detaches at an explicit deadline` `4377 ms`).
 - **Scope note:** zero `src/`, `vendor/`, or `package.json` edits; live `Real use` receipt `48193230476` remains byte-identical on product code.
+
+## 5. Unpublished `v0.19.2` & split-patch Chrome pin check (`0.19.3`)
+
+- **Refusal (`Release` run `48214918715`, job `148000180206`, `2026-12-09T02:48:53Z`):**
+  - Tag `v0.19.2` (`84026755dc` → `a1fff74dfc`, PR `#303`, `rule2-gate.mjs release` `10/10` attempt-1 green) stopped in `tag checks` at `node scripts/check-browser-runtime-pin.mjs`: `no single dated Linux Stable record for 159.0.8154.59`. Zero channels published (`GitHub Release`, `Marketplace`, `Open VSX`, `npm` all skipped). Tag `v0.19.2` stays untouched per `docs/RELEASING.md`; release advances to `0.19.3`.
+- **Measured ChromiumDash cause (`2026-12-09T02:53Z`):**
+  - Pinned runtime: `158.0.8127.107` (`2026-12-01T19:42:46.722Z`, expires `2027-01-15`).
+  - Chrome for Testing Stable: `159.0.8154.59` (`r1739869`, all 6 `chrome-headless-shell` archives published; `.58` not listed in `known-good-versions.json`).
+  - ChromiumDash Stable: `Windows` `159.0.8154.59` (`2026-12-02T20:41:25.576Z`, 1 hit), `Mac` `159.0.8154.59` (`2026-12-02T20:41:25.313Z`, 1 hit), `Linux` `159.0.8154.58` (`2026-12-08T19:47:09.111Z`, 0 hits for `.59`). Nine of the latest 12 Windows Stable entries in ChromiumDash have `0` Linux rows (standard Chrome Desktop split-patch numbering: e.g. `159.0.8154.58/.59`, `158.0.8127.107/.108/.109`, `158.0.8127.88/.89/.90/.91`).
+- **Fix (`scripts/lib/browserRuntimeSources.mjs`, `scripts/check-browser-runtime-pin.mjs`, `docs/RELEASING.md`):**
+  - Added `resolveDesktopStableDate(releasesByPlatform, version)` requiring exact single dated Stable records on at least one desktop platform and, for any platform lacking an exact record, requiring a single highest dated earlier Stable sibling in the exact same `MAJOR.MINOR.BUILD` branch. `publishedAtMs` uses only exact-version desktop records (`Math.min(...exactTimes)`), so an older sibling can never shrink pin lag. `EXPIRY_DAYS = 45` and `LAG_DAYS = 14` are unchanged.
+  - Added `node scripts/check-browser-runtime-pin.mjs` to `docs/RELEASING.md`'s pre-tag command pair.
+- **Live check & fail-closed drills (`2026-12-09T02:58Z`, real ChromiumDash responses):**
+  - `node scripts/check-browser-runtime-pin.mjs` → `ok   159.0.8154.59 is 1.041 days newer than the pinned 158.0.8127.107 (at most 14); split-patch sibling(s): Linux 159.0.8154.58` (`exit 0`).
+  - Live exact `158.0.8127.107`: exact on all 3 platforms (`1796154166722`).
+  - Duplicate exact Windows row: refused (`multiple Windows Stable records for 159.0.8154.59`).
+  - Undated exact Mac row: refused (`undated Mac Stable record for 159.0.8154.59`).
+  - Missing Linux `159.0.8154.*` branch: refused (`no single dated Linux Stable record for 159.0.8154.59 or an earlier 159.0.8154.* sibling`).
+  - Zero exact across all 3 platforms (`159.0.8154.99`): refused (`no single dated desktop Stable record for 159.0.8154.99`).
+  - Duplicate Linux sibling row: refused (`no single dated Linux Stable sibling record for 159.0.8154.58`).
+  - Mutated older Linux sibling timestamp (`1000`): `publishedAtMs` remained unchanged at `1796244085313` (cannot shrink lag).
+- **Scope note:** zero `src/`, `vendor/`, or runtime dependency changes; `browserRuntime.json` stays on `158.0.8127.107`; live `Real use` receipt `48193230476` stays byte-identical on product code.
