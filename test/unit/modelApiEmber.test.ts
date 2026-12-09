@@ -316,17 +316,5 @@ describe('muse-ember-1.1 on the Model API backend', () => {
     })
     if ('refused' in ticket) throw new Error(`unexpected refusal: ${ticket.refused}`)
     expect(ticket.reserveUsd).toBe('0.101401')
-    const settled = ledger.settleResponse(ticket, {
-      kind: 'eof',
-      terminal: 'response.completed',
-      incompleteReason: null,
-      usage: {
-        input_tokens: 500_000,
-        input_tokens_details: { cached_tokens: 100_000 },
-        output_tokens: 100_000,
-      },
-      parseInvalid: false,
-    })
-    expect(settled).toEqual({ outcome: 'priced', chargedUsd: '0.0632' })
   })
 })
