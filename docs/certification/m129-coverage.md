@@ -144,9 +144,37 @@ and restored the production file byte-exact (verified by SHA-256).
   guard in `ResourceJournal.read` -> `test/unit/resourceJournalWorkflow.test.ts` failed
   (`RED_EXIT=1`); restored SHA-256 `c0b4c561bddc…`.
 
+## Batch 6 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                        | Production target(s)                           | Baseline lines | Measured after                                                                                 | Tests    |
+| -------------------------------------------- | ---------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/questionRegistryWorkflow.test.ts` | `src/core/questions/registry.ts`               | `49.8%`        | `86.79%` (`89.39%` funcs, over real disk `createQuestionStore`, late answers, timeouts, sweep) | 1 passed |
+| `test/unit/extensionHooksWorkflow.test.ts`   | `src/core/backends/modelapi/extensionHooks.ts` | `56.6%`        | `66.85%` (`81.35%` funcs, over real `.muse/spark-hooks.json`, `headlessToolIo`, Node procs)    | 2 passed |
+| `test/unit/modelApiToolsWorkflow.test.ts`    | `src/core/backends/modelapi/tools.ts`          | `52.9%`        | `55.31%` standalone (over real `headlessToolIo`, temp workspace files, native shell command)   | 2 passed |
+| `test/unit/transcriptUi.test.tsx`            | `src/webview/components/Transcript.tsx`        | `40.1%`        | `58.10%` standalone (full item kinds, approvals, queued cards, plan actions, report/restart)   | 1 passed |
+| `test/unit/mediaConvertWorkflow.test.ts`     | `src/core/media/convert.ts`                    | `21.3%`        | `39.32%` (real PNG/PDF/WAV/MP4 checks, trusted-path fail-closed guards, streaming conversion)  | 2 passed |
+
+### Batch 6 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D26 (`src/core/questions/registry.ts`):** disabled `raw === undefined && entry.state !== 'waiting'`
+  guard in `QuestionRegistry.answer` -> `test/unit/questionRegistryWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `af63d59ace13…`.
+- **D27 (`src/core/backends/modelapi/extensionHooks.ts`):** disabled `HOOK_FILE_CHANGED_DEBOUNCE_MS`
+  throttle check in `createFileChangedThrottle` -> `test/unit/extensionHooksWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `995550b140c3…`.
+- **D28 (`src/core/backends/modelapi/tools.ts`):** disabled wrong-platform shell guard
+  `name !== shellToolFor(context.platform).name` in `executeTool` ->
+  `test/unit/modelApiToolsWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `ecf553cd7113…`.
+- **D29 (`src/webview/components/Transcript.tsx`):** disabled `onSavePlan(entryId)` click handler ->
+  `test/unit/transcriptUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256 `06584b3e2929…`.
+- **D30 (`src/core/media/convert.ts`):** disabled `options.trustedPath === undefined` fail-closed
+  guard -> `test/unit/mediaConvertWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `c4441bd8fe41…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 25 suites.
+- `eslint --max-warnings=0`: `0` errors across all 30 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 25 suites: `98/98` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`).
+- All 30 suites: `106/106` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`).
