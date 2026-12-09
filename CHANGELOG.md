@@ -7,6 +7,10 @@ happened, not what was planned; superseded entries are kept.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Nested Git repositories and worktrees on VS Code 1.150+:** `repositoryAt` (`src/host/vscode/git/gitExtension.ts`) now verifies that a cached `vscode.git` `getRepository(uri)` match is rooted at the requested folder (`isRepositoryRoot`) before reusing it, and calls `openRepository(uri)` otherwise. Because VS Code `1.150.0` can open an ancestor repository automatically, `getRepository` previously returned the parent repository instead of opening a nested repository or worktree (which either caused `openOwnedRepository` to refuse with `gitOperationChanged` or operated on the parent repo).
+
 ## [0.19.3] - 2026-12-08
 
 ### Highlights

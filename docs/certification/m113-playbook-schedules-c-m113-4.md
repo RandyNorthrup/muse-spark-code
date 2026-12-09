@@ -538,6 +538,7 @@ PYHASH
 <!-- CM1134AR6 port SHA-256: 0a8062bc336a7f918b2fe7e4237ef473c75fa9aea5a6af55d47c7701b6e113ff -->
 <!-- CM1134AR7 port SHA-256: 5fae331fdc1d00fd1c779c6e5c166ac2485a002815f3402c16f4b592259bea42 -->
 <!-- CM1134AR8 port SHA-256: c38218d75f273d37398f9de5bcfd55aa21c1ee78f337d07a86cf69de01eff3f6 -->
+<!-- CM1134AR9 port SHA-256: 45d92c411a3c9aca4f2c3799ec01557963b2dd306e355d8c531fcbd39f2fb219 -->
 
 `nodeScheduleFs.ts` markers: AR6 `0a8062bc…`, AR7 `5fae331f…`, AR8
 `9d5b4b49506e96b9d89f218121d46f81f0198e2dcf7afea2e1f091d63c610dee`
@@ -886,3 +887,34 @@ abort behind disk.openFolder` (in one 13-file related run at high load).
   (PowerShell warm-up, native handles), every `test/e2e/*` and
   `test/integration/*` (sandbox has no loopback/ browsers/process listing).
   No suite run here launches a browser. No model or vendor call was made.
+
+## CM1134AR9 — Windows CI lease-release starvation fix (2026-12-09)
+
+Measured on capacity CI run `48348501063` (`build / tests (windows-latest, shard 3)`,
+job `148462275136`): `test/unit/scheduleConsent.test.ts` failed with
+`Error: scheduleLeaseHeartbeatFailed` at `nodeScheduleFs.ts:159` (`releaseScheduleFence`
+inside `scheduleLeaseCleanup`) while two CPU-heavy legal template suites ran alongside
+it on the 2-vCPU Windows runner. `SCHEDULE_LEASE_RELEASE_TIMEOUT_MS` (`1000 ms`) stays
+unchanged.
+
+Three causes measured and fixed in `src/runtime/schedules/nodeScheduleFs.ts`
+(`45d92c411a3c9aca4f2c3799ec01557963b2dd306e355d8c531fcbd39f2fb219`):
+
+1. `prepare(file)` previously walked from the volume root (`C:\`) issuing `mkdir` + `lstat`
+   on every ancestor above `root` and then ran `checkParents(file)` again on every write.
+   It now fast-paths via `checkParents(file)` when the parent directory already exists
+   (verifying every segment from `parent` to `root` is a real non-symlink directory) and
+   starts from `root` when creating missing subdirectories beneath an existing `root`.
+2. `createScheduleLeaseLock` previously ran `cleanup.pulse` (`fs.remove` on the heartbeat
+   file) even when no heartbeat pulse had ever been written (`owner.heartbeatSequence === 0`).
+   It now removes the pulse file only when `owner.heartbeatSequence > 0`.
+3. Best-effort hint/pulse retirement previously shared one `scheduleLeaseCleanup` window
+   with `releaseScheduleFence`, letting slow hint I/O starve the authoritative release marker.
+   Hint/pulse retirement still runs strictly before `releaseScheduleFence`, now in its own
+   `scheduleLeaseCleanup` window so `releaseScheduleFence` keeps its full unstarved window.
+
+Red/green drill: added the no-wasted-pulse-remove assertion in
+`test/unit/scheduleLeaseLifecycle.test.ts` (`retires the hint before publishing its own release`),
+ran it against unmodified `nodeScheduleFs.ts` (`c38218d7…`) -> RED (`AssertionError: expected true to be false`),
+applied the fix -> GREEN across `scheduleLeaseLifecycle.test.ts`, `scheduleConsent.test.ts`,
+`scheduleFs.test.ts`, and `scheduleStore.test.ts`.

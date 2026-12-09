@@ -406,16 +406,16 @@ export function createScheduleLeaseLock(fs: ScheduleFsPort): ScheduleFsPort['loc
         const owned = header
         const interrupted = owned === undefined ? attempted : undefined
         if (owned !== undefined || interrupted !== undefined) {
-          // This independent scope owns cleanup BEFORE publication begins.
-          // Caller cancellation cannot suppress the immutable release marker.
+          // Ownership proof and best-effort hint/pulse retirement run in their
+          // own cleanup window so slow hint I/O cannot starve the release marker.
+          let handle = owned
+          let candidate = owned?.candidate
           await scheduleLeaseCleanup(async () => {
             // Ownership proof: the success path holds it by construction, and
             // an interrupted publication earns it only when the stored bytes
             // carry this acquisition's unique token. Anything else — a lost
             // publication, a winner's fence, unreadable bytes — owns nothing
             // and releases nothing.
-            let handle = owned
-            let candidate = owned?.candidate
             if (handle === undefined && interrupted !== undefined) {
               const content = await scheduleFsOperation('cleanup.header', () =>
                 fs.read(interrupted),
@@ -452,14 +452,24 @@ export function createScheduleLeaseLock(fs: ScheduleFsPort): ScheduleFsPort['loc
                 }
                 if (isHintOurs) await scheduleFsOperation('cleanup.hint', () => fs.remove(file))
               }
-              await scheduleFsOperation('cleanup.pulse', () =>
-                fs.remove(`${file}.${owner.token}.heartbeat`),
-              )
+              if (owner.heartbeatSequence > 0) {
+                await scheduleFsOperation('cleanup.pulse', () =>
+                  fs.remove(`${file}.${owner.token}.heartbeat`),
+                )
+              }
             } catch {
               // Hint/pulse retirement is debt; the release is already authoritative.
             }
-            await releaseScheduleFence(fs, handle, candidate)
           })
+          // This independent scope owns the release marker BEFORE publication
+          // begins, keeping the full release window even when hint cleanup ran.
+          if (handle !== undefined && candidate !== undefined) {
+            const releaseHandle = handle
+            const releaseCandidate = candidate
+            await scheduleLeaseCleanup(async () => {
+              await releaseScheduleFence(fs, releaseHandle, releaseCandidate)
+            })
+          }
         }
       }
     })
@@ -508,11 +518,32 @@ export function createNodeScheduleFs(directory: string): ScheduleFsPort {
     }
     if (absent !== undefined) throw absent
   }
-  const prepare = async (file: string) => {
+  const prepare = async (file: string): Promise<void> => {
+    try {
+      await checkParents(file)
+      return
+    } catch (error: unknown) {
+      if (!isErrorCode(error, 'ENOENT')) throw error
+    }
     const parent = path.dirname(file)
-    const volume = path.parse(parent).root
-    let current = volume
-    for (const part of path.relative(volume, parent).split(path.sep)) {
+    let current: string
+    let parts: readonly string[]
+    try {
+      const rootInfo = await scheduleFsOperation('disk.prepareStat', () => lstat(root))
+      if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink())
+        throw scheduleQueueFailure('scheduleStorageLinkRefused')
+      current = root
+      parts = path
+        .relative(root, parent)
+        .split(path.sep)
+        .filter((part) => part !== '' && part !== '.')
+    } catch (error: unknown) {
+      if (!isErrorCode(error, 'ENOENT')) throw error
+      const volume = path.parse(parent).root
+      current = volume
+      parts = path.relative(volume, parent).split(path.sep)
+    }
+    for (const part of parts) {
       current = path.join(current, part)
       try {
         await scheduleFsOperation('disk.mkdir', () =>
@@ -525,6 +556,7 @@ export function createNodeScheduleFs(directory: string): ScheduleFsPort {
       if (current.length >= root.length && (!info.isDirectory() || info.isSymbolicLink()))
         throw scheduleQueueFailure('scheduleStorageLinkRefused')
     }
+    await checkParents(file)
   }
   const retireTemporary = async (file: string, signal?: AbortSignal) => {
     try {
@@ -550,7 +582,6 @@ export function createNodeScheduleFs(directory: string): ScheduleFsPort {
     signal?.throwIfAborted()
     const file = resolve(relative)
     await prepare(file)
-    await checkParents(file)
     try {
       const info = await scheduleFsOperation('disk.fileStat', () => lstat(file))
       if (info.isSymbolicLink()) throw scheduleQueueFailure('scheduleStorageLinkRefused')
