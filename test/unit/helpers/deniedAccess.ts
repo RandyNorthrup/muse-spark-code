@@ -71,8 +71,15 @@ the parent, so both of those are denied too. Resolves to the undo.
 export async function denyRemoval(parent: string, child: string): Promise<() => Promise<void>> {
   if (process.platform !== 'win32') return await denyWrites(parent)
   const sid = await windowsUserSid()
-  await icacls([parent, '/deny', `*${sid}:(WD,AD,DC)`])
+  // Deny child DELETE before parent writes so probes polling parent for
+  // write refusal cannot observe a half-applied lock.
   await icacls([child, '/deny', `*${sid}:(DE)`])
+  try {
+    await icacls([parent, '/deny', `*${sid}:(WD,AD,DC)`])
+  } catch (error) {
+    await icacls([child, '/remove:d', `*${sid}`])
+    throw error
+  }
   return async () => {
     await icacls([child, '/remove:d', `*${sid}`])
     await icacls([parent, '/remove:d', `*${sid}`])
