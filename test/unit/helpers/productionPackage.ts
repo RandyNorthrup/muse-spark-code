@@ -35,19 +35,33 @@ export const PRODUCTION_BUILD_SUITES = [
 
 export function buildProductionPackage(root: string, folder: string, shared?: unknown): void {
   mkdirSync(folder, { recursive: true })
-  for (const source of [
-    'src',
-    'scripts',
-    'vendor',
-    'design',
-    'first-party-skills',
-    'native',
-    'l10n',
-    'docs',
-    'media',
-    'test',
-  ])
+  const isShared = typeof shared === 'string'
+  // Mutable source/script trees are always copied so suites can edit `src/`
+  // or run scripts whose `__dirname` resolves inside `folder`. When reusing a
+  // pre-built shared package, large read-only fixture/doc trees link via
+  // junction (like `node_modules` below) instead of copying thousands of files
+  // inside each suite's beforeAll hook on Windows.
+  const copyDirs = isShared
+    ? ['src', 'scripts']
+    : [
+        'src',
+        'scripts',
+        'vendor',
+        'design',
+        'first-party-skills',
+        'native',
+        'l10n',
+        'docs',
+        'media',
+        'test',
+      ]
+  const linkDirs = isShared
+    ? ['vendor', 'design', 'first-party-skills', 'l10n', 'docs', 'media', 'test']
+    : []
+  for (const source of copyDirs)
     cpSync(path.join(root, source), path.join(folder, source), { recursive: true })
+  for (const source of linkDirs)
+    symlinkSync(path.join(root, source), path.join(folder, source), 'junction')
   for (const file of [
     'package.json',
     'tsconfig.json',
@@ -61,7 +75,7 @@ export function buildProductionPackage(root: string, folder: string, shared?: un
     if (/^package\.nls.*\.json$/.test(file)) cpSync(path.join(root, file), path.join(folder, file))
   }
   symlinkSync(path.join(root, 'node_modules'), path.join(folder, 'node_modules'), 'junction')
-  if (typeof shared === 'string') {
+  if (isShared) {
     // Replace stale outputs as a fresh build does. Only this suite's own dist
     // is removed; the shared output and dependency junction stay read-only.
     const output = path.resolve(folder, 'dist')
@@ -71,8 +85,12 @@ export function buildProductionPackage(root: string, folder: string, shared?: un
     // build.mjs also compiles the current Linux architecture's created-path
     // helper beside dist (build-linux-helper.mjs); the packager requires it.
     const linuxHelpers = path.join(shared, 'native', 'linux')
-    if (existsSync(linuxHelpers))
+    if (existsSync(linuxHelpers)) {
+      cpSync(path.join(root, 'native'), path.join(folder, 'native'), { recursive: true })
       cpSync(linuxHelpers, path.join(folder, 'native', 'linux'), { recursive: true })
+    } else {
+      symlinkSync(path.join(root, 'native'), path.join(folder, 'native'), 'junction')
+    }
     return
   }
   // A failed build's data-URL stack can exceed execFileSync's default buffer

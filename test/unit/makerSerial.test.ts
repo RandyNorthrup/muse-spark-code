@@ -236,7 +236,11 @@ setInterval(() => {}, 100);`,
       await expect(
         startSerialProcess(
           fake(mode),
-          makerProcessDeps({ readyTimeoutMs: 200, durationMs: 1000, maxStatusBytes: 128 }),
+          makerProcessDeps({
+            ...(mode === 'stall' && { readyTimeoutMs: 200 }),
+            durationMs: 1000,
+            maxStatusBytes: 128,
+          }),
         ),
       ).rejects.toThrow(error)
     }
