@@ -336,9 +336,36 @@ and restored the production file byte-exact (verified by SHA-256).
 - **D60 (`src/runtime/node/egress/server.ts`):** disabled `method !== 'CONNECT'` `405` refusal ->
   `test/unit/egressServerWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `efcdcd1779b2…`.
 
+## Batch 13 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                             | Production target(s)                                                                       | Baseline lines          | Measured after                                                                                                                                               | Tests    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| `test/unit/runtimeSharingWorkflow.test.ts`        | `src/runtime/sharing/sharingEntry.ts`, `src/runtime/sharing/commands.ts`, `acp/sharing.ts` | `2.1%` / `1.8%` (`248`) | `commands.ts` `82.30%`, `sharingEntry.ts` `66.42%` (`81.57%` funcs), `acp/sharing.ts` `85.00%` (`100%` funcs; real disk `PromptStore` + atomic file release) | 2 passed |
+| `test/unit/reportSaveDestinationWorkflow.test.ts` | `src/core/reporting/destinations/save.ts`                                                  | `2.0%` (`97` missed)    | `93.93%` (`100%` funcs; real disk `reportSaveName` + `saveReport` manifest creation, retention pruning, foreign/tampered/revoked refusals)                   | 2 passed |
+| `test/unit/museCodeAccountHomesWorkflow.test.ts`  | `src/core/backends/musecode/accountHomes.ts`                                               | `0.0%` (`97` missed)    | `96.90%` (`100%` funcs; `MuseCodeAccountHomes` prepare/login/observeUsage/read/invalidate + `recoverMuseCodeAccount` all choices)                            | 2 passed |
+| `test/unit/legalFixPreviewsWorkflow.test.ts`      | `src/core/legal/fixPreviews.ts`, `src/core/legalFix.ts`, `src/shared/legalFix.ts`          | `3.0%` (`97` missed)    | `fixPreviews.ts` `95.00%` (`100%` funcs), `core/legalFix.ts` `93.93%` (`100%` funcs), `shared/legalFix.ts` `100.00%` (real disk files)                       | 1 passed |
+| `test/unit/teamMeterWorkflow.test.ts`             | `src/core/team/teamMeter.ts`                                                               | `14.7%` (`93` missed)   | `100.00%` lines, `100.00%` funcs, `98.85%` branches (`TeamMeter`, `sumTeamTotals`, `settleTeamReservation`, `checkAndReserve`)                               | 2 passed |
+
+### Batch 13 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D61 (`src/runtime/sharing/sharingEntry.ts`):** removed preview prefix in `runtimeAcpSharing`
+  -> `test/unit/runtimeSharingWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `d470a2c93088…`.
+- **D62 (`src/core/reporting/destinations/save.ts`):** disabled `throw new ReportSaveRefusedError()`
+  on revoked grant in `saveReport` -> `test/unit/reportSaveDestinationWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `90f76577a62b…`.
+- **D63 (`src/core/backends/musecode/accountHomes.ts`):** disabled `usedPercent >= 100` saturated
+  window check in `MuseCodeAccountHomes.read` -> `test/unit/museCodeAccountHomesWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `7d020eee8f56…`.
+- **D64 (`src/core/legal/fixPreviews.ts`):** disabled `while (this.stored.size > LEGAL_FIX_PREVIEWS_MAX)`
+  eviction loop in `LegalFixPreviews.preview` -> `test/unit/legalFixPreviewsWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `78e8d30e6091…`.
+- **D65 (`src/core/team/teamMeter.ts`):** disabled local cap preflight check in `checkAndReserve`
+  -> `test/unit/teamMeterWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `be03bdfe97ae…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 60 suites.
+- `eslint --max-warnings=0`: `0` errors across all 65 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 60 suites: `163/163` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`).
+- All 65 suites: `172/172` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`).
