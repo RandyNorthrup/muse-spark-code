@@ -1,5 +1,6 @@
 // Pure reducer and selector coverage across uncovered branches of src/webview/state/uiState.ts.
 import { describe, expect, it } from 'vitest'
+import type { AgentEvent, ApprovalChoice } from '../../src/shared/agentEvents'
 import type { TeamTreeData } from '../../src/shared/teamView'
 import { UI_TEXT } from '../../src/shared/constants'
 import type { HostToWebviewMessage } from '../../src/shared/protocol'
@@ -35,9 +36,35 @@ const signedInState: UiState = {
   sessionId: 'sess-1',
   auth: {
     status: 'signedIn',
+    detail: undefined,
     backend: 'modelApi',
     methods: [],
   },
+}
+
+const APPROVAL_CHOICES: ApprovalChoice[] = [
+  { choiceId: 'allow', label: 'Allow once', decision: 'allowOnce', scope: 'once' },
+  { choiceId: 'deny', label: 'Deny', decision: 'deny', scope: 'once' },
+]
+
+function shellApprovalEvent(
+  itemId: string,
+  approvalId: string,
+  command: string,
+  rawArgs: string,
+): AgentEvent {
+  return {
+    type: 'approvalRequested',
+    itemId,
+    approvalId,
+    requirementId: { approvalId, sourceIndex: 0 },
+    toolName: 'bash',
+    subject: { kind: 'shell', command },
+    rawArgs,
+    availableChoices: APPROVAL_CHOICES,
+    isJudgeEscalated: false,
+    isProtectedWrite: false,
+  }
 }
 
 function sendHost(state: UiState, message: HostToWebviewMessage): UiState {
@@ -195,6 +222,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
       type: 'agentEvent',
       event: {
         type: 'approvalResolved',
+        approvalId: 'early-app',
         itemId: 'early-item',
         decision: 'allowOnce',
         resolvedBy: 'user',
@@ -203,19 +231,13 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
     expect(state.pendingApprovalResolutions).toHaveLength(1)
 
     // 2. approvalRequested creates tool placeholder and announces it.
-    state = sendHost(state, {
-      type: 'agentEvent',
-      event: {
-        type: 'approvalRequested',
-        itemId: 'tool-1',
-        approvalId: 'app-1',
-        requirementId: reqId,
-        toolName: 'bash',
-        subject: 'npm test',
-        rawArgs: '{"command":"npm test"}',
-        availableChoices: ['allowOnce', 'deny'],
-      },
-    })
+    const firstApproval = shellApprovalEvent(
+      'tool-1',
+      'app-1',
+      'npm test',
+      '{"command":"npm test"}',
+    )
+    state = sendHost(state, { type: 'agentEvent', event: firstApproval })
     expect(waitingApprovals(state.transcript)).toHaveLength(1)
     expect(hasPendingRequest(state)).toBe(true)
 
@@ -228,19 +250,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
 
     // 4. approvalDecided locks stage; re-announcing same stage keeps decidedSourceIndex.
     state = act(state, { type: 'approvalDecided', approvalId: 'app-1', requirementId: reqId })
-    state = sendHost(state, {
-      type: 'agentEvent',
-      event: {
-        type: 'approvalRequested',
-        itemId: 'tool-1',
-        approvalId: 'app-1',
-        requirementId: reqId,
-        toolName: 'bash',
-        subject: 'npm test',
-        rawArgs: '{"command":"npm test"}',
-        availableChoices: ['allowOnce', 'deny'],
-      },
-    })
+    state = sendHost(state, { type: 'agentEvent', event: firstApproval })
     expect(waitingApprovals(state.transcript)[0]?.approval.decidedSourceIndex).toBe(0)
 
     // 5. approvalReopened clears lock; approvalUpdated advances requirementId; approvalMovedOn marks moved.
@@ -252,8 +262,8 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
         type: 'approvalUpdated',
         approvalId: 'app-1',
         requirementId: { approvalId: 'app-1', sourceIndex: 1 },
-        subject: 'git push',
-        availableChoices: ['allowOnce', 'deny'],
+        subject: { kind: 'shell', command: 'git push' },
+        availableChoices: APPROVAL_CHOICES,
       },
     })
     state = sendHost(state, { type: 'approvalMovedOn', approvalId: 'app-1' })
@@ -265,6 +275,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
       type: 'agentEvent',
       event: {
         type: 'approvalResolved',
+        approvalId: 'app-1',
         itemId: 'tool-1',
         decision: 'deny',
         resolvedBy: 'user',
@@ -279,16 +290,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
     // 7. promptDropped clears lingering approval and question prompts.
     state = sendHost(state, {
       type: 'agentEvent',
-      event: {
-        type: 'approvalRequested',
-        itemId: 'tool-2',
-        approvalId: 'app-2',
-        requirementId: { approvalId: 'app-2', sourceIndex: 0 },
-        toolName: 'bash',
-        subject: 'ls',
-        rawArgs: '{}',
-        availableChoices: ['allowOnce', 'deny'],
-      },
+      event: shellApprovalEvent('tool-2', 'app-2', 'ls', '{}'),
     })
     state = sendHost(state, { type: 'promptDropped', approvalId: 'app-2' })
     expect(waitingApprovals(state.transcript)).toEqual([])
@@ -319,6 +321,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
       type: 'submitted',
       localId: 'u-1',
       text: 'queued hello',
+      contextLabel: undefined,
       attachments: [
         {
           id: 'img-1',
@@ -356,6 +359,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
       type: 'submitted',
       localId: 'u-2',
       text: 'second queued',
+      contextLabel: undefined,
       attachments: [
         {
           id: 'img-2',
@@ -398,6 +402,7 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
       type: 'submitted',
       localId: 'sec-1',
       text: 'token=secret123',
+      contextLabel: undefined,
       attachments: [],
     })
     state = sendHost(state, {
@@ -413,11 +418,24 @@ describe('uiState approvals, elicitations, turn lifecycle, retries, and queued m
     // 5. turnRetry replaces in place and turnWithdrawn clears retry row.
     state = sendHost(state, {
       type: 'agentEvent',
-      event: { type: 'turnRetry', turnId: 't-r', attempt: 1, maxAttempts: 3, retryDelayMs: 2500 },
+      event: {
+        type: 'turnRetry',
+        turnId: 't-r',
+        attempt: 1,
+        maxAttempts: 3,
+        retryDelayMs: 2500,
+        reason: 'rate_limit',
+      },
     })
     state = sendHost(state, {
       type: 'agentEvent',
-      event: { type: 'turnRetry', turnId: 't-r', attempt: 2, retryDelayMs: 4000 },
+      event: {
+        type: 'turnRetry',
+        turnId: 't-r',
+        attempt: 2,
+        retryDelayMs: 4000,
+        reason: 'rate_limit',
+      },
     })
     expect(state.transcript.filter((e) => e.id === 'retry:t-r')).toHaveLength(1)
     state = sendHost(state, {
@@ -470,27 +488,31 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
     // Report draft, export, close, and stale rejection.
     state = act(state, { type: 'reportOpening' })
     expect(state.reportLoading).toBe(true)
+    const reportHash = 'a'.repeat(64)
     const draftMsg: Extract<HostToWebviewMessage, { type: 'reportDraft' }> = {
       type: 'reportDraft',
       session: 2,
       revision: 1,
-      hash: 'abc123',
+      description: 'Bug report',
+      includeFacts: true,
+      includeEvents: true,
+      items: [],
       title: 'Bug report',
-      markdown: '# Report',
-      sections: [],
-      byteLength: 8,
-      truncated: false,
-      issueUrl: 'https://github.com/RandyNorthrup/muse-spark-code/issues/new',
+      text: '# Report',
+      hash: reportHash,
+      canUseVscodeReporter: false,
+      recordingUnavailable: false,
+      connectHint: false,
     }
     state = sendHost(state, draftMsg)
-    expect(state.report?.hash).toBe('abc123')
+    expect(state.report?.hash).toBe(reportHash)
     // Older revision is ignored.
     expect(sendHost(state, { ...draftMsg, revision: 0 })).toBe(state)
     state = sendHost(state, {
       type: 'reportExported',
       session: 2,
-      hash: 'abc123',
-      via: 'clipboard',
+      hash: reportHash,
+      via: 'copy',
       ok: true,
     })
     expect(state.report?.exportStatus?.ok).toBe(true)
@@ -538,7 +560,7 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
     state = sendHost(state, {
       type: 'reviewChanges',
       requestId: 'rev-1',
-      files: [{ itemId: 'e-1', fileIndex: 0, path: 'src/a.ts', hunks: [] }],
+      files: [{ itemId: 'e-1', outputRef: 'patch-1', fileIndex: 0, path: 'src/a.ts', hunks: [] }],
       omittedEdits: 0,
     })
     const hunkKey = reviewHunkKey('e-1', 0, 0)
@@ -626,11 +648,18 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
     expect(state.teamTree).toBeUndefined()
 
     // uploadedFilesReport generation and account boundary guard.
+    const emptyUploads = {
+      provider: 'meta',
+      isReadOnly: false,
+      poolBytes: 1024,
+      usedBytes: 0,
+      files: [],
+    }
     state = sendHost(state, {
       type: 'uploadedFilesReport',
       generation: 2,
       accountId: 'acct-a',
-      report: { files: [], totalBytes: 0, scannedAt: 1000 },
+      report: emptyUploads,
     })
     expect(state.uploadedFilesAccountId).toBe('acct-a')
     // Older generation or mismatched account at equal generation is ignored.
@@ -639,7 +668,7 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
         type: 'uploadedFilesReport',
         generation: 1,
         accountId: 'acct-a',
-        report: { files: [], totalBytes: 0, scannedAt: 1000 },
+        report: emptyUploads,
       }),
     ).toBe(state)
     expect(
@@ -647,12 +676,23 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
         type: 'uploadedFilesReport',
         generation: 2,
         accountId: 'acct-b',
-        report: { files: [], totalBytes: 0, scannedAt: 1000 },
+        report: emptyUploads,
       }),
     ).toBe(state)
 
     // authState transient CLI sign-in keeps Model API schedules, while backend switch clears them.
-    state = { ...state, schedules: [{ id: 's1', name: 'Daily', enabled: true, cron: '0 9 * * *' }] }
+    state = {
+      ...state,
+      schedules: [
+        {
+          id: 's1',
+          prompt: 'Daily check',
+          cadence: { kind: 'cron', expression: '0 9 * * *' },
+          nextFireAtMs: 2000,
+          fireCount: 0,
+        },
+      ],
+    }
     const transient = sendHost(state, {
       type: 'authState',
       status: 'signingIn',
@@ -684,21 +724,37 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
 
     const withEditor: UiState = {
       ...signedInState,
-      settings: { attachOpenFile: true },
-      editorContext: { relativePath: 'src/a.ts', languageId: 'typescript' },
+      settings: {
+        preferredLocation: 'panel',
+        initialPermissionMode: 'manual',
+        autosave: true,
+        attachOpenFile: true,
+        useCtrlEnterToSend: false,
+        hideOnboarding: false,
+        focusView: false,
+        respectGitIgnore: true,
+        confidentialWorkspace: false,
+        allowDangerouslySkipPermissions: false,
+        archiveInactiveSessions: 14,
+        modelApiReplyUsage: false,
+        schedules: false,
+        museCodeAutoReviewer: false,
+        'estimator.optimize': 'cost',
+      },
+      editorContext: { relativePath: 'src/a.ts', startLine: 1, endLine: 5, isEmpty: false },
     }
     expect(visibleEditorContext(withEditor)?.relativePath).toBe('src/a.ts')
     expect(
       visibleEditorContext(act(withEditor, { type: 'editorContextDismissed' })),
     ).toBeUndefined()
 
-    expect(referenceLabel({ intent: 'reply', text: '   A very long '.repeat(20) })).toContain(
-      UI_TEXT.referenceReply,
-    )
-    expect(referenceLabel({ intent: 'question', text: 'Why?' })).toBe(
+    expect(
+      referenceLabel({ intent: 'reply', role: 'assistant', text: '   A very long '.repeat(20) }),
+    ).toContain(UI_TEXT.referenceReply)
+    expect(referenceLabel({ intent: 'question', role: 'assistant', text: 'Why?' })).toBe(
       `${UI_TEXT.referenceQuestion}: Why?`,
     )
-    expect(referenceLabel({ intent: 'comment', text: 'Note' })).toBe(
+    expect(referenceLabel({ intent: 'comment', role: 'assistant', text: 'Note' })).toBe(
       `${UI_TEXT.referenceComment}: Note`,
     )
     expect(toolImageKey('i1', 'a.png')).toBe('i1\na.png')
@@ -726,16 +782,15 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
         {
           kind: 'assistant',
           id: 'a1',
-          seq: 2,
           text: '1. Step one',
           isStreaming: false,
         },
         {
           kind: 'tool',
           id: 'e1',
-          seq: 3,
           completedSeq: 3,
           tool: 'edit_file',
+          args: '{}',
           status: 'completed',
           output: '',
           isBackground: true,
@@ -754,7 +809,6 @@ describe('uiState goals, handoffs, reports, review hunks, teamTree, auth, output
         {
           kind: 'assistant',
           id: 'a2',
-          seq: 5,
           text: 'Updated plan',
           isStreaming: false,
         },

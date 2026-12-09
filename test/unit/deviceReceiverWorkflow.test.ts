@@ -54,6 +54,7 @@ import {
   deviceGrant,
   useDeviceStorageRoot,
 } from './helpers/deviceFixtures'
+import { harnessReceiverState } from './helpers/deviceGrants'
 
 const INCARNATION = '1'.repeat(32)
 const PAIR_ID = 'a'.repeat(32)
@@ -195,6 +196,17 @@ function flushMicrotasks(): Promise<void> {
   })
 }
 
+function recordingExecution(leases: LocalLeaseHandle[]): DeviceReceiverExecution {
+  return {
+    retain: () => Promise.resolve(),
+    admit: () => {
+      const handle = createLocalLease(leases.length)
+      leases.push(handle)
+      return Promise.resolve(handle.attempt)
+    },
+  }
+}
+
 describe('M100 DeviceReceiver workflow', () => {
   const { fixture } = useDeviceStorageRoot('m100-receiver-')
 
@@ -267,14 +279,7 @@ describe('M100 DeviceReceiver workflow', () => {
   it('dispatches, deduplicates, checks paid/action boundaries, and settles retirement', async () => {
     const journal = await openJournal()
     const leases: LocalLeaseHandle[] = []
-    const execution: DeviceReceiverExecution = {
-      retain: () => Promise.resolve(),
-      admit: () => {
-        const handle = createLocalLease(leases.length)
-        leases.push(handle)
-        return Promise.resolve(handle.attempt)
-      },
-    }
+    const execution = recordingExecution(leases)
     let isPaidOn = true
     let isPaidAllowed = true
     let isApproved = true
@@ -464,43 +469,32 @@ describe('M100 DeviceReceiver workflow', () => {
   it('routes channel frames (dispatch, reconcile, acknowledge, cancel, unknown) and enforces action grants', async () => {
     const journal = await openJournal()
     const leases: LocalLeaseHandle[] = []
-    const execution: DeviceReceiverExecution = {
-      retain: () => Promise.resolve(),
-      admit: () => {
-        const handle = createLocalLease(leases.length)
-        leases.push(handle)
-        return Promise.resolve(handle.attempt)
-      },
-    }
+    const execution = recordingExecution(leases)
 
     let isGrantRevoked = false
     const actionGrants = new DeviceActionGrants({
       senderCeiling: (req) => ({ mode: req.mode, quota: req.quota }),
-      current: (req): DeviceReceiverActionState => ({
-        grant: {
-          ...req,
-          grantId: '4'.repeat(32),
-          grantRevision: 1,
-          issuedAt: NOW - 1000,
-          expiresAt: NOW + 60_000,
-          requiresStepUp: false,
-        },
-        revoked: isGrantRevoked,
-        repository: req,
-        role: { roleId: req.roleId, mode: 'manual', quota: deviceCaps, tools: ['check'] },
-        trusted: true,
-        protectedPaths: [],
-        approval: { mode: 'manual', quota: deviceCaps, allowed: true },
-        used: {
-          workers: 0,
-          processes: 0,
-          heavyChecks: 0,
-          tokens: 0,
-          spendUsd: canonicalUsd(0),
-          artifactBytes: 0,
-        },
-        action: { operation: 'check', tool: 'check', paths: [], payload: new Uint8Array() },
-      }),
+      current: (req): DeviceReceiverActionState => {
+        const base = harnessReceiverState(
+          { operation: 'check', tool: 'check', paths: [], payload: new Uint8Array() },
+          ['check'],
+          { requiresStepUp: false, checks: true, grantRevision: 1 },
+        )
+        return {
+          ...base,
+          grant: {
+            ...req,
+            grantId: '4'.repeat(32),
+            grantRevision: 1,
+            issuedAt: NOW - 1000,
+            expiresAt: NOW + 60_000,
+            requiresStepUp: false,
+          },
+          revoked: isGrantRevoked,
+          repository: req,
+          role: { ...base.role, roleId: req.roleId },
+        }
+      },
       presence: { confirm: () => Promise.resolve(true) },
       now: () => NOW,
     })
@@ -604,15 +598,13 @@ describe('M108 DeviceAccountAdmissionError and DeviceAccountReceiver', () => {
     const chatgpt = new DeviceAccountAdmissionError({
       kind: 'recovery',
       recovery: 'chatgptPlan',
-      provider: 'openai',
     })
     expect(chatgpt.code).toBe('recovery')
     expect(chatgpt.message).toBe(UI_TEXT.accounts.chatgptRecovery)
 
     const muse = new DeviceAccountAdmissionError({
       kind: 'recovery',
-      recovery: 'museCodePlan',
-      provider: 'meta',
+      recovery: 'museCodeSubscription',
     })
     expect(muse.code).toBe('recovery')
     expect(muse.message).toBe(UI_TEXT.accounts.museCodeRecovery)
@@ -648,23 +640,30 @@ describe('M108 DeviceAccountAdmissionError and DeviceAccountReceiver', () => {
       { id: 'acct1', label: 'Primary', order: 0, thresholds: {} },
       { id: 'acct2', label: 'Secondary', order: 1, thresholds: {} },
     ]
+    const basePool = accountPoolBase({
+      provider: 'meta',
+      journal,
+      rows,
+      confirmations,
+      now: () => NOW,
+    })
     const pool = new AccountPool({
-      ...accountPoolBase({ provider: 'meta', journal, rows, confirmations, now: () => NOW }),
-      settings: () => ({ isSwapOn: true, isParallelOn: true }),
-      headroom: (row) => journal.headroom(row, 'meta'),
-      canUseModel: (_row, request) => modelPolicyFor(request.modelId).identity.provider === 'meta',
-      coldCache: (_previous, _next, request) =>
-        ownerColdCacheUsd(request.modelId, request.estimate.inputTokens),
-      reserve: (row, estimate, request) =>
-        Promise.resolve(journal.reserve('meta', row.id, estimate, request)),
+      ...basePool,
+      sharedGroupNotice: () => Promise.reject(new Error(UI_TEXT.accounts.vendorLimit)),
+      commit: (event, adopt) => {
+        journal.commit(event, adopt)
+      },
       record: (event) => {
         journal.record(event)
         return Promise.resolve()
       },
-      commit: (event, adopt) => {
-        journal.commit(event, adopt)
-      },
-      sharedGroupNotice: () => Promise.reject(new Error(UI_TEXT.accounts.vendorLimit)),
+      reserve: (row, estimate, request) =>
+        Promise.resolve(journal.reserve('meta', row.id, estimate, request)),
+      coldCache: (_previous, _next, request) =>
+        ownerColdCacheUsd(request.modelId, request.estimate.inputTokens),
+      canUseModel: (_row, request) => modelPolicyFor(request.modelId).identity.provider === 'meta',
+      headroom: (row) => journal.headroom(row, 'meta'),
+      settings: () => ({ isSwapOn: true, isParallelOn: true }),
     })
 
     const requestFor = (): AccountPoolRequest => ({
