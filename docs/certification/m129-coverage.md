@@ -227,9 +227,35 @@ and restored the production file byte-exact (verified by SHA-256).
   `ScheduleAgentSession.send` -> `test/unit/backgroundTargetWorkflow.test.ts` failed (`RED_EXIT=1`);
   restored SHA-256 `c94bb3c8fef2…`.
 
+## Batch 9 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                              | Production target(s)                                                                                 | Baseline lines                               | Measured after                                                                                                                               | Tests    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/conversationControllerWorkflow.test.ts` | `src/host/conversation/conversationController.ts`, `src/core/backends/modelapi/ModelApiHost.ts`      | `27.9%` / `35.3%` (`4,041` / `4,452` missed) | `19.33%` / `19.06%` standalone (real `conversationPanel` + `modelApiRig` + disk sessions: list/resume/rename/archive/fork/delete/skills/etc) | 2 passed |
+| `test/unit/providersSectionUi.test.tsx`            | `src/webview/models/ProvidersSection.tsx`                                                            | `5.0%` (`96` missed)                         | `80.19%` (empty, subscriptions bar, undo removals, unavailable/subscription/API-key rows, usage, test states, edit form, import preview)     | 2 passed |
+| `test/unit/gitPanelUi.test.tsx`                    | `src/webview/components/GitPanel.tsx`, `src/webview/state/gitState.ts`                               | `0.0%` (`84` missed) / `gitState`            | `GitPanel` `96.42%` (`96.66%` funcs), `gitState` `44.44%` (hold card, device-flow card, PR strips, commit & PR forms + draft reducers)       | 2 passed |
+| `test/unit/playbookPanelUi.test.tsx`               | `src/webview/playbook/{PlaybookPanel,PlaybookMap}.tsx`, `src/runtime/playbook/command.ts`            | `0.0%` (`94` / `65` missed)                  | `PlaybookMap` `100.00%`, `PlaybookPanel` `94.68%` (`100%` funcs), `command.ts` `88.37%` (`100%` funcs)                                       | 3 passed |
+| `test/unit/referencePageUi.test.tsx`               | `src/webview/components/{ReferencePage,ReportDialog}.tsx`, `src/webview/sharing/ChatShareDialog.tsx` | `0.0%` (`83` / `68` / `80` missed)           | `ReferencePage` `95.18%`, `ReportDialog` `94.11%` (`100%` funcs), `ChatShareDialog` `81.25%` (real `referenceModel()` + `ChatShareRelease`)  | 3 passed |
+
+### Batch 9 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D41 (`src/host/conversation/conversationController.ts`):** disabled `this.session?.sessionId !== sessionId`
+  guard in `canSendNow` -> `test/unit/conversationControllerWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `a915f752e412…`.
+- **D42 (`src/webview/models/ProvidersSection.tsx`):** removed `providers/export` post in footer button ->
+  `test/unit/providersSectionUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256 `a61bddaa2501…`.
+- **D43 (`src/webview/components/GitPanel.tsx`):** removed `onAction('trustWorktree')` in `HoldCard` ->
+  `test/unit/gitPanelUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256 `765e0c9221ef…`.
+- **D44 (`src/webview/playbook/PlaybookPanel.tsx`):** disabled `setError(!parsed.success)` validation
+  in `RuleSetting` -> `test/unit/playbookPanelUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `6ae425ad42a8…`.
+- **D45 (`src/webview/components/ReferencePage.tsx`):** removed `postMessage({ type: 'readReference' })`
+  on mount -> `test/unit/referencePageUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `d8fbda0ec490…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 40 suites.
+- `eslint --max-warnings=0`: `0` errors across all 45 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 40 suites: `120/120` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`).
+- All 45 suites: `132/132` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`).
