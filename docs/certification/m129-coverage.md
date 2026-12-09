@@ -199,9 +199,37 @@ and restored the production file byte-exact (verified by SHA-256).
   `modelLabelFor` -> `test/unit/appPanelWorkflow.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
   `0121cdb6f802…`.
 
+## Batch 8 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                        | Production target(s)                                                                            | Baseline lines          | Measured after                                                                                                                    | Tests    |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/usageAppUi.test.tsx`              | `src/webview/usage/UsageApp.tsx`, `webview/usage/{Header,KpiTiles,Breakdown,Features,charts/*}` | `0.0%` (`1,400+` lines) | `UsageApp` `72.46%`, `webview/usage` `40.35%`, `webview/usage/charts` `77.12%` (over real `createUsageService` + disk journal)    | 1 passed |
+| `test/unit/usageDialogUi.test.tsx`           | `src/webview/components/UsageDialogContent.tsx`                                                 | `0.0%` (`101` missed)   | `65.34%` (subscription windows, insights day/week toggle, uploaded files delete/delete-all, paid ask-again, dashboard/close)      | 1 passed |
+| `test/unit/devicesViewUi.test.tsx`           | `src/webview/models/sections/agents/{DevicesApp,DevicesView,DeviceCard}.tsx`                    | `0.0%` (`224+` missed)  | `DevicesApp` `58.82%`, `DevicesView` `60.65%`, `DeviceCard` `45.76%` (real `devicesReady` handshake, validated `deviceRequest`)   | 2 passed |
+| `test/unit/modelsWizardUi.test.tsx`          | `src/webview/models/Wizard.tsx`                                                                 | `7.7%` (`120` missed)   | `45.38%` (`pick-provider`, `configure`, `test`, `models`, `privacy`, `suggestions`, `confirm`, `done` steps and message dispatch) | 1 passed |
+| `test/unit/backgroundTargetWorkflow.test.ts` | `src/host/schedules/backgroundTarget.ts`                                                        | `13.0%` (`154` missed)  | `28.81%` (real `ScheduleAgentSession` over real `ModelApiHost` `savedSession`, idle waits, steer/send/closed guards)              | 1 passed |
+
+### Batch 8 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D36 (`src/webview/usage/UsageApp.tsx`):** removed initial `host.post({ type: 'usage/ready' })`
+  handshake -> `test/unit/usageAppUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `7dcea6a58d8f…`.
+- **D37 (`src/webview/components/UsageDialogContent.tsx`):** disabled `onForgetPaidUse` callback
+  forwarding -> `test/unit/usageDialogUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `5d0dd9a9f557…`.
+- **D38 (`src/webview/models/sections/agents/DevicesView.tsx`):** disabled `!explicitSetup` hide
+  guard when disabled -> `test/unit/devicesViewUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `9a7dbf2d60e5…`.
+- **D39 (`src/webview/models/Wizard.tsx`):** removed `providers/wizard` `cancel` post in
+  `cancelWizard` -> `test/unit/modelsWizardUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `3085f89a16e2…`.
+- **D40 (`src/host/schedules/backgroundTarget.ts`):** disabled `this.isRunning()` guard in
+  `ScheduleAgentSession.send` -> `test/unit/backgroundTargetWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `c94bb3c8fef2…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 35 suites.
+- `eslint --max-warnings=0`: `0` errors across all 40 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 35 suites: `114/114` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`).
+- All 40 suites: `120/120` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`).
