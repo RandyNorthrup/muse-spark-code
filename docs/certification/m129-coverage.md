@@ -418,9 +418,36 @@ and restored the production file byte-exact (verified by SHA-256).
   `test/unit/browserCheckProxyWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
   `c809c2ab05d5…`.
 
+## Batch 16 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                              | Production target(s)                                                     | Baseline lines        | Measured after                                                                                                                                                     | Tests    |
+| -------------------------------------------------- | ------------------------------------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| `test/unit/judgeHookRuntimeWorkflow.test.ts`       | `src/runtime/judge/hook.ts`                                              | `0.0%` (`121` missed) | `95.04%` (`92.85%` funcs, `93.22%` branches; `judgeHookEvents` & `runJudgeHookCommand` across muse/claude/gemini/copilot/vscode/cursor/windsurf/cline + redaction) | 3 passed |
+| `test/unit/modelsQuickPickWorkflow.test.ts`        | `src/host/models/modelsQuickPick.ts`, `src/host/models/sessionBudget.ts` | `1.9%` (`156` missed) | `modelsQuickPick.ts` `91.19%` (`100%` funcs, `82.51%` branches; custom/local/OAuth flows, token limits, budget conflict retry, discard on cancel, error refusals)  | 4 passed |
+| `test/unit/questionCardWorkflow.test.tsx`          | `src/webview/components/QuestionCard.tsx`                                | `39.4%` (`83` missed) | `91.97%` (`88.00%` funcs, `85.95%` branches; multi-tab single/multiple/free-text, `maxSelections` cap, `ExplainForm`, markers, elicitation, all settled states)    | 3 passed |
+| `test/unit/scheduleTriggerFieldsWorkflow.test.tsx` | `src/webview/schedules/TriggerFields.tsx`                                | `24.3%` (`81` missed) | `100.00%` lines, `100.00%` funcs, `99.15%` stmts (`timeTrigger`, `UtcInput`, all 8 trigger kinds, unavailable sources, condition validation, `afterEvent`)         | 3 passed |
+| `test/unit/agentMapContentWorkflow.test.tsx`       | `src/webview/components/AgentMapContent.tsx`                             | `39.7%` (`79` missed) | `93.12%` (`92.30%` funcs; `controlsFor` all states/backends, `AgentMapContent`, `AgentControls` messaging, `AgentDetails` all entry kinds + receipt, tasks)        | 3 passed |
+
+### Batch 16 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D76 (`src/runtime/judge/hook.ts`):** removed `redactSecrets(...)` around hook payload state in
+  `runJudgeHookCommand` -> `test/unit/judgeHookRuntimeWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `c41acac4fc85…`.
+- **D77 (`src/host/models/modelsQuickPick.ts`):** disabled `addressVerdict.kind === 'refused'` stop
+  in `runAddProviderQuickPick` -> `test/unit/modelsQuickPickWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `d13997fec802…`.
+- **D78 (`src/webview/components/QuestionCard.tsx`):** disabled `maxSelections` guard in `choose` ->
+  `test/unit/questionCardWorkflow.test.tsx` failed (`RED_EXIT=1`); restored SHA-256 `46e1c75c8435…`.
+- **D79 (`src/webview/schedules/TriggerFields.tsx`):** disabled unavailable-source guard in
+  `EventFields` -> `test/unit/scheduleTriggerFieldsWorkflow.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `ac31ecbfd84d…`.
+- **D80 (`src/webview/components/AgentMapContent.tsx`):** disabled `SUBAGENT_CLOSED` branch in
+  `controlsFor` -> `test/unit/agentMapContentWorkflow.test.tsx` failed (`RED_EXIT=1`); restored
+  SHA-256 `8c0b7a3cad47…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 75 suites.
+- `eslint --max-warnings=0`: `0` errors across all 80 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 75 suites: `187/187` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`).
+- All 80 suites: `203/203` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`).
