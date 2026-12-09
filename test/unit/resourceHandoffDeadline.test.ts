@@ -16,10 +16,13 @@ import { createdPathCommands } from '../../src/core/resources/resourceGovernorEn
 import { runtimeWindowsJob } from '../../src/runtime/resources/jobs'
 import { buildLinuxHelper } from '../../scripts/build-linux-helper.mjs'
 
-// A real adapter: node itself, writing a marker after SLOW_ADAPTER_MS and
+// A real adapter: node itself, writing a marker after a configured delay and
 // exiting 0. Slow enough that only a detached wait resolves before it.
 const SLOW_ADAPTER_MS = 3000
-const ADAPTER_SCRIPT = `setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"done"),${String(SLOW_ADAPTER_MS)})`
+function adapterScript(delayMs: number): string {
+  return `setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"done"),${String(delayMs)})`
+}
+const ADAPTER_SCRIPT = adapterScript(SLOW_ADAPTER_MS)
 const QUICK_SCRIPT = 'process.exit(0)'
 
 const fixture: {
@@ -90,10 +93,10 @@ async function runHandoff(
   })
 }
 
-async function waitForMarker(marker: string): Promise<void> {
+async function waitForMarker(marker: string, adapterMs = SLOW_ADAPTER_MS): Promise<void> {
   const started = Date.now()
   while (!existsSync(marker)) {
-    if (Date.now() - started > SLOW_ADAPTER_MS + 2000) throw new Error('marker never landed')
+    if (Date.now() - started > adapterMs + 2000) throw new Error('marker never landed')
     await delay(100)
   }
 }
@@ -103,21 +106,25 @@ describe('handoffResourceFile wait', () => {
     const storage = await mkdtemp(path.join(tmpdir(), 'handoff-deadline-'))
     try {
       const marker = path.join(storage, 'marker')
-      // The deadline covers admission and the adapter run: admission is
-      // warmed and timed first, so the bound falls on the adapter alone,
-      // half-way through its run. A Windows hand-off's admission (job
-      // helper, temp root) measured 0.9-1.5 s on a desktop PC, where a
-      // fixed 500 ms deadline cancelled admission before the adapter ran.
+      // The deadline covers admission and the adapter run. Prime caches with an
+      // unmeasured cold call first so first-run lazy loading or Windows job-helper
+      // startup cannot inflate admissionMs above a warm run + adapter delay
+      // (observed at 5955 ms on Windows CI run 48194625818), then measure warm
+      // admission and size the adapter's sleep past the deadline so faster
+      // second-run admission cannot finish the adapter before the deadline fires.
+      await runHandoff(storage, path.join(storage, 'cold-warmup'), QUICK_SCRIPT)
       const warmStarted = Date.now()
       await runHandoff(storage, path.join(storage, 'warmup'), QUICK_SCRIPT)
       const admissionMs = Date.now() - warmStarted
-      await runHandoff(storage, marker, ADAPTER_SCRIPT, {
-        timeoutMs: admissionMs + SLOW_ADAPTER_MS / 2,
+      const deadlineMs = admissionMs + SLOW_ADAPTER_MS / 2
+      const adapterDelayMs = deadlineMs + SLOW_ADAPTER_MS / 2
+      await runHandoff(storage, marker, adapterScript(adapterDelayMs), {
+        timeoutMs: deadlineMs,
       })
       // Resolved while the adapter still runs: the marker lands only later.
       expect(existsSync(marker)).toBe(false)
       // Detached, never killed: the adapter runs to its own end.
-      await waitForMarker(marker)
+      await waitForMarker(marker, adapterDelayMs)
     } finally {
       await rm(storage, { recursive: true, force: true })
     }
