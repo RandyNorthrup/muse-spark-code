@@ -390,9 +390,37 @@ and restored the production file byte-exact (verified by SHA-256).
   refusal -> `test/unit/scheduleDeliveryBindingWorkflow.test.ts` failed (`RED_EXIT=1`); restored
   SHA-256 `87d2b36cf97e…`.
 
+## Batch 15 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                               | Production target(s)                                                                 | Baseline lines         | Measured after                                                                                                                                                   | Tests    |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/remoteAccountPoolWorkflow.test.ts`       | `src/core/team/remotePool.ts`                                                        | `25.7%` (`124` missed) | `98.20%` (`100%` funcs, `89.65%` branches; `RemoteAccountPool` selection, busy-owner/fallback/manual pinning, vendor-limit/threshold cooldowns, `RemoteUsage`)   | 2 passed |
+| `test/unit/runtimeScheduleDeliveryWorkflow.test.ts` | `src/runtime/schedules/delivery.ts`                                                  | `0.0%` (`113` missed)  | `71.68%` (`createRuntimeScheduleDelivery` over real `modelApiRig` + `AuthorityStore`, signed-out/duplicate/policy/paid-refusal/budget/abort & live prompt runs)  | 1 passed |
+| `test/unit/browserRuntimeStoreWorkflow.test.ts`     | `src/host/browser/runtime/runtimeStore.ts`, `src/host/browser/runtime/zipExtract.ts` | `44.3%` (`122` missed) | `runtimeStore.ts` `76.71%` (`87.5%` funcs), `zipExtract.ts` `85.32%` (real stored ZIP download/verify/extract/inspect/remove, digest/size/consent/platform fail) | 1 passed |
+| `test/unit/sshRunnerGuardsWorkflow.test.ts`         | `src/host/runners/sshRunner.ts`                                                      | `25.0%` (`198` missed) | `38.72%` (`72%` funcs; `SshRunner` untrusted/invalid-config/host-key/size/Windows command-length guards, `probeRemote`, `probeReachable`, cancellation, `end`)   | 2 passed |
+| `test/unit/browserCheckProxyWorkflow.test.ts`       | `src/core/browser/checkProxy.ts`, `src/core/browser/canaries.ts`                     | `36.9%` (`127` missed) | `checkProxy.ts` `77.61%`, `canaries.ts` `39.87%` (real loopback HTTP proxy, challenge/private-host/oversize-body/method/cookie/auth-header/canary enforcement)   | 1 passed |
+
+### Batch 15 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D71 (`src/core/team/remotePool.ts`):** disabled `busyOwner` guard in `RemoteAccountPool.start`
+  -> `test/unit/remoteAccountPoolWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `103e1c6a59ee…`.
+- **D72 (`src/runtime/schedules/delivery.ts`):** disabled duplicate-key `live.has(key)` guard in
+  `createRuntimeScheduleDelivery` -> `test/unit/runtimeScheduleDeliveryWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `05d6fae2a7c4…`.
+- **D73 (`src/host/browser/runtime/runtimeStore.ts`):** disabled declared `content-length` mismatch
+  guard -> `test/unit/browserRuntimeStoreWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `a12c837f3c98…`.
+- **D74 (`src/host/runners/sshRunner.ts`):** disabled `isTrusted()` check in `SshRunner` ->
+  `test/unit/sshRunnerGuardsWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `17680e4c53b2…`.
+- **D75 (`src/core/browser/checkProxy.ts`):** disabled challenge-host block in `checkProxy` ->
+  `test/unit/browserCheckProxyWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `c809c2ab05d5…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 70 suites.
+- `eslint --max-warnings=0`: `0` errors across all 75 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 70 suites: `180/180` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`).
+- All 75 suites: `187/187` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`).
