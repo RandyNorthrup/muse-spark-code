@@ -953,6 +953,17 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
     ],
   },
   {
+    file: 'phoneCompanion.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/shared/constants.ts',
+        symbol: 'PHONE_COMPANION_BUNDLE_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
     file: 'planMarkdown.js',
     side: 'both',
     requestedBy: [
@@ -2072,6 +2083,28 @@ export const LAZY_BUNDLES: readonly LazyBundleRow[] = [
       {
         importer: 'src/shared/constants.ts',
         symbol: 'MODELS_WEBVIEW_SCRIPT_FILE',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'webview/phoneChat.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/host/vscode/phone/phoneCompanionPanel.ts',
+        symbol: 'startSession',
+        side: ['vscode'],
+      },
+    ],
+  },
+  {
+    file: 'webview/phoneQr.js',
+    side: 'vscode',
+    requestedBy: [
+      {
+        importer: 'src/host/vscode/phone/phoneCompanionPanel.ts',
+        symbol: 'render',
         side: ['vscode'],
       },
     ],

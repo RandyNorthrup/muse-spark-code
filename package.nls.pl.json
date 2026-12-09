@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "Otwórz na nowej karcie",
   "command.openTasks.title": "Otwórz zadania na karcie",
   "command.openDevices.title": "Otwórz urządzenia na karcie",
+  "command.openPhoneCompanion.title": "Otwórz towarzysza telefonu (Tailscale)",
   "command.enableHardware.title": "Włącz sprzęt dla tego obszaru roboczego",
   "command.disableHardware.title": "Wyłącz sprzęt dla tego obszaru roboczego",
   "command.addMachine.title": "Dodaj maszynę",

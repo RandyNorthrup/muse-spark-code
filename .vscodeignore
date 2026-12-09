@@ -106,6 +106,7 @@
 !dist/makerEngine.js
 !dist/whatsNew.js
 !dist/whatsNew.json
+!dist/phoneCompanion.js
 !dist/uiText.js
 !dist/uiTextRuntime.js
 !dist/uiTextHooks.js

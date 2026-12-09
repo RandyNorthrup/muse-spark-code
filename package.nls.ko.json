@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "새 탭에서 열기",
   "command.openTasks.title": "탭에서 작업 열기",
   "command.openDevices.title": "탭에서 기기 열기",
+  "command.openPhoneCompanion.title": "전화 동반 앱 열기 (Tailscale)",
   "command.enableHardware.title": "이 작업 영역에 대한 하드웨어 사용",
   "command.disableHardware.title": "이 작업 영역에 대한 하드웨어 사용 안 함",
   "command.addMachine.title": "기계 추가",

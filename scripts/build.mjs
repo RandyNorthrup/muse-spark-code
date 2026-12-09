@@ -420,6 +420,10 @@ const VAULT_MIGRATION_ENTRY = 'src/host/vault/vaultMigrationEntry.ts'
 const VAULT_MIGRATION_OUTFILE = 'dist/vaultMigration.js'
 const WHATS_NEW_ENTRY = 'src/host/whatsNew/whatsNewEntry.ts'
 const WHATS_NEW_OUTFILE = 'dist/whatsNew.js'
+// M132 (D267): VS Code Tailscale phone companion panel and loopback bridge,
+// loaded on first `museSpark.openPhoneCompanion` command.
+const PHONE_COMPANION_ENTRY = 'src/host/phone/phoneCompanionEntry.ts'
+const PHONE_COMPANION_OUTFILE = 'dist/phoneCompanion.js'
 const JUDGE_ENTRY = 'src/host/judge/judgeEntry.ts'
 const JUDGE_OUTFILE = 'dist/judge.js'
 const IMAGE_RESIZE_WORKER_ENTRY = 'src/core/imageResizeWorker.ts'
@@ -1474,6 +1478,27 @@ const whatsNewOptions = {
   target: hostNodeTarget,
 }
 
+/** @type {import('esbuild').Plugin} */
+const sharedCompanionServer = {
+  name: 'shared-companion-server',
+  setup(build) {
+    build.onResolve({ filter: /\/companion\/server(?:\.[jt]s)?$/ }, (args) =>
+      path.resolve(args.resolveDir, args.path.replace(/\.[jt]s$/, '') + '.ts') ===
+      path.resolve('src/runtime/companion/server.ts')
+        ? { path: './usageCompanion.js', external: true }
+        : undefined,
+    )
+  },
+}
+
+/** @type {import('esbuild').BuildOptions} */
+const phoneCompanionOptions = {
+  ...whatsNewOptions,
+  plugins: [...whatsNewOptions.plugins, sharedCompanionServer],
+  entryPoints: [PHONE_COMPANION_ENTRY],
+  outfile: PHONE_COMPANION_OUTFILE,
+}
+
 const usageServiceOptions = {
   ...modelApiOptions,
   entryPoints: [USAGE_SERVICE_ENTRY],
@@ -2482,6 +2507,7 @@ const webviewOptions = {
     judgeSetup: 'src/webview/judgeSetup/main.tsx',
     referencePage: 'src/webview/components/ReferencePage.tsx',
     [WHATS_NEW_PAGE_NAME]: WHATS_NEW_PAGE_ENTRY,
+    phoneQr: 'src/webview/phoneQr/main.ts',
     reportingPage: 'src/webview/reporting/main.tsx',
     reportingDestinations: 'src/webview/reporting/destinations/DestinationPicker.tsx',
     developerOptions: 'src/webview/developer/DeveloperOptionsEntry.tsx',
@@ -2500,6 +2526,14 @@ const makerPreviewOptions = {
   ...webviewOptions,
   splitting: false,
   entryPoints: { makerPreview: 'src/webview/maker/previewMain.ts' },
+}
+
+// M132 (D267): standalone self-contained mobile chat client served over
+// startCompanionServer's authenticated launch bootstrap (zero chunk imports).
+const phoneChatOptions = {
+  ...webviewOptions,
+  splitting: false,
+  entryPoints: { phoneChat: 'src/webview/phoneChat/main.ts' },
 }
 
 // Native hosts and the companion load this independent graph (M104 lane D).
@@ -2610,6 +2644,7 @@ function writeWebviewMetafiles(metafile, buildRecord) {
     webview: 'dist/webview/main.js',
     modelsWebview: 'dist/webview/models.js',
     whatsNewPage: 'dist/webview/whatsNew.js',
+    phoneQrPage: 'dist/webview/phoneQr.js',
     usageWebview: 'dist/webview/usage.js',
     judgeSetupWebview: 'dist/webview/judgeSetup.js',
     referencePage: 'dist/webview/referencePage.js',
@@ -2874,6 +2909,7 @@ if (isWatch) {
     esbuild.context(recorderOptions),
     esbuild.context(credentialLeaseOptions),
     esbuild.context(whatsNewOptions),
+    esbuild.context(phoneCompanionOptions),
     esbuild.context(judgeOptions),
     esbuild.context(runtimeMakerOptions),
     esbuild.context(runtimeMakerPanelOptions),
@@ -2965,6 +3001,7 @@ if (isWatch) {
     runtimeMaker: recorded('runtimeMaker', runtimeMakerOptions),
     runtimeMakerPanel: recorded('runtimeMakerPanel', runtimeMakerPanelOptions),
     makerPreview: recorded('makerPreview', makerPreviewOptions),
+    phoneChat: recorded('phoneChat', phoneChatOptions),
     questionNotes: recorded('questionNotes', {
       ...modelApiOptions,
       entryPoints: ['src/core/questions/deferralEntry.ts'],
@@ -3120,6 +3157,7 @@ if (isWatch) {
     estimator: recorded('estimator', estimatorOptions),
     recorder: recorded('recorder', recorderOptions),
     whatsNew: recorded('whatsNew', whatsNewOptions),
+    phoneCompanion: recorded('phoneCompanion', phoneCompanionOptions),
     judge: recorded('judge', judgeOptions),
     judgeP2: recorded('judgeP2', judgeP2Options),
     judgeSources: recorded('judgeSources', judgeSourcesOptions),
@@ -3510,6 +3548,7 @@ if (isWatch) {
   reportSize(RECORDER_OUTFILE)
   reportSize(CREDENTIAL_LEASE_OUTFILE)
   reportSize(WHATS_NEW_OUTFILE)
+  reportSize(PHONE_COMPANION_OUTFILE)
   reportSize(WHATS_NEW_CONTENT_OUTFILE)
   reportSize(JUDGE_OUTFILE)
   reportSize(JUDGE_P2_OUTFILE)
@@ -3523,6 +3562,7 @@ if (isWatch) {
   for (const region of UI_TEXT_REGIONS) reportSize(region.output)
   reportSize(VALIDATION_OUTFILE)
   reportSize(WHATS_NEW_OUTFILE)
+  reportSize(PHONE_COMPANION_OUTFILE)
   reportSize(WHATS_NEW_CONTENT_OUTFILE)
   reportSize(BROWSER_CHECK_OUTFILE)
   reportSize(BROWSER_RUNTIME_OUTFILE)
@@ -3542,6 +3582,10 @@ if (isWatch) {
   reportSize(PROVIDER_CATALOG_OUTFILE)
   reportSize(path.join(WEBVIEW_OUTDIR, `${WHATS_NEW_PAGE_NAME}.js`))
   reportSize(path.join(WEBVIEW_OUTDIR, `${WHATS_NEW_PAGE_NAME}.css`))
+  reportSize(path.join(WEBVIEW_OUTDIR, 'phoneQr.js'))
+  reportSize(path.join(WEBVIEW_OUTDIR, 'phoneQr.css'))
+  reportSize(path.join(WEBVIEW_OUTDIR, 'phoneChat.js'))
+  reportSize(path.join(WEBVIEW_OUTDIR, 'phoneChat.css'))
   reportSize(ACP_OUTFILE)
   reportSize('dist/runtimeMaker.js')
   reportSize('dist/runtimeMakerPanel.js')

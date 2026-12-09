@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "Megnyitás új lapon",
   "command.openTasks.title": "Feladatok megnyitása lapon",
   "command.openDevices.title": "Eszközök megnyitása lapon",
+  "command.openPhoneCompanion.title": "Telefonos társ megnyitása (Tailscale)",
   "command.enableHardware.title": "Hardver engedélyezése ehhez a munkaterülethez",
   "command.disableHardware.title": "Hardver letiltása ennél a munkaterületnél",
   "command.addMachine.title": "Gép hozzáadása",

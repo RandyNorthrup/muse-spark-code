@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "Abrir em Nova Guia",
   "command.openTasks.title": "Abrir tarefas em uma aba",
   "command.openDevices.title": "Abrir dispositivos em uma aba",
+  "command.openPhoneCompanion.title": "Abrir companheiro no celular (Tailscale)",
   "command.enableHardware.title": "Habilitar hardware para este workspace",
   "command.disableHardware.title": "Desabilitar hardware para este workspace",
   "command.addMachine.title": "Adicionar máquina",

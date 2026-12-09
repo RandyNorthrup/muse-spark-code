@@ -109,6 +109,11 @@
         "category": "%command.category%"
       },
       {
+        "command": "museSpark.openPhoneCompanion",
+        "title": "%command.openPhoneCompanion.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "museSpark.enableHardware",
         "title": "%command.enableHardware.title%",
         "category": "%command.category%"

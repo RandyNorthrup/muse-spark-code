@@ -644,7 +644,11 @@ The bundles a build plugin points other bundles at (`deferredCohort` in
 deferredBundles.mjs). Each must have members compared with it, or the gate
 fails: these are the ones 0.18.0's missing exports were in.
 */
-export const CROSS_BUNDLE_TARGETS = Object.freeze(['modelApi.js', 'modelApiBoundaries.js'])
+export const CROSS_BUNDLE_TARGETS = Object.freeze([
+  'modelApi.js',
+  'modelApiBoundaries.js',
+  'usageCompanion.js',
+])
 
 /**
 The loads by a computed name the gate accepts: the reader, a part of the

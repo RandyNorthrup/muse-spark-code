@@ -241,6 +241,9 @@
     // What's New (M99), required on the first page or notice, and its page script.
     "src/host/whatsNew/whatsNewEntry.ts",
     "src/webview/whatsNew/main.ts",
+    "src/host/phone/phoneCompanionEntry.ts",
+    "src/webview/phoneQr/main.ts",
+    "src/webview/phoneChat/main.ts",
     // M98's Judge, required only at the first eligible approval.
     "src/host/judge/judgeEntry.ts",
     // M125's Set Up Local Judge wizard driver (D107 lane W), required by
