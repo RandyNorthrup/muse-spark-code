@@ -7781,7 +7781,9 @@
             : harnessBundle === 'judgeSetup'
               ? '.js-panel'
               : '.composer textarea, .todo-surface, .schedule-v2-surface'
-        whenFound(surface, () => steps[scenario]())
+        // Devices scenes wait directly for host-reply elements (see whenReplied above),
+        // so probing `.devices-view` at once after `webviewReady` avoids a dead 300 ms delay.
+        whenFound(surface, () => steps[scenario](), scenario.startsWith('devices-') ? 0 : SETTLE_MS)
       }
       let hasPageLoaded = false
       window.addEventListener('webviewReady', playScenario)

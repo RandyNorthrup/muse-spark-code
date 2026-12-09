@@ -23,7 +23,14 @@ const SCENES = [
 // This suite owns a complete copy of the once-per-run shared production
 // build (test/unit/globalSetup.mjs): the served pages, the production main
 // entry and the harness fixtures all come from that built copy.
-const rig = { browser: undefined, server: undefined, origin: '', qrScript: '', folder: '' }
+const rig = {
+  browser: undefined,
+  context: undefined,
+  server: undefined,
+  origin: '',
+  qrScript: '',
+  folder: '',
+}
 const harnessSources = { fixtures: '' }
 const fixtures = () => harnessSources.fixtures
 
@@ -49,12 +56,16 @@ beforeAll(async () => {
   rig.server = serving.server
   rig.origin = `http://127.0.0.1:${serving.port}`
   rig.browser = await chromium.launch({ executablePath: findChrome(), headless: true })
-  // A fresh Chrome's first pages of this harness pay the disk and the browser's
-  // first work once: run 41516831678's Windows shard 5 took 5.4 and 5.0 s for the
-  // first two scenes, and 1.1 s for each one after, so the first spent all of its
-  // readiness wait. Those two pages open here; every case keeps READY_TIMEOUT_MS.
+  // Share one BrowserContext across the readiness scenes and their warmup:
+  // `browser.newPage()` creates and tears down an incognito BrowserContext on
+  // every call, discarding Chrome's warmed HTTP/V8 cache so each scene paid
+  // 1.4-1.8 s on macOS CI (run 48218045872 timed out at 2000 ms on the 7th
+  // scene). Each readiness test still opens a fresh page (fresh DOM and
+  // sessionStorage) under the unchanged READY_TIMEOUT_MS = 2000 ms budget;
+  // RVM100W keeps isolated browser.newPage() contexts for route/reload tests.
+  rig.context = await rig.browser.newContext({ viewport: { width: 320, height: 760 } })
   for (const scenario of SCENES.slice(0, COLD_PAGES)) {
-    const page = await rig.browser.newPage({ viewport: { width: 320, height: 760 } })
+    const page = await rig.context.newPage()
     try {
       await page.goto(`${rig.origin}/test/harness/index.html?scenario=${scenario}&theme=dark`)
       await page.locator('[data-devices-ready]').waitFor()
@@ -85,6 +96,7 @@ beforeAll(async () => {
   rig.qrScript = qr.outputFiles[0].text
 }, HARNESS_PREPARE_TIMEOUT_MS)
 afterAll(async () => {
+  await rig.context?.close()
   await rig.browser?.close()
   if (rig.server !== undefined) await new Promise((resolve) => rig.server.close(resolve))
   await removeFolder(rig.folder)
@@ -92,7 +104,7 @@ afterAll(async () => {
 
 describe('RVM100P2U real Chrome harness readiness', () => {
   it.each(SCENES)('%s becomes ready at 320 px', async (scenario) => {
-    const page = await rig.browser.newPage({ viewport: { width: 320, height: 760 } })
+    const page = await rig.context.newPage()
     try {
       await page.goto(`${rig.origin}/test/harness/index.html?scenario=${scenario}&theme=dark`)
       await page.locator('[data-devices-ready]').waitFor({ timeout: READY_TIMEOUT_MS })
@@ -109,7 +121,7 @@ describe('RVM100P2U real Chrome harness readiness', () => {
   })
 
   it('fits a 177-module QR in a real 320 px panel and preserves its square quiet zone', async () => {
-    const page = await rig.browser.newPage({ viewport: { width: 320, height: 760 } })
+    const page = await rig.context.newPage()
     try {
       await page.goto(`${rig.origin}/test/harness/index.html?scenario=devices-qr&theme=hc-dark`)
       await page.locator('[data-devices-ready]').waitFor({ timeout: READY_TIMEOUT_MS })
