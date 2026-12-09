@@ -7760,6 +7760,8 @@
       // on a loaded machine (M40: `agents` and `dictation` found no composer).
       let hasPlayedScenario = false
       const playScenario = () => {
+        const runStep =
+          scenario !== null && Object.hasOwn(steps, scenario) ? steps[scenario] : undefined
         if (
           !hasPageLoaded ||
           !(
@@ -7767,8 +7769,7 @@
             (scenario?.startsWith('schedules-v2') && hasScheduleHarnessMounted)
           ) ||
           hasPlayedScenario ||
-          scenario === null ||
-          !(scenario in steps)
+          typeof runStep !== 'function'
         )
           return
         hasPlayedScenario = true
@@ -7783,7 +7784,7 @@
               : '.composer textarea, .todo-surface, .schedule-v2-surface'
         // Devices scenes wait directly for host-reply elements (see whenReplied above),
         // so probing `.devices-view` at once after `webviewReady` avoids a dead 300 ms delay.
-        whenFound(surface, () => steps[scenario](), scenario.startsWith('devices-') ? 0 : SETTLE_MS)
+        whenFound(surface, () => runStep(), scenario.startsWith('devices-') ? 0 : SETTLE_MS)
       }
       let hasPageLoaded = false
       window.addEventListener('webviewReady', playScenario)
@@ -7799,7 +7800,7 @@
         'DOMContentLoaded',
         () => {
           hasPageLoaded = true
-          if (scenario !== null && scenario in steps) {
+          if (scenario !== null && Object.hasOwn(steps, scenario)) {
             playScenario()
           }
         },
