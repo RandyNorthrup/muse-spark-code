@@ -60,7 +60,32 @@ Candidate schedule budgets and consent, and rental cost evidence, use exact deci
 reports write money version 2; historical numeric reports retain their original
 hash verification and migrate when read.
 
-## What's new in 0.19.1
+## What's new in 0.19.3
+
+- **Meta `muse-ember-1.1` and full native Meta model listing.** Added
+  `muse-ember-1.1` (Standard mode, 1M context, 524,288 max output,
+  `minimal`–`max` reasoning effort, flat `$0.07` / `$0.002` cached / `$0.35`
+  per 1M published rates) and updated **Models & Agents** to list
+  `muse-wonder-1.0`, `muse-ember-1.0`, and `muse-ember-1.1` alongside
+  `muse-spark-1.1`–`1.3` with each tier's own price card.
+- **Pinned VS Code chat viewport (fixed double scrollbar).** Locked the chat
+  webview shell so only the inner transcript and bounded popovers scroll —
+  keeping the header pinned at the top and the composer flush at the bottom
+  with no outer scrollbar or blank gap below.
+- **Provider catalog and agent SDK refresh (`2026-12-08`).** Updated the
+  vendored `models.dev` snapshot across all 15 providers (`+13` OpenRouter
+  including `meta/muse-ember-1.1:free`, `-11` retired, `+2` Hugging Face,
+  refreshed rates) and bumped `@agentclientprotocol/sdk` to `2.13.2` and
+  `@agentclientprotocol/claude-agent-acp` pin to `0.115.1`.
+- **Archived standalone OS/image milestones (`M110`, `M111`) and Chrome
+  split-patch pin check.** Moved Muse Node and Muse Desktop to
+  `docs/plan-archive/milestones.md` (existing files preserved; `M100` paired
+  devices and `M103` maker tools stay active) and handled Chrome Desktop
+  split-patch Stable releases in the release browser-pin check.
+
+The full list is in the [CHANGELOG](CHANGELOG.md#0193---2026-12-08).
+
+### Earlier in 0.19.1
 
 - **An MCP server cannot quietly change its tools.** The first listing pins
   each tool's description and schema; later changes or added tools stay held
@@ -90,8 +115,6 @@ hash verification and migrate when read.
   waits, and visible progress with Stop; `read_file` and `edit_file` support
   `byteOffset`/`byteLength` windows; and `search`, `list_files`, diagnostics,
   and web fetches page by offset.
-
-The full list is in the [CHANGELOG](CHANGELOG.md#0191---2026-12-08).
 
 ### Earlier in 0.19.0
 
