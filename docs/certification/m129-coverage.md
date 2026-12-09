@@ -118,9 +118,35 @@ and restored the production file byte-exact (verified by SHA-256).
   `DevicePairing.grant` -> `test/unit/devicePairingWorkflow.test.ts` failed (`RED_EXIT=1`);
   restored SHA-256 `571036215e2e…`.
 
+## Batch 5 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                       | Production target(s)                          | Baseline lines         | Measured after                                                                                | Tests    |
+| ------------------------------------------- | --------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/toolRowUi.test.tsx`              | `src/webview/components/ToolRow.tsx`          | `0.0%` (`180` missed)  | `63.33%` (shell/bg/stop, JSON `patchDocument`, diffs, file range, paid/outcome rendering)     | 3 passed |
+| `test/unit/scheduleSurfaceUi.test.tsx`      | `src/webview/schedules/ScheduleSurface.tsx`   | `0.0%` (`172` missed)  | `72.09%` (over real disk-backed `ScheduleEngine`, `ScheduleEditor`, `ScheduleCard`, timeline) | 2 passed |
+| `test/unit/gooeyMenuContentUi.test.tsx`     | `src/webview/components/GooeyMenuContent.tsx` | `0.0%` (`163` missed)  | `94.47%` (`97.43%` funcs, keyboard nav, nested bursts, hidden-anchor dismiss, focus restore)  | 2 passed |
+| `test/unit/hookHandlersWorkflow.test.ts`    | `src/core/backends/modelapi/hookHandlers.ts`  | `0.0%` (`151` missed)  | `80.79%` (`100.00%` funcs, HTTP/MCP/paid-model security guards + real `parseHookAnswer`)      | 3 passed |
+| `test/unit/resourceJournalWorkflow.test.ts` | `src/core/usage/resourceJournal.ts`           | `46.1%` (`194` missed) | `83.33%` (`86.44%` funcs, over real `NodeUsageFs`, live minutes, rollups, torn tails, delete) | 1 passed |
+
+### Batch 5 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D21 (`src/webview/components/ToolRow.tsx`):** disabled `onMoveToBackground(entry.id)` click
+  handler -> `test/unit/toolRowUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256 `eac609c18be1…`.
+- **D22 (`src/webview/schedules/ScheduleSurface.tsx`):** cleared `setError(UI_TEXT.scheduleV2.editor.loadFailed)`
+  -> `test/unit/scheduleSurfaceUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256 `8062a183d551…`.
+- **D23 (`src/webview/components/GooeyMenuContent.tsx`):** removed `item.disabled === true` guard
+  in `select` -> `test/unit/gooeyMenuContentUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `a91fc1356651…`.
+- **D24 (`src/core/backends/modelapi/hookHandlers.ts`):** disabled `config.source !== 'user'` check
+  in `runHttpHandler` -> `test/unit/hookHandlersWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `49e7e9b32763…`.
+- **D25 (`src/core/usage/resourceJournal.ts`):** disabled `!Number.isFinite(reset)` fail-closed
+  guard in `ResourceJournal.read` -> `test/unit/resourceJournalWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `c0b4c561bddc…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 20 suites.
+- `eslint --max-warnings=0`: `0` errors across all 25 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 20 suites: `87/87` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`).
+- All 25 suites: `98/98` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`).
