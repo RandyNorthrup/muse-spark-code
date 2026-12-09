@@ -35,9 +35,37 @@ and restored the production file byte-exact (verified by SHA-256).
   `answerCommitRefusal` -> `test/unit/runtimeGitAdapterWorkflow.test.ts` failed (`RED_EXIT=1`);
   restored SHA-256 `22d6fc80b6c0…`.
 
+## Batch 2 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                      | Production target(s)                                                              | Baseline lines         | Measured after                                                   | Tests    |
+| ------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------- | -------- |
+| `test/unit/paidFeaturesWorkflow.test.ts`   | `src/core/paid/paidFeatures.ts`                                                   | `2.1%` (`237` missed)  | `100.00%` (`100%` funcs)                                         | 4 passed |
+| `test/unit/composerInteractions.test.tsx`  | `src/webview/components/Composer.tsx`                                             | `2.1%` (`413` missed)  | `83.88%`                                                         | 5 passed |
+| `test/unit/museVoiceWorkflow.test.ts`      | `src/core/voice/museVoice.ts`                                                     | `13.1%` (`338` missed) | `86.63%`                                                         | 4 passed |
+| `test/unit/schedulesEntryWorkflow.test.ts` | `src/core/backends/modelapi/schedulesEntry.ts`                                    | `6.3%` (`253` missed)  | `65.18%` (over real `createFileScheduleStore` & `fileContextIo`) | 3 passed |
+| `test/unit/bottomPanelUi.test.tsx`         | `src/webview/desktop/panel/BottomPanel.tsx`, `OutputView.tsx`, `ProblemsView.tsx` | `0.0%` (`320` missed)  | `76.56%` (`68.75%` Output, `50.00%` Problems)                    | 4 passed |
+
+### Batch 2 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D6 (`src/core/paid/paidFeatures.ts`):** removed `isTeamAvailable()` check for `teamWorkers` in
+  `PaidFeatureGate.isOn` -> `test/unit/paidFeaturesWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `714f1cdbab41…`.
+- **D7 (`src/webview/components/Composer.tsx`):** disabled `isPrivateFileName(name)` refusal in
+  `attachFiles` -> `test/unit/composerInteractions.test.tsx` failed (`RED_EXIT=1`); restored
+  SHA-256 `a9e3b1be0ba6…`.
+- **D8 (`src/core/voice/museVoice.ts`):** disabled `MUSE_VOICE_IDLE_ERROR` mapping in
+  `MuseVoiceStream.onText` -> `test/unit/museVoiceWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `93e4f545425a…`.
+- **D9 (`src/core/backends/modelapi/schedulesEntry.ts`):** disabled `isSideChat` guard in
+  `ModelApiSchedules.createSchedule` -> `test/unit/schedulesEntryWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `88c916070b3e…`.
+- **D10 (`src/webview/desktop/panel/BottomPanel.tsx`):** removed `onCancel()` on Escape in
+  `ExitConfirmDialog` -> `test/unit/bottomPanelUi.test.tsx` failed (`RED_EXIT=1`); restored
+  SHA-256 `1cf038a7f976…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 5 suites.
+- `eslint --max-warnings=0`: `0` errors across all 10 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 5 suites: `26/26` passed.
+- All 10 suites: `46/46` passed.
