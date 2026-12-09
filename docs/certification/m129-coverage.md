@@ -172,9 +172,36 @@ and restored the production file byte-exact (verified by SHA-256).
   guard -> `test/unit/mediaConvertWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
   `c4441bd8fe41…`.
 
+## Batch 7 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                           | Production target(s)                                                  | Baseline lines         | Measured after                                                                                          | Tests    |
+| ----------------------------------------------- | --------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/fileScheduleStoreWorkflow.test.ts`   | `src/host/backend/fileScheduleStore.ts`                               | `15.7%` (`150` missed) | `89.88%` (`92.85%` funcs, real disk `wx` claims, retention cleanup, crash fallback, migration seals)    | 2 passed |
+| `test/unit/acpQuestionDeferralWorkflow.test.ts` | `src/acp/questionDeferral.ts`, `src/runtime/questions/acpRegistry.ts` | `0.0%` (`181` missed)  | `67.95%` (`80.76%` funcs; `acpRegistry.ts` `87.91%`, real disk `QuestionStore` + `ModelApiHost`)        | 1 passed |
+| `test/unit/configuredProvidersWorkflow.test.ts` | `src/core/providers/configured.ts`                                    | `51.1%` (`310` missed) | `21.29%` standalone across pure helpers, PKCE/paid-test fail-closed guards, and real disk config files  | 2 passed |
+| `test/unit/judgeEntryWorkflow.test.ts`          | `src/host/judge/judgeEntry.ts`                                        | `1.5%` (`256` missed)  | `36.15%` (real `PaidFeatureGate`/`PaidUseConsent`/`PaidUsage`, workspace scope gaps, panel snapshots)   | 1 passed |
+| `test/unit/appPanelWorkflow.test.tsx`           | `src/webview/App.tsx`                                                 | `31.1%` (`918` missed) | `39.90%` standalone (`modelLabelFor`, `!shell`, `/hook run`, `/review`, `/playback`, `/goal`, approval) | 2 passed |
+
+### Batch 7 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D31 (`src/host/backend/fileScheduleStore.ts`):** disabled `current.fingerprint !== entry.fingerprint`
+  check in `removeVerified` -> `test/unit/fileScheduleStoreWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `5409db357c52…`.
+- **D32 (`src/acp/questionDeferral.ts`):** disabled `open.length === 0` empty-list return in
+  `AcpQuestionDeferral.list` -> `test/unit/acpQuestionDeferralWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `cbb537d489f8…`.
+- **D33 (`src/core/providers/configured.ts`):** disabled `reroute.active` branch in
+  `rerouteScanLabel` -> `test/unit/configuredProvidersWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `7348395de1ca…`.
+- **D34 (`src/host/judge/judgeEntry.ts`):** disabled `JUDGE_SCOPE_LOG` warning in `scopeGap` ->
+  `test/unit/judgeEntryWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `9e410246cfe2…`.
+- **D35 (`src/webview/App.tsx`):** disabled `state.auth.status === 'checking'` branch in
+  `modelLabelFor` -> `test/unit/appPanelWorkflow.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `0121cdb6f802…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 30 suites.
+- `eslint --max-warnings=0`: `0` errors across all 35 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 30 suites: `106/106` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`).
+- All 35 suites: `114/114` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`).
