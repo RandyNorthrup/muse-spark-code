@@ -363,9 +363,36 @@ and restored the production file byte-exact (verified by SHA-256).
 - **D65 (`src/core/team/teamMeter.ts`):** disabled local cap preflight check in `checkAndReserve`
   -> `test/unit/teamMeterWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `be03bdfe97ae…`.
 
+## Batch 14 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                               | Production target(s)                    | Baseline lines         | Measured after                                                                                                                                           | Tests    |
+| --------------------------------------------------- | --------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/teamLedgerWorkflow.test.ts`              | `src/host/team/teamLedger.ts`           | `36.2%` (`127` missed) | `91.45%` (`93.33%` funcs; real disk `TeamLedger`, active-task retention, truncation/corruption quarantine, `ledgerEntryId` stability)                    | 2 passed |
+| `test/unit/scheduleControlWorkflow.test.ts`         | `src/runtime/schedules/control.ts`      | `15.8%` (`101` missed) | `93.33%` (`89.47%` funcs; real `createNodeScheduleFs`/`ScheduleStore`/`AuthorityStore`/`Scheduler`/`ScheduleBackgroundCoordinator`, CRUD/paid/timeline)  | 1 passed |
+| `test/unit/schedulePaidBindingWorkflow.test.ts`     | `src/host/schedules/paidBinding.ts`     | `0.8%` (`118` missed)  | `91.59%` (`100%` funcs; real `ScheduleStore`/`AuthorityStore`, all 8 consent cadences, once-claim CAS, quote shift refusal, live authority/pause fences) | 2 passed |
+| `test/unit/systemOneJudgeGuardsWorkflow.test.ts`    | `src/core/judge/systemone/source.ts`    | `2.0%` (`150` missed)  | `83.00%` (`88.46%` funcs; real `createSystemOneJudgeSource`, confidential/unpaid/over-budget/HTTP/empty/timeout refusals and valid judge scoring)        | 2 passed |
+| `test/unit/scheduleDeliveryBindingWorkflow.test.ts` | `src/host/schedules/deliveryBinding.ts` | `0.0%` (`128` missed)  | `50.00%` (`boundTarget.ts` `24.29%`; real `ModelApiHost`/`ScheduleStore`/`AuthorityStore`, event fencing, live target binding, duplicate/inactive/abort) | 1 passed |
+
+### Batch 14 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D66 (`src/host/team/teamLedger.ts`):** disabled active-task protection in `TeamLedger.prune`
+  -> `test/unit/teamLedgerWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `30f3b3029f02…`.
+- **D67 (`src/runtime/schedules/control.ts`):** disabled `if (job.paused) continue` skip in
+  `timeline` -> `test/unit/scheduleControlWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `d8a7d267b437…`.
+- **D68 (`src/host/schedules/paidBinding.ts`):** disabled paused-schedule refusal in
+  `createScheduleBilling` -> `test/unit/schedulePaidBindingWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `70ec7ec88f4a…`.
+- **D69 (`src/core/judge/systemone/source.ts`):** disabled `confidential-refused` guard ->
+  `test/unit/systemOneJudgeGuardsWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `a6d5f940cdbf…`.
+- **D70 (`src/host/schedules/deliveryBinding.ts`):** disabled duplicate `pending.has(context.runId)`
+  refusal -> `test/unit/scheduleDeliveryBindingWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `87d2b36cf97e…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 65 suites.
+- `eslint --max-warnings=0`: `0` errors across all 70 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 65 suites: `172/172` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`).
+- All 70 suites: `180/180` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`).
