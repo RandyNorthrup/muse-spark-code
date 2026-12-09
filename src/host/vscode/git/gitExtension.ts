@@ -168,9 +168,7 @@ export async function openOwnedRepository<R extends Pick<GitRepository, 'rootUri
   return { repository, cwd: selected.cwd, check: checkOwned }
 }
 
-/** A workspace may name its repository through a link; an ancestor repository is still refused.
-@unwired M123 repository root check
-*/
+/** A workspace may name its repository through a link; an ancestor repository is still refused. */
 export async function isRepositoryRoot(
   repository: GitRepository,
   root: string,
@@ -285,7 +283,14 @@ export async function loadGitApi(): Promise<GitApi> {
 /** The repository holding `root`, opened in the git extension if it has not yet. */
 export async function repositoryAt(api: GitApi, root: string): Promise<GitRepository> {
   const uri = vscode.Uri.file(root)
-  const repository: unknown = api.getRepository(uri) ?? (await api.openRepository(uri))
+  const existing: unknown = api.getRepository(uri)
+  // `getRepository` matches the deepest already-open ancestor repository, so
+  // when a parent repo is already open (VS Code 1.150+), a nested repo or
+  // worktree at `root` is still unopened until `openRepository` runs.
+  const repository: unknown =
+    isGitRepository(existing) && (await isRepositoryRoot(existing, root, process.platform))
+      ? existing
+      : await api.openRepository(uri)
   if (!isGitRepository(repository)) {
     throw new GitUnavailableError(UI_TEXT.gitNoRepository)
   }

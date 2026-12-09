@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import * as vscode from 'vscode'
-import { loadGitApi, repositoryAt } from '../../src/host/vscode/git/gitExtension'
+import { isRepositoryRoot, loadGitApi, repositoryAt } from '../../src/host/vscode/git/gitExtension'
 import { processGitRunner } from '../../src/host/git'
 import { readSettings } from '../../src/host/settings'
 import type { Logger } from '../../src/host/logger'
@@ -353,6 +353,7 @@ suite('VS Code git extension API (M71)', () => {
       await runGit(['remote', 'add', 'origin', remote], work)
       await writeFile(path.join(work, 'a.txt'), 'one\n')
       const repository = await repositoryAt(await loadGitApi(), work)
+      assert.equal(await isRepositoryRoot(repository, work, process.platform), true)
       await repository.status()
       // `git.untrackedChanges` decides which group a new file is in ("mixed" by default).
       const { state } = repository
@@ -367,6 +368,18 @@ suite('VS Code git extension API (M71)', () => {
       assert.equal(repository.state.HEAD.upstream?.remote, 'origin')
       const log = await repository.log({ range: 'origin/main..HEAD' })
       assert.deepEqual(log, [])
+      // A nested repository inside an already-open parent repository still
+      // opens at its own root instead of returning the cached parent (VS Code 1.150+).
+      const nested = path.join(work, 'nested')
+      await runGit(['init', '-q', '-b', 'main', nested], work)
+      await writeFile(path.join(nested, 'b.txt'), 'two\n')
+      const nestedRepo = await repositoryAt(await loadGitApi(), nested)
+      assert.equal(await isRepositoryRoot(nestedRepo, nested, process.platform), true)
+      await nestedRepo.status()
+      assert.equal(
+        nestedRepo.state.workingTreeChanges.length + nestedRepo.state.untrackedChanges.length,
+        1,
+      )
     } finally {
       await removeFolder(base)
     }
