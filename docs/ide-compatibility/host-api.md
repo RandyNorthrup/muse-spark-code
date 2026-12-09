@@ -544,7 +544,7 @@ Functions, variables, classes, enums and members declared in `@types/vscode`; th
 | `node:dns`               | 1     |
 | `node:dns/promises`      | 13    |
 | `node:events`            | 7     |
-| `node:fs`                | 204   |
+| `node:fs`                | 205   |
 | `node:fs/promises`       | 251   |
 | `node:http`              | 32    |
 | `node:https`             | 8     |
