@@ -253,9 +253,37 @@ and restored the production file byte-exact (verified by SHA-256).
   on mount -> `test/unit/referencePageUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
   `d8fbda0ec490…`.
 
+## Batch 10 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                            | Production target(s)                                                                                              | Baseline lines         | Measured after                                                                                                                                   | Tests    |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| `test/unit/extensionHooksRunnerWorkflow.test.ts` | `src/host/extensionHooksRunner.ts`                                                                                | `0.0%` (`99` missed)   | `91.91%` (`100.00%` funcs; real disk `.muse/spark-hooks.json` & `.muse/settings.json` + real `headlessToolIo` Node hook processes)               | 2 passed |
+| `test/unit/browserCanariesWorkflow.test.ts`      | `src/core/browser/canaries.ts`                                                                                    | `11.0%` (`88` missed)  | `96.93%` (`97.43%` funcs; real Node loopback HTTP/TCP/UDP fixture + `phasePlan` + `phaseVerdict`)                                                | 2 passed |
+| `test/unit/resourceWindowWorkflow.test.ts`       | `src/host/resources/resourceWindow.ts`, `src/host/resources/resourceStatus.ts`                                    | `0.0%` (`125` missed)  | `91.20%` (`resourceWindow.ts`), `73.33%` (`resourceStatus.ts`, real `ResourceGovernor` + `createResourceWindow`)                                 | 1 passed |
+| `test/unit/modelsAndResourcesUi.test.tsx`        | `src/webview/resources/ResourceSurface.tsx`, `SignIn.tsx`, `models/components/DataTable.tsx`, `ModelsSection.tsx` | `0.0%` (`256+` missed) | `ResourceSurface` `97.26%`, `SignIn` `94.11%`, `DataTable` `94.00%` (`100%` funcs), `ModelsSection` `90.16%`                                     | 1 passed |
+| `test/unit/chatDialogsAndCardsUi.test.tsx`       | `ElicitationCard`, `PlanUi`, `PromptLibrary`, `SessionBoardDialog`, `GoalPanel`, `ReviewPane`, `BestOfNDialog`    | `0.0%` (`390+` missed) | `ElicitationCard` `86.53%`, `PlanUi` `84.61%`, `PromptLibrary` `79.31%`, `SessionBoardDialog` `76.31%`, `GoalPanel` `75.86%`, `ReviewPane` `75%` | 2 passed |
+
+### Batch 10 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D46 (`src/host/extensionHooksRunner.ts`):** disabled `this.isTabConfigurationInvalid` guard
+  in `tabHookState` -> `test/unit/extensionHooksRunnerWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `b047dec41dc9…`.
+- **D47 (`src/core/browser/canaries.ts`):** disabled `fixture.authorizations > 0` sign-in check in
+  `phaseVerdict` -> `test/unit/browserCanariesWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `cf7c9ddfc627…`.
+- **D48 (`src/host/resources/resourceWindow.ts`):** disabled `!status.settings.enabled` governor
+  shutdown guard -> `test/unit/resourceWindowWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `9b296c65ec5f…`.
+- **D49 (`src/webview/resources/ResourceSurface.tsx`):** removed `resourcePull` request on open
+  -> `test/unit/modelsAndResourcesUi.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `6ff258d1f12e…`.
+- **D50 (`src/webview/components/BestOfNDialog.tsx`):** removed `onStart(prompt.trim(), attempts, ceiling)`
+  dispatch on submit -> `test/unit/chatDialogsAndCardsUi.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `a55fa81ecf8b…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 45 suites.
+- `eslint --max-warnings=0`: `0` errors across all 50 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 45 suites: `132/132` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`).
+- All 50 suites: `140/140` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`).
