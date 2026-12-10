@@ -10518,6 +10518,41 @@ export const EN = {
     localeNote: 'Language and region apply when you sign in again.',
     localeConfirm: 'Change the language and region?',
   },
+  referencePhoneCompanion:
+    'Opens a private Tailscale HTTPS chat companion for your phone with a one-time QR code and launch link. Uses local Tailscale Serve without public Funnel; paid-use prompts stay in VS Code.',
+  phoneCompanion: {
+    title: 'Phone Companion (Tailscale)',
+    badge: 'Private Tailscale tailnet · No public Funnel',
+    starting: 'Starting Tailscale Serve…',
+    waiting: 'Waiting for your phone',
+    connected: 'Phone connected',
+    stopped: 'Phone companion stopped',
+    scanPrompt:
+      'Scan this QR code on your phone over the same Tailscale tailnet, or open the one-time link below.',
+    securityNote:
+      'One-time link expires in 2 minutes; idle sessions close after 30 minutes. Paid-use approvals stay in VS Code.',
+    copyLink: 'Copy Link',
+    linkCopied: 'Copied',
+    newLink: 'New QR Code',
+    stopSession: 'Stop Session',
+    restart: 'Start Again',
+    qrAlt: 'One-time Tailscale launch link QR code',
+    placeholder: 'Message Muse Spark…',
+    send: 'Send',
+    stop: 'Stop',
+    newChat: 'New',
+    emptyChat: 'Send a message from your phone to control this VS Code conversation.',
+    disconnected: 'Disconnected from VS Code. Scan a new QR code to reconnect.',
+    approvalTitle: 'Approval required',
+    questionTitle: 'Question',
+    submit: 'Submit',
+    cancel: 'Cancel',
+    toolRunning: 'Running',
+    toolDone: 'Done',
+    toolFailed: 'Failed',
+    answerPlaceholder: 'Type an answer…',
+    unavailable: 'Could not start Phone Companion',
+  },
 }
 
 /** The shape every table has: English's keys, with any language's plural forms. */

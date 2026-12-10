@@ -316,6 +316,7 @@ export const COMMAND_REFERENCE: Readonly<Record<CommandKey, CommandReference>> =
   focusInput: { description: { ui: 'referenceFocus' }, canRun: false },
   openTasks: { description: { ui: 'referenceTasks' }, canRun: false },
   openDevices: { description: { ui: 'referenceDevices' }, canRun: true },
+  openPhoneCompanion: { description: { ui: 'referencePhoneCompanion' }, canRun: true },
   enableHardware: { description: { command: COMMAND_IDS.enableHardware }, canRun: false },
   disableHardware: {
     description: { command: COMMAND_IDS.disableHardware },
@@ -1308,6 +1309,17 @@ export function featureCatalog(): readonly Feature[] {
       ['openDevices'],
       [],
       'paired-devices-integration-in-development',
+    ),
+    feature(
+      'phone-companion',
+      { command: COMMAND_IDS.openPhoneCompanion },
+      { ui: 'referencePhoneCompanion' },
+      ['openPhoneCompanion'],
+      [],
+      'phone-chat-control-over-tailscale',
+      ['museCode', 'modelApi'],
+      false,
+      ['vscode', 'acp'],
     ),
     feature(
       'exports',

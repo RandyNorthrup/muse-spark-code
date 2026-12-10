@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "In neuer Registerkarte öffnen",
   "command.openTasks.title": "Aufgaben in einem Tab öffnen",
   "command.openDevices.title": "Geräte in einem Tab öffnen",
+  "command.openPhoneCompanion.title": "Telefon-Begleiter öffnen (Tailscale)",
   "command.enableHardware.title": "Hardware für diesen Arbeitsbereich aktivieren",
   "command.disableHardware.title": "Hardware für diesen Arbeitsbereich deaktivieren",
   "command.addMachine.title": "Maschine hinzufügen",

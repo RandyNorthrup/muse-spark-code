@@ -1,0 +1,156 @@
+/* M132 (D267): VS Code Tailscale Phone Companion QR pairing panel.
+   Every colour comes from generated `--ms-*` design tokens. */
+@import url('../tokens.css');
+@import url('../../../design/tokens/generated/host-roles.css');
+
+:root {
+  box-sizing: border-box;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: inherit;
+}
+
+body {
+  background: var(--ms-editor-surface);
+  margin: 0;
+  padding: var(--ms-space-24);
+  font: var(--ms-font-size) / var(--ms-line-ui) var(--ms-font-ui);
+  color: var(--ms-text);
+}
+
+main {
+  max-width: 540px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-16);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-8);
+}
+
+h1 {
+  margin: 0;
+  font-size: var(--ms-font-large);
+  font-weight: var(--ms-weight-bold);
+}
+
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ms-space-8);
+  align-items: center;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  padding: 2px var(--ms-space-8);
+  border-radius: var(--ms-radius-pill);
+  border: 1px solid var(--ms-contrast-border);
+  background: var(--ms-raised);
+  color: var(--ms-muted);
+  font-size: var(--ms-font-small);
+}
+
+.pill-connected {
+  color: var(--ms-success);
+  border-color: var(--ms-success);
+}
+
+.pill-error {
+  color: var(--ms-danger);
+  border-color: var(--ms-danger);
+}
+
+.card {
+  padding: var(--ms-space-16);
+  border-radius: var(--ms-radius-lg);
+  border: 1px solid var(--ms-contrast-border);
+  background: var(--ms-raised);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-12);
+}
+
+.qr-wrap {
+  align-self: center;
+  padding: var(--ms-space-8);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-qr-field);
+  border: 1px solid var(--ms-contrast-border);
+}
+
+.qr-svg {
+  display: block;
+  width: 224px;
+  height: 224px;
+}
+
+.qr-field {
+  fill: var(--ms-qr-field);
+}
+
+.qr-module {
+  fill: var(--ms-qr-module);
+}
+
+.url-box {
+  width: 100%;
+  word-break: break-all;
+  font: var(--ms-font-small) var(--ms-font-code);
+  padding: var(--ms-space-8);
+  color: var(--ms-input-text);
+  background: var(--ms-input-surface);
+  border: 1px solid var(--ms-input-border);
+  border-radius: var(--ms-radius-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ms-space-8);
+}
+
+button {
+  cursor: pointer;
+  min-height: var(--ms-button-height);
+  padding: 0 var(--ms-space-12);
+  font: var(--ms-font-size) var(--ms-font-ui);
+  color: var(--ms-secondary-text);
+  background: var(--ms-secondary-surface);
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+}
+
+.primary {
+  background: var(--ms-accent);
+  color: var(--ms-on-accent);
+  border-color: var(--ms-accent);
+}
+
+button:focus-visible {
+  outline: var(--ms-focus-width) solid var(--ms-focus);
+  outline-offset: var(--ms-focus-offset);
+}
+
+.note {
+  margin: 0;
+  color: var(--ms-muted);
+  font-size: var(--ms-font-small);
+}
+
+.error-box {
+  padding: var(--ms-space-12);
+  border-radius: var(--ms-radius-md);
+  border: 1px solid var(--ms-error-border);
+  background: var(--ms-error-surface);
+  color: var(--ms-error-text);
+}

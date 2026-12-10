@@ -629,6 +629,10 @@ const BUDGETS = [
   // page's renderer, its content schema (zod's mini parser) and its tab.
   // 34.8 KiB when split out, plus 15%, rounded up to 25 KiB.
   { path: 'dist/whatsNew.js', budgetKiB: 50 },
+  // M132 (D267): VS Code Tailscale phone companion host bundle, sharing
+  // startCompanionServer from dist/usageCompanion.js and QR encoding from
+  // dist/webview/phoneQr.js. Budgeted at measured +15% rounded up to 25 KiB.
+  { path: 'dist/phoneCompanion.js', budgetKiB: 25 },
   { path: 'dist/whatsNew.json', budgetKiB: WHATS_NEW_CONTENT_BUDGET_KIB },
   // Shared English fallback; TRAIN14 restores the original cap after the
   // lossless packed fallback and ACTDIET region split (PLAN.md D6).
@@ -685,6 +689,9 @@ const BUDGETS = [
   // What's New's page script (M99): it only passes clicks back to the host.
   // 0.7 KiB when made, plus 15%, rounded up to 25 KiB.
   { path: 'dist/webview/whatsNew.js', budgetKiB: 25 },
+  // M132 (D267): VS Code QR pairing panel + standalone mobile Tailscale chat client.
+  { path: 'dist/webview/phoneQr.js', budgetKiB: 25 },
+  { path: 'dist/webview/phoneChat.js', budgetKiB: 25 },
   // HELPREF: an independent lazy page, sharing the caller's React and text.
   { path: 'dist/webview/referencePage.js', budgetKiB: 50 },
   // M115W: M115's schedule CLI row and report-action rows: 100.5 KiB
@@ -845,6 +852,8 @@ for (const { path, budgetKiB } of BUDGETS) {
     'dist/webview/models.js': 'dist/meta/modelsWebview.json',
     'dist/webview/usage.js': 'dist/meta/usageWebview.json',
     'dist/webview/whatsNew.js': 'dist/meta/whatsNewPage.json',
+    'dist/webview/phoneQr.js': 'dist/meta/phoneQrPage.json',
+    'dist/webview/phoneChat.js': 'dist/meta/phoneChat.json',
     'dist/webview/judgeSetup.js': 'dist/meta/judgeSetupWebview.json',
   }[path]
   const files = pageMetafile

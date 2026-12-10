@@ -72,6 +72,7 @@ import {
   PLAN_SNAPSHOT_BUNDLE_FILE,
   BUNDLED_SKILLS_SETTING,
   WHATS_NEW_BUNDLE_FILE,
+  PHONE_COMPANION_BUNDLE_FILE,
   WHATS_NEW_CLAIMS_DIR,
   WHATS_NEW_CONTENT_FILE,
   OUTPUT_CHANNEL_SCHEME,
@@ -314,6 +315,8 @@ import { agentDataFolder, workspaceKey } from './runtime/dataFolder'
 import { namedBundleLoader, requireFile } from './host/lazyBundle'
 import { isJudgeEngineOn } from './core/judge/engine'
 import { promptBundleLoader } from './host/prompts/promptBundle'
+import { phoneCompanionLoader } from './host/phone/phoneCompanionBundle'
+import type { PhoneCompanionPanel } from './host/phone/phoneCompanionEntry'
 import { BookmarkStore } from './core/prompts/bookmarkStore'
 import { SequenceStore } from './core/prompts/sequenceStore'
 import { judgeWindowPort } from './host/judge/judgeBundle'
@@ -2728,10 +2731,12 @@ async function activateWindow(
   // The window closing ends the account hosts, then the browser sign-in
   // (awaited, so its host is closed too), then the backends (the review of
   // PR #49).
+  let phoneCompanion: PhoneCompanionPanel | undefined
   lifecycle.shutdown = async () => {
     try {
       nativeStarts.abort()
       accountHosts.close()
+      await phoneCompanion?.dispose()
       await promptHost?.dispose()
       await auth.stopSignIn()
       await restartBackend('the window is closing', true)
@@ -7190,6 +7195,39 @@ async function activateWindow(
     ),
     registerLoggedCommand(log, COMMAND_IDS.openDevices, () => {
       devices.open()
+    }),
+    // M132 (D267): private Tailscale Serve phone chat control, loaded on first command.
+    registerLoggedCommand(log, COMMAND_IDS.openPhoneCompanion, async () => {
+      if (phoneCompanion === undefined) {
+        const loader = phoneCompanionLoader(
+          vscode.Uri.joinPath(context.extensionUri, 'dist', PHONE_COMPANION_BUNDLE_FILE).fsPath,
+          log,
+        )
+        const folder = vscode.workspace.workspaceFolders?.[0]
+        phoneCompanion = loader().createPhoneCompanion(
+          {
+            locale: l10n.locale,
+            workspaceRoot: workspaceRoot ?? NO_WORKSPACE,
+            workspaceName: folder?.name ?? '',
+            resolveWebviewBundle: hostContext.resolveWebviewBundle,
+            registry,
+            activeSessionId: () => {
+              const active = registry.active
+              return active === undefined ? undefined : controllerFor(active).shareSessionId()
+            },
+            onSurfaceReady: (surface) => {
+              hostContext.onSurfaceReady(surface)
+            },
+            onConversationMessage: (surface, message) => {
+              hostContext.onConversationMessage(surface, message)
+            },
+            log,
+          },
+          l10n.table,
+          l10n.locale,
+        )
+      }
+      await phoneCompanion.open()
     }),
     // M103: each maker command loads the assembly on its first run.
     registerLoggedCommand(log, COMMAND_IDS.enableHardware, async () => {
