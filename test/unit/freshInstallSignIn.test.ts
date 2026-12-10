@@ -90,16 +90,17 @@ describe('fresh-install sign-in namespace and account host', () => {
       await writeFile(fileWorkspace, 'plain file', 'utf8')
 
       for (const badWorkspace of [missingWorkspace, fileWorkspace]) {
-        let errorCount = 0
+        const errors: unknown[] = []
         const resolved = await resolveCheckpointNamespace(
           badWorkspace,
           storageDir,
           process.platform,
-          () => {
-            errorCount += 1
+          (error) => {
+            errors.push(error)
           },
         )
-        expect(errorCount).toBe(1)
+        expect(errors).toHaveLength(1)
+        expect(errors[0]).toBeInstanceOf(Error)
         expect(resolved).toEqual({ location: undefined, isNamespaceKnown: false })
 
         const checkpoints = createCheckpointPort({

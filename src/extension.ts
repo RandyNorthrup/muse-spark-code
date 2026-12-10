@@ -1191,8 +1191,8 @@ async function activateWindow(
       workspaceRoot,
       context.globalStorageUri.fsPath,
       process.platform,
-      () => {
-        log.warn('Checkpoint workspace identity could not be established')
+      (error) => {
+        log.warn(`Checkpoint workspace identity could not be established (${failureForLog(error)})`)
       },
     )
   // Turn checkpoints (M72, M86; PLAN.md D51, D63): a shadow repository and

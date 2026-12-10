@@ -58,7 +58,7 @@ export async function resolveCheckpointNamespace(
   workspaceRoot: string | undefined,
   globalStorageDir: string,
   platform: NodeJS.Platform,
-  onError?: () => void,
+  onError?: (error: unknown) => void,
 ): Promise<ResolvedCheckpointNamespace> {
   if (workspaceRoot === undefined) {
     return { location: undefined, isNamespaceKnown: true }
@@ -66,8 +66,8 @@ export async function resolveCheckpointNamespace(
   try {
     const location = await checkpointLocation(workspaceRoot, globalStorageDir, platform)
     return { location, isNamespaceKnown: location !== undefined }
-  } catch {
-    onError?.()
+  } catch (error: unknown) {
+    onError?.(error)
     return { location: undefined, isNamespaceKnown: false }
   }
 }
