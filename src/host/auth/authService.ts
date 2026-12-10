@@ -16,7 +16,7 @@ import {
 import type { BackendKind } from '../../core/agent/agentBackend'
 import type { CliSignIn } from '../../core/backends/musecode/credentialFile'
 import { wireWordForLog } from '../../core/logging'
-import { failureForLog } from '../../core/backends/musecode/logText'
+import { causeForLog, failureForLog } from '../../core/backends/musecode/logText'
 import { unlessAborted } from '../../core/timeouts'
 import {
   type BackendMode,
@@ -713,7 +713,7 @@ export class AuthService {
       }
       return confirmed
     } catch (error: unknown) {
-      this.deps.log.warn(`In-panel sign-in failed: ${failureForLog(error)}`)
+      this.deps.log.warn(`In-panel sign-in failed: ${causeForLog(error)}`)
       this.recordReport('signInFailed', 'unknown')
       return await this.finishFailedCliSignIn(flow, 'error', UI_TEXT.signInFailed, 'warning')
     } finally {

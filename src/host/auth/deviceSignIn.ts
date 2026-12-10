@@ -45,7 +45,12 @@ import {
   MUSE_LOGIN_OUTCOMES,
 } from '../../shared/constants'
 import type { Logger } from '../logger'
-import { type AccountSession, type AccountState, readAccountState } from './accountHost'
+import {
+  type AccountSession,
+  type AccountState,
+  closeAccountHost,
+  readAccountState,
+} from './accountHost'
 
 const loginStartSchema = z.object({
   verificationUrl: z.url(),
@@ -381,6 +386,6 @@ export async function runDeviceSignIn(deps: DeviceSignInDeps): Promise<DeviceSig
   } finally {
     deps.signal.removeEventListener('abort', stop)
     stopped.remove()
-    await session.close()
+    await closeAccountHost(session.close, deps.log, 'The Muse Code sign-in host')
   }
 }
