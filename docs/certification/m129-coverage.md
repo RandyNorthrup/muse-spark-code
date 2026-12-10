@@ -726,9 +726,37 @@ and restored the production file byte-exact (verified by SHA-256).
   `test/unit/checkpointCopiesBrowserCheckSamplerReportsWorkflow.test.ts` failed (`RED_EXIT=1`);
   restored SHA-256 `78f9603e6a17…`.
 
+## Batch 27 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                                        | Production target(s)                                                                                                                                                      | Baseline lines        | Measured after                                                                                                                                                                                     | Tests    |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/nodeDashboardGitAuditPagesWorkflow.test.tsx`                      | `src/webview/node/dashboard/DashboardPage.tsx`, `src/webview/node/git/GitPage.tsx`, `src/webview/node/git/network.ts`, `src/webview/node/audit/AuditPage.tsx`             | `0.0%` (`899` missed) | `AuditPage.tsx` `100.00%` (`100%` funcs), `DashboardPage.tsx` `100.00%` (`100%` funcs), `network.ts` `100.00%` (`100%` funcs), `GitPage.tsx` `97.01%` (real `validatedNodePort` + `webcrypto`)     | 3 passed |
+| `test/unit/browserRecorderAndCompanionRecorderWorkflow.test.tsx`             | `src/webview/media/recorder/browserRecorder.ts`, `src/webview/media/recorder/CompanionRecorder.tsx`, `src/webview/presentation/presentationEntry.ts`                      | `0.0%` (`645` missed) | `browserRecorder.ts` `84.73%` (`94.11%` funcs), `CompanionRecorder.tsx` `67.64%`, `presentationEntry.ts` `64.44%` (user-gesture guard, chunk queue, track end, plans/roles/diff/walkthrough)       | 3 passed |
+| `test/unit/shareViewAgentReceiptModelDetailPromptBridgeWorkflow.test.tsx`    | `src/webview/components/ShareView.tsx`, `src/webview/components/AgentReceiptBody.tsx`, `src/webview/usage/ModelDetail.tsx`, `src/webview/prompts/PromptLibraryBridge.tsx` | `0.0%` (`568` missed) | `AgentReceiptBody.tsx` `100.00%` (`100%` funcs), `ModelDetail.tsx` `100.00%` (`100%` funcs), `ShareView.tsx` `85.71%`, `PromptLibraryBridge.tsx` `47.72%` (pagination, attempts, pricing, prompts) | 4 passed |
+| `test/unit/productionAudioWorktreeRegistryScheduledDelegateWorkflow.test.ts` | `src/core/voice/productionAudio.ts`, `src/host/git/worktreeRegistry.ts`, `src/host/ide/imageTools.ts`                                                                     | `0.0%` (`432` missed) | `worktreeRegistry.ts` `100.00%` (`100%` funcs), `imageTools.ts` `85.71%` (`100%` funcs), `productionAudio.ts` `82.85%` (real WAV/PNG, real `ModelApiClient`, hold trust fence, key-gen pins)       | 3 passed |
+| `test/unit/acpUploadsClineHooksFastTurnEndSessionTapWorkflow.test.ts`        | `src/acp/uploads.ts`, `src/core/backends/modelapi/hookFormats/clineDiscover.ts`, `src/core/judge/fast/turnEnd.ts`, `src/runtime/exec/sessionTap.ts`                       | `0.0%` (`578` missed) | `uploads.ts` `100.00%`, `sessionTap.ts` `97.91%`, `turnEnd.ts` `93.18%` (`100%` funcs), `clineDiscover.ts` `87.50%` (foreign delete confirm, Cline v1 discovery, turn boundary, release gate)      | 4 passed |
+
+### Batch 27 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D131 (`src/webview/node/audit/AuditPage.tsx`):** disabled `entry.kind === 'signin' && entry.action === 'enroll'`
+  enrollment badge filter -> `test/unit/nodeDashboardGitAuditPagesWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `06ab8cf59e72…`.
+- **D132 (`src/webview/media/recorder/browserRecorder.ts`):** disabled `!isUserInitiated` gesture
+  guard -> `test/unit/browserRecorderAndCompanionRecorderWorkflow.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `49d158e8af22…`.
+- **D133 (`src/webview/components/ShareView.tsx`):** disabled `items.slice(0, shownCount)` pagination
+  slice -> `test/unit/shareViewAgentReceiptModelDetailPromptBridgeWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `6bb84cda6588…`.
+- **D134 (`src/acp/uploads.ts`):** disabled `!file.ours` foreign-upload confirmation guard ->
+  `test/unit/acpUploadsClineHooksFastTurnEndSessionTapWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `6ec019db1282…`.
+- **D135 (`src/host/git/worktreeRegistry.ts`):** disabled `!this.isHeld` project-configuration hold
+  guard -> `test/unit/productionAudioWorktreeRegistryScheduledDelegateWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `2e7451dd66cf…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 130 suites.
-- `npm run typecheck:unit`: `0` errors across all 130 suites.
+- `eslint --max-warnings=0`: `0` errors across all 135 suites.
+- `npm run typecheck:unit`: `0` errors across all 135 suites.
 - `npm run duplication`: `0` clones.
-- All 130 suites: `309/309` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`, Batch 26 `15/15`).
+- All 135 suites: `326/326` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`, Batch 26 `15/15`, Batch 27 `17/17`).
