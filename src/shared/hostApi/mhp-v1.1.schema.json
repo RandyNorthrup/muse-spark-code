@@ -15234,6 +15234,23 @@
                                               "reason": { "type": "string" },
                                               "branch": { "type": "string" },
                                               "status": { "type": "string" },
+                                              "reportShape": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "summary",
+                                                  "review",
+                                                  "qa",
+                                                  "verdict",
+                                                  "share",
+                                                  "fix",
+                                                  "real-use",
+                                                  "triage"
+                                                ]
+                                              },
+                                              "verdict": {
+                                                "type": "string",
+                                                "enum": ["mergeable", "not mergeable"]
+                                              },
                                               "elapsedMs": { "type": "number" },
                                               "inputTokens": { "type": "number" },
                                               "outputTokens": { "type": "number" },
@@ -15277,6 +15294,23 @@
                                         "reason": { "type": "string" },
                                         "branch": { "type": "string" },
                                         "status": { "type": "string" },
+                                        "reportShape": {
+                                          "type": "string",
+                                          "enum": [
+                                            "summary",
+                                            "review",
+                                            "qa",
+                                            "verdict",
+                                            "share",
+                                            "fix",
+                                            "real-use",
+                                            "triage"
+                                          ]
+                                        },
+                                        "verdict": {
+                                          "type": "string",
+                                          "enum": ["mergeable", "not mergeable"]
+                                        },
                                         "elapsedMs": { "type": "number" },
                                         "inputTokens": { "type": "number" },
                                         "outputTokens": { "type": "number" },
@@ -15306,6 +15340,23 @@
                                         "reason": { "type": "string" },
                                         "branch": { "type": "string" },
                                         "status": { "type": "string" },
+                                        "reportShape": {
+                                          "type": "string",
+                                          "enum": [
+                                            "summary",
+                                            "review",
+                                            "qa",
+                                            "verdict",
+                                            "share",
+                                            "fix",
+                                            "real-use",
+                                            "triage"
+                                          ]
+                                        },
+                                        "verdict": {
+                                          "type": "string",
+                                          "enum": ["mergeable", "not mergeable"]
+                                        },
                                         "elapsedMs": { "type": "number" },
                                         "inputTokens": { "type": "number" },
                                         "outputTokens": { "type": "number" },
@@ -15335,6 +15386,23 @@
                                         "reason": { "type": "string" },
                                         "branch": { "type": "string" },
                                         "status": { "type": "string" },
+                                        "reportShape": {
+                                          "type": "string",
+                                          "enum": [
+                                            "summary",
+                                            "review",
+                                            "qa",
+                                            "verdict",
+                                            "share",
+                                            "fix",
+                                            "real-use",
+                                            "triage"
+                                          ]
+                                        },
+                                        "verdict": {
+                                          "type": "string",
+                                          "enum": ["mergeable", "not mergeable"]
+                                        },
                                         "elapsedMs": { "type": "number" },
                                         "inputTokens": { "type": "number" },
                                         "outputTokens": { "type": "number" },
@@ -38214,6 +38282,23 @@
                                         "reason": { "type": "string" },
                                         "branch": { "type": "string" },
                                         "status": { "type": "string" },
+                                        "reportShape": {
+                                          "type": "string",
+                                          "enum": [
+                                            "summary",
+                                            "review",
+                                            "qa",
+                                            "verdict",
+                                            "share",
+                                            "fix",
+                                            "real-use",
+                                            "triage"
+                                          ]
+                                        },
+                                        "verdict": {
+                                          "type": "string",
+                                          "enum": ["mergeable", "not mergeable"]
+                                        },
                                         "elapsedMs": { "type": "number" },
                                         "inputTokens": { "type": "number" },
                                         "outputTokens": { "type": "number" },
@@ -38257,6 +38342,23 @@
                                   "reason": { "type": "string" },
                                   "branch": { "type": "string" },
                                   "status": { "type": "string" },
+                                  "reportShape": {
+                                    "type": "string",
+                                    "enum": [
+                                      "summary",
+                                      "review",
+                                      "qa",
+                                      "verdict",
+                                      "share",
+                                      "fix",
+                                      "real-use",
+                                      "triage"
+                                    ]
+                                  },
+                                  "verdict": {
+                                    "type": "string",
+                                    "enum": ["mergeable", "not mergeable"]
+                                  },
                                   "elapsedMs": { "type": "number" },
                                   "inputTokens": { "type": "number" },
                                   "outputTokens": { "type": "number" },
@@ -38286,6 +38388,23 @@
                                   "reason": { "type": "string" },
                                   "branch": { "type": "string" },
                                   "status": { "type": "string" },
+                                  "reportShape": {
+                                    "type": "string",
+                                    "enum": [
+                                      "summary",
+                                      "review",
+                                      "qa",
+                                      "verdict",
+                                      "share",
+                                      "fix",
+                                      "real-use",
+                                      "triage"
+                                    ]
+                                  },
+                                  "verdict": {
+                                    "type": "string",
+                                    "enum": ["mergeable", "not mergeable"]
+                                  },
                                   "elapsedMs": { "type": "number" },
                                   "inputTokens": { "type": "number" },
                                   "outputTokens": { "type": "number" },
@@ -38315,6 +38434,23 @@
                                   "reason": { "type": "string" },
                                   "branch": { "type": "string" },
                                   "status": { "type": "string" },
+                                  "reportShape": {
+                                    "type": "string",
+                                    "enum": [
+                                      "summary",
+                                      "review",
+                                      "qa",
+                                      "verdict",
+                                      "share",
+                                      "fix",
+                                      "real-use",
+                                      "triage"
+                                    ]
+                                  },
+                                  "verdict": {
+                                    "type": "string",
+                                    "enum": ["mergeable", "not mergeable"]
+                                  },
                                   "elapsedMs": { "type": "number" },
                                   "inputTokens": { "type": "number" },
                                   "outputTokens": { "type": "number" },
