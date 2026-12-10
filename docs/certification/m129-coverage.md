@@ -558,9 +558,37 @@ and restored the production file byte-exact (verified by SHA-256).
   collapse branch -> `test/unit/teamTreeWorkflow.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
   `235cd57eb5a0…`.
 
+## Batch 21 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                     | Production target(s)                                                           | Baseline lines        | Measured after                                                                                                                                                                              | Tests    |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/accountPaidEntryWorkflow.test.ts`              | `src/host/paid/accountPaidEntry.ts`, `src/host/paid/accountPaidFiles.ts`       | `0.0%` (`537` missed) | `accountPaidEntry.ts` `100.00%` (`100%` funcs), `accountPaidFiles.ts` `97.87%` (`100%` funcs; all 13 `PaidFeature` tariffs, atomic epoch CAS, quote/grant persistence, repo/subagent drift) | 2 passed |
+| `test/unit/hookTransformsAndFastJudgeWorkflow.test.ts`    | `src/core/backends/modelapi/hookFormats/transforms.ts`, `fastJudge.ts`         | `0.0%` (`558` missed) | `transforms.ts` `100.00%` (`100%` funcs), `fastJudge.ts` `100.00%` (`100%` funcs; path confinement, strict Gemini tool inputs, loop/triage/effort lowering, compaction keep ranking)        | 2 passed |
+| `test/unit/usageExportAndResourceRecordsWorkflow.test.ts` | `src/core/usage/usageExport.ts`, `src/core/usage/resourceRecords.ts`           | `0.0%` (`482` missed) | `resourceRecords.ts` `100.00%` (`100%` funcs), `usageExport.ts` `93.54%` (formula CSV sanitization, calls/summary CSV & JSON range guards, minute averaging, CPU delta, retryable flush)    | 2 passed |
+| `test/unit/codeIntelCallsAndFetchFailureWorkflow.test.ts` | `src/core/backends/modelapi/codeIntelCalls.ts`, `src/core/web/fetchFailure.ts` | `0.0%` (`558` missed) | `fetchFailure.ts` `100.00%` (`100%` funcs), `codeIntelCalls.ts` `94.28%` (`100%` funcs; real disk atomic rename, protected path ordering, unsaved/policy/partway rollback, all 25 kinds)    | 2 passed |
+| `test/unit/approvalCardAndDevicePanelWorkflow.test.tsx`   | `src/webview/components/ApprovalCard.tsx`, `src/webview/maker/DevicePanel.tsx` | `0.0%` (`516` missed) | `DevicePanel.tsx` `97.05%`, `ApprovalCard.tsx` `89.58%` (jsdom multi-stage cards, duplicate-click lock, feedback, real `createMakerStore` hardware toggle, machine status, serial hex/DTR)  | 2 passed |
+
+### Batch 21 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D101 (`src/host/paid/accountPaidFiles.ts`):** disabled `epoch() !== fileEpoch` guard in
+  `writeUnder` -> `test/unit/accountPaidEntryWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `717822b03910…`.
+- **D102 (`src/core/backends/modelapi/hookFormats/transforms.ts`):** disabled `isInside` workspace
+  confinement check in `containedCwd` -> `test/unit/hookTransformsAndFastJudgeWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `516ba3decdcf…`.
+- **D103 (`src/core/usage/usageExport.ts`):** disabled spreadsheet formula prefix sanitization in
+  `usageCsvCell` -> `test/unit/usageExportAndResourceRecordsWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `0b7c0567ddc9…`.
+- **D104 (`src/core/backends/modelapi/codeIntelCalls.ts`):** forced `isProtectedRename` to return
+  `false` -> `test/unit/codeIntelCallsAndFetchFailureWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `7186fbc6bbd0…`.
+- **D105 (`src/webview/components/ApprovalCard.tsx`):** disabled `sentStage.current === sourceIndex`
+  duplicate-click lock -> `test/unit/approvalCardAndDevicePanelWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `e082997c86bd…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 100 suites.
-- `npm run typecheck:unit`: `0` errors across all 100 suites.
+- `eslint --max-warnings=0`: `0` errors across all 105 suites.
+- `npm run typecheck:unit`: `0` errors across all 105 suites.
 - `npm run duplication`: `0` clones.
-- All 100 suites: `250/250` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`).
+- All 105 suites: `260/260` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`).
