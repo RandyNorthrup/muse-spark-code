@@ -670,9 +670,37 @@ and restored the production file byte-exact (verified by SHA-256).
   guard -> `test/unit/iconsAndHeartbeatTraceWorkflow.test.tsx` failed (`RED_EXIT=1`); restored
   SHA-256 `c56b433bcca3…`.
 
+## Batch 25 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                             | Production target(s)                                                                           | Baseline lines        | Measured after                                                                                                                                                                    | Tests    |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/webFetchToolAndNetworkFailureWorkflow.test.ts`         | `src/host/ide/webFetchTool.ts`, `src/core/networkFailure.ts`                                   | `0.0%` (`394` missed) | `webFetchTool.ts` `98.11%`, `networkFailure.ts` `98.03%` (`100%` funcs, `98.27%` branches; URL dedup, trust/cancel fences, offset clamping, TLS/proxy 407/403/unreachable/redact) | 2 passed |
+| `test/unit/searchableSelectAndScheduleCardWorkflow.test.tsx`      | `src/webview/models/components/SearchableSelect.tsx`, `src/webview/schedules/ScheduleCard.tsx` | `0.0%` (`390` missed) | `SearchableSelect.tsx` `100.00%` (`100%` funcs), `ScheduleCard.tsx` `100.00%` (`100%` funcs; chip/custom filters, keyboard nav, disabled block, paused/unknown/audit/actions)     | 2 passed |
+| `test/unit/stepSummaryAndUsageAdapterWorkflow.test.ts`            | `src/webview/stepSummary.ts`, `src/runtime/usage/usageAdapter.ts`                              | `0.0%` (`378` missed) | `stepSummary.ts` `98.11%` (`100%` funcs), `usageAdapter.ts` `94.28%` (`95.83%` branches; all 7 step kinds, multi-file patches, lazy companion URL validation & failure cleanup)   | 2 passed |
+| `test/unit/recorderHelperAndUploadedFilesBindingWorkflow.test.ts` | `src/core/voice/recorderHelper.ts`, `src/host/backend/uploadedFilesBinding.ts`                 | `0.0%` (`390` missed) | `uploadedFilesBinding.ts` `100.00%` (`100%` funcs), `recorderHelper.ts` `93.75%` (line protocol, refused-stop ownership, stderr tail, monotonic read stamps, Delete command)      | 2 passed |
+| `test/unit/voicePaidAndProviderReadsWorkflow.test.ts`             | `src/runtime/companion/voicePaid.ts`, `src/runtime/providerReads.ts`                           | `0.0%` (`405` missed) | `voicePaid.ts` `95.74%`, `providerReads.ts` `94.28%` (real WAV paid consent, key-rotation invalidation, duration bound, unknown-cost settlement, provider headers/list/read)      | 2 passed |
+
+### Batch 25 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D121 (`src/host/ide/webFetchTool.ts`):** disabled `!isAllowed` confirmation-declined check ->
+  `test/unit/webFetchToolAndNetworkFailureWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `4266539093a6…`.
+- **D122 (`src/webview/models/components/SearchableSelect.tsx`):** disabled `active.disabled !== true`
+  Enter guard -> `test/unit/searchableSelectAndScheduleCardWorkflow.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `5aa8b7dda8b1…`.
+- **D123 (`src/webview/stepSummary.ts`):** disabled `isFailedStep(step)` failure tally guard ->
+  `test/unit/stepSummaryAndUsageAdapterWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `a1f70fee2037…`.
+- **D124 (`src/core/voice/recorderHelper.ts`):** disabled `isStopping || isQuitting` refused-stop
+  ownership guard -> `test/unit/recorderHelperAndUploadedFilesBindingWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `0dbf18f8b98a…`.
+- **D125 (`src/runtime/companion/voicePaid.ts`):** disabled `receiptMs > boundMs` over-bound
+  duration refusal -> `test/unit/voicePaidAndProviderReadsWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `ae8e73ae44c6…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 120 suites.
-- `npm run typecheck:unit`: `0` errors across all 120 suites.
+- `eslint --max-warnings=0`: `0` errors across all 125 suites.
+- `npm run typecheck:unit`: `0` errors across all 125 suites.
 - `npm run duplication`: `0` clones.
-- All 120 suites: `284/284` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`).
+- All 125 suites: `294/294` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`).
