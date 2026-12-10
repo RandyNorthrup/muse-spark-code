@@ -17,6 +17,7 @@ import {
 import type { MakerSurfaceMessage } from '../../shared/makerProtocol'
 import type { HostBridge } from '../hostBridge'
 import { Modal } from '../components/Modal'
+import type * as ReviewEntry from './reviewEntry'
 import type { createMakerStore } from './store'
 import { makerWarningText } from './presentation'
 import { StopChip } from './StopChip'
@@ -30,20 +31,31 @@ const loadDevices = async () => {
   return { default: DevicePanel }
 }
 const createViews = () => ({ DevicePanel: lazy(loadDevices) })
-const ApprovalDialog = lazy(async () => {
+const LazyApprovalDialog = lazy(async () => {
   const module = await import('./reviewEntry')
   return { default: module.ApprovalDialog }
 })
-const PayloadReview = lazy(async () => {
+const LazyPayloadReview = lazy(async () => {
   const module = await import('./reviewEntry')
   return { default: module.PayloadReview }
 })
-const MachineWizard = lazy(async () => {
+const LazyMachineWizard = lazy(async () => {
   const module = await import('./reviewEntry')
   return { default: module.MachineWizard }
 })
 
-export function MakerSurface({ store }: { readonly store: ReturnType<typeof createMakerStore> }) {
+type ReviewViews = Pick<typeof ReviewEntry, 'ApprovalDialog' | 'PayloadReview' | 'MachineWizard'>
+
+export function MakerSurface({
+  store,
+  review,
+}: {
+  readonly store: ReturnType<typeof createMakerStore>
+  readonly review?: ReviewViews | undefined
+}) {
+  const ApprovalDialog = review?.ApprovalDialog ?? LazyApprovalDialog
+  const PayloadReview = review?.PayloadReview ?? LazyPayloadReview
+  const MachineWizard = review?.MachineWizard ?? LazyMachineWizard
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const [view, setView] = useState<'devices' | 'wizard' | 'log' | undefined>()
   const [closedPreview, setClosedPreview] = useState<unknown>()
@@ -231,9 +243,9 @@ export async function mountMaker(
   host: HostBridge<MakerSurfaceMessage>,
   pending: readonly unknown[] = [],
 ) {
-  const { createMakerStore, installMakerTable } = await import('./reviewEntry')
-  installMakerTable()
-  const store = createMakerStore(host)
+  const review = await import('./reviewEntry')
+  review.installMakerTable()
+  const store = review.createMakerStore(host)
   let isReloading = false
   const reloading = () => {
     isReloading = true
@@ -243,7 +255,7 @@ export async function mountMaker(
   const root = createRoot(element)
   // The loader may remove the static shell only after React has committed Stop.
   flushSync(() => {
-    root.render(<MakerSurface store={store} />)
+    root.render(<MakerSurface store={store} review={review} />)
   })
   return {
     receive: store.receive,

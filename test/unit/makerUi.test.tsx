@@ -28,6 +28,28 @@ function renderMaker() {
   return result
 }
 
+it('mountMaker commits a pending approval immediately without re-entering Suspense fallback', async () => {
+  const { host, store } = uiBridge()
+  const element = document.createElement('div')
+  document.body.append(element)
+  const surface = await mountMaker(element, host, [
+    MAKER_UI_STATE,
+    { v: 1, type: 'makerApproval', request: uiApproval(Date.now() + 60_000) },
+  ])
+  try {
+    expect(element.querySelector('[data-deferred-loading]')).toBeNull()
+    expect(
+      within(element).getByRole('dialog', { name: UI_TEXT.makerApprovalTitle }),
+    ).toBeInTheDocument()
+  } finally {
+    act(() => {
+      surface.dispose()
+    })
+    store.dispose()
+    element.remove()
+  }
+})
+
 async function askOnce(store: ReturnType<typeof uiBridge>['store']) {
   act(() => {
     store.receive({ v: 1, type: 'makerApproval', request: uiApproval(Date.now() + 60_000) })

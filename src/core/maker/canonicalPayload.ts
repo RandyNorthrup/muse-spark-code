@@ -32,6 +32,9 @@ export function outgoingPayloadBytes(content: string, encoding: 'text' | 'hex'):
   return bytes
 }
 
+const BACKSLASH_BYTE = '\\'.codePointAt(0) ?? 0
+const CR_BYTE = '\r'.codePointAt(0) ?? 0
+
 const escapeByte = (byte: number) =>
   String.raw`\x${byte.toString(MAKER_DIGEST_RADIX).padStart(2, '0')}`
 
@@ -89,25 +92,56 @@ export async function canonicalPayload(
   let line = 1
   let started = performance.now()
   let processed = 0
+  const asciiChars: (string | undefined)[] = Array.from({ length: MAKER_REVIEW_ASCII_END })
+  const asciiWidths = new Float64Array(MAKER_REVIEW_ASCII_END)
+  asciiWidths.fill(-1)
   const flush = () => {
     rows.push({ text, line })
     text = ''
     rowWidth = 0
   }
   for (let offset = 0; offset < bytes.length;) {
-    const token = tokenAt(bytes, offset)
-    for (const character of token.text) {
-      const characterWidth = measure(character)
+    const byte = bytes[offset] ?? 0
+    if (byte !== BACKSLASH_BYTE && byte < MAKER_REVIEW_ASCII_END) {
+      let character = asciiChars[byte]
+      let characterWidth = asciiWidths[byte] ?? -1
+      if (character === undefined || characterWidth < 0) {
+        character =
+          byte < MAKER_REVIEW_CONTROL_END
+            ? String.fromCodePoint(MAKER_REVIEW_CONTROL_BASE + byte)
+            : String.fromCodePoint(byte)
+        characterWidth = measure(character)
+        asciiChars[byte] = character
+        asciiWidths[byte] = characterWidth
+      }
       if (characterWidth > width) throw new Error('makerPayloadWidth')
       if (text !== '' && rowWidth + characterWidth > width) flush()
       text += character
       rowWidth += characterWidth
-    }
-    offset += token.size
-    processed += token.size
-    if (token.newline) {
-      flush()
-      line += 1
+      offset += 1
+      processed += 1
+      if (
+        byte === MAKER_REVIEW_LF_BYTE ||
+        (byte === CR_BYTE && bytes[offset] !== MAKER_REVIEW_LF_BYTE)
+      ) {
+        flush()
+        line += 1
+      }
+    } else {
+      const token = tokenAt(bytes, offset)
+      for (const character of token.text) {
+        const characterWidth = measure(character)
+        if (characterWidth > width) throw new Error('makerPayloadWidth')
+        if (text !== '' && rowWidth + characterWidth > width) flush()
+        text += character
+        rowWidth += characterWidth
+      }
+      offset += token.size
+      processed += token.size
+      if (token.newline) {
+        flush()
+        line += 1
+      }
     }
     if (!(processed >= MAKER_REVIEW_YIELD_BYTES)) {
       continue
