@@ -642,9 +642,37 @@ and restored the production file byte-exact (verified by SHA-256).
   in `spawnHelper` -> `test/unit/voiceProcessesAndDictationHostWorkflow.test.ts` failed
   (`RED_EXIT=1`); restored SHA-256 `977f4c02e561…`.
 
+## Batch 24 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                  | Production target(s)                                                                      | Baseline lines        | Measured after                                                                                                                                                                   | Tests    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/modelScansAndAcpAssistWorkflow.test.ts`     | `src/host/providers/modelScans.ts`, `src/core/backends/modelapi/acpAssist.ts`             | `0.0%` (`448` missed) | `acpAssist.ts` `100.00%` (`100%` funcs), `modelScans.ts` `95.71%` (`100%` funcs; scan diff, fresh cache, concurrent join, cancel, alias realPath glob, reported/computed tally)  | 2 passed |
+| `test/unit/teamTryAndPlaybookReportsWorkflow.test.ts`  | `src/core/team/teamTry.ts`, `src/core/orchestration/playbookReports.ts`                   | `0.0%` (`424` missed) | `playbookReports.ts` `100.00%` (`100%` funcs), `teamTry.ts` `93.58%` (real `ModelApiHost`, key-digest pin, billed/ambiguous/released settle, capped scrub, residual register)    | 2 passed |
+| `test/unit/isoBmffSniffWorkflow.test.ts`               | `src/core/media/sniff/isoBmff.ts`                                                         | `0.0%` (`201` missed) | `100.00%` lines, `100.00%` funcs (real binary MP4 v0, QuickTime v1 64-bit, M4A unknown duration, large 64-bit box, disjoint head+tail moov, duplicate/malformed box refusals)    | 2 passed |
+| `test/unit/filterBarAndPaletteDialogWorkflow.test.tsx` | `src/webview/models/components/FilterBar.tsx`, `src/webview/components/paletteDialog.tsx` | `0.0%` (`423` missed) | `FilterBar.tsx` `100.00%` (`100%` funcs), `paletteDialog.tsx` `100.00%` (`100%` branches/funcs; search, 4 chips, 5 numeric ranges, selects, arrows/Enter/Esc/blur/nested button) | 2 passed |
+| `test/unit/iconsAndHeartbeatTraceWorkflow.test.tsx`    | `src/webview/components/icons.tsx`, `src/webview/components/HeartbeatTrace.tsx`           | `0.0%` (`553` missed) | `icons.tsx` `100.00%` (`100%` branches/funcs), `HeartbeatTrace.tsx` `97.60%` (`100%` funcs; all 30+ inline SVGs, RAF wave animation, reduced-motion still draw, forced-colors)   | 2 passed |
+
+### Batch 24 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D116 (`src/core/backends/modelapi/acpAssist.ts`):** disabled `child.certainty === undefined`
+  unpriced hiding guard in `foldChildCost` -> `test/unit/modelScansAndAcpAssistWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `6e5b139fe3af…`.
+- **D117 (`src/core/team/teamTry.ts`):** disabled `attemptDigest !== quote.digest` digest mismatch
+  guard -> `test/unit/teamTryAndPlaybookReportsWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `806f2f87b670…`.
+- **D118 (`src/core/media/sniff/isoBmff.ts`):** disabled duplicate top-level unique box guard
+  `UNIQUE_TOP_LEVEL_BOXES.has(box.type) && seen.has(box.type)` ->
+  `test/unit/isoBmffSniffWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `4fd6e5f6a31d…`.
+- **D119 (`src/webview/components/paletteDialog.tsx`):** disabled nested-button click guard on
+  `PaletteSessionRow` -> `test/unit/filterBarAndPaletteDialogWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `591a35974ed5…`.
+- **D120 (`src/webview/components/HeartbeatTrace.tsx`):** disabled `reduced.matches` reduced-motion
+  guard -> `test/unit/iconsAndHeartbeatTraceWorkflow.test.tsx` failed (`RED_EXIT=1`); restored
+  SHA-256 `c56b433bcca3…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 115 suites.
-- `npm run typecheck:unit`: `0` errors across all 115 suites.
+- `eslint --max-warnings=0`: `0` errors across all 120 suites.
+- `npm run typecheck:unit`: `0` errors across all 120 suites.
 - `npm run duplication`: `0` clones.
-- All 115 suites: `274/274` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`).
+- All 120 suites: `284/284` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`).
