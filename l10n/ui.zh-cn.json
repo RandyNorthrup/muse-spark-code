@@ -967,7 +967,10 @@
     "tab-max-output-tokens": "将每个 Tab 请求的输出令牌限制为此数量；默认值 0 表示模型自身的上限。",
     "tab-trigger": "在输入时提供 Tab（automatic），或仅在请求时提供（onInvoke）。",
     "panel-stdio": "通过标准输入和输出使用 MHP 通信，每行一条 JSON 消息。",
-    "panel-companion": "将便携式面板作为回环浏览器伴侣提供"
+    "panel-companion": "将便携式面板作为回环浏览器伴侣提供",
+    "panel-tailscale": "通过 Tailscale Serve 将本地回环伴随界面私密暴露给手机（拒绝 Funnel），并打印一次性启动二维码。",
+    "panel-tailscale-port": "Tailscale Serve 的 HTTPS 端口（443、8443 或 10000；默认 8443）。需要配合 --tailscale。",
+    "panel-tailscale-origin": "在您自行运行 tailscale serve 时，信任一个精确的私密 Tailscale HTTPS 来源（https://<machine>.<tailnet>.ts.net[:port]）。"
   },
   "referenceScanSecrets": "扫描 UTF-8 补丁文件中的秘密信息，检测到时以失败退出。--key-stdin 还会检查内存中的 Model API 密钥原值；不保存密钥。",
   "referenceVault": "从终端使用按用户 credential 保管库：设置、恢复、重置、状态、解锁、锁定、列表、添加、授权、审计、导入和监视。值永远不会打印；由代理持有。 明确确认后，重置也可替换所有者未知的写入锁。",
@@ -7057,7 +7060,21 @@
   "hostService": {
     "unavailable": "此安装中无法使用运行时面板。",
     "needsTransport": "panel 需要恰好一种传输方式：--stdio 通过标准输入和输出讲 MHP；--companion 将面板提供给浏览器。",
-    "notAvailable": "此功能在该编辑器中暂不可用。"
+    "notAvailable": "此功能在该编辑器中暂不可用。",
+    "tailscaleNeedsCompanion": "--tailscale、--tailscale-port 和 --tailscale-origin 仅适用于 panel --companion。",
+    "tailscaleModeConflict": "请使用 --tailscale（托管 tailscale serve）或 --tailscale-origin（自行运行 tailscale serve），不要同时指定。",
+    "tailscalePortNeedsFlag": "--tailscale-port 需要配合 --tailscale。",
+    "tailscalePortInvalid": "--tailscale-port 必须是 443、8443 或 10000。",
+    "tailscaleOriginInvalid": "--tailscale-origin 必须是精确的私密来源 https://<machine>.<tailnet>.ts.net[:port]，不能包含路径、查询参数或凭据。",
+    "tailscaleMissing": "在 PATH 中未找到 Tailscale CLI。请安装 Tailscale 或省略 --tailscale。",
+    "tailscaleStopped": "此计算机上的 Tailscale 未运行或未登录。请启动 Tailscale 后重试。",
+    "tailscaleNoDns": "此计算机无法使用 Tailscale MagicDNS。请在您的 tailnet 中启用 MagicDNS 和 HTTPS 证书后重试。",
+    "tailscaleFunnel": "已拒绝：此主机和端口已启用 Tailscale Funnel（公网访问）。暴露 Muse Spark 聊天控制前请先关闭 Funnel。",
+    "tailscalePortBusy": "已拒绝：Tailscale Serve 端口 {port} 已映射到其他服务。请改用其他 --tailscale-port（443、8443 或 10000）。",
+    "tailscaleServeBad": "无法验证 Tailscale Serve 状态。在确认 Funnel 已关闭前拒绝启动。",
+    "tailscaleServeExit": "tailscale serve 在暴露回环伴随界面前已退出。请检查您的 tailnet 是否已启用 HTTPS 证书。",
+    "tailscaleScanPrompt": "请通过您的私密 Tailscale tailnet 在手机上扫描此一次性二维码：",
+    "tailscaleLoopbackNote": "本地回环服务器：{url}"
   },
   "acpConnector": {
     "title": "批准连接器请求",

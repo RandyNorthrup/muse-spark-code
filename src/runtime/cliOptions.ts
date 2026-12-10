@@ -224,6 +224,9 @@ const LSP_OPTIONS = {
 const PANEL_OPTIONS = {
   stdio: { type: 'boolean' },
   companion: { type: 'boolean' },
+  tailscale: { type: 'boolean' },
+  'tailscale-port': { type: 'string' },
+  'tailscale-origin': { type: 'string' },
   workspace: { type: 'string' },
   verbose: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
@@ -294,7 +297,14 @@ export const CLI_OPTION_REGISTRY = {
   stop: { options: { help: { type: 'boolean', short: 'h' } } },
   panel: {
     options: PANEL_OPTIONS,
-    text: { workspace: 'cwd', stdio: 'panel-stdio', companion: 'panel-companion' },
+    text: {
+      workspace: 'cwd',
+      stdio: 'panel-stdio',
+      companion: 'panel-companion',
+      tailscale: 'panel-tailscale',
+      'tailscale-port': 'panel-tailscale-port',
+      'tailscale-origin': 'panel-tailscale-origin',
+    },
   },
   estimate: { options: ESTIMATE_OPTIONS, text: { by: 'estimate-by', format: 'estimate-format' } },
   // The judge's one help screen: the ask-family flags its strict parser
@@ -350,6 +360,9 @@ export const CLI_OPTION_TEXT = {
   csv: 'csv',
   stdio: 'stdio',
   companion: 'panel-companion',
+  tailscale: 'panel-tailscale',
+  'tailscale-port': 'panel-tailscale-port',
+  'tailscale-origin': 'panel-tailscale-origin',
   registry: 'registry',
   backend: 'backend',
   'auto-compaction': 'auto-compaction',

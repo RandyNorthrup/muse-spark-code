@@ -2254,6 +2254,14 @@ const runtimePanelCompanionOptions = {
   outfile: RUNTIME_PANEL_COMPANION_OUTFILE,
   banner: {},
 }
+// M132 (D267): Tailscale phone chat control, loaded only with `--tailscale` or `--tailscale-origin`.
+const RUNTIME_PANEL_TAILSCALE_OUTFILE = 'dist/runtimePanelTailscale.js'
+const runtimePanelTailscaleOptions = {
+  ...acpOptions,
+  entryPoints: ['src/runtime/companion/tailscaleEntry.ts'],
+  outfile: RUNTIME_PANEL_TAILSCALE_OUTFILE,
+  banner: {},
+}
 // M105 delivery d: the panel's attachments route and port, loaded on the
 // first attachments call, never with the panel.
 const RUNTIME_PANEL_MEDIA_OUTFILE = 'dist/runtimePanelMedia.js'
@@ -2913,6 +2921,7 @@ if (isWatch) {
     esbuild.context(nodeServeOptions),
     esbuild.context(nodeAuthOptions),
     esbuild.context(runtimePanelCompanionOptions),
+    esbuild.context(runtimePanelTailscaleOptions),
     esbuild.context(crashHookOptions),
     esbuild.context(nodeDiagnosticsOptions),
     esbuild.context(runtimePanelMediaOptions),
@@ -3208,6 +3217,7 @@ if (isWatch) {
     ['vaultPolicy', () => esbuild.build(vaultPolicyOptions)],
     ['vaultExecHost', () => esbuild.build(vaultExecHostOptions)],
     ['runtimePanelCompanion', () => esbuild.build(runtimePanelCompanionOptions)],
+    ['runtimePanelTailscale', () => esbuild.build(runtimePanelTailscaleOptions)],
     ['runtimePanelMedia', () => esbuild.build(runtimePanelMediaOptions)],
     ['runtimePanelSchedules', () => esbuild.build(runtimePanelSchedulesOptions)],
   ]
@@ -3242,6 +3252,7 @@ if (isWatch) {
   let vaultPolicy
   let vaultExecHost
   let runtimePanelCompanion
+  let runtimePanelTailscale
   let runtimePanelMedia
   let runtimePanelSchedules
   try {
@@ -3274,6 +3285,7 @@ if (isWatch) {
       vaultPolicy,
       vaultExecHost,
       runtimePanelCompanion,
+      runtimePanelTailscale,
       runtimePanelMedia,
       runtimePanelSchedules,
     } = await runBuildPool(extraSpecs, BUILD_POOL_SIZE))
@@ -3397,6 +3409,11 @@ if (isWatch) {
     writeFileSync(
       path.join(ACP_METAFILE_DIR, 'runtimePanelCompanion.json'),
       JSON.stringify(runtimePanelCompanionMetafile),
+    )
+    const { metafile: runtimePanelTailscaleMetafile } = await runtimePanelTailscale
+    writeFileSync(
+      path.join(ACP_METAFILE_DIR, 'runtimePanelTailscale.json'),
+      JSON.stringify(runtimePanelTailscaleMetafile),
     )
     const { metafile: runtimePanelMediaMetafile } = await runtimePanelMedia
     writeFileSync(
@@ -3540,6 +3557,7 @@ if (isWatch) {
   reportSize(NODE_SERVE_OUTFILE)
   reportSize(NODE_AUTH_OUTFILE)
   reportSize(RUNTIME_PANEL_COMPANION_OUTFILE)
+  reportSize(RUNTIME_PANEL_TAILSCALE_OUTFILE)
   reportSize(RUNTIME_PANEL_MEDIA_OUTFILE)
   reportSize(RUNTIME_PANEL_SCHEDULES_OUTFILE)
   reportSize(PACKS_VERIFY_OUTFILE)

@@ -2907,6 +2907,7 @@ async function main(processResources: ProcessResources): Promise<number> {
       const panelDeps: PanelRuntimeDeps = {
         stdin: process.stdin,
         stdout: process.stdout,
+        stderr: process.stderr,
         table: UI_TEXT,
         locale: uiLocale(),
         log,

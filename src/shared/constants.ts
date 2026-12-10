@@ -12162,6 +12162,14 @@ export const SUPERVISE_BUNDLE_FILE = 'supervise.js'
 export const RUNTIME_PANEL_BUNDLE_FILE = 'runtimePanel.js'
 // M104 lane C: the panel's loopback browser companion, loaded only by `panel --companion`.
 export const RUNTIME_PANEL_COMPANION_BUNDLE_FILE = 'runtimePanelCompanion.js'
+// M132 (D267): Tailscale phone chat control (probing, serve teardown, QR), loaded only with --tailscale / --tailscale-origin.
+export const RUNTIME_PANEL_TAILSCALE_BUNDLE_FILE = 'runtimePanelTailscale.js'
+export const TAILSCALE_DEFAULT_HTTPS_PORT = 8443
+export const TAILSCALE_SERVE_HTTPS_PORTS = [443, 8443, 10_000] as const
+export const TAILSCALE_CLI_TIMEOUT_MS = 10_000
+export const TAILSCALE_CLI_MAX_BYTES = 262_144
+export const TAILSCALE_SERVE_READY_MS = 2000
+export const TAILSCALE_SERVE_STOP_MS = 3000
 // Its conversations (the controller's host, the backend and the editor's ports), loaded when the handshake is done.
 export const RUNTIME_PANEL_SESSION_BUNDLE_FILE = 'runtimePanelSession.js'
 // Its heavier ports (saved plans), required the first time one is used.

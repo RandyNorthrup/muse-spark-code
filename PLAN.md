@@ -8541,6 +8541,16 @@ a person can copy, narrow or replace each new role as D75 allows.
 - **No limit of ours.** D266 adds no cap, timeout or default; a role's caps
   are the person's own pool settings (D75).
 
+### D267 — Tailscale phone chat control without an OS or container image (M132, owner 2026-12-08)
+
+**D267 — Phone chat control rides M104's existing portable companion over loopback plus the user's own private Tailscale tailnet (`tailscale serve`), with zero custom OS, zero container image, and zero public listener.** When M110 (Muse Node) and M111 (Muse Desktop) were archived on 2026-12-08, the owner kept three capabilities active on ordinary host OSes: paired devices and load balancing (`M100`), maker tools (`M103`), and chat control from a phone over Tailscale (`M132`). The rules in force:
+
+1. **Loopback-only listener, never Funnel or LAN bind.** The companion HTTP server (`src/runtime/companion/server.ts`) keeps its `127.0.0.1` / `::1` bind invariant (`EPANEL_BIND`). Nothing binds `0.0.0.0`, opens a LAN port, or enables Tailscale Funnel (public internet). Opt-in Tailscale exposure happens strictly through `tailscale serve` proxying private tailnet HTTPS to loopback; if `tailscale serve status --json` reports `AllowFunnel` enabled for the target host/port, startup refuses closed.
+2. **Tailscale is a transport route, never an auth or approval bypass (`docs/certification/m100-research.md`).** `Tailscale-User-*` headers never grant access. Every phone session must still exchange a single-use, short-TTL 256-bit launch code (`#k=<64 hex>` in the URL fragment, stripped via `history.replaceState`, never in query strings or HTTP logs) through `POST /session` for a closure-scoped `Bearer` token (`credentials: 'omit'`, no ambient cookies, nonce CSP, zero CORS). Every permission mode, protected-path check, hardware confirmation, and `D48` paid-use consent popup stays enforced on the host.
+3. **Exact per-origin validation.** `guard.ts` validates each allowed origin atomically: both `Host` and `Origin` (on privileged routes) must match the same exact origin (either the bound loopback origin or the verified `https://<machine>.<tailnet>.ts.net[:port]` origin from `tailscale status --json` `Self.DNSName` / explicit `--tailscale-origin`), rejecting IP literals, plain `http:`, non-`ts.net` domains, wildcards, and cross-origin host/origin mixing.
+4. **Guarded CLI probing and zero new dependencies.** Probing `tailscale` uses `resolveExecutable` + `noWorkspaceChildEnvironment` + `execFileGuarded` with bounded stdout/timeout and `zod` parsing (rule 7, `pathGuardSpawns`). Terminal QR codes reuse the already-approved `qrcode-generator@2.0.4` package (zero new dependencies, rule 9).
+5. **Mobile-first companion UX and lazy host surfaces.** The portable chat shell renders cleanly on phone viewports (`viewport-fit=cover`, `100dvh` fallback, `env(safe-area-inset-bottom)` composer padding, `44px` minimum touch targets on coarse pointers) without adding bytes to VS Code extension activation (`D6`). Any VS Code command to start/show the Tailscale QR loads lazily on first use.
+
 ## 3. Open questions (need the owner)
 
 <a id="q-secposture"></a>
@@ -10012,6 +10022,13 @@ cached: "0.15", currency: "USD" }`, `isDefault`, `isActive`, `releaseDate`.
   extension must track the child PID and kill the tree on dispose.
 
 ## 6. Milestones
+
+### M132 — Tailscale phone chat control without an OS or container image (D267)
+
+**Status 2026-12-09: building.** Owner directed on 2026-12-08 that phone chat control over Tailscale stays active after archiving M110/M111, without any custom OS or container image.
+
+- **A. Loopback companion Tailscale opt-in & mobile UX.** Add `--tailscale`, `--tailscale-port` (`443`, `8443`, `10000`; default `8443`), and `--tailscale-origin` options to `muse-spark-code-acp panel --companion` (opt-in, off by default); validate `https://*.ts.net` origins strictly and refuse Funnel (`AllowFunnel`) or port collisions through guarded `tailscale status --json` / `tailscale serve status --json` probing behind a lazy bundle (`dist/runtimePanelTailscale.js`, zero startup bytes when Tailscale is unused); manage foreground `tailscale serve --https=<port> http://127.0.0.1:<localPort>` teardown cleanly on exit; extend `guard.ts` / `server.ts` / `events.ts` to enforce atomic exact-origin matching across loopback + verified Tailscale origin with zero auth bypass and unbuffered SSE (`X-Accel-Buffering: no`); render a compact terminal UTF-8 QR code for the one-time `#k=` launch URL using existing `qrcode-generator`; add mobile viewport (`viewport-fit=cover`, `100dvh`, `safe-area-inset-bottom`, `44px` coarse-pointer touch targets, `16px` input font to prevent iOS zoom) in `src/webview/styles.css` and `src/runtime/companion/page.ts`; update l10n tables, feature catalog/reference, README, CHANGELOG, and `docs/certification/m132.md` with red/green drills on real HTTP sockets and the packed agent.
+- **B. Lazy VS Code Tailscale phone-control command.** Add an opt-in VS Code command (`museSpark.openPhoneCompanion`) behind its own lazy bundle (zero activation bytes) that displays the Tailscale launch QR and stops the loopback/serve bridge on panel close.
 
 ### M131 — Release roles: the team learns the jobs that shipped 0.19.0 (D266)
 
@@ -14082,7 +14099,7 @@ re-rendered. Evidence: `docs/certification/m87.md`, "Integration on
 
 ### M88 — Prompts, bookmarks and timed sends (D67)
 
-**Status 2026-10-04: planned.**
+**Status 2026-11-02 (RLM88 + RLF-M88; released in 0.19.1): built.** Lanes 0, P, A, B, and W landed in `RLM88` (`docs/certification/rlm88.md`, saved prompts via M118); lane C (timed sends and resume after a limit on M115's v2 schedule path, 87 real-code tests) landed in `RLF-M88` (`docs/certification/rlf-m88.md`) and shipped in `0.19.1`.
 
 - **Goal.** The user keeps prompts and conversations they come back to, and
   sends a prompt (or a "continue") at a time they choose, without any new

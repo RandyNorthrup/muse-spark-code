@@ -8864,6 +8864,27 @@
     },
     {
       "route": "panel",
+      "name": "panel: --tailscale",
+      "description": "Expose the loopback companion privately to your phone over Tailscale Serve (refuses Funnel) and print a one-time QR launch code.",
+      "text": { "cli": "panel-tailscale" },
+      "contract": { "type": "boolean", "repeatable": false, "default": false }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --tailscale-port <value>",
+      "description": "HTTPS port for Tailscale Serve (443, 8443 or 10000; default 8443). Requires --tailscale.",
+      "text": { "cli": "panel-tailscale-port" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "panel",
+      "name": "panel: --tailscale-origin <value>",
+      "description": "Trust one exact private Tailscale HTTPS origin (https://<machine>.<tailnet>.ts.net[:port]) for a user-managed tailscale serve proxy.",
+      "text": { "cli": "panel-tailscale-origin" },
+      "contract": { "type": "string", "repeatable": false }
+    },
+    {
+      "route": "panel",
       "name": "panel: --workspace <value>",
       "description": "Use this directory as the workspace.",
       "text": { "cli": "cwd" },

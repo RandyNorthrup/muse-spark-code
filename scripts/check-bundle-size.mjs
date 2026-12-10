@@ -723,6 +723,10 @@ const BUDGETS = [
   // `panel --companion`: 118,679 bytes (115.9 KiB) measured (2026-10-30,
   // production build on the Mac mini) +15% = 133.3 KiB, rounded up to 134 KiB.
   { path: 'dist/runtimePanelCompanion.js', budgetKiB: 134 },
+  // M132 (D267): Tailscale phone chat control (probing, serve teardown, compact
+  // QR), loaded only with `--tailscale` or `--tailscale-origin`: 33.4 KiB
+  // measured (2026-12-09, production build) +15% = 38.4 KiB, rounded to 40 KiB.
+  { path: 'dist/runtimePanelTailscale.js', budgetKiB: 40 },
   // M105 delivery d (RLF-HOSTS2): the native panel's attachments route and
   // port: 38,929 bytes (38.0 KiB) measured (2026-11-01, production build on
   // linuxlt) +15% = 43.7 KiB, rounded up to 44 KiB.

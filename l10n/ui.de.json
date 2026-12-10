@@ -974,7 +974,10 @@
     "tab-max-output-tokens": "Jede Tab-Anfrage auf so viele Ausgabe-Token begrenzen; 0, der Standard, ist das eigene Maximum des Modells.",
     "tab-trigger": "Tab beim Tippen (automatic) oder nur auf Anforderung (onInvoke) bereitstellen.",
     "panel-stdio": "MHP über Standardein- und -ausgabe sprechen, eine JSON-Nachricht pro Zeile.",
-    "panel-companion": "Das portable Panel als Loopback-Browserbegleiter bereitstellen"
+    "panel-companion": "Das portable Panel als Loopback-Browserbegleiter bereitstellen",
+    "panel-tailscale": "Den Loopback-Begleiter privat über Tailscale Serve für das Smartphone freigeben (lehnt Funnel ab) und einen einmaligen Start-QR-Code ausgeben.",
+    "panel-tailscale-port": "HTTPS-Port für Tailscale Serve (443, 8443 oder 10000; Standard 8443). Erfordert --tailscale.",
+    "panel-tailscale-origin": "Einem exakten privaten Tailscale-HTTPS-Ursprung (https://<machine>.<tailnet>.ts.net[:port]) vertrauen, wenn Sie tailscale serve selbst ausführen."
   },
   "referenceScanSecrets": "Prüft eine UTF-8-Patchdatei auf Geheimnisse und schlägt bei einem Fund fehl. --key-stdin prüft auch auf den exakten Model-API-Schlüssel im Speicher; kein Schlüssel wird gespeichert.",
   "referenceVault": "Arbeite im Terminal mit dem benutzereigenen Anmeldeinformations-Tresor: Einrichtung, Wiederherstellung, Zurücksetzen, Status, Entsperren, Sperren, Auflisten, Hinzufügen, Freigaben, Prüfung, Import und Beobachtung. Werte werden nie ausgegeben; der Broker hält sie. Nach ausdrücklicher Bestätigung kann Zurücksetzen auch eine unbekannte Schreibersperre ersetzen.",
@@ -7241,7 +7244,21 @@
   "hostService": {
     "unavailable": "Das Laufzeit-Panel ist in dieser Installation nicht verfügbar.",
     "needsTransport": "panel braucht genau ein Transportmittel: --stdio spricht MHP über Standardein- und -ausgabe; --companion stellt das Panel einem Browser bereit.",
-    "notAvailable": "Das ist über diesen Editor noch nicht verfügbar."
+    "notAvailable": "Das ist über diesen Editor noch nicht verfügbar.",
+    "tailscaleNeedsCompanion": "--tailscale, --tailscale-port und --tailscale-origin gelten nur für panel --companion.",
+    "tailscaleModeConflict": "Verwenden Sie entweder --tailscale (verwaltetes tailscale serve) oder --tailscale-origin (eigenes tailscale serve), nicht beides.",
+    "tailscalePortNeedsFlag": "--tailscale-port erfordert --tailscale.",
+    "tailscalePortInvalid": "--tailscale-port muss 443, 8443 oder 10000 sein.",
+    "tailscaleOriginInvalid": "--tailscale-origin muss ein exakter privater Ursprung https://<machine>.<tailnet>.ts.net[:port] ohne Pfad, Abfrage oder Zugangsdaten sein.",
+    "tailscaleMissing": "Die Tailscale-CLI wurde in PATH nicht gefunden. Installieren Sie Tailscale oder lassen Sie --tailscale weg.",
+    "tailscaleStopped": "Tailscale läuft auf diesem Rechner nicht oder ist nicht angemeldet. Starten Sie Tailscale und versuchen Sie es erneut.",
+    "tailscaleNoDns": "Tailscale MagicDNS ist für diesen Rechner nicht verfügbar. Aktivieren Sie MagicDNS und HTTPS-Zertifikate in Ihrem Tailnet und versuchen Sie es erneut.",
+    "tailscaleFunnel": "Abgelehnt: Tailscale Funnel (öffentlicher Internetzugriff) ist für diesen Host und Port aktiviert. Deaktivieren Sie Funnel, bevor Sie die Muse-Spark-Chatsteuerung freigeben.",
+    "tailscalePortBusy": "Abgelehnt: Der Tailscale-Serve-Port {port} ist bereits einem anderen Dienst zugeordnet. Wählen Sie einen anderen --tailscale-port (443, 8443 oder 10000).",
+    "tailscaleServeBad": "Der Status von Tailscale Serve konnte nicht geprüft werden. Start verweigert, solange Funnel nicht als deaktiviert bestätigt ist.",
+    "tailscaleServeExit": "tailscale serve wurde beendet, bevor der Loopback-Begleiter freigegeben war. Prüfen Sie, ob HTTPS-Zertifikate in Ihrem Tailnet aktiviert sind.",
+    "tailscaleScanPrompt": "Scannen Sie diesen einmaligen QR-Code auf dem Smartphone über Ihr privates Tailscale-Tailnet:",
+    "tailscaleLoopbackNote": "Lokaler Loopback-Server: {url}"
   },
   "acpConnector": {
     "title": "Konnektor-Anfragen genehmigen",

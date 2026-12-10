@@ -37,6 +37,7 @@ export interface PanelRuntimeDeps extends Pick<
 > {
   readonly stdin: Readable
   readonly stdout: Writable
+  readonly stderr?: Writable
   readonly table: UiText
   readonly locale: string
   readonly log: Logger

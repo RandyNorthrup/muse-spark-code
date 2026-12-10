@@ -967,7 +967,10 @@
     "tab-max-output-tokens": "各 Tab リクエストの出力トークン数をこの値に制限します。既定の 0 はモデル自身の上限です。",
     "tab-trigger": "入力中に Tab を提供する (automatic) か、要求したときだけ提供する (onInvoke) かを選びます。",
     "panel-stdio": "標準入力と標準出力で MHP を話します。1 行に 1 つの JSON メッセージです。",
-    "panel-companion": "ポータブルパネルをループバックブラウザーコンパニオンとして提供する"
+    "panel-companion": "ポータブルパネルをループバックブラウザーコンパニオンとして提供する",
+    "panel-tailscale": "Tailscale Serve 経由でループバックコンパニオンをスマートフォン向けに非公開で公開し（Funnel は拒否）、1 回限りの起動用 QR コードを表示します。",
+    "panel-tailscale-port": "Tailscale Serve の HTTPS ポート（443、8443、または 10000、既定は 8443）。--tailscale が必要です。",
+    "panel-tailscale-origin": "手動で tailscale serve を実行する場合に、厳密なプライベート Tailscale HTTPS オリジン（https://<machine>.<tailnet>.ts.net[:port]）を 1 つ信頼します。"
   },
   "referenceScanSecrets": "UTF-8 のパッチファイルから秘密情報を検出し、見つかった場合は失敗終了します。--key-stdin はメモリ内の Model API キーそのものも検索します。キーは保存されません。",
   "referenceVault": "ターミナルからユーザーごとの資格情報 Vault を操作します: 設定、復旧、リセット、状態、ロック解除、ロック、一覧、追加、付与、監査、インポート、監視。値は決して表示されません。ブローカーが保持します。 明示的に確認すると、リセットで所有者不明の書き込みロックも置き換えられます。",
@@ -7057,7 +7060,21 @@
   "hostService": {
     "unavailable": "このインストールではランタイム パネルを使用できません。",
     "needsTransport": "panel には転送方法がちょうど 1 つ必要です。--stdio は標準入力と標準出力で MHP を話します。--companion はパネルをブラウザーに提供します。",
-    "notAvailable": "この機能は、このエディターではまだ利用できません。"
+    "notAvailable": "この機能は、このエディターではまだ利用できません。",
+    "tailscaleNeedsCompanion": "--tailscale、--tailscale-port、--tailscale-origin は panel --companion でのみ使用できます。",
+    "tailscaleModeConflict": "--tailscale（管理された tailscale serve）か --tailscale-origin（手動の tailscale serve）のどちらか一方のみを指定してください。",
+    "tailscalePortNeedsFlag": "--tailscale-port には --tailscale が必要です。",
+    "tailscalePortInvalid": "--tailscale-port には 443、8443、または 10000 を指定してください。",
+    "tailscaleOriginInvalid": "--tailscale-origin にはパス・クエリ・認証情報を含まない正確なプライベートオリジン https://<machine>.<tailnet>.ts.net[:port] を指定してください。",
+    "tailscaleMissing": "PATH に Tailscale CLI が見つかりません。Tailscale をインストールするか --tailscale を省略してください。",
+    "tailscaleStopped": "このマシンで Tailscale が起動していないかサインインされていません。Tailscale を起動してから再試行してください。",
+    "tailscaleNoDns": "このマシンでは Tailscale MagicDNS が利用できません。tailnet で MagicDNS と HTTPS 証明書を有効にして再試行してください。",
+    "tailscaleFunnel": "拒否しました: このホストとポートで Tailscale Funnel（パブリックインターネット公開）が有効です。Muse Spark チャット制御を公開する前に Funnel を無効にしてください。",
+    "tailscalePortBusy": "拒否しました: Tailscale Serve のポート {port} はすでに別のサービスに割り当てられています。別の --tailscale-port（443、8443、または 10000）を指定してください。",
+    "tailscaleServeBad": "Tailscale Serve の状態を確認できませんでした。Funnel が無効であることを確認できないため起動を拒否します。",
+    "tailscaleServeExit": "ループバックコンパニオンを公開する前に tailscale serve が終了しました。tailnet で HTTPS 証明書が有効になっているか確認してください。",
+    "tailscaleScanPrompt": "プライベート Tailscale tailnet 上のスマートフォンでこの 1 回限りの QR コードを読み取ってください:",
+    "tailscaleLoopbackNote": "ローカルループバックサーバー: {url}"
   },
   "acpConnector": {
     "title": "コネクターの要求を承認",

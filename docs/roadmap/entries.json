@@ -616,7 +616,8 @@
       "id": "M88",
       "title": "Bookmarks and timed sends",
       "summary": "Bookmark conversations you come back to and schedule a prompt or a continue message for a time you choose.",
-      "area": "chat"
+      "area": "chat",
+      "release": "0.19.1"
     },
     {
       "id": "M89",
@@ -1618,6 +1619,12 @@
       "title": "Release roles for your team",
       "summary": "Team roles and loops for shipping a release: fix rounds until review says mergeable, big merges split across helpers, real use of the packed product within a call and cost cap you set, failure triage, and audits of tests, security and notes.",
       "area": "agents"
+    },
+    {
+      "id": "M132",
+      "title": "Phone chat control over Tailscale",
+      "summary": "Control live chat from your phone over your private Tailscale tailnet via tailscale serve to the loopback companion, with one-time QR launch codes, strict origin checks, Funnel refusal, and mobile touch layout — no OS or container image.",
+      "area": "devices"
     }
   ]
 }
