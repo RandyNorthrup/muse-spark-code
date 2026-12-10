@@ -501,9 +501,38 @@ and restored the production file byte-exact (verified by SHA-256).
   tripwire -> `test/unit/browserRunWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
   `270d6315d02d…`.
 
+## Batch 19 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                              | Production target(s)                                                                                                                                            | Baseline lines            | Measured after                                                                                                                                                                                          | Tests    |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/connectorRegistryWorkflow.test.ts`      | `src/core/connector/{registry,protocol,policy,redaction,tools/prompts,tools/schedules}.ts`                                                                      | `0.0%` (`1,100+` missed)  | `redaction.ts` `100.00%`, `tools/schedules.ts` `100.00%`, `policy.ts` `90.47%`, `registry.ts` `88.26%`, `tools/prompts.ts` `87.50%`, `protocol.ts` `81.48%` (end-to-end MCP approval/poll/stop/scrub)   | 2 passed |
+| `test/unit/mcpToolsAndHttpWorkflow.test.ts`        | `src/core/backends/modelapi/mcp/{functions,http,declarations,deferredTools,era}.ts`, `sse.ts`                                                                   | `0.0%`–`30%` (`900+` mis) | `deferredTools.ts` `95.34%`, `declarations.ts` `94.64%`, `protocol.ts` `86.66%`, `sse.ts` `86.15%`, `functions.ts` `82.60%`, `http.ts` `82.58%`, `era.ts` `60.46%` (HTTP JSON/SSE, deferral, era probe) | 3 passed |
+| `test/unit/mediaCostAndSniffWorkflow.test.ts`      | `src/core/media/{mediaCost,attachedMedia,limits}.ts`, `src/core/media/sniff/{isoBmff,ebml,riff,mp3}.ts`                                                         | `0.0%` (`900+` missed)    | `isoBmff.ts` `100.00%`, `ebml.ts` `97.72%`, `attachedMedia.ts` `97.29%`, `riff.ts` `94.54%`, `limits.ts` `91.42%`, `mp3.ts` `85.41%`, `mediaCost.ts` `82.55%` (real container bytes, digest, reserve)   | 3 passed |
+| `test/unit/o11yRingAndBrowserToolWorkflow.test.ts` | `src/core/o11y/{ringStore,readiness,reportFacts}.ts`, `src/core/browser/{browserTool,browserPolicy}.ts`                                                         | `0.0%` (`650+` missed)    | `readiness.ts` `100.00%`, `reportFacts.ts` `100.00%`, `browserTool.ts` `98.07%`, `ringStore.ts` `96.61%`, `browserPolicy.ts` `78.68%` (`100%` funcs; day files, quantization, explicit dev origin gate) | 2 passed |
+| `test/unit/playbookIntegrationWorkflow.test.ts`    | `src/core/orchestration/{playbookIntegration,panelPlaybook,playbookBrief,panelLanes}.ts`, `playbook/{policy,outcomes,renamedFiles,journal,planning,modules}.ts` | `0.0%` (`1,300+` missed)  | `playbookBrief.ts` `88.88%`, `panelPlaybook.ts` `84.14%`, `renamedFiles.ts` `82.60%`, `playbookIntegration.ts` `74.22%`, `journal.ts` `73.91%`, `planning.ts` `65.78%`, `policy.ts` `54.82%` (real git) | 1 passed |
+
+### Batch 19 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D91 (`src/core/connector/registry.ts`):** disabled `now - target.lastPolledAt < CONNECTOR_LIMITS.pollMinMs`
+  poll rate-limit check in `muse_operation_get` -> `test/unit/connectorRegistryWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `265cd8e3eabe…`.
+- **D92 (`src/core/backends/modelapi/mcp/http.ts`):** disabled HTTP `404` session-expiry guard
+  (`McpSessionExpiredError`) in `refusal` -> `test/unit/mcpToolsAndHttpWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `2ae27e2d5895…`.
+- **D93 (`src/core/media/attachedMedia.ts`):** removed `stateOf(entry) === 'attached'` guard in
+  `releaseOwner` -> `test/unit/mediaCostAndSniffWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `2e79e142ba84…`.
+- **D94 (`src/core/browser/browserPolicy.ts`):** disabled unlisted non-public host refusal in
+  `placeBrowserUrl` -> `test/unit/o11yRingAndBrowserToolWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `a939d16ca0ff…`.
+- **D95 (`src/core/orchestration/panelPlaybook.ts`):** disabled `configAfter !== configBefore`
+  repository-config drift check in `PanelPlaybook.dispatch` ->
+  `test/unit/playbookIntegrationWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `97d12a6b42cc…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 90 suites.
+- `eslint --max-warnings=0`: `0` errors across all 95 suites.
 - `npm run typecheck:unit`: `0` errors.
 - `npm run duplication`: `0` clones.
-- All 90 suites: `229/229` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`).
+- All 95 suites: `240/240` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`).
