@@ -614,9 +614,37 @@ and restored the production file byte-exact (verified by SHA-256).
 - **D110 (`src/runtime/lsp/lspTab.ts`):** disabled `isSnoozed` quiet guard ->
   `test/unit/lspTabWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `6cd3ae3d1ca7…`.
 
+## Batch 23 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                      | Production target(s)                                                  | Baseline lines        | Measured after                                                                                                                                                                   | Tests    |
+| ---------------------------------------------------------- | --------------------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/resourceRelocatorWorkflow.test.ts`              | `src/core/resources/relocate.ts`, `src/core/resources/events.ts`      | `0.0%` (`356` missed) | `relocate.ts` `90.67%` (`95.00%` funcs), `events.ts` `81.81%` (automatic/ask/manual-running/round-robin/`keepHere`, probe failure catch, `retire()` proof, refused/uncertain)    | 1 passed |
+| `test/unit/legalRegistryWorkflow.test.ts`                  | `src/runtime/legal/legalRegistry.ts`                                  | `0.0%` (`374` missed) | `97.54%` (`100%` funcs; target validation, query/size bounds, npm/PyPI enrichment, 404/503/bad-JSON/network errors, interactive opt-in, disclosure consent, finding assembly)    | 2 passed |
+| `test/unit/pluginChildWorkflow.test.ts`                    | `src/core/backends/modelapi/pluginChild.ts`                           | `0.0%` (`308` missed) | `100.00%` lines, `100.00%` branches, `100.00%` funcs, `100.00%` stmts (real Node subprocess execution of Amp and OpenCode plugins, strict API shims, vetoes, and input rewrites) | 1 passed |
+| `test/unit/judgeSetupStepsWorkflow.test.tsx`               | `src/webview/judgeSetup/steps.tsx`                                    | `0.0%` (`285` missed) | `100.00%` lines, `100.00%` funcs, `100.00%` stmts (jsdom React `ScanStep`, `RecommendationStep`, `LicenceStep`, `InstallStep` across all 7 phases + progress/error, `DoneStep`)  | 1 passed |
+| `test/unit/voiceProcessesAndDictationHostWorkflow.test.ts` | `src/host/voice/voiceProcesses.ts`, `src/host/voice/dictationHost.ts` | `0.0%` (`591` missed) | `dictationHost.ts` `66.66%`, `voiceProcesses.ts` `64.58%` (`spawnHelper` EPIPE/kill/signal/exit dedup, real Node `startRecorder`, Linux model removal, remote/proxy refusals)    | 2 passed |
+
+### Batch 23 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D111 (`src/core/resources/relocate.ts`):** disabled `admission === 'refused'` keep guard ->
+  `test/unit/resourceRelocatorWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `383175f36beb…`.
+- **D112 (`src/runtime/legal/legalRegistry.ts`):** disabled interactive host-disclosure refusal
+  `if (!(await deps.notice(unseen))) return offline()` -> `test/unit/legalRegistryWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `038fd061d57b…`.
+- **D113 (`src/core/backends/modelapi/pluginChild.ts`):** disabled Amp veto short-circuit
+  `if (answer.status === "blocked") return answer;` -> `test/unit/pluginChildWorkflow.test.ts`
+  failed (`RED_EXIT=1`); restored SHA-256 `f85104dcb0fd…`.
+- **D114 (`src/webview/judgeSetup/steps.tsx`):** forced `isBounded = false` in `InstallStep` ->
+  `test/unit/judgeSetupStepsWorkflow.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `1e60d21bf81b…`.
+- **D115 (`src/host/voice/voiceProcesses.ts`):** disabled `stdinFailure !== undefined` write guard
+  in `spawnHelper` -> `test/unit/voiceProcessesAndDictationHostWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `977f4c02e561…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 110 suites.
-- `npm run typecheck:unit`: `0` errors across all 110 suites.
+- `eslint --max-warnings=0`: `0` errors across all 115 suites.
+- `npm run typecheck:unit`: `0` errors across all 115 suites.
 - `npm run duplication`: `0` clones.
-- All 110 suites: `267/267` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`).
+- All 115 suites: `274/274` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`).
