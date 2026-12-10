@@ -754,9 +754,39 @@ and restored the production file byte-exact (verified by SHA-256).
   guard -> `test/unit/productionAudioWorktreeRegistryScheduledDelegateWorkflow.test.ts` failed
   (`RED_EXIT=1`); restored SHA-256 `2e7451dd66cf…`.
 
+## Batch 28 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                                             | Production target(s)                                                                                                                                                                                              | Baseline lines        | Measured after                                                                                                                                                                                                | Tests    |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/connectorRegistryHostTeamPanelCheckpointLeaseWorkflow.test.ts`         | `src/runtime/connector/registryHost.ts`, `src/shared/teamPanelDefinition.ts`, `src/host/checkpoints/checkpointLease.ts`                                                                                           | `0.0%` (`676` missed) | `teamPanelDefinition.ts` `100.00%` (`100%` funcs), `registryHost.ts` `93.15%`, `checkpointLease.ts` `77.19%` (real `ConnectorStore`, loopback approval page, `scopedAuthority`, real `ShadowGit` lease)       | 3 passed |
+| `test/unit/scheduledDelegateImageResizeBackendSelectionReviewCmdWorkflow.test.ts` | `src/core/team/scheduledDelegate.ts`, `src/core/imageResize.ts`, `src/core/backendSelection.ts`, `src/shared/reviewCommand.ts`                                                                                    | `0.0%` (`518` missed) | `scheduledDelegate.ts` `100.00%`, `backendSelection.ts` `100.00%`, `reviewCommand.ts` `100.00%`, `imageResize.ts` `96.55%` (real worker threads, PNG IHDR bounds, paid consent/rollback, full backend matrix) | 4 passed |
+| `test/unit/panelGitExecClientLspConsentWorktreeSessionCleanupWorkflow.test.ts`    | `src/runtime/panel/git/panelGit.ts`, `src/runtime/exec/execClient.ts`, `src/runtime/lsp/lspConsent.ts`, `src/core/bestOfN/agentWorktreeSession.ts`, `src/host/team/teamCleanup.ts`                                | `0.0%` (`754` missed) | `execClient.ts` `98.14%` (`100%` funcs), `agentWorktreeSession.ts` `93.93%`, `teamCleanup.ts` `91.66%` (`100%` funcs), `lspConsent.ts` `81.57%`, `panelGit.ts` `50.94%` (real `git`, real ACP `connectWith`)  | 5 passed |
+| `test/unit/ownerGrantsPairingPlanPageAccountsDialogWorkflow.test.tsx`             | `src/webview/models/sections/devices/grants/OwnerGrants.tsx`, `src/webview/node/auth/Pairing.tsx`, `src/webview/presentation/PlanPage.tsx`, `src/webview/models/sections/accounts/AccountsConfirmationDialog.tsx` | `0.0%` (`526` missed) | `OwnerGrants.tsx` `100.00%`, `PlanPage.tsx` `100.00%`, `Pairing.tsx` `90.69%`, `AccountsConfirmationDialog.tsx` `85.18%` (real `NodeBrowserAuth`, stale-read superseding, MHP carrier failure, confirm gate)  | 4 passed |
+| `test/unit/propDraftDeveloperOptionsToolBlocksWorkflow.test.tsx`                  | `src/webview/models/sections/roles/propDraft.ts`, `src/webview/developer/DeveloperOptionsPage.tsx`, `src/webview/components/ToolBlocks.tsx`                                                                       | `0.0%` (`377` missed) | `propDraft.ts` `100.00%`, `DeveloperOptionsPage.tsx` `100.00%`, `ToolBlocks.tsx` `100.00%` (all `100%` funcs; rapid local draft echoes, profile CRUD, clipped keyboard open, inline/editor diff expansion)    | 3 passed |
+
+### Batch 28 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D136 (`src/host/checkpoints/checkpointLease.ts`):** disabled `!(await this.deps.isGone(owner))`
+  live-owner guard in `recoverAbandoned` ->
+  `test/unit/connectorRegistryHostTeamPanelCheckpointLeaseWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `2ecd816fe1d5…`.
+- **D137 (`src/core/backendSelection.ts`):** forced `isCliSignInConsulted` to `true` on `modelApi`
+  -> `test/unit/scheduledDelegateImageResizeBackendSelectionReviewCmdWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `171424b39c65…`.
+- **D138 (`src/host/team/teamCleanup.ts`):** disabled `ref.name.includes('..')` path-traversal ref
+  filter -> `test/unit/panelGitExecClientLspConsentWorktreeSessionCleanupWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `d707cb8822d9…`.
+- **D139 (`src/webview/node/auth/Pairing.tsx`):** disabled `certificate.origin !== window.location.origin`
+  same-origin certificate guard ->
+  `test/unit/ownerGrantsPairingPlanPageAccountsDialogWorkflow.test.tsx` failed (`RED_EXIT=1`);
+  restored SHA-256 `113c7d67279b…`.
+- **D140 (`src/webview/components/ToolBlocks.tsx`):** disabled `rows.slice(0, OUTPUT_PREVIEW_LINES)`
+  diff clipping -> `test/unit/propDraftDeveloperOptionsToolBlocksWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `99a3e9f67f35…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 135 suites.
-- `npm run typecheck:unit`: `0` errors across all 135 suites.
+- `eslint --max-warnings=0`: `0` errors across all 140 suites.
+- `npm run typecheck:unit`: `0` errors across all 140 suites.
 - `npm run duplication`: `0` clones.
-- All 135 suites: `326/326` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`, Batch 26 `15/15`, Batch 27 `17/17`).
+- All 140 suites: `345/345` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`, Batch 26 `15/15`, Batch 27 `17/17`, Batch 28 `19/19`).
