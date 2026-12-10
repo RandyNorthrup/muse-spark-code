@@ -698,9 +698,37 @@ and restored the production file byte-exact (verified by SHA-256).
   duration refusal -> `test/unit/voicePaidAndProviderReadsWorkflow.test.ts` failed (`RED_EXIT=1`);
   restored SHA-256 `ae8e73ae44c6…`.
 
+## Batch 26 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                                  | Production target(s)                                                                                                                                                                                | Baseline lines        | Measured after                                                                                                                                                                          | Tests    |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/companionVoiceAndAudioPrepWorkflow.test.ts`                 | `src/runtime/companion/voiceHandler.ts`, `src/core/voice/audioMessagePreparation.ts`, `src/core/voice/voiceBatchSeams.ts`                                                                           | `0.0%` (`504` missed) | `voiceHandler.ts` `100.00%` (`100%` funcs), `voiceBatchSeams.ts` `100.00%` (`100%` funcs), `audioMessagePreparation.ts` `94.87%` (real WAV, consent, cancel, video decline, cap/refund) | 2 passed |
+| `test/unit/protectedStoreAndPathIdentityWorkflow.test.ts`              | `src/core/fs/protectedStore.ts`, `src/core/prompts/libraryFiles.ts`, `src/core/pathIdentity.ts`                                                                                                     | `0.0%` (`512` missed) | `libraryFiles.ts` `94.28%` (`100%` funcs), `protectedStore.ts` `89.61%` (`100%` funcs), `pathIdentity.ts` `88.73%` (real disk provisioning, locks, hardlink/junction refusal, queue)    | 3 passed |
+| `test/unit/dataTableAndDeferredSurfacesWorkflow.test.tsx`              | `src/webview/models/components/DataTable.tsx`, `src/webview/components/DeferredSurface.tsx`, `src/webview/models/DeferredSections.tsx`                                                              | `0.0%` (`528` missed) | `DeferredSurface.tsx` `100.00%` (`100%` funcs), `DataTable.tsx` `96.00%` (`100%` funcs), `DeferredSections.tsx` `79.16%` (grid keys/sort, modal/inline dismissal, height persistence)   | 3 passed |
+| `test/unit/scheduleReportRunnerTrafficThemeWorkflow.test.tsx`          | `src/webview/schedules/ReportActionEditor.tsx`, `src/webview/models/sections/runners/RunnerForm.tsx`, `src/webview/components/traffic/TrafficBoard.tsx`, `src/webview/bridges/theme/themeBridge.ts` | `0.0%` (`662` missed) | `RunnerForm.tsx` `100.00%` (`100%` funcs), `TrafficBoard.tsx` `95.83%`, `themeBridge.ts` `94.80%`, `ReportActionEditor.tsx` `88.00%` (actions/args/validation/scoped CSS restore)       | 3 passed |
+| `test/unit/checkpointCopiesBrowserCheckSamplerReportsWorkflow.test.ts` | `src/host/checkpoints/checkpointCopies.ts`, `src/host/ide/browserCheckTool.ts`, `src/core/resources/sampler/machineSampler.ts`, `src/runtime/reporting/reportsHost.ts`                              | `0.0%` (`649` missed) | `browserCheckTool.ts` `96.87%`, `checkpointCopies.ts` `95.45%`, `reportsHost.ts` `95.12%`, `machineSampler.ts` `94.82%` (all `100%` funcs; real journal sweep, PSI/probes, signed docs) | 4 passed |
+
+### Batch 26 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D126 (`src/runtime/companion/voiceHandler.ts`):** disabled `ticket?.id !== input.ticket || Date.now() >= ticket.expiresAt`
+  ticket check -> `test/unit/companionVoiceAndAudioPrepWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `b8b46303f7e9…`.
+- **D127 (`src/core/prompts/libraryFiles.ts`):** disabled `current !== expected.serialised`
+  optimistic concurrency guard -> `test/unit/protectedStoreAndPathIdentityWorkflow.test.ts` failed
+  (`RED_EXIT=1`); restored SHA-256 `8bd481fa5fb2…`.
+- **D128 (`src/webview/models/components/DataTable.tsx`):** inverted `sortDirection === 'asc'`
+  `aria-sort` direction -> `test/unit/dataTableAndDeferredSurfacesWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `a98a0a8c67e0…`.
+- **D129 (`src/webview/bridges/theme/themeBridge.ts`):** disabled `cssWide.test(value.trim())`
+  CSS-wide keyword rejection -> `test/unit/scheduleReportRunnerTrafficThemeWorkflow.test.tsx` failed
+  (`RED_EXIT=1`); restored SHA-256 `22459ea2b5d1…`.
+- **D130 (`src/runtime/reporting/reportsHost.ts`):** disabled workspace authorization check ->
+  `test/unit/checkpointCopiesBrowserCheckSamplerReportsWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `78f9603e6a17…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 125 suites.
-- `npm run typecheck:unit`: `0` errors across all 125 suites.
+- `eslint --max-warnings=0`: `0` errors across all 130 suites.
+- `npm run typecheck:unit`: `0` errors across all 130 suites.
 - `npm run duplication`: `0` clones.
-- All 125 suites: `294/294` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`).
+- All 130 suites: `309/309` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`, Batch 26 `15/15`).
