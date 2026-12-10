@@ -530,9 +530,37 @@ and restored the production file byte-exact (verified by SHA-256).
   `test/unit/playbookIntegrationWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
   `97d12a6b42cc…`.
 
+## Batch 20 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                    | Production target(s)                                                                        | Baseline lines           | Measured after                                                                                                                                                                                   | Tests    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| `test/unit/checkpointStoreWorkflow.test.ts`              | `src/host/checkpoints/{checkpointStore,shadowGit,writeJournal,writeRecorder,recordRefs}.ts` | `0.0%` (`2,600+` missed) | `shadowGit.ts` `89.13%`, `checkpointStore.ts` `79.91%` (`83.67%` funcs), `writeJournal.ts` `75.00%`, `writeRecorder.ts` `74.90%`, `recordRefs.ts` `67.74%` (`81.48%` funcs; real git + `ToolIo`) | 2 passed |
+| `test/unit/accountPaidAndFlightRecorderWorkflow.test.ts` | `src/core/paid/accountPaidConsent.ts`, `src/host/support/flightRecorder.ts`                 | `0.0%` (`900+` missed)   | `flightRecorder.ts` `99.04%` (`100%` funcs), `accountPaidConsent.ts` `93.10%` (`91.66%` funcs; CAS epoch revoke, binding drift, quotes, flight journal scrub & webview errors)                   | 2 passed |
+| `test/unit/teamMergeFlowAndToolEditWorkflow.test.ts`     | `src/core/team/teamMergeFlow.ts`, `src/core/toolEdit.ts`, `src/host/backend/toolRangeIo.ts` | `0.0%`–`50%` (`950+` m.) | `teamMergeFlow.ts` `96.69%`, `toolEdit.ts` `92.55%` (`100%` funcs), `toolRangeIo.ts` `85.38%` (`100%` funcs; real disk streaming range splice, UTF-8/emoji clipping, conflict merge gates)       | 2 passed |
+| `test/unit/taskCopyAndLandingJournalWorkflow.test.ts`    | `src/host/team/taskCopy.ts`, `src/host/team/landingJournal.ts`                              | `0.0%` (`1,100+` missed) | `taskCopy.ts` `94.33%` (`100%` funcs), `landingJournal.ts` `92.18%` (`93.61%` funcs; real temp git repo, `StagingCopy`, `createTeamJournal`, `createWindowAuthority`, part splits & recovery)    | 2 passed |
+| `test/unit/teamTreeWorkflow.test.tsx`                    | `src/webview/components/TeamTree.tsx`                                                       | `0.0%` (`716` missed)    | `TeamTree.tsx` `97.59%` (`100%` funcs; jsdom tree navigation, expand/collapse, `F2` action focus, pause/resume/cancel/inspect/retry/merge/discard controls & live announcements)                 | 2 passed |
+
+### Batch 20 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D96 (`src/host/checkpoints/checkpointStore.ts`):** disabled `request.backend?.() === 'modelApi'`
+  backend check in `isAllowed` -> `test/unit/checkpointStoreWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `39709039d3e5…`.
+- **D97 (`src/core/paid/accountPaidConsent.ts`):** disabled `StaleEpochError` CAS retry in `revoke`
+  -> `test/unit/accountPaidAndFlightRecorderWorkflow.test.ts` failed (`RED_EXIT=1`); restored
+  SHA-256 `cd9c915535f0…`.
+- **D98 (`src/core/toolEdit.ts`):** disabled overlapping-range refusal (`range.start < previous.end`)
+  -> `test/unit/teamMergeFlowAndToolEditWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `6ab9c3a00c28…`.
+- **D99 (`src/host/team/taskCopy.ts`):** disabled `mode === 'in-place'` refusal ->
+  `test/unit/taskCopyAndLandingJournalWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `a37334a20011…`.
+- **D100 (`src/webview/components/TeamTree.tsx`):** disabled `node.expandable && expanded.has(node.id)`
+  collapse branch -> `test/unit/teamTreeWorkflow.test.tsx` failed (`RED_EXIT=1`); restored SHA-256
+  `235cd57eb5a0…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 95 suites.
-- `npm run typecheck:unit`: `0` errors.
+- `eslint --max-warnings=0`: `0` errors across all 100 suites.
+- `npm run typecheck:unit`: `0` errors across all 100 suites.
 - `npm run duplication`: `0` clones.
-- All 95 suites: `240/240` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`).
+- All 100 suites: `250/250` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`).
