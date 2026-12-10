@@ -3,6 +3,7 @@
 // the VS Code QR panel and the host). Pure: no `vscode` import.
 
 import * as z from 'zod/mini'
+import { usableReply } from '../../core/turns/usableReply'
 import { answerSchema, requirementRefSchema, type ItemSnapshot } from '../../shared/agentEvents'
 import {
   CLARIFICATION_MAX_CHARS,
@@ -269,7 +270,7 @@ export function projectHostMessageForPhone(
           return { type: 'turnState', active: true }
         }
         case 'turnCompleted': {
-          const isError = event.terminal !== 'completed' && event.terminal !== 'cancelled'
+          const isError = event.terminal !== 'cancelled' && !usableReply(event, true).usable
           return {
             type: 'turnState',
             active: false,

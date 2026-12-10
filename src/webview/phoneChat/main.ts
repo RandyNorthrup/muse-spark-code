@@ -293,9 +293,11 @@ function startPhoneChat(): void {
         const details = document.createElement('details')
         details.className = 'msg msg-tool'
         const summary = document.createElement('summary')
-        let statusLabel = textOf('toolRunning')
-        if (item.status === 'failed') statusLabel = textOf('toolFailed')
-        else if (item.status === 'completed') statusLabel = textOf('toolDone')
+        const toolStatusLabels: Readonly<Record<string, string>> = {
+          failed: 'toolFailed',
+          completed: 'toolDone',
+        }
+        const statusLabel = textOf(toolStatusLabels[item.status] ?? 'toolRunning')
         summary.textContent = `${item.tool ?? item.kind} · ${statusLabel}`
         details.append(summary)
         const body = item.failureReason ?? item.output
