@@ -586,9 +586,37 @@ and restored the production file byte-exact (verified by SHA-256).
   duplicate-click lock -> `test/unit/approvalCardAndDevicePanelWorkflow.test.tsx` failed
   (`RED_EXIT=1`); restored SHA-256 `e082997c86bd…`.
 
+## Batch 22 (`test/m129-silver-coverage-1`, 2026-12-09)
+
+| Suite                                                   | Production target(s)                                                                    | Baseline lines        | Measured after                                                                                                                                                                          | Tests    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `test/unit/confinedFilesAndHeldTreeWorkflow.test.ts`    | `src/runtime/panel/git/confinedFiles.ts`, `src/core/git/{heldCheckoutCore,heldTree}.ts` | `0.0%` (`635` missed) | `heldCheckoutCore.ts` `93.47%` (`100%` funcs), `heldTree.ts` `92.64%`, `confinedFiles.ts` `85.56%` (`100%` funcs; real disk root-identity confinement, NUL `ls-tree`/`cat-file` stream) | 2 passed |
+| `test/unit/browserChecksAndMediaAttachWorkflow.test.ts` | `src/host/browser/browserChecks.ts`, `src/host/media/mediaAttach.ts`                    | `0.0%` (`479` missed) | `mediaAttach.ts` `96.15%` (`100%` funcs), `browserChecks.ts` `93.15%` (`94.11%` funcs; lazy bundle validation, admission signals, real WAV sniff, transcription fallback, contributor)  | 2 passed |
+| `test/unit/modelApiSameJudgeWorkflow.test.ts`           | `src/host/judge/modelApiSameJudge.ts`                                                   | `0.0%` (`239` missed) | `84.09%` (`91.66%` funcs; real `JudgeEntryStore` + `JudgeResultCache`, shared-prefix & standalone side requests, caution/none latch settlement, redaction, model-switch refusal)        | 1 passed |
+| `test/unit/machineEnginesWorkflow.test.ts`              | `src/core/maker/machineEngines.ts`                                                      | `0.0%` (`271` missed) | `80.00%` (real `DeviceLog` serial audit appender, machine summaries, Moonraker/OctoPrint construction, strict protocol frames, real disk `claimHardwareLease` + dispatched abort stop)  | 1 passed |
+| `test/unit/lspTabWorkflow.test.ts`                      | `src/runtime/lsp/lspTab.ts`                                                             | `0.0%` (`384` missed) | `91.08%` (real `TabIgnoreCache`, eligibility/secret/consent/budget/policy-drift guards, usage settlement, consent snooze, matching `afterEdit` accept hook)                             | 1 passed |
+
+### Batch 22 Rule-3 red/green drill receipts (2026-12-09)
+
+- **D106 (`src/runtime/panel/git/confinedFiles.ts`):** disabled root-identity check
+  `chain.length === 0 && !sameFile(identity, root.identity)` ->
+  `test/unit/confinedFilesAndHeldTreeWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `74191a3388af…`.
+- **D107 (`src/host/media/mediaAttach.ts`):** disabled `backend !== 'modelApi'` refusal ->
+  `test/unit/browserChecksAndMediaAttachWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256
+  `5a8c406578c1…`.
+- **D108 (`src/host/judge/modelApiSameJudge.ts`):** disabled `main.model !== this.deps.modelId`
+  model-switch guard -> `test/unit/modelApiSameJudgeWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `55dda949d744…`.
+- **D109 (`src/core/maker/machineEngines.ts`):** disabled `credentialPendingRemoval !== true` filter
+  in `summarizeMachines` -> `test/unit/machineEnginesWorkflow.test.ts` failed (`RED_EXIT=1`);
+  restored SHA-256 `73f48c0b7cdd…`.
+- **D110 (`src/runtime/lsp/lspTab.ts`):** disabled `isSnoozed` quiet guard ->
+  `test/unit/lspTabWorkflow.test.ts` failed (`RED_EXIT=1`); restored SHA-256 `6cd3ae3d1ca7…`.
+
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 105 suites.
-- `npm run typecheck:unit`: `0` errors across all 105 suites.
+- `eslint --max-warnings=0`: `0` errors across all 110 suites.
+- `npm run typecheck:unit`: `0` errors across all 110 suites.
 - `npm run duplication`: `0` clones.
-- All 105 suites: `260/260` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`).
+- All 110 suites: `267/267` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`).
