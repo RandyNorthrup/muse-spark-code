@@ -8,6 +8,7 @@ import {
   MAKER_REVIEW_SMALL_ROWS,
   MAKER_REVIEW_CANCEL_EVENT,
   MAKER_REVIEW_QUERY_VISIBLE_CHARS,
+  MAKER_REVIEW_YIELD_BYTES,
   UI_TEXT,
 } from '../../shared/constants'
 import { fill, formatNumber, plural } from '../../shared/l10n/text'
@@ -44,20 +45,33 @@ function isWorkerStartFailure(error: unknown): boolean {
 
 /** Prepare immutable worker data in bounded slices before enabling search. */
 async function searchRowsBlob(payload: CanonicalPayload, signal: AbortSignal): Promise<Blob> {
+  signal.throwIfAborted()
   const parts = ['[']
-  let part = ''
+  const batch: string[] = []
   let started = performance.now()
-  for (const [index, row] of payload.rows.entries()) {
+  let processed = 0
+  let isFirst = true
+  const flushBatch = () => {
+    if (batch.length === 0) return
+    parts.push(isFirst ? '' : ',', JSON.stringify(batch).slice(1, -1))
+    batch.length = 0
+    isFirst = false
+  }
+  for (const row of payload.rows) {
+    batch.push(row.text)
+    processed += row.text.length + 1
+    if (processed < MAKER_REVIEW_YIELD_BYTES) continue
+    processed = 0
     signal.throwIfAborted()
-    part += `${index === 0 ? '' : ','}${JSON.stringify(row.text)}`
     if (performance.now() - started < MAKER_REVIEW_BATCH_MS) continue
-    parts.push(part)
-    part = ''
+    flushBatch()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    signal.throwIfAborted()
     started = performance.now()
   }
   signal.throwIfAborted()
-  parts.push(part, ']')
+  flushBatch()
+  parts.push(']')
   return new Blob(parts, { type: 'text/javascript' })
 }
 

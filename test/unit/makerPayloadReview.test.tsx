@@ -701,3 +701,43 @@ it('long query display stays bounded while the worker searches the entire origin
   expect(input).toHaveValue('')
   expect(input).not.toHaveAttribute('readonly')
 })
+
+it('summarizePayload handles leading-zero codes, comments, checksums, multi-command tokens, TIME and early aborts', async () => {
+  const gcode = [
+    '(preheat) M0104 S190 ; extruder',
+    'M104 S185*42',
+    'M105*99',
+    'G01 F600',
+    'M0106 S128',
+    'M0107',
+    '$G1G2',
+    'G1 X1 M105',
+    ';TIME:42.5',
+  ].join('\n')
+  const summary = await summarizePayload(
+    outgoingPayloadBytes(gcode, 'text'),
+    uiApproval(),
+    {
+      extruder: 200,
+      bed: 70,
+      travel: { min: { x: 0, y: 0, z: 0 }, max: { x: 200, y: 200, z: 200 } },
+    },
+    new AbortController().signal,
+  )
+  expect(summary.temperatures.extruder).toBe(190)
+  expect(summary.temperatureSettings.extruder).toEqual([190, 185])
+  expect(summary.fan).toBe(128)
+  expect(summary.feed).toBe(600)
+  expect(summary.seconds).toBe(42.5)
+  expect(summary.highlights).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ line: 7, reason: 'unknown' }),
+      expect.objectContaining({ line: 8, reason: 'unknown' }),
+    ]),
+  )
+  const aborted = new AbortController()
+  aborted.abort()
+  await expect(
+    summarizePayload(outgoingPayloadBytes('M105\n', 'text'), undefined, undefined, aborted.signal),
+  ).rejects.toThrow()
+})
