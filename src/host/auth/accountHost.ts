@@ -21,6 +21,8 @@ import {
   MUSE_ACCOUNT_LOGOUT,
   MUSE_ACCOUNT_READ,
   MUSE_ACCOUNT_STATES,
+  MUSE_NO_SESSION_LOG_ARG,
+  MUSE_SERVE_ARGS,
 } from '../../shared/constants'
 import type { MuseCodeBackendManager } from '../backend/museCodeBackendManager'
 import type { Logger } from '../logger'
@@ -46,6 +48,19 @@ export type ConnectAccountHost = (signal: AbortSignal) => Promise<AccountSession
 /** The error's name only: a CLI message can carry a path or an account. */
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown error'
+}
+
+/** Closes a short-lived account host without letting a forced teardown mask its outcome or error. */
+export async function closeAccountHost(
+  close: () => Promise<unknown>,
+  log: Logger,
+  label = 'The Muse Code account host',
+): Promise<void> {
+  try {
+    await close()
+  } catch (error: unknown) {
+    log.warn(`${label} did not close cleanly: ${errorName(error)}`)
+  }
 }
 
 /** Whether a stored credential (a sign-in or a key the CLI saved) is the one in use. */
@@ -128,11 +143,7 @@ async function onAccountHost<T>(
   try {
     return (await unlessAborted(use(session.connection), ended)) ?? fallback
   } finally {
-    try {
-      await session.close()
-    } catch (error: unknown) {
-      log.warn(`The Muse Code account host did not close cleanly: ${errorName(error)}`)
-    }
+    await closeAccountHost(session.close, log)
   }
 }
 
@@ -210,6 +221,22 @@ export class AccountHosts {
   }
 }
 
+/**
+The short-lived account host owns no conversation or session (M55, D26), so it
+runs memory-only (`--no-session-log`, supported since Muse Code 1.3.0): it
+touches no session log on disk and exits cleanly on stdin EOF on Windows Muse
+Code 1.4.28+ instead of waiting out the 30 s shutdown deadline.
+*/
+export function accountServeArguments(args: readonly string[]): readonly string[] {
+  if (args.includes(MUSE_NO_SESSION_LOG_ARG)) {
+    return args
+  }
+  const serveIndex = args.indexOf(MUSE_SERVE_ARGS[0])
+  return serveIndex === -1
+    ? args
+    : [...args.slice(0, serveIndex + 1), MUSE_NO_SESSION_LOG_ARG, ...args.slice(serveIndex + 1)]
+}
+
 /** Start a dedicated experimental MSP process. Keep it separate from chat. */
 export async function connectAccountSession(
   backend: MuseCodeBackendManager,
@@ -241,7 +268,7 @@ export async function connectAccountSession(
     bundle.spawnMspConnection,
     {
       command: resolution.launch.command,
-      args: resolution.launch.args,
+      args: accountServeArguments(resolution.launch.args),
       ...(workspaceRoot !== undefined && { cwd: workspaceRoot }),
       env,
       refuseDeclaredBreakingSchema: true,
@@ -283,7 +310,7 @@ export async function connectAccountSession(
     }
     return { connection: spawned.connection, close: () => spawned.close() }
   } catch (error: unknown) {
-    await handshake.close()
+    await closeAccountHost(() => handshake.close(), log)
     throw error
   }
 }

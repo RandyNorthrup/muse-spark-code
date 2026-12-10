@@ -8091,6 +8091,10 @@ export const ALLOWED_LINK_SCHEMES: ReadonlySet<string> = new Set(['http:', 'http
 // A code block's Copy button reads "Copied" for this long.
 export const COPIED_FEEDBACK_MS = 1500
 export const MUSE_SERVE_ARGS = ['serve'] as const
+// `muse serve --no-session-log`: memory-only sessions, supported since Muse
+// Code 1.3.0; used by the short-lived experimental account host (M55, D26),
+// which owns no conversation or session log and exits cleanly on stdin EOF.
+export const MUSE_NO_SESSION_LOG_ARG = '--no-session-log'
 // `muse serve --disable-sandbox`: "keep approval, but skip the sandbox"; a
 // host-lifetime posture, so changing it restarts the host (PLAN.md D12).
 // Meta's permissions page adds that it "also removes workspace confinement

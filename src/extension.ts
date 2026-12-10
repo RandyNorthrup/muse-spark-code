@@ -444,7 +444,7 @@ import { showPickOne } from './host/vscode/quickPick'
 import { warnResourceUnavailable } from './shared/resourceCause'
 import { createResourceWindow } from './host/resources/resourceWindow'
 import { checkpointStoreLoader } from './host/checkpoints/checkpointStoreBundle'
-import { type CheckpointLocation, checkpointLocation } from './host/checkpoints/checkpointLocation'
+import { resolveCheckpointNamespace } from './host/checkpoints/checkpointLocation'
 import { isProcessAlive } from './host/checkpoints/windowPresence'
 import { ReportRecorder } from './host/support/reportRecorder'
 import type * as ReportFallbackBundle from './host/support/reportFallbackEntry'
@@ -1186,16 +1186,15 @@ async function activateWindow(
   const isProjectTrusted = () =>
     !nativeStarts.signal.aborted &&
     windowHold.allowsProjectConfiguration(vscode.workspace.isTrusted)
-  let checkpointRoot: CheckpointLocation | undefined
-  try {
-    checkpointRoot = await checkpointLocation(
+  const { location: checkpointRoot, isNamespaceKnown: isCheckpointNamespaceKnown } =
+    await resolveCheckpointNamespace(
       workspaceRoot,
       context.globalStorageUri.fsPath,
       process.platform,
+      (error) => {
+        log.warn(`Checkpoint workspace identity could not be established (${failureForLog(error)})`)
+      },
     )
-  } catch {
-    log.warn('Checkpoint workspace identity could not be established')
-  }
   // Turn checkpoints (M72, M86; PLAN.md D51, D63): a shadow repository and
   // the windows' write journals under global storage, keyed by the canonical
   // first folder. Current-version windows in this namespace share per-record
@@ -1261,7 +1260,7 @@ async function activateWindow(
     })
   }
   const checkpoints = createCheckpointPort({
-    isNamespaceKnown: () => checkpointRoot !== undefined,
+    isNamespaceKnown: () => isCheckpointNamespaceKnown,
     legacyTurns: async (sessionId) =>
       checkpointRoot === undefined || context.storageUri === undefined
         ? []
