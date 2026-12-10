@@ -1,0 +1,7 @@
+{
+  "name": "muse-emulator-rp2040",
+  "private": true,
+  "dependencies": {
+    "rp2040js": "1.4.0"
+  }
+}
