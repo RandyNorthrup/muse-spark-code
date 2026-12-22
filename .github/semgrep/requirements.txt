@@ -2,7 +2,7 @@
 # Installed with `pip install --require-hashes --no-deps -r .github/semgrep/requirements.txt`
 # so two transitive security overrides stay pinned ahead of semgrep==1.188.0's pins:
 #   - mcp==1.30.0 (overrides mcp==1.29.0; fixes GHSA-qx49-fqc8-xw99)
-#   - wcmatch==11.2 + bracex==3.2.4 (overrides wcmatch~=8.3; fixes GHSA-53pm-wgxf-c6qf)
+#   - wcmatch==13.0 + bracex==3.2.4 (overrides wcmatch~=8.3; fixes GHSA-53pm-wgxf-c6qf)
 # OpenTelemetry 1.45.3 satisfies semgrep==1.188.0's native `~=1.45.2` pin (fixes GHSA-mf5v-w3w3-f6cg and GHSA-xcq7-p3pf-p88h).
 annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
@@ -847,7 +847,7 @@ urllib3==2.8.0 \
 uvicorn==0.56.0 \
     --hash=sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440 \
     --hash=sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d
-wcmatch==11.2 \
+wcmatch==13.0 \
     --hash=sha256:1605bde546fbde4c063628c7d89eda486909fd4337e51d73a873987fbcb2554c \
     --hash=sha256:952bab83c75c233836007a69550a3a8753cf06964c1eb3b84ff11ad5bff1c272
 wrapt==2.5.2 \
