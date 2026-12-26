@@ -1,6 +1,7 @@
 // Lane R (M96, PLAN.md D75): the workspace team and the lowering merge.
 
 import { describe, expect, it } from 'vitest'
+import { TEAM_BUILTIN_ROLE_IDS } from '../../../src/shared/constants'
 import { Usd } from '../../../src/shared/usd'
 import {
   DEFAULT_TEAM_ENTRY,
@@ -26,7 +27,7 @@ describe('Default as an entry', () => {
     for (const id of teamRoleIds()) {
       expect(team.roles[id]).toEqual({ entries: [DEFAULT_TEAM_ENTRY] })
     }
-    expect(teamRoleIds()).toHaveLength(7)
+    expect(teamRoleIds()).toEqual([...TEAM_BUILTIN_ROLE_IDS])
   })
 
   it('keeps custom pools, and resolves Default live at each task start', () => {
