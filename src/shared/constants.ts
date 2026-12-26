@@ -658,6 +658,8 @@ export const COMMAND_IDS = {
   openInNewTab: 'museSpark.openInNewTab',
   openTasks: 'museSpark.openTasks',
   openDevices: 'museSpark.openDevices',
+  // M132 (D267): private Tailscale Serve phone chat control from VS Code.
+  openPhoneCompanion: 'museSpark.openPhoneCompanion',
   enableHardware: 'museSpark.enableHardware',
   disableHardware: 'museSpark.disableHardware',
   addMachine: 'museSpark.addMachine',
@@ -2476,6 +2478,12 @@ export const WEBVIEW_DOCUMENT_ATTRIBUTE = 'data-document-id'
 export const WHATS_NEW_VIEW_TYPE = 'museSpark.whatsNew'
 // The page's own bundle (PLAN.md D6), loaded on the first page or notice.
 export const WHATS_NEW_BUNDLE_FILE = 'whatsNew.js'
+// M132 (D267): VS Code Tailscale phone chat control, loaded on first command.
+export const PHONE_COMPANION_VIEW_TYPE = 'museSpark.phoneCompanion'
+export const PHONE_COMPANION_BUNDLE_FILE = 'phoneCompanion.js'
+export const PHONE_COMPANION_MESSAGE_MAX_CHARS = 65_536
+export const PHONE_COMPANION_LOCAL_ID_MAX_CHARS = 128
+export const PHONE_COMPANION_BUFFER_LIMIT = 64
 export const WHATS_NEW_CONTENT_FILE = 'whatsNew.json'
 export const WHATS_NEW_SCRIPT_FILE = 'whatsNew.js'
 export const WHATS_NEW_STYLE_FILE = 'whatsNew.css'

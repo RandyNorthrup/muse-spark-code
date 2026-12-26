@@ -1104,6 +1104,14 @@ Surfaces: vscode:museCode, vscode:modelApi. Paid: no extra feature charge; model
 
 Commands: `museSpark.openDevices`. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#paired-devices-integration-in-development)
 
+### Open Phone Companion (Tailscale)
+
+Opens a private Tailscale HTTPS chat companion for your phone with a one-time QR code and launch link. Uses local Tailscale Serve without public Funnel; paid-use prompts stay in VS Code.
+
+Surfaces: vscode:museCode, vscode:modelApi, acp:museCode, acp:modelApi. Paid: no extra feature charge; model usage still applies.
+
+Commands: `museSpark.openPhoneCompanion`. Settings: —. [Documentation](https://github.com/RandyNorthrup/muse-spark-code#phone-chat-control-over-tailscale)
+
 ### Export Session as JSON…
 
 A portable file you can import or share.
@@ -2076,6 +2084,10 @@ Availability depends on the backend. Installed skills also add their own slash c
 ### Muse Spark: Open Devices in a Tab
 
 `museSpark.openDevices` — Open the Devices tab to link this editor with your other devices.
+
+### Muse Spark: Open Phone Companion (Tailscale)
+
+`museSpark.openPhoneCompanion` — Opens a private Tailscale HTTPS chat companion for your phone with a one-time QR code and launch link. Uses local Tailscale Serve without public Funnel; paid-use prompts stay in VS Code.
 
 ### Muse Spark: Enable Hardware for This Workspace
 

@@ -72,7 +72,14 @@ beforeAll(async () => {
     path.join(fixture.root, 'dist/build-profile.json'),
     JSON.stringify({ ...buildProfile(true), production: true }),
   )
-  for (const page of ['modelsWebview', 'whatsNewPage', 'usageWebview', 'referencePage'])
+  for (const page of [
+    'modelsWebview',
+    'whatsNewPage',
+    'phoneQrPage',
+    'phoneChat',
+    'usageWebview',
+    'referencePage',
+  ])
     cpSync(
       path.join(fixture.root, 'dist/meta/webview.json'),
       path.join(fixture.root, `dist/meta/${page}.json`),

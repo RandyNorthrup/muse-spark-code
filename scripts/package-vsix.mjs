@@ -113,6 +113,8 @@ export async function stageVsix(root, stage, target) {
     'webview',
     'modelsWebview',
     'whatsNewPage',
+    'phoneQrPage',
+    'phoneChat',
     'usageWebview',
     'referencePage',
   ]) {

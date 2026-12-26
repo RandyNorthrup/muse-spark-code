@@ -19,6 +19,10 @@ const REQUIRED_MEMBERS = [
   'usage.css',
   'whatsNew.js',
   'whatsNew.css',
+  'phoneQr.js',
+  'phoneQr.css',
+  'phoneChat.js',
+  'phoneChat.css',
   'reportingPage.js',
   'reportingPage.css',
 ]

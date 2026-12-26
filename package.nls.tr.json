@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "Yeni Sekmede Aç",
   "command.openTasks.title": "Görevleri bir sekmede aç",
   "command.openDevices.title": "Cihazları bir sekmede aç",
+  "command.openPhoneCompanion.title": "Telefon Eşlikçisini Aç (Tailscale)",
   "command.enableHardware.title": "Bu Çalışma Alanı için Donanımı Etkinleştir",
   "command.disableHardware.title": "Bu Çalışma Alanı için Donanımı Devre Dışı Bırak",
   "command.addMachine.title": "Makine Ekle",

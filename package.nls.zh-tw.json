@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "在新索引標籤中開啟",
   "command.openTasks.title": "在分頁中開啟工作",
   "command.openDevices.title": "在分頁中開啟裝置",
+  "command.openPhoneCompanion.title": "開啟手機伴侶 (Tailscale)",
   "command.enableHardware.title": "為此工作區啟用硬體",
   "command.disableHardware.title": "為此工作區停用硬體",
   "command.addMachine.title": "新增機器",

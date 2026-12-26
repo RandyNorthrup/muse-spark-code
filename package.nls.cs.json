@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "Otevřít na nové kartě",
   "command.openTasks.title": "Otevřít úkoly na kartě",
   "command.openDevices.title": "Otevřít zařízení na kartě",
+  "command.openPhoneCompanion.title": "Otevřít telefonního společníka (Tailscale)",
   "command.enableHardware.title": "Povolit hardware pro tento pracovní prostor",
   "command.disableHardware.title": "Zakázat hardware pro tento pracovní prostor",
   "command.addMachine.title": "Přidat stroj",

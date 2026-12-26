@@ -126,6 +126,7 @@ const HOST_BUNDLES = [
   'dist/commands.js',
   'dist/recorder.js',
   'dist/whatsNew.js',
+  'dist/phoneCompanion.js',
   'dist/judge.js',
   'dist/searchWorker.js',
   'dist/pageWorker.js',

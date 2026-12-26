@@ -18,14 +18,16 @@ import { parseCommandLine } from '../../src/runtime/cliArgs'
 import { isSameOrigin } from '../../src/runtime/companion/guard'
 import { startCompanionServer } from '../../src/runtime/companion/server'
 import {
-  formatTailscaleAnnouncement,
   isFunnelEnabledForOrigin,
   isServePortBusy,
   parseTailscaleServeStatus,
   parseTailscaleStatus,
   probeTailscaleForServe,
-  renderCompactQr,
 } from '../../src/runtime/companion/tailscale'
+import {
+  formatTailscaleAnnouncement,
+  renderCompactQr,
+} from '../../src/runtime/companion/tailscaleQr'
 import {
   TAILSCALE_MISSING_ERROR,
   TAILSCALE_ORIGIN_ERROR,

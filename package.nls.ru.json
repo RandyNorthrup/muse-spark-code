@@ -10,6 +10,7 @@
   "command.openInNewTab.title": "Открыть в новой вкладке",
   "command.openTasks.title": "Открыть задачи во вкладке",
   "command.openDevices.title": "Открыть устройства во вкладке",
+  "command.openPhoneCompanion.title": "Открыть мобильный компаньон (Tailscale)",
   "command.enableHardware.title": "Включить оборудование для этой рабочей области",
   "command.disableHardware.title": "Выключить оборудование для этой рабочей области",
   "command.addMachine.title": "Добавить машину",

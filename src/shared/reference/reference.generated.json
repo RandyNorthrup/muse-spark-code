@@ -1592,6 +1592,21 @@
       "editors": ["vscode"]
     },
     {
+      "id": "phone-companion",
+      "name": { "command": "museSpark.openPhoneCompanion" },
+      "summary": { "ui": "referencePhoneCompanion" },
+      "description": { "ui": "referencePhoneCompanion" },
+      "commands": ["museSpark.openPhoneCompanion"],
+      "settings": [],
+      "docs": "https://github.com/RandyNorthrup/muse-spark-code#phone-chat-control-over-tailscale",
+      "backends": ["museCode", "modelApi"],
+      "paid": false,
+      "surfaces": ["vscode:museCode", "vscode:modelApi", "acp:museCode", "acp:modelApi"],
+      "details": [],
+      "facts": {},
+      "editors": ["vscode", "acp"]
+    },
+    {
       "id": "exports",
       "name": { "ui": "exportJsonItem" },
       "summary": { "tip": "exportJson" },
@@ -2478,6 +2493,16 @@
       "categoryKey": "command.category",
       "description": "Open the Devices tab to link this editor with your other devices.",
       "text": { "ui": "referenceDevices" },
+      "canRun": true
+    },
+    {
+      "id": "museSpark.openPhoneCompanion",
+      "name": "Open Phone Companion (Tailscale)",
+      "nameKey": "command.openPhoneCompanion.title",
+      "category": "Muse Spark",
+      "categoryKey": "command.category",
+      "description": "Opens a private Tailscale HTTPS chat companion for your phone with a one-time QR code and launch link. Uses local Tailscale Serve without public Funnel; paid-use prompts stay in VS Code.",
+      "text": { "ui": "referencePhoneCompanion" },
       "canRun": true
     },
     {

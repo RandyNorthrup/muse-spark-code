@@ -6,12 +6,12 @@ import type { UiText } from '../../shared/l10n/en'
 import { setUiText } from '../../shared/l10n/text'
 import type { PanelTailscaleOptions } from '../cliArgs'
 import {
-  formatTailscaleAnnouncement,
   probeTailscaleForServe,
   startTailscaleServe,
   verifyExplicitTailscaleOrigin,
   type RunningTailscaleServe,
 } from './tailscale'
+import { formatTailscaleAnnouncement } from './tailscaleQr'
 import { TailscaleCompanionError, type TailscaleErrorCode } from './tailscaleOrigin'
 
 export interface TailscaleRefusal {

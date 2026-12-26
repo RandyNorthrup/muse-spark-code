@@ -448,7 +448,11 @@ describe('a load whose file is worked out at run time', () => {
         fragment: String.raw`catalogFile.replace(/\.json$/,".js")`,
       },
     ])
-    expect(CROSS_BUNDLE_TARGETS).toEqual(['modelApi.js', 'modelApiBoundaries.js'])
+    expect(CROSS_BUNDLE_TARGETS).toEqual([
+      'modelApi.js',
+      'modelApiBoundaries.js',
+      'usageCompanion.js',
+    ])
   })
 })
 

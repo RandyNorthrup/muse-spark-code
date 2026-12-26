@@ -1588,6 +1588,20 @@ export const ON_FIRST_USE = [
       'src/shared/whatsNewMessages.ts',
     ],
   },
+  // M132 (D267): VS Code Tailscale phone chat control; activation keeps only
+  // the loader (phoneCompanionBundle.ts).
+  {
+    output: 'dist/phoneCompanion.js',
+    metafile: 'dist/meta/phoneCompanion.json',
+    use: 'the first Open Phone Companion (Tailscale) command',
+    files: [
+      'src/host/phone/phoneCompanionEntry.ts',
+      'src/host/phone/phoneCompanionBridge.ts',
+      'src/host/phone/phoneCompanionPage.ts',
+      'src/host/phone/phoneProtocol.ts',
+      'src/host/vscode/phone/phoneCompanionPanel.ts',
+    ],
+  },
   // The sign-in gate (CIFIX161B, PLAN.md D6): activation keeps only the
   // bundle loader; AuthService and the three-valued credential
   // read load the first time a credential, money or consent path needs

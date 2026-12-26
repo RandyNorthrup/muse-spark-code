@@ -296,6 +296,12 @@ export interface PanelOptions {
   readonly onSessionAttached?: ConversationDeps['onSessionAttached']
   /** Captures background attention notices; absent, they are dropped. */
   readonly notifyAttention?: ConversationDeps['notifyAttention']
+  /** Optional real ChatSurface to bind instead of the in-memory collector surface. */
+  readonly surface?: ChatSurface
+  /** Optional auth state message producer for `surfaceReady()` tests. */
+  readonly authToMessage?: () => HostToWebviewMessage
+  /** Optional git panel-ready callback for `surfaceReady()` tests. */
+  readonly postGitState?: (isReady?: boolean) => void
 }
 
 export interface PanelRig {
@@ -315,12 +321,10 @@ export function conversationPanel(options: PanelOptions): PanelRig {
   const record = (message: string) => {
     logged.push(message)
   }
-  const surface: ChatSurface = {
+  const baseSurface: ChatSurface = options.surface ?? {
     id: 'conversation-panel-test-surface',
     documentId: 'conversation-panel-test-doc',
-    post: (message) => {
-      posted.push(message)
-    },
+    post: () => undefined,
     reveal: () => undefined,
     markUnread: () => undefined,
     setTitle: () => undefined,
@@ -328,12 +332,44 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     takeRestoredSessionId: () => undefined,
     dispose: () => undefined,
   }
+  const surface: ChatSurface =
+    options.surface === undefined
+      ? {
+          ...baseSurface,
+          post: (message) => {
+            posted.push(message)
+          },
+        }
+      : {
+          id: baseSurface.id,
+          documentId: baseSurface.documentId,
+          post: (message) => {
+            posted.push(message)
+            baseSurface.post(message)
+          },
+          reveal: () => {
+            baseSurface.reveal()
+          },
+          markUnread: () => {
+            baseSurface.markUnread()
+          },
+          setTitle: (title) => {
+            baseSurface.setTitle(title)
+          },
+          reload: () => {
+            baseSurface.reload()
+          },
+          takeRestoredSessionId: () => baseSurface.takeRestoredSessionId(),
+          dispose: () => {
+            baseSurface.dispose()
+          },
+        }
   const backend = options.backend ?? 'modelApi'
   const auth: AuthPort = {
     current: { status: 'signedIn', detail: undefined, backend },
     backend,
     admissionGeneration: 0,
-    toMessage: unused('auth.toMessage'),
+    toMessage: options.authToMessage ?? unused('auth.toMessage'),
     signIn: unused('auth.signIn'),
     installMuseCode: unused('auth.installMuseCode'),
     cancelSignIn: unused('auth.cancelSignIn'),
@@ -353,7 +389,7 @@ export function conversationPanel(options: PanelOptions): PanelRig {
   const git: ConversationGitPort = {
     onEvent: () => undefined,
     sessionChanged: () => undefined,
-    postState: unused('git.postState'),
+    postState: options.postGitState ?? unused('git.postState'),
     handleAction: unused('git.handleAction'),
     commit: unused('git.commit'),
     createPullRequest: unused('git.createPullRequest'),
@@ -362,7 +398,7 @@ export function conversationPanel(options: PanelOptions): PanelRig {
     isGenerationCurrent: unused('git.isGenerationCurrent'),
     generationSubmitted: unused('git.generationSubmitted'),
     generationFailed: unused('git.generationFailed'),
-    dispose: unused('git.dispose'),
+    dispose: options.postGitState === undefined ? unused('git.dispose') : () => undefined,
   }
   const mentions: MentionSearch = {
     search: unused('mentions.search'),
