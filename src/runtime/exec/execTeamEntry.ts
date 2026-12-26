@@ -14,6 +14,8 @@ import type {
 import type { EngineTeamPortsDeps } from '../../host/team/teamEnginePorts'
 import { teamBoardFile } from '../../core/team/teamBoardFile'
 import type { TeamGit } from '../../core/team/teamGit'
+import { isTeamGitError } from '../../core/team/teamGit'
+import type { UsageRecord } from '../../shared/usageJournal'
 import type { TeamToolResult } from '../../core/team/teamSeams'
 import { isProtectedPath } from '../../core/protectedPaths'
 import { redactSecrets } from '../../core/redact'
@@ -75,6 +77,13 @@ export interface ExecTeamDeps {
   readonly onWritten: (files: readonly string[]) => void
   readonly secretLiterals: () => readonly string[]
   readonly lowerWorkerCap: (capUsd: UsdAmount) => void
+  /** M131 real-use M102 journal reader and packed artifact label, when running headless. */
+  readonly realUse?:
+    | {
+        readonly readJournal: () => Promise<readonly UsageRecord[]>
+        readonly packedArtifact: string
+      }
+    | undefined
 }
 
 export interface ExecTeam extends TeamHostSeams {
@@ -658,6 +667,30 @@ export async function createExecTeam(
                 })()
               },
             },
+            ...(deps.realUse !== undefined && {
+              realUse: {
+                readJournal: deps.realUse.readJournal,
+                inspectTarget: async () => {
+                  try {
+                    const status = new TextDecoder()
+                      .decode(await runGit(['status', '--porcelain'], deps.cwd))
+                      .trim()
+                    return {
+                      packedArtifact: deps.realUse?.packedArtifact ?? '',
+                      workspaceClean: status === '',
+                    }
+                  } catch (error: unknown) {
+                    if (isTeamGitError(error)) {
+                      return {
+                        packedArtifact: deps.realUse?.packedArtifact ?? '',
+                        workspaceClean: false,
+                      }
+                    }
+                    throw error
+                  }
+                },
+              },
+            }),
             newId: () => randomUUID(),
             now: deps.now,
             log: deps.log,

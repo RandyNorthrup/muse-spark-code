@@ -16,6 +16,7 @@ import {
   TEAM_TASK_MAX_REQUESTS_WRITER_ROLES,
   TEAM_THROTTLE_RECOVER_MS,
   TEAM_USAGE_LIMIT_COOLDOWN_MS,
+  type TeamReportShape,
 } from '../../shared/constants'
 import { approvalModeFor } from '../../shared/permissionModes'
 import { type UsdAmount } from '../../shared/usd'
@@ -29,7 +30,7 @@ import { AgentWorktreeSession } from '../../core/bestOfN/agentWorktreeSession'
 import { builtinRoles } from '../../core/team/builtInRoles'
 import { validateWorkerSettings, type TeamSettingCapabilities } from '../../core/team/modelSettings'
 import { isSameTeamModel } from '../../core/team/sameModel'
-import { planTeamMerge, type TeamMergeSpec } from '../../core/team/teamMerge'
+import { isCommitAncestor, planTeamMerge, type TeamMergeSpec } from '../../core/team/teamMerge'
 import { canonicalPath } from '../canonicalPath'
 import type { UiText } from '../../shared/l10n/en'
 import type { createEngineLanding, EngineLandingPorts } from './teamLandingEntry'
@@ -46,12 +47,17 @@ import {
 import { isTeamGitError, type TeamGit } from '../../core/team/teamGit'
 import { runEngineWorker } from '../../core/team/workers/engineWorker'
 import { WORKER_NATIVE_IO } from '../../core/team/workers/workerFence'
-import { isRefusedReport, type WorkerReportOutcome } from '../../core/team/workers/report'
+import {
+  enforceReportShape,
+  isRefusedReport,
+  type WorkerReportOutcome,
+} from '../../core/team/workers/report'
 import type {
   TeamDiffFile,
   TeamHostServiceDeps,
   TeamMergePort,
   TeamPlaybookPort,
+  TeamRealUsePort,
   TeamTaskSpec,
   TeamWorkerOutcome,
   TeamWorkerPort,
@@ -118,11 +124,21 @@ export interface EngineTeamPortsDeps {
 /** What dist/team.js takes from an editor: the service's ports and the engine's. */
 export interface TeamHostBundleDeps extends Omit<
   TeamHostServiceDeps,
-  'workers' | 'merges' | 'playbook'
+  'workers' | 'merges' | 'playbook' | 'realUse'
 > {
   readonly engine: EngineTeamPortsDeps
   /** The team runner's playbook rounds (D218); the bundle adds the dispatch-base read. */
   readonly playbook?: Omit<TeamPlaybookPort, 'head'> | undefined
+  /**
+  M131 real-use M102 journal reader & packed artifact label; the bundle adds the
+  governed git workspace cleanliness check when `inspectTarget` is not overridden.
+  */
+  readonly realUse?:
+    | (Omit<TeamRealUsePort, 'inspectTarget'> & {
+        readonly packedArtifact: string
+        readonly inspectTarget?: TeamRealUsePort['inspectTarget'] | undefined
+      })
+    | undefined
   /**
   What Muse Code and external-agent workers need (RLF-TEAMWORKERS); the
   bundle adds the engine's git. Absent, this surface runs engine workers
@@ -141,11 +157,16 @@ async function defaultTeamGit(platform: NodeJS.Platform): Promise<TeamGit> {
   return processTeamGit(platform)
 }
 
-function teamReport(outcome: WorkerReportOutcome, isCeilingReached: boolean): TeamReport {
-  if (outcome.ok) return outcome.report
-  const summary = outcome.summary.trim() === '' ? TEAM_MODEL_TEXT.hostNoReport : outcome.summary
-  if (isCeilingReached || outcome.status === 'capped') return { status: 'capped', summary }
-  return { status: outcome.status === 'unstructured' ? 'unstructured' : 'failed', summary }
+function teamReport(
+  outcome: WorkerReportOutcome,
+  isCeilingReached: boolean,
+  shape: TeamReportShape,
+): TeamReport {
+  const checked = enforceReportShape(outcome, shape)
+  if (checked.ok) return checked.report
+  const summary = checked.summary.trim() === '' ? TEAM_MODEL_TEXT.hostNoReport : checked.summary
+  if (isCeilingReached || checked.status === 'capped') return { status: 'capped', summary }
+  return { status: checked.status === 'unstructured' ? 'unstructured' : 'failed', summary }
 }
 
 function addUsage(total: TeamUsage, usage: SubagentUsage): TeamUsage {
@@ -405,11 +426,13 @@ export function createEngineTeamPorts(deps: EngineTeamPortsDeps): {
       }
       await meterWrites
       signal.throwIfAborted()
+      const reportShape =
+        spec.role.report ?? builtin?.report ?? (spec.reviewOf === undefined ? 'summary' : 'review')
       const ended = await endTaskCopy(copyDeps, storage, {
         spec,
         copy,
         signal,
-        report: teamReport(result.report, result.outcome.ceilingReached),
+        report: teamReport(result.report, result.outcome.ceilingReached, reportShape),
         isCeilingReached: result.outcome.ceilingReached,
         usage,
       })
@@ -556,6 +579,8 @@ export function createEngineTeamPorts(deps: EngineTeamPortsDeps): {
       }
       return result
     },
+    isAncestor: async (ancestorSha, descendantSha) =>
+      await isCommitAncestor(runGit, await canonicalRepository(), ancestorSha, descendantSha),
     undo: async (taskId, landingId, signal) => {
       const checked = await landingFor()
       return await checked.undo(taskId, landingId, signal)

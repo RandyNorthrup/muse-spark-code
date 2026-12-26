@@ -14,14 +14,18 @@ import {
   WORKER_UNSTRUCTURED_SUMMARY_MAX_CHARS,
   type TeamReportShape,
 } from '../../../shared/constants'
-import { teamReportExtensionFields, type TeamReportVerdict } from '../../../shared/teamReport'
+import {
+  teamReportExtensionFields,
+  type TeamReportStatus,
+  type TeamReportVerdict,
+} from '../../../shared/teamReport'
 import { Usd } from '../../../shared/usd'
 import { WORKER_REPORT_FENCE, WORKER_REVIEW_FENCE } from './workerTypes'
 
 /** The terminal states D75's report shape names. */
 export const WORKER_REPORT_STATUSES = ['done', 'partial', 'blocked', 'failed', 'capped'] as const
 
-const reportSchema = z
+const reportSchema = /* @__PURE__ */ z
   .object({
     status: z.enum(WORKER_REPORT_STATUSES),
     summary: z.string().check(z.refine(hasVisibleText)),
@@ -57,12 +61,13 @@ function hasVisibleText(text: string): boolean {
   return text.replaceAll(/[\s\p{Cf}]/gu, '').length > 0
 }
 
-const STOP_OUTCOMES: ReadonlyMap<string, 'capped' | 'refused' | 'cancelled'> = new Map([
-  ['max_turn_requests', 'capped'],
-  ['max_tokens', 'capped'],
-  ['refusal', 'refused'],
-  ['cancelled', 'cancelled'],
-])
+const STOP_OUTCOMES: ReadonlyMap<string, 'capped' | 'refused' | 'cancelled'> =
+  /* @__PURE__ */ new Map([
+    ['max_turn_requests', 'capped'],
+    ['max_tokens', 'capped'],
+    ['refusal', 'refused'],
+    ['cancelled', 'cancelled'],
+  ])
 
 /** D261: the worker's turn ended on the provider's `refusal` stop. */
 export function isRefusedReport(outcome: WorkerReportOutcome): boolean {
@@ -70,8 +75,15 @@ export function isRefusedReport(outcome: WorkerReportOutcome): boolean {
 }
 
 /** Only a completed turn may substantiate a structured report. Unknown stops fail closed. */
-export function reportForStop(text: string, stopReason: string): WorkerReportOutcome {
-  if (stopReason === 'end_turn') return extractTeamReport(text)
+export function reportForStop(
+  text: string,
+  stopReason: string,
+  shape?: TeamReportShape,
+): WorkerReportOutcome {
+  if (stopReason === 'end_turn') {
+    const extracted = extractTeamReport(text)
+    return shape === undefined ? extracted : enforceReportShape(extracted, shape)
+  }
   const status = STOP_OUTCOMES.get(stopReason) ?? 'failed'
   return { ok: false, status, stopReason, summary: clipReportSummary(text) }
 }
@@ -171,7 +183,14 @@ export function parseVerdictLine(text: string): TeamReportVerdict | undefined {
 export type ReportShapeValidation =
   { readonly ok: true } | { readonly ok: false; readonly reason: string }
 
-function validateVerdictShape(report: WorkerReport): ReportShapeValidation {
+export type ReportShapeSubject = Pick<
+  WorkerReport,
+  'verdict' | 'blockingFindings' | 'share' | 'fix' | 'realUse' | 'triage'
+> & {
+  readonly status: TeamReportStatus
+}
+
+function validateVerdictShape(report: ReportShapeSubject): ReportShapeValidation {
   if (report.verdict === undefined) return { ok: false, reason: 'verdict-missing' }
   const blocking = report.blockingFindings ?? []
   if (report.verdict === 'mergeable' && blocking.length > 0) {
@@ -183,7 +202,7 @@ function validateVerdictShape(report: WorkerReport): ReportShapeValidation {
   return { ok: true }
 }
 
-function validateShareShape(report: WorkerReport): ReportShapeValidation {
+function validateShareShape(report: ReportShapeSubject): ReportShapeValidation {
   if (report.share === undefined) return { ok: false, reason: 'share-missing' }
   if (!report.share.excludedAncestryChecked) {
     return { ok: false, reason: 'excluded-ancestry-unchecked' }
@@ -194,7 +213,7 @@ function validateShareShape(report: WorkerReport): ReportShapeValidation {
   return { ok: true }
 }
 
-function validateRealUseShape(report: WorkerReport): ReportShapeValidation {
+function validateRealUseShape(report: ReportShapeSubject): ReportShapeValidation {
   if (report.realUse === undefined) return { ok: false, reason: 'real-use-missing' }
   if (!report.realUse.workspaceClean) return { ok: false, reason: 'real-use-workspace-not-clean' }
   if (report.realUse.actualCalls > report.realUse.statedCallCap) {
@@ -209,9 +228,14 @@ function validateRealUseShape(report: WorkerReport): ReportShapeValidation {
 /** Validates a parsed report against the role's declared report shape (D75, D266). */
 export function validateReportForShape(
   shape: TeamReportShape,
-  report: WorkerReport,
+  report: ReportShapeSubject,
 ): ReportShapeValidation {
-  if (report.status === 'blocked' || report.status === 'failed' || report.status === 'capped') {
+  if (
+    report.status === 'blocked' ||
+    report.status === 'failed' ||
+    report.status === 'capped' ||
+    report.status === 'unstructured'
+  ) {
     return { ok: true }
   }
   switch (shape) {
@@ -235,5 +259,24 @@ export function validateReportForShape(
     case 'triage': {
       return report.triage === undefined ? { ok: false, reason: 'triage-missing' } : { ok: true }
     }
+  }
+}
+
+/**
+Enforces the role's declared report shape on a worker report outcome (D75, D266).
+A syntactically valid report that omits required shape fields or violates a shape
+invariant fails completion with an explicit named reason.
+*/
+export function enforceReportShape(
+  outcome: WorkerReportOutcome,
+  shape: TeamReportShape,
+): WorkerReportOutcome {
+  if (!outcome.ok) return outcome
+  const checked = validateReportForShape(shape, outcome.report)
+  if (checked.ok) return outcome
+  return {
+    ok: false,
+    status: 'failed',
+    summary: `${checked.reason}: ${outcome.report.summary}`,
   }
 }

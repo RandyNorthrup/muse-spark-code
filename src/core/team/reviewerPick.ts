@@ -6,9 +6,7 @@ import {
   type TeamExhaustedAnswer,
 } from './teamPool'
 import type { TeamSkip } from '../../shared/teamPreference'
-import type { ReviewFinding } from '../../shared/reviewFindings'
-import { TEAM_MODEL_TEXT, TEAM_TASKS_PER_TURN_DEFAULT } from '../../shared/constants'
-import { fill } from '../../shared/l10n/text'
+import { TEAM_TASKS_PER_TURN_DEFAULT } from '../../shared/constants'
 // The reviewer's pick (M96 lane I, PLAN.md D75): `merge` of a writing task
 // is refused until a `code-review` task has reviewed the branch's current
 // head. The runner chooses the first entry with headroom whose model
@@ -138,32 +136,4 @@ export function pickReviewer(
   return first === undefined
     ? undefined
     : { entryId: first.entryId, modelId: first.modelId, sameModel: true }
-}
-
-/** Input for a Code Review re-review brief after a fix round (D266). */
-export interface ReReviewBriefInput {
-  readonly candidateId: string
-  readonly fixRange: string
-  readonly priorFindings: readonly ReviewFinding[]
-}
-
-/**
-Builds the Code Review re-review brief (D266): names every prior finding,
-the exact fix commit range, and ends with the single machine-read verdict
-line contract (`Verdict: mergeable` or `Verdict: not mergeable`).
-*/
-export function buildReReviewBrief(input: ReReviewBriefInput): string {
-  const header = fill(TEAM_MODEL_TEXT.teamRereviewBrief, {
-    candidate: input.candidateId,
-    fixRange: input.fixRange,
-  })
-  if (input.priorFindings.length === 0) return header
-  const lines = input.priorFindings.map((finding, index) => {
-    const location =
-      finding.line === undefined ? finding.file : `${finding.file}:${String(finding.line)}`
-    const severity = finding.severity ?? 'P1'
-    const detail = finding.detail === undefined ? '' : ` — ${finding.detail}`
-    return `${String(index + 1)}. [${severity}] ${location}: ${finding.title}${detail}`
-  })
-  return `${header}\n\nPrior findings:\n${lines.join('\n')}`
 }

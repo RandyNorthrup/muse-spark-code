@@ -4,12 +4,40 @@
 // covered tree, and explicit not-taken records. Pure: no `vscode`, no I/O.
 
 import * as z from 'zod/mini'
-import { TEAM_GENERATED_MERGE_PATHS } from '../../../shared/constants'
-import { isPatchRoundsExceeded } from '../../../shared/playbook'
+import { TEAM_GENERATED_MERGE_PATHS, TEAM_MODEL_TEXT } from '../../../shared/constants'
+import { fill } from '../../../shared/l10n/text'
+import { isPatchRoundsExceeded } from '../../../shared/playbookBounds'
 import type { ReviewFinding } from '../../../shared/reviewFindings'
 import type { TeamReportVerdict } from '../../../shared/teamReport'
-import { buildReReviewBrief } from '../../team/reviewerPick'
 import { validateReportForShape, type WorkerReport } from '../../team/workers/report'
+
+/** Input for a Code Review re-review brief after a fix round (D266). */
+export interface ReReviewBriefInput {
+  readonly candidateId: string
+  readonly fixRange: string
+  readonly priorFindings: readonly ReviewFinding[]
+}
+
+/**
+Builds the Code Review re-review brief (D266): names every prior finding,
+the exact fix commit range, and ends with the single machine-read verdict
+line contract (`Verdict: mergeable` or `Verdict: not mergeable`).
+*/
+export function buildReReviewBrief(input: ReReviewBriefInput): string {
+  const header = fill(TEAM_MODEL_TEXT.teamRereviewBrief, {
+    candidate: input.candidateId,
+    fixRange: input.fixRange,
+  })
+  if (input.priorFindings.length === 0) return header
+  const lines = input.priorFindings.map((finding, index) => {
+    const location =
+      finding.line === undefined ? finding.file : `${finding.file}:${String(finding.line)}`
+    const severity = finding.severity ?? 'P1'
+    const detail = finding.detail === undefined ? '' : ` — ${finding.detail}`
+    return `${String(index + 1)}. [${severity}] ${location}: ${finding.title}${detail}`
+  })
+  return `${header}\n\nPrior findings:\n${lines.join('\n')}`
+}
 
 const COMMIT_SHA = /^[a-f\d]{7,64}$/iu
 

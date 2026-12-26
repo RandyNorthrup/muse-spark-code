@@ -2268,22 +2268,28 @@ export const deferredCohort = {
     // which already carries them for the Model API team's tools; the MCP
     // server reads the pure JSON-RPC handler there too. The team entry
     // re-exports exactly the members they import.
-    build.onResolve({ filter: /\/(?:teamTools|roster|mcp)(?:\.[jt]s)?$/ }, (args) => {
-      const outfile = path.resolve(build.initialOptions.outfile ?? '')
-      if (
-        outfile !== path.resolve('dist/teamMcp.js') &&
-        outfile !== path.resolve('dist/teamHost.js')
-      )
-        return
-      const source = path.resolve(args.resolveDir, args.path.replace(/(?:\.[jt]s)?$/, '.ts'))
-      const shared =
-        outfile === path.resolve('dist/teamMcp.js')
-          ? ['src/core/team/teamTools.ts', 'src/core/team/roster.ts', 'src/core/mcp.ts']
-          : ['src/core/team/teamTools.ts', 'src/core/team/roster.ts']
-      return shared.some((file) => source === path.resolve(file))
-        ? { path: './team.js', external: true }
-        : undefined
-    })
+    build.onResolve(
+      { filter: /\/(?:teamTools|roster|mcp|teamReleaseHost)(?:\.[jt]s)?$/ },
+      (args) => {
+        const outfile = path.resolve(build.initialOptions.outfile ?? '')
+        if (
+          outfile !== path.resolve('dist/teamMcp.js') &&
+          outfile !== path.resolve('dist/teamHost.js')
+        )
+          return
+        const source = path.resolve(args.resolveDir, args.path.replace(/(?:\.[jt]s)?$/, '.ts'))
+        const shared = [
+          'src/core/team/teamTools.ts',
+          'src/core/team/roster.ts',
+          outfile === path.resolve('dist/teamMcp.js')
+            ? 'src/core/mcp.ts'
+            : 'src/core/team/teamReleaseHost.ts',
+        ]
+        return shared.some((file) => source === path.resolve(file))
+          ? { path: './team.js', external: true }
+          : undefined
+      },
+    )
     // The runners and the scheduler load only through their team runtime,
     // so those builds read the shared team schemas from the already-loaded
     // team.js instead of carrying second copies. Only those builds rewrite:

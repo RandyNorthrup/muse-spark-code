@@ -31,6 +31,7 @@ import {
   WINDOWS_POWERSHELL_COMMAND_ARGS,
   WINDOWS_POWERSHELL_UTF8_PREAMBLE,
   type CheckCommandSetting,
+  type TeamReportShape,
 } from '../../shared/constants'
 import { fill, uiLocale } from '../../shared/l10n/text'
 import type { TeamAgentRef, TeamAttempt, TeamReport, TeamUsage } from '../../shared/team'
@@ -76,7 +77,11 @@ import {
   type MuseWorkerSessionPort,
   type TeamHostProvider,
 } from '../../core/team/workers/museCodeWorker'
-import { isRefusedReport, type WorkerReportOutcome } from '../../core/team/workers/report'
+import {
+  enforceReportShape,
+  isRefusedReport,
+  type WorkerReportOutcome,
+} from '../../core/team/workers/report'
 import {
   answerAcpPermission,
   AcpUserServersSwitchError,
@@ -205,11 +210,12 @@ function presetFor(
   return id === undefined ? undefined : presets[id]
 }
 
-function teamReport(outcome: WorkerReportOutcome): TeamReport {
-  if (outcome.ok) return outcome.report
-  const summary = outcome.summary.trim() === '' ? TEAM_MODEL_TEXT.hostNoReport : outcome.summary
-  if (outcome.status === 'capped') return { status: 'capped', summary }
-  return { status: outcome.status === 'unstructured' ? 'unstructured' : 'failed', summary }
+function teamReport(outcome: WorkerReportOutcome, shape: TeamReportShape): TeamReport {
+  const checked = enforceReportShape(outcome, shape)
+  if (checked.ok) return checked.report
+  const summary = checked.summary.trim() === '' ? TEAM_MODEL_TEXT.hostNoReport : checked.summary
+  if (checked.status === 'capped') return { status: 'capped', summary }
+  return { status: checked.status === 'unstructured' ? 'unstructured' : 'failed', summary }
 }
 
 /**
@@ -910,7 +916,11 @@ export function createProcessTeamPorts(deps: TeamProcessWorkersDeps): ProcessTea
             ? await runMuse(spec, copy, signal)
             : await runExternal(spec, copy, signal)
         signal.throwIfAborted()
-        const report = teamReport(ran.report)
+        const reportShape =
+          spec.role.report ??
+          copy.builtin?.report ??
+          (spec.reviewOf === undefined ? 'summary' : 'review')
+        const report = teamReport(ran.report, reportShape)
         const outcome: TeamWorkerOutcome = await endTaskCopy(copyDeps, storage, {
           spec,
           copy,

@@ -317,7 +317,7 @@ export function planWorkerTask(
       toolGroups: tools.groups,
       ...(writePaths !== undefined && { writePaths }),
       reportShape:
-        reviewed === undefined ? (spec.role.report ?? builtin?.report ?? 'summary') : 'review',
+        spec.role.report ?? builtin?.report ?? (reviewed === undefined ? 'summary' : 'review'),
     },
     prompt: { charter: charter.generated, body: charter.body, rulesAndSkills: '' },
   }

@@ -540,7 +540,10 @@ export async function runAcpWorker(deps: AcpWorkerDeps): Promise<{
       deps.connection.prompt(activeId, prompt),
     )
     await recheckWorkerRoot({ ...deps, folder: deps.task.folder }, grant)
-    return { sessionId: activeId, report: reportForStop(lastMessage, stopReason) }
+    return {
+      sessionId: activeId,
+      report: reportForStop(lastMessage, stopReason, deps.role.reportShape),
+    }
   } catch (error: unknown) {
     if (sessionId !== undefined) {
       await cancelWorkerSession((id) => deps.connection.cancel(id), sessionId)

@@ -11,6 +11,7 @@ import type {
   TeamWorkerPort,
 } from '../../core/team/teamHostService'
 import type { TeamGit } from '../../core/team/teamGit'
+import { isTeamGitError } from '../../core/team/teamGit'
 import { createCompositeTeamWorkerPort } from '../../core/team/workers/compositeWorkerPort'
 import type { ProcessTeamPorts } from './teamProcessEntry'
 import { dispatchHeadReader } from '../../core/team/teamWorkspaces'
@@ -144,7 +145,36 @@ export async function createTeamHost(
   } catch (error: unknown) {
     deps.log.warn(`The open team landings could not be read: ${failureForLog(error)}`)
   }
-  const { playbook: rounds, processWorkers, ...rest } = deps
+  const { playbook: rounds, processWorkers, realUse: bundleRealUse, ...rest } = deps
+  const realUse =
+    bundleRealUse === undefined
+      ? undefined
+      : {
+          readJournal: bundleRealUse.readJournal,
+          ...(bundleRealUse.knownTiers !== undefined && { knownTiers: bundleRealUse.knownTiers }),
+          inspectTarget:
+            bundleRealUse.inspectTarget ??
+            (async () => {
+              const root = deps.engine.repositoryRoot()
+              if (root === undefined) {
+                return { packedArtifact: bundleRealUse.packedArtifact, workspaceClean: false }
+              }
+              try {
+                const status = new TextDecoder()
+                  .decode(await git(['status', '--porcelain'], root))
+                  .trim()
+                return {
+                  packedArtifact: bundleRealUse.packedArtifact,
+                  workspaceClean: status === '',
+                }
+              } catch (error: unknown) {
+                if (isTeamGitError(error)) {
+                  return { packedArtifact: bundleRealUse.packedArtifact, workspaceClean: false }
+                }
+                throw error
+              }
+            }),
+        }
   // The window scheduler (M96c) loads with its own bundle, only for a team
   // workspace: the host service drives admission, the merge queue and the
   // board through it. A caller may supply its own factory (headless runs).
@@ -178,6 +208,7 @@ export async function createTeamHost(
     ...(rounds !== undefined && {
       playbook: { ...rounds, head: dispatchHeadReader(git, deps.engine.repositoryRoot) },
     }),
+    ...(realUse !== undefined && { realUse }),
   })
   if (process === undefined) return service
   // The team's Muse Code hosts and external agents stop with the team.

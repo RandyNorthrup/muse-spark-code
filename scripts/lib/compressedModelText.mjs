@@ -15,9 +15,33 @@ const BLOCKS = new Set([
   'TEAM_BUILTIN_ROLE_TEXT',
 ])
 
+const SAFE_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/u
+const SAFE_BASE64URL = /^[A-Za-z0-9_-]*$/u
+
+function safeSingleQuotedLiteral(text) {
+  let escaped = ''
+  for (const char of text) {
+    if (/^[A-Za-z0-9_.-]$/u.test(char)) {
+      escaped += char
+    } else {
+      const code = char.codePointAt(0)
+      escaped +=
+        code !== undefined && code > 0xff_ff
+          ? String.raw`\u{${code.toString(16)}}`
+          : String.raw`\u${(code ?? 0).toString(16).padStart(4, '0')}`
+    }
+  }
+  return `'${escaped}'`
+}
+
 function propertyKeyText(name) {
-  if (ts.isIdentifier(name)) return name.text
-  if (ts.isStringLiteral(name)) return JSON.stringify(name.text)
+  if (ts.isIdentifier(name)) {
+    if (!SAFE_IDENTIFIER.test(name.text)) {
+      throw new Error('Model text property key must be a valid identifier')
+    }
+    return name.text
+  }
+  if (ts.isStringLiteral(name)) return safeSingleQuotedLiteral(name.text)
   throw new Error('Model text property key must be an identifier or string literal')
 }
 
@@ -69,10 +93,13 @@ export function compressedModelText(isProduction) {
               throw new Error('Model text must be a literal object')
             const values = []
             const shape = packObjectLiteral(objectLiteral, values)
-            const packed = brotliCompressSync(JSON.stringify(values)).toString('base64')
+            const packed = brotliCompressSync(JSON.stringify(values)).toString('base64url')
+            if (!SAFE_BASE64URL.test(packed)) {
+              throw new Error('Compressed model text payload contained non-base64url characters')
+            }
             // The IIFE is pure because its only input is our canonical literal table.
             // Unused blocks still disappear completely, including their decoder.
-            const contents = `/* @__PURE__ */(()=>{const values=unpackModelText(${JSON.stringify(packed)});return ${shape}})()`
+            const contents = `/* @__PURE__ */(()=>{const values=unpackModelText('${packed}');return ${shape}})()`
             replacements.push({ start: literal.getStart(tree), end: literal.end, contents })
           }
         }
@@ -83,7 +110,7 @@ export function compressedModelText(isProduction) {
             contents.slice(0, replacement.start) +
             replacement.contents +
             contents.slice(replacement.end)
-        contents = `const unpackModelText=(packed)=>JSON.parse(require('node:zlib').brotliDecompressSync(Buffer.from(packed,'base64')).toString('utf8'));\n${contents}`
+        contents = `const unpackModelText=(packed)=>JSON.parse(require('node:zlib').brotliDecompressSync(Buffer.from(packed,'base64url')).toString('utf8'));\n${contents}`
         return {
           contents,
           loader: 'ts',

@@ -250,7 +250,10 @@ export async function runMuseCodeWorker(deps: MuseCodeWorkerDeps): Promise<{
       active.sendPrompt(deps.prompt),
     )
     await recheckWorkerRoot({ ...deps, folder: deps.task.folder }, grant)
-    return { sessionId: active.sessionId, report: reportForStop(lastMessage, stopReason) }
+    return {
+      sessionId: active.sessionId,
+      report: reportForStop(lastMessage, stopReason, deps.role.reportShape),
+    }
   } catch (error: unknown) {
     if (session !== undefined) {
       void session.cancel().catch(() => {

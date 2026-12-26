@@ -3822,6 +3822,13 @@ async function activateWindow(
             false,
           ),
       },
+      realUse: {
+        readJournal: async () => {
+          await usageRecording.flush()
+          return await usageRecording.today()
+        },
+        packedArtifact: `muse-spark-code-${version}.vsix`,
+      },
       newId: () => crypto.randomUUID(),
       now: () => Date.now(),
       log,
