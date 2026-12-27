@@ -1013,6 +1013,13 @@ export async function runExec(lifecycle: Lifecycle, deps: ExecDeps): Promise<num
               lowerWorkerCap: (cap) => {
                 ledger.lowerWorkerCap(cap)
               },
+              realUse: {
+                readJournal: async () => {
+                  await usageRecording.flush()
+                  return await usageRecording.today()
+                },
+                packedArtifact: `muse-spark-code-acp-${deps.version}.tgz`,
+              },
             },
             UI_TEXT,
             uiLocale(),

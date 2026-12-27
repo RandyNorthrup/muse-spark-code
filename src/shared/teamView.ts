@@ -8,6 +8,7 @@
 // dropped (D36): unknown item kinds keep today's `item` row.
 
 import * as z from 'zod/mini'
+import { TEAM_REPORT_SHAPES } from './constants'
 import { legacyUsdSchema, usdAmountSchema } from './usdSchema'
 
 /** How the entry's model bills: a key (paid), a plan, or nothing (D75). */
@@ -28,6 +29,8 @@ export const teamWorkerSchema = z.object({
   reason: z.optional(z.string()),
   branch: z.optional(z.string()),
   status: z.string(),
+  reportShape: z.optional(z.enum(TEAM_REPORT_SHAPES)),
+  verdict: z.optional(z.enum(['mergeable', 'not mergeable'])),
   elapsedMs: z.optional(z.number()),
   inputTokens: z.optional(z.number()),
   outputTokens: z.optional(z.number()),

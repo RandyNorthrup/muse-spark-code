@@ -57,9 +57,7 @@ export const playbookSettingsSchema = z.strictObject({
 export type PlaybookSettings = z.infer<typeof playbookSettingsSchema>
 
 /** Whether a module's strikes have passed the person's own fix-round number. */
-export function isPatchRoundsExceeded(patchRoundsMax: number, strikes: number): boolean {
-  return patchRoundsMax !== 0 && strikes > patchRoundsMax
-}
+export { isPatchRoundsExceeded } from './playbookBounds'
 
 /** A fresh team's eight switches are on. Before M96, teamId is the workspace's panel. */
 export function defaultPlaybookSettings(teamId: string): PlaybookSettings {

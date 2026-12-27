@@ -1042,3 +1042,64 @@ describe('the second-model requirement (D227)', () => {
     expect(screen.queryByText(UI_TEXT.teamNeedsSecondModel)).toBeNull()
   })
 })
+
+describe('M131 release roles UI and Agent map report states', () => {
+  it('offers Review & Fix workspace mode and all five new report shapes in RoleEditor', async () => {
+    const { slice } = await pairSlice()
+    const role = slice.document.roles[0]
+    expect(role).toBeDefined()
+    if (role === undefined) return
+    render(<RoleEditor role={role} slice={slice} post={() => undefined} />)
+    expect(screen.getByRole('option', { name: UI_TEXT.teamAccessModes.reviewFix })).toBeDefined()
+    for (const shape of ['verdict', 'share', 'fix', 'real-use', 'triage'] as const) {
+      expect(screen.getByRole('option', { name: UI_TEXT.teamReportShapes[shape] })).toBeDefined()
+    }
+  })
+
+  it('renders report shape and mergeable/not-mergeable verdict states in Agent Map', async () => {
+    await agentsRig({
+      orchestrator: { model: 'muse-spark-1.3', backend: 'modelApi', slot: 'default' },
+      roles: [
+        {
+          id: 'branch-review',
+          name: 'Branch Review',
+          mode: 'review-fix',
+          toolGroups: ['read', 'checks', 'report'],
+          entries: [
+            {
+              id: 'entry-1',
+              provider: 'meta',
+              model: 'muse-spark-1.3',
+              payKind: 'key',
+              caps: [],
+              running: 0,
+              state: 'ready',
+              warnings: [],
+              workers: [
+                {
+                  taskId: 'br-1',
+                  brief: 'Verify PR #308',
+                  status: 'done',
+                  reportShape: 'verdict',
+                  verdict: 'mergeable',
+                },
+                {
+                  taskId: 'br-2',
+                  brief: 'Verify PR #309',
+                  status: 'done',
+                  reportShape: 'verdict',
+                  verdict: 'not mergeable',
+                },
+              ],
+            },
+          ],
+          queued: [],
+          unmerged: [],
+          interrupted: [],
+        },
+      ],
+    })
+    expect(screen.getByText(/Verdict · Mergeable/)).toBeDefined()
+    expect(screen.getByText(/Verdict · Not Mergeable/)).toBeDefined()
+  })
+})

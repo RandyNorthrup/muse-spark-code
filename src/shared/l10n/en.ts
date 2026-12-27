@@ -8315,6 +8315,14 @@ export const EN = {
     qa: 'QA',
     'code-review': 'Code Review',
     docs: 'Docs',
+    'merge-share': 'Merge Share',
+    'fix-round': 'Fix Round',
+    'branch-review': 'Branch Review',
+    'real-use': 'Real Use',
+    'suite-triage': 'Suite Triage',
+    'test-truth-audit': 'Test Truth Audit',
+    'security-audit': 'Security Audit',
+    'notes-truth': 'Notes Truth',
   },
   referenceTeamPoolKeys: 'Alt+Up / Alt+Down move this entry in its pool.',
   referenceTeamConfiguration:
@@ -8329,6 +8337,7 @@ export const EN = {
   teamAccessModes: {
     readOnly: 'Read-Only',
     ownBranch: 'Own Branch',
+    reviewFix: 'Review & Fix',
     inPlace: 'In Place',
   },
   teamInPlaceConfirm:
@@ -8355,6 +8364,15 @@ export const EN = {
     summary: 'Summary',
     review: 'Review',
     qa: 'Q&A',
+    verdict: 'Verdict',
+    share: 'Merge Share',
+    fix: 'Fix Round',
+    'real-use': 'Real Use',
+    triage: 'Suite Triage',
+  },
+  teamVerdictLabels: {
+    mergeable: 'Mergeable',
+    notMergeable: 'Not Mergeable',
   },
   teamPoolFree: 'Free',
   teamAddEntry: 'Add Entry',

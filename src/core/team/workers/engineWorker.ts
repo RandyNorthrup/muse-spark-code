@@ -5,6 +5,7 @@ import {
   WORKER_BRIEF_MAX_CHARS,
   TEAM_DEFAULT_MAX_DEPTH,
   WORKER_MODEL_TEXT,
+  type TeamReportShape,
 } from '../../../shared/constants'
 import { retryAfterMs } from '../../backends/modelapi/client'
 import {
@@ -25,6 +26,7 @@ import {
 } from './workerFence'
 import { scrubWorkerEnv } from './workerEnv'
 import {
+  enforceReportShape,
   extractReviewFindings,
   extractTeamReport,
   parseReportJson,
@@ -249,22 +251,28 @@ parse is malformed, so the message decides instead of a half report.
 export function resolveWorkerReport(input: {
   readonly reportedText: string | undefined
   readonly lastMessage: string | undefined
+  readonly reportShape?: TeamReportShape | undefined
 }): WorkerReportOutcome {
+  let outcome: WorkerReportOutcome | undefined
   if (input.reportedText !== undefined) {
     const direct = parseReportJson(input.reportedText)
     if (direct !== undefined) {
       const findings = direct.findings ?? extractReviewFindings(input.lastMessage ?? '')
-      return {
+      outcome = {
         ok: true,
         report: { ...direct, ...(findings !== undefined && { findings: [...findings] }) },
       }
     }
   }
-  const result = extractTeamReport(input.lastMessage ?? '')
-  const findings = extractReviewFindings(input.lastMessage ?? '')
-  return findings !== undefined && result.ok && result.report.findings === undefined
-    ? { ...result, report: { ...result.report, findings: [...findings] } }
-    : result
+  if (outcome === undefined) {
+    const result = extractTeamReport(input.lastMessage ?? '')
+    const findings = extractReviewFindings(input.lastMessage ?? '')
+    outcome =
+      findings !== undefined && result.ok && result.report.findings === undefined
+        ? { ...result, report: { ...result.report, findings: [...findings] } }
+        : result
+  }
+  return input.reportShape === undefined ? outcome : enforceReportShape(outcome, input.reportShape)
 }
 
 /** A limit error's handoff: lane A's marks, per agent (acceptances 8–9). */
@@ -398,7 +406,11 @@ export async function runEngineWorker(deps: EngineWorkerDeps): Promise<EngineWor
     return { outcome, report: reportForStop(lastMessage ?? '', 'refusal') }
   return {
     outcome,
-    report: resolveWorkerReport({ reportedText, lastMessage }),
+    report: resolveWorkerReport({
+      reportedText,
+      lastMessage,
+      reportShape: deps.role.reportShape,
+    }),
   }
 }
 

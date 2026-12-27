@@ -6405,7 +6405,15 @@
     "engineering": "Mühendislik",
     "qa": "Kalite Güvencesi",
     "code-review": "Kod İnceleme",
-    "docs": "Belgeler"
+    "docs": "Belgeler",
+    "merge-share": "Birleştirme Payı",
+    "fix-round": "Düzeltme Turu",
+    "branch-review": "Dal İncelemesi",
+    "real-use": "Gerçek Kullanım",
+    "suite-triage": "Test Önceliklendirme",
+    "test-truth-audit": "Test Doğruluk Denetimi",
+    "security-audit": "Güvenlik Denetimi",
+    "notes-truth": "Not Doğrulaması"
   },
   "referenceTeamPoolKeys": "Alt+Yukarı / Alt+Aşağı bu girdiyi havuzunda taşır.",
   "referenceTeamConfiguration": "Ekip ajanları ve yapılandırma bağlantıları kurulana kadar Roller ve Ajanlar gizli kalır.",
@@ -6419,6 +6427,7 @@
   "teamAccessModes": {
     "readOnly": "Salt okunur",
     "ownBranch": "Kendi dalı",
+    "reviewFix": "İncele ve Düzelt",
     "inPlace": "Yerinde"
   },
   "teamInPlaceConfirm": "Bu roldeki bir worker, kendi düzenlemelerinizin yanında, sizin ağacınıza yazar. Yalnızca izin verdiğiniz yazıcılar böyle çalışır: depo, proje rolü veya şablon asla.",
@@ -6443,7 +6452,16 @@
   "teamReportShapes": {
     "summary": "Özet",
     "review": "İnceleme",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Karar",
+    "share": "Birleştirme Payı",
+    "fix": "Düzeltme Turu",
+    "real-use": "Gerçek Kullanım",
+    "triage": "Test Önceliklendirme"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Birleştirilebilir",
+    "notMergeable": "Birleştirilemez"
   },
   "teamPoolFree": "Ücretsiz",
   "teamAddEntry": "Girdi ekle",

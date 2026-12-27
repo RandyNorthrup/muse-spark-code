@@ -37,6 +37,19 @@ export {
   teamMcpToolList,
 } from './teamTools'
 export { buildRosterLive, buildStableRosterSection } from './roster'
+// M131 (D266): release-loop host helpers, real-use ledger and report-shape
+// enforcement share dist/team.js with dist/teamHost.js so teamHost stays
+// within its existing bundle cap without adding another startup chunk.
+export {
+  admitTaskRealUse,
+  applyReportShapeGate,
+  buildReleasePlan,
+  checkTaskAncestry,
+  classifyReleaseMergeFiles,
+  orderReleaseCandidates,
+  settleTaskRealUse,
+  settleVerdictReview,
+} from './teamReleaseHost'
 // The MCP server's JSON-RPC handling rides the same way: the pure handler
 // this bundle's tool definitions already type against, read by
 // dist/teamMcp.js instead of a second copy.

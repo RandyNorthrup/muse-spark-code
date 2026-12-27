@@ -6405,7 +6405,15 @@
     "engineering": "Entwicklung",
     "qa": "Qualitätssicherung",
     "code-review": "Codeprüfung",
-    "docs": "Dokumentation"
+    "docs": "Dokumentation",
+    "merge-share": "Merge-Anteil",
+    "fix-round": "Korrekturrunde",
+    "branch-review": "Branch-Prüfung",
+    "real-use": "Echtbetrieb",
+    "suite-triage": "Test-Triage",
+    "test-truth-audit": "Testwahrheits-Audit",
+    "security-audit": "Sicherheitsaudit",
+    "notes-truth": "Hinweise-Prüfung"
   },
   "referenceTeamPoolKeys": "Alt+Auf / Alt+Ab verschiebt diesen Eintrag im Pool.",
   "referenceTeamConfiguration": "Rollen und Agenten bleiben ausgeblendet, bis die Anbindungen für Teamagenten und Konfiguration installiert sind.",
@@ -6419,6 +6427,7 @@
   "teamAccessModes": {
     "readOnly": "Schreibgeschützt",
     "ownBranch": "Eigener Branch",
+    "reviewFix": "Prüfen & Beheben",
     "inPlace": "Direkt"
   },
   "teamInPlaceConfirm": "Ein Worker in dieser Rolle schreibt in Ihrem eigenen Baum, neben Ihren eigenen Änderungen. Nur von Ihnen erlaubte Schreiber laufen so: niemals ein Repository, eine Projektrolle oder eine Vorlage.",
@@ -6443,7 +6452,16 @@
   "teamReportShapes": {
     "summary": "Zusammenfassung",
     "review": "Prüfung",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Urteil",
+    "share": "Merge-Anteil",
+    "fix": "Korrekturrunde",
+    "real-use": "Echtbetrieb",
+    "triage": "Test-Triage"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Zusammenführbar",
+    "notMergeable": "Nicht zusammenführbar"
   },
   "teamPoolFree": "Kostenlos",
   "teamAddEntry": "Eintrag hinzufügen",

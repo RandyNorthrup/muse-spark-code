@@ -863,6 +863,7 @@ const teamOptions = {
     sharedWire,
     sharedResourceAdmission,
     sharedModelApiBoundaries,
+    compressedModelText(isProduction),
   ],
   entryPoints: [TEAM_ENTRY],
   outfile: TEAM_OUTFILE,

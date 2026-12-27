@@ -109,7 +109,12 @@ export const teamLedgerRowSchema = z.object({
   provider: z.string(),
   billing: z.union([z.literal('key'), z.literal('subscription'), z.literal('local')]),
   settings: z.array(teamSettingSchema),
-  workspaceMode: z.union([z.literal('read-only'), z.literal('own-branch'), z.literal('in-place')]),
+  workspaceMode: z.union([
+    z.literal('read-only'),
+    z.literal('own-branch'),
+    z.literal('review-fix'),
+    z.literal('in-place'),
+  ]),
   branch: z.optional(z.string()),
   brief: z.string(),
   reasonCode: z.string(),

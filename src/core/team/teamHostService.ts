@@ -32,6 +32,14 @@ import type {
   TeamToolRunner,
 } from './teamSeams'
 import type { PlaybookWhyNote } from '../../shared/playbook'
+import type { UsageRecord } from '../../shared/usageJournal'
+import type {
+  CoveredTreeReceipt,
+  ExcludedBranch,
+  MergeShareSlice,
+  NotTakenRecord,
+  ReleaseCandidate,
+} from '../orchestration/playbook/releaseLoops'
 import type { BoardSubmission } from './scheduler/board'
 import type { TeamPlaybookStart } from './teamPlaybookBoard'
 
@@ -86,6 +94,17 @@ export interface TeamHostService extends TeamHostSeams {
   readonly mergeQueue?: (() => readonly TeamMergeQueueRow[]) | undefined
   /** The recorded merge-queue transitions backing depth and time-to-merge. */
   readonly mergeEvents?: (() => readonly TeamMergeQueueEvent[]) | undefined
+  /** Explicit not-taken records for release candidates refused before landing (D266). */
+  readonly notTaken?: (() => readonly NotTakenRecord[]) | undefined
+  /** Ordered release candidates, disjoint merge-share slices and not-taken records (D266). */
+  readonly releasePlan?:
+    | (() => {
+        readonly ordered: readonly ReleaseCandidate[]
+        readonly held: readonly ReleaseCandidate[]
+        readonly shares: readonly MergeShareSlice[]
+        readonly notTaken: readonly NotTakenRecord[]
+      })
+    | undefined
   /** The Agent map's tree, or undefined when the workspace runs no team. */
   readonly tree: () => TeamTreeData | undefined
   /** Called after every change the tree shows; returns the unsubscribe. */
@@ -451,6 +470,12 @@ export interface TeamMergePort {
   */
   readonly diffFiles?:
     ((outcome: TeamWorkerOutcome) => Promise<readonly TeamDiffFile[]>) | undefined
+  /**
+  Checks commit ancestry via `git merge-base --is-ancestor` (D266): returns
+  true when `ancestorSha` is reachable from `descendantSha`, false otherwise.
+  */
+  readonly isAncestor?:
+    ((ancestorSha: string, descendantSha: string) => Promise<boolean>) | undefined
   /** Puts back a landing that `changed` stopped, by M86's rule. */
   readonly undo?:
     | ((taskId: string, landingId: string, signal: AbortSignal) => Promise<TeamLandingUndo>)
@@ -547,6 +572,46 @@ export type ScheduledBoardTaskOutcome =
   | { readonly admitted: true; readonly taskId: string | undefined; readonly roleId: string }
   | { readonly admitted: false; readonly reason: string }
 
+/** Pre-run target facts inspected before dispatching a `real-use` task (M131, D266). */
+export interface TeamRealUseTarget {
+  readonly packedArtifact: string
+  readonly workspaceClean: boolean
+  readonly tier?: string | undefined
+  readonly statedCallCap?: number | undefined
+  readonly statedUsdCap?: UsdAmount | undefined
+}
+
+/** M102 real-use admission & post-run journal settlement port (M131, D266). */
+export interface TeamRealUsePort {
+  /** Reads M102 usage journal records (flushing pending writes first). */
+  readonly readJournal: () => Promise<readonly UsageRecord[]>
+  /** Inspects the packed-product artifact and target workspace cleanliness before dispatch. */
+  readonly inspectTarget: (input: {
+    readonly taskId: string
+    readonly modelId: string
+    readonly brief: string
+  }) => Promise<TeamRealUseTarget>
+  /** Verified billing tiers beyond Model API's built-in priced whitelist. */
+  readonly knownTiers?: Readonly<Record<string, string>> | undefined
+}
+
+/** Host facts backing D266 release-loop enforcement in the orchestrator. */
+export interface TeamReleaseLoopDeps {
+  /** Excluded branches whose commits must never ride into a landing candidate. */
+  readonly excludedBranches?: (() => readonly ExcludedBranch[]) | undefined
+  /** Executed check receipts per covered tree for verify-the-verdict. */
+  readonly coveredTrees?:
+    | ((task: {
+        readonly taskId: string
+        readonly head: string
+        readonly branch?: string | undefined
+        readonly folder?: string | undefined
+      }) => Promise<readonly CoveredTreeReceipt[]> | readonly CoveredTreeReceipt[])
+    | undefined
+  /** The person's patch-round ceiling (`PlaybookSettings.patchRoundsMax`, 0 = unlimited). */
+  readonly patchRoundsMax?: (() => number) | undefined
+}
+
 /** Everything `createTeamHostService` takes. */
 export interface TeamHostServiceDeps {
   readonly onStall?: ((taskId: string) => Promise<'reassign' | 'stop'>) | undefined
@@ -575,6 +640,10 @@ export interface TeamHostServiceDeps {
   readonly cards: TeamCardPort
   /** The team runner's playbook (D218); absent, dispatches run as before. */
   readonly playbook?: TeamPlaybookPort | undefined
+  /** M131 real-use M102 journal & workspace cleanliness port (D266). */
+  readonly realUse?: TeamRealUsePort | undefined
+  /** M131 release-loop excluded ancestry, covered trees and patch-round bound (D266). */
+  readonly release?: TeamReleaseLoopDeps | undefined
   readonly newId: () => string
   readonly now: () => number
   readonly log: {

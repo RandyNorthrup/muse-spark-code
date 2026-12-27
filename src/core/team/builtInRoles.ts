@@ -8,6 +8,7 @@
 import {
   TEAM_BUILTIN_ROLE_IDS,
   TEAM_BUILTIN_ROLE_TEXT,
+  TEAM_ROLE_REPORT_SHAPES,
   TEAM_ROLE_TOOLSETS,
   TEAM_ROLE_WRITE_PATHS,
   TEAM_TOOL_GROUP_TOOLS,
@@ -35,14 +36,13 @@ export interface BuiltinRole {
   readonly delegates: readonly string[]
 }
 
-const BUILTIN_ROLE_NAMES: Readonly<Record<TeamBuiltinRoleId, string>> = {
-  research: 'Research',
-  design: 'Design',
-  marketing: 'Marketing',
-  engineering: 'Engineering',
-  qa: 'QA',
-  'code-review': 'Code Review',
-  docs: 'Docs',
+function builtinRoleDisplayName(id: TeamBuiltinRoleId): string {
+  return id === 'qa'
+    ? 'QA'
+    : id
+        .split('-')
+        .map((word) => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`)
+        .join(' ')
 }
 
 const BUILTIN_ROLE_WORKSPACES: Readonly<Record<TeamBuiltinRoleId, TeamWorkspaceMode>> = {
@@ -53,16 +53,14 @@ const BUILTIN_ROLE_WORKSPACES: Readonly<Record<TeamBuiltinRoleId, TeamWorkspaceM
   qa: 'own-branch',
   'code-review': 'read-only',
   docs: 'own-branch',
-}
-
-const BUILTIN_ROLE_REPORTS: Readonly<Record<TeamBuiltinRoleId, TeamReportShape>> = {
-  research: 'summary',
-  design: 'summary',
-  marketing: 'summary',
-  engineering: 'summary',
-  qa: 'qa',
-  'code-review': 'review',
-  docs: 'summary',
+  'merge-share': 'own-branch',
+  'fix-round': 'own-branch',
+  'branch-review': 'review-fix',
+  'real-use': 'own-branch',
+  'suite-triage': 'own-branch',
+  'test-truth-audit': 'read-only',
+  'security-audit': 'read-only',
+  'notes-truth': 'read-only',
 }
 
 /** The canonical tools of groups, in table order, each once. */
@@ -87,7 +85,7 @@ export function builtinRoles(): BuiltinRole[] {
     return {
       id,
       source: 'builtin' as const,
-      name: BUILTIN_ROLE_NAMES[id],
+      name: builtinRoleDisplayName(id),
       description: text.description,
       whenToUse: text.whenToUse,
       done: text.done,
@@ -95,7 +93,7 @@ export function builtinRoles(): BuiltinRole[] {
       workspace: BUILTIN_ROLE_WORKSPACES[id],
       tools: toolsOfGroups(toolset),
       writePaths: TEAM_ROLE_WRITE_PATHS[id],
-      report: BUILTIN_ROLE_REPORTS[id],
+      report: TEAM_ROLE_REPORT_SHAPES[id],
       delegates: [],
     }
   })

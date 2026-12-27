@@ -59,8 +59,13 @@ function EstimatedBadge() {
 
 function WorkerMeta({ worker }: { readonly worker: TeamWorker }) {
   const tokens = tokensOf(worker)
+  let verdictLabel: string | undefined
+  if (worker.verdict === 'mergeable') verdictLabel = UI_TEXT.teamVerdictLabels.mergeable
+  else if (worker.verdict === 'not mergeable') verdictLabel = UI_TEXT.teamVerdictLabels.notMergeable
   const meta = [
     teamWorkerStatusLabel(worker.status),
+    worker.reportShape === undefined ? undefined : UI_TEXT.teamReportShapes[worker.reportShape],
+    verdictLabel,
     worker.elapsedMs === undefined ? undefined : formatDurationMs(worker.elapsedMs),
     tokens === undefined
       ? undefined

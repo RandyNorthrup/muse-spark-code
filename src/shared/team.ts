@@ -155,14 +155,23 @@ export const teamPoolEntrySchema = /* @__PURE__ */ z
   })
 export type TeamPoolEntry = z.infer<typeof teamPoolEntrySchema>
 
-// A role's workspace mode (D75), held by the harness, never by a prompt.
-export const teamWorkspaceModes = ['read-only', 'own-branch', 'in-place'] as const
+// A role's workspace mode (D75, D266), held by the harness, never by a prompt.
+export const teamWorkspaceModes = ['read-only', 'own-branch', 'review-fix', 'in-place'] as const
 export const teamWorkspaceModeSchema = /* @__PURE__ */ z.enum(teamWorkspaceModes)
 export type TeamWorkspaceMode = z.infer<typeof teamWorkspaceModeSchema>
 
-// A role's report shape (D75): `summary` by default, `review` for code
-// review, `qa` for test runs.
-export const teamReportShapes = ['summary', 'review', 'qa'] as const
+// A role's report shape (D75, D266): `summary` by default, `review` for code
+// review, `qa` for test runs, plus D266's five release report shapes.
+export const teamReportShapes = [
+  'summary',
+  'review',
+  'qa',
+  'verdict',
+  'share',
+  'fix',
+  'real-use',
+  'triage',
+] as const
 export const teamReportShapeSchema = /* @__PURE__ */ z.enum(teamReportShapes)
 export type TeamReportShape = z.infer<typeof teamReportShapeSchema>
 

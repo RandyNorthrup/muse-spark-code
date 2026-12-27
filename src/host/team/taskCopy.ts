@@ -46,7 +46,7 @@ export interface TaskCopyDeps {
 export interface TaskCopy {
   readonly repositoryRoot: string
   readonly builtin: ReturnType<typeof builtinRoles>[number] | undefined
-  readonly mode: 'read-only' | 'own-branch'
+  readonly mode: 'read-only' | 'own-branch' | 'review-fix'
   readonly previous: TeamWorkerOutcome | undefined
   readonly baseCommit: string
   readonly workspace: {
@@ -317,7 +317,7 @@ export function planWorkerTask(
       toolGroups: tools.groups,
       ...(writePaths !== undefined && { writePaths }),
       reportShape:
-        reviewed === undefined ? (spec.role.report ?? builtin?.report ?? 'summary') : 'review',
+        spec.role.report ?? builtin?.report ?? (reviewed === undefined ? 'summary' : 'review'),
     },
     prompt: { charter: charter.generated, body: charter.body, rulesAndSkills: '' },
   }

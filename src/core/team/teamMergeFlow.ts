@@ -71,6 +71,15 @@ export interface TeamMergeFlowApi {
   readonly noteMergeRefusal: (taskId: string, refusal: TeamMergeRefusal | undefined) => void
   /** Wakes the merge queue when this task's landing card opens. */
   readonly noteCardOpen: (taskId: string) => void
+  /** D266: refuses any candidate whose git ancestry contains an excluded branch. */
+  readonly checkAncestry?: ((task: TeamTaskRecord) => Promise<string | undefined>) | undefined
+  /** D266: classifies planned merge files into merge vs generated-file regeneration. */
+  readonly classifyFiles?:
+    | ((paths: readonly string[]) => {
+        readonly merge: readonly string[]
+        readonly regenerate: readonly { readonly file: string; readonly command: string }[]
+      })
+    | undefined
   readonly describeError: (error: unknown) => string
   readonly paid: TeamPaidPort
   readonly cards: TeamCardPort
@@ -104,6 +113,9 @@ const requireReview = async (
 ): Promise<string | undefined> => {
   const head = task.outcome?.head
   if (head === undefined || task.reviewedHead === head) return undefined
+  if (task.fixLoop?.status === 'redesignRequired') {
+    return task.reviewSummary ?? 'redesignRequired'
+  }
   const running = api.findRunningReview(task)
   if (running !== undefined) return api.text.running(running.taskId)
   const staff = api.reviewStaff()
@@ -114,7 +126,7 @@ const requireReview = async (
   const review = api.record(
     reviewRole,
     {
-      brief: api.text.brief(task.taskId, task.role.role, task.brief),
+      brief: task.nextReReviewBrief ?? api.text.brief(task.taskId, task.role.role, task.brief),
       files: [...(task.outcome?.changedFiles ?? [])],
       reason: { code: 'different_model', detail: api.text.reason },
     },
@@ -266,10 +278,19 @@ export const runMergeFlow = async (
     }
     const outcome = task.outcome
     if (outcome === undefined) throw new Error(api.text.mergeNotReady)
+    const ancestryRefusal = await api.checkAncestry?.(task)
+    api.checkOwner(task, context)
+    if (ancestryRefusal !== undefined) {
+      task.mergePhase = 'failed'
+      task.failure = ancestryRefusal
+      await api.persist()
+      return api.refusal(ancestryRefusal)
+    }
     // The merge planner binding: what the merge would do, planned before
     // the card is shown, so unsafe paths and ref breaches refuse here and
     // the card lists the planner's files and protected paths.
     const planned = await api.merges.plan({ taskId: task.taskId, role: task.role, outcome })
+    const classified = api.classifyFiles?.(planned.map((file) => file.path))
     api.checkOwner(task, context)
     const card = mergeCard(task, outcome, planned)
     const decision = new Promise<TeamMergeDecision | 'cancelled'>((resolve) => {
@@ -323,7 +344,12 @@ export const runMergeFlow = async (
       teamDecision: (refusal && mergeRefusalWords(refusal)) ?? chosen,
     })
     return api.answer(
-      { task_id: task.taskId, ...merged },
+      {
+        task_id: task.taskId,
+        ...merged,
+        ...(classified !== undefined &&
+          classified.regenerate.length > 0 && { regenerate: classified.regenerate }),
+      },
       merged.status === 'merged' ? UI_TEXT.teamWorkerMerged : UI_TEXT.teamMergeRework,
     )
   } catch (error: unknown) {

@@ -24,6 +24,7 @@ import {
   TEAM_REFUSAL_TAKEOVER_WAIT_MS,
   TEAM_SCHED_TEXT_MAX_CHARS,
   UI_TEXT,
+  type TeamReportShape,
 } from '../../shared/constants'
 import { fill } from '../../shared/l10n/text'
 import { Usd, sumUsd } from '../../shared/usd'
@@ -105,6 +106,23 @@ import { orderMergeQueue, type MergeCandidate } from './mergeQueue'
 import { isProtectedPath } from '../protectedPaths'
 import type * as teamMergeFlow from './teamMergeFlow'
 import { mergeRefusalForLog } from './teamMergeRefusalWords'
+import {
+  admitTaskRealUse,
+  applyReportShapeGate,
+  buildReleasePlan,
+  checkTaskAncestry,
+  classifyReleaseMergeFiles,
+  orderReleaseCandidates,
+  settleTaskRealUse,
+  settleVerdictReview,
+} from './teamReleaseHost'
+import type {
+  FixRoundLoopState,
+  MergeShareSlice,
+  NotTakenRecord,
+  ReleaseCandidate,
+} from '../orchestration/playbook/releaseLoops'
+import type { RealUseAdmission, RealUseSettlement } from '../orchestration/playbook/realUseLedger'
 
 import { TEAM_TASKS_STATE_KEY, storedTasksSchema, type TaskPhase } from './teamTaskState'
 const REVIEW_ROLE = 'code-review'
@@ -193,6 +211,11 @@ export interface TeamTaskRecord {
   reviewSummary?: string | undefined
   reviewVerdict?: string | undefined
   reviewFindings?: readonly ReviewFinding[] | undefined
+  /** D266: converging fix-round review loop state and next re-review brief. */
+  fixLoop?: FixRoundLoopState | undefined
+  nextReReviewBrief?: string | undefined
+  /** D266: M102 journal-verified settlement for a completed `real-use` task. */
+  realUseSettlement?: RealUseSettlement | undefined
 }
 
 /** One planned delegation: refused with its reason, waiting for the user, placed or queued. */
@@ -295,9 +318,19 @@ function playbookRefusalText(note: PlaybookWhyNote): string {
   })
 }
 
-function roleMode(role: TeamRoleConfig): 'read-only' | 'own-branch' | 'in-place' {
+function roleMode(role: TeamRoleConfig): 'read-only' | 'own-branch' | 'review-fix' | 'in-place' {
   return role.workspace ?? builtinRole(role.role)?.workspace ?? 'read-only'
 }
+
+function roleReportShape(role: TeamRoleConfig): TeamReportShape {
+  return role.report ?? builtinRole(role.role)?.report ?? 'summary'
+}
+
+const RELEASE_QUEUE_ROLES: ReadonlySet<string> = new Set([
+  'merge-share',
+  'fix-round',
+  'branch-review',
+])
 
 function toolGroups(role: TeamRoleConfig): readonly string[] {
   const builtin = builtinRole(role.role)
@@ -480,6 +513,8 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
   let mergeActive: string | undefined
   /** Recorded merge-queue transitions backing depth and time-to-merge. */
   const mergeEventLog: TeamMergeQueueEvent[] = []
+  /** Explicit not-taken records for candidates refused before landing (D266). */
+  let notTakenRecords: readonly NotTakenRecord[] = []
   /** One turn per queued task: card-open and turn-end signals for waiters. */
   const mergeTurns = new Map<
     string,
@@ -746,6 +781,7 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
     roles().map((role) => ({
       roleId: role.role,
       workspaceMode: roleMode(role),
+      reportShape: roleReportShape(role),
       toolGroups: toolGroups(role),
       exhaustedPolicy: role.exhausted ?? TEAM_EXHAUSTED_DEFAULT,
       whenToUse: (builtinRole(role.role)?.whenToUse ?? '').slice(
@@ -761,18 +797,25 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
       })),
     }))
 
-  const workerNode = (task: TeamTaskRecord): TeamWorker => ({
-    taskId: task.taskId,
-    brief: task.brief,
-    reason: task.reason,
-    ...(task.outcome?.branch !== undefined && { branch: task.outcome.branch }),
-    status: workerStatus(task),
-    elapsedMs: (task.endMs ?? deps.now()) - task.startMs,
-    inputTokens: task.usage.input,
-    outputTokens: task.usage.output,
-    ...(task.usage.costUsd !== undefined && { costUsd: task.usage.costUsd }),
-    estimated: task.usage.estimated,
-  })
+  const workerNode = (task: TeamTaskRecord): TeamWorker => {
+    const rawVerdict = task.outcome?.report.verdict ?? task.reviewVerdict
+    const verdict =
+      rawVerdict === 'mergeable' || rawVerdict === 'not mergeable' ? rawVerdict : undefined
+    return {
+      taskId: task.taskId,
+      brief: task.brief,
+      reason: task.reason,
+      ...(task.outcome?.branch !== undefined && { branch: task.outcome.branch }),
+      status: workerStatus(task),
+      reportShape: roleReportShape(task.role),
+      ...(verdict !== undefined && { verdict }),
+      elapsedMs: (task.endMs ?? deps.now()) - task.startMs,
+      inputTokens: task.usage.input,
+      outputTokens: task.usage.output,
+      ...(task.usage.costUsd !== undefined && { costUsd: task.usage.costUsd }),
+      estimated: task.usage.estimated,
+    }
+  }
 
   /** A task the user can still merge, discard or recover: it holds a copy. */
   const hasCopy = (task: TeamTaskRecord): boolean =>
@@ -863,10 +906,70 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
         .filter((task) => task.phase === 'merged')
         .map((task) => task.taskId),
     )
+    const isReleaseBatch =
+      queued.length > 0 &&
+      queued.every((entry) => {
+        const task = tasks.get(entry.candidate.id)
+        return task !== undefined && RELEASE_QUEUE_ROLES.has(task.role.role)
+      })
+    if (isReleaseBatch) {
+      const byId = new Map<string, MergeCandidate>(
+        queued.map((entry) => [entry.candidate.id, entry.candidate]),
+      )
+      const releaseCandidates: ReleaseCandidate[] = queued.map((entry) => {
+        const task = tasks.get(entry.candidate.id)
+        return {
+          id: entry.candidate.id,
+          number: task?.ordinal ?? 1,
+          branch: task?.outcome?.branch ?? '',
+          headSha: task?.outcome?.head ?? '',
+          baseSha: task?.outcome?.baseCommit ?? '',
+          dependsOn: entry.candidate.dependsOn,
+          files: [...entry.files],
+          conflictsWith: entry.candidate.conflictsWith,
+        }
+      })
+      return orderReleaseCandidates(releaseCandidates, merged)
+        .ordered.map((candidate) => byId.get(candidate.id))
+        .filter((candidate): candidate is MergeCandidate => candidate !== undefined)
+    }
     return orderMergeQueue(
       queued.map((entry) => entry.candidate),
       merged,
     ).ordered
+  }
+  const planReleaseShares = (): {
+    readonly ordered: readonly ReleaseCandidate[]
+    readonly held: readonly ReleaseCandidate[]
+    readonly shares: readonly MergeShareSlice[]
+    readonly notTaken: readonly NotTakenRecord[]
+  } => {
+    const boardById = new Map((scheduler?.snapshot().tasks ?? []).map((task) => [task.id, task]))
+    const alreadyLanded = new Set(
+      allTasks()
+        .filter((task) => task.phase === 'merged')
+        .map((task) => task.taskId),
+    )
+    const candidates: ReleaseCandidate[] = allTasks()
+      .filter(
+        (task) =>
+          task.phase !== 'merged' &&
+          task.phase !== 'discarded' &&
+          task.outcome?.head !== undefined &&
+          task.outcome.branch !== undefined,
+      )
+      .map((task) => ({
+        id: task.taskId,
+        number: task.ordinal,
+        branch: task.outcome?.branch ?? '',
+        headSha: task.outcome?.head ?? '',
+        baseSha: task.outcome?.baseCommit ?? '',
+        dependsOn: (boardById.get(task.taskId)?.depends_on ?? [])
+          .filter((edge) => edge.on !== 'done')
+          .map((edge) => edge.task),
+        files: task.outcome?.changedFiles ?? task.files,
+      }))
+    return buildReleasePlan(candidates, alreadyLanded, notTakenRecords)
   }
   const queuePosition = (taskId: string): number =>
     orderedMergeQueue().findIndex((candidate) => candidate.id === taskId) + 1
@@ -1250,13 +1353,44 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
     }
   }
 
-  const settleReview = (task: TeamTaskRecord): void => {
+  const settleReview = async (task: TeamTaskRecord): Promise<void> => {
     if (task.phase !== 'done') return
     const reviewed = task.reviewOf
     if (reviewed === undefined) return
     const report = task.outcome?.report
     const head = reviewed.outcome?.head
-    if (head === undefined || report?.status !== 'done') return
+    if (head === undefined || report === undefined) return
+    const isVerdictReview = roleReportShape(task.role) === 'verdict' || report.verdict !== undefined
+    if (isVerdictReview) {
+      const settled = await settleVerdictReview({
+        reviewedTaskId: reviewed.taskId,
+        head,
+        baseCommit: reviewed.outcome?.baseCommit,
+        branch: reviewed.outcome?.branch,
+        folder: reviewed.outcome?.folder,
+        writerModels: reviewed.writerModels,
+        reviewerModel: task.entry?.agent.model ?? '',
+        isSameModel: isSameTeamModel,
+        report,
+        existingLoop: reviewed.fixLoop,
+        release: deps.release,
+      })
+      reviewed.reviewVerdict = settled.reviewVerdict
+      reviewed.reviewSummary = settled.reviewSummary
+      if (settled.reviewFailure !== undefined) {
+        task.failure = settled.reviewFailure
+        return
+      }
+      reviewed.fixLoop = settled.fixLoop
+      reviewed.nextReReviewBrief = settled.nextReReviewBrief
+      reviewed.reviewFindings = settled.reviewFindings
+      if (settled.converged) {
+        reviewed.reviewedHead = head
+        reviewed.review = 'reviewed'
+      }
+      return
+    }
+    if (report.status !== 'done') return
     const reviewer = task.entry?.agent.model
     reviewed.reviewedHead = head
     reviewed.review =
@@ -1626,7 +1760,7 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
         undefined,
       )
     }
-    settleReview(task)
+    await settleReview(task)
     await persist()
     changed()
   }
@@ -1825,6 +1959,17 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
           task.controller.signal,
         )
         if (start?.refusedReason !== undefined) throw new Error(start.refusedReason)
+        let realUseAdmission: RealUseAdmission | undefined
+        if (roleReportShape(task.role) === 'real-use') {
+          realUseAdmission = await admitTaskRealUse({
+            realUse: deps.realUse,
+            taskId: task.taskId,
+            modelId: entry.agent.model,
+            brief: task.brief,
+            caps: entry.caps,
+            now: deps.now(),
+          })
+        }
         const taskSpec: TeamTaskSpec = {
           taskId: task.taskId,
           role: task.role,
@@ -1939,6 +2084,19 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
             { ...taskSpec, continueFrom: outcome },
             task.controller.signal,
           )
+        }
+        const gated = applyReportShapeGate(roleReportShape(task.role), outcome)
+        outcome = gated.outcome
+        if (gated.failure !== undefined) {
+          declined = declined === undefined ? gated.failure : `${declined}; ${gated.failure}`
+        }
+        if (realUseAdmission !== undefined && deps.realUse !== undefined) {
+          const settled = await settleTaskRealUse(realUseAdmission, deps.realUse, outcome)
+          task.realUseSettlement = settled.settlement
+          outcome = settled.outcome
+          if (settled.failure !== undefined) {
+            declined = declined === undefined ? settled.failure : `${declined}; ${settled.failure}`
+          }
         }
         task.outcome =
           task.capped === undefined
@@ -2277,6 +2435,15 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
       }),
     }),
     ...(task.review !== undefined && { review: task.review, review_summary: task.reviewSummary }),
+    ...(task.reviewVerdict !== undefined && { review_verdict: task.reviewVerdict }),
+    ...(task.fixLoop !== undefined && { fix_loop: task.fixLoop }),
+    ...(task.nextReReviewBrief !== undefined && { next_rereview_brief: task.nextReReviewBrief }),
+    ...(task.realUseSettlement !== undefined && { real_use_settlement: task.realUseSettlement }),
+    ...(task.role.role === 'merge-share' && {
+      release_share: planReleaseShares().shares.find((share) =>
+        share.candidates.some((candidate) => candidate.id === task.taskId),
+      )?.shareId,
+    }),
   })
 
   /** Waits until a task changes, the bound passes or the call is cancelled. */
@@ -2482,13 +2649,22 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
         exclusive,
         checkOwner: checkMergeOwner,
         confirmReview: (entry) =>
-          confirmationFor(REVIEW_ROLE, entry, deps.workers.rates?.(entry.agent)),
+          confirmationFor(
+            roles().find(
+              (candidate) => candidate.role === 'branch-review' && pool(candidate).length > 0,
+            )?.role ?? REVIEW_ROLE,
+            entry,
+            deps.workers.rates?.(entry.agent),
+          ),
         agentScope: (agent) => paidScope(agent),
         forget: (taskId: string): void => {
           tasks.delete(taskId)
         },
         reviewStaff: () => {
-          const role = roles().find((candidate) => candidate.role === REVIEW_ROLE)
+          const branchReview = roles().find(
+            (candidate) => candidate.role === 'branch-review' && pool(candidate).length > 0,
+          )
+          const role = branchReview ?? roles().find((candidate) => candidate.role === REVIEW_ROLE)
           return role === undefined ? undefined : { role, entries: pool(role) }
         },
         hasReviewRoom: (entry) => running() < deps.settings.maxWorkers() && hasHeadroom(entry),
@@ -2511,6 +2687,25 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
         noteCardOpen: (taskId) => {
           mergeTurns.get(taskId)?.cardResolve()
         },
+        checkAncestry: async (candidateTask) => {
+          const checked = await checkTaskAncestry({
+            candidate: {
+              id: candidateTask.taskId,
+              number: candidateTask.ordinal,
+              branch: candidateTask.outcome?.branch ?? '',
+              headSha: candidateTask.outcome?.head ?? '',
+              baseSha: candidateTask.outcome?.baseCommit ?? '',
+              files: candidateTask.outcome?.changedFiles ?? candidateTask.files,
+            },
+            release: deps.release,
+            merges: deps.merges,
+            existingNotTaken: notTakenRecords,
+            now: deps.now(),
+          })
+          notTakenRecords = checked.notTaken
+          return checked.refusal
+        },
+        classifyFiles: (paths) => classifyReleaseMergeFiles(paths),
         describeError,
         paid: deps.paid,
         cards: deps.cards,
@@ -3409,6 +3604,8 @@ export function createTeamHostService(deps: TeamHostServiceDeps): TeamHostServic
         position: index + 1,
       })),
     mergeEvents: () => [...mergeEventLog],
+    notTaken: () => [...notTakenRecords],
+    releasePlan: planReleaseShares,
     setLandingPaused: async (isPaused) => {
       if (isClosed() || !deps.settings.isTrusted()) throw new Error(UI_TEXT.teamRunners.trustNotice)
       await deps.state.update(TEAM_MERGE_PAUSE_STATE_KEY, isPaused)

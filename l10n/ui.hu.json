@@ -6405,7 +6405,15 @@
     "engineering": "Fejlesztés",
     "qa": "Minőségbiztosítás",
     "code-review": "Kódellenőrzés",
-    "docs": "Dokumentáció"
+    "docs": "Dokumentáció",
+    "merge-share": "Összevonási rész",
+    "fix-round": "Javítási kör",
+    "branch-review": "Ág-ellenőrzés",
+    "real-use": "Valós használat",
+    "suite-triage": "Teszt-osztályozás",
+    "test-truth-audit": "Tesztvalóság-audit",
+    "security-audit": "Biztonsági audit",
+    "notes-truth": "Megjegyzések ellenőrzése"
   },
   "referenceTeamPoolKeys": "Az Alt+Fel / Alt+Le mozgatja ezt a bejegyzést a csoportjában.",
   "referenceTeamConfiguration": "A Szerepek és Ügynökök rejtve maradnak, amíg a csapatügynökök és a konfiguráció kapcsolatai nincsenek telepítve.",
@@ -6419,6 +6427,7 @@
   "teamAccessModes": {
     "readOnly": "Csak olvasható",
     "ownBranch": "Saját ág",
+    "reviewFix": "Ellenőrzés és javítás",
     "inPlace": "Helyben"
   },
   "teamInPlaceConfirm": "Az ilyen szerepű worker a saját fájában ír, a saját szerkesztései mellett. Csak az Ön által engedélyezett írók futnak így: soha repository, projektszerep vagy sablon.",
@@ -6443,7 +6452,16 @@
   "teamReportShapes": {
     "summary": "Összegzés",
     "review": "Áttekintés",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Ítélet",
+    "share": "Összevonási rész",
+    "fix": "Javítási kör",
+    "real-use": "Valós használat",
+    "triage": "Teszt-osztályozás"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Összevonható",
+    "notMergeable": "Nem összevonható"
   },
   "teamPoolFree": "Ingyenes",
   "teamAddEntry": "Bejegyzés hozzáadása",

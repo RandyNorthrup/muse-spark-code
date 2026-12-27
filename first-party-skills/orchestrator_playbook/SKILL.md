@@ -132,3 +132,39 @@ lease generation also refuse stale reviews across concurrent lanes. Native
 Windows job containment and M107's governed Linux tree binding remain named
 integration handoffs; the example does not claim they shipped or that every
 possible finding is impossible.
+
+## Release roles and loops (D266)
+
+Eight built-in release roles extend D75's seven roles through the same
+`AGENT.md` role keys (copyable and narrowable only; never widened by a
+project copy):
+
+- **`merge-share`** (`own-branch`, `share`): joins assigned candidate slices in
+  candidate-number order, refuses excluded ancestry, keeps both sides at
+  conflicts, and regenerates generated files (`ROADMAP.md`, `host-api.md`,
+  reference docs, generated l10n tables) instead of hand-merging.
+- **`fix-round`** (`own-branch`, `fix`): addresses every blocking finding in one
+  pass with checks re-run and hands back its fix commit range.
+- **`branch-review`** (`review-fix`, `verdict`): audits a candidate branch,
+  verifies every covered tree's check receipts, and ends with one machine-read
+  line: `Verdict: mergeable` or `Verdict: not mergeable` with blocking findings.
+- **`real-use`** (`own-branch`, `real-use`): exercises the packed artifact in an
+  empty workspace under a stated model, known tier, call count cap, and exact
+  USD cap reconciled strictly against M102 usage journal records afterward;
+  unknown model tiers are refused before dispatch.
+- **`suite-triage`** (`own-branch`, `triage`): reproduces and fixes failing
+  suites at root cause (`skippedAnyTest: false`, `widenedAnyTimeout: false`).
+- **`test-truth-audit`** (`read-only`, `summary`): checks test suites for
+  fakes, mocks, tautologies, or unproven assertions.
+- **`security-audit`** (`read-only`, `review`): reviews boundaries, secrets,
+  permissions, and supply-chain safety without editing files.
+- **`notes-truth`** (`read-only`, `verdict`): verifies release notes,
+  CHANGELOG, README, and ROADMAP claims against actual shipped code and receipts.
+
+The orchestrator still owns merging. Release loops enforce: (1) fix rounds
+looping to a verified `mergeable` verdict with independent re-review briefs
+(no cap of ours unless the person sets `patchRoundsMax`), (2) disjoint
+`merge-share` splitting, (3) real Git ancestry refusal for excluded branches,
+(4) verify-the-verdict against every covered tree's exact head SHA and exit-0
+receipts, and (5) explicit zod-validated not-taken records for every excluded
+or deferred candidate.

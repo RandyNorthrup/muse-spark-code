@@ -6263,7 +6263,15 @@
     "engineering": "工程",
     "qa": "质量保证",
     "code-review": "代码审查",
-    "docs": "文档"
+    "docs": "文档",
+    "merge-share": "合并分片",
+    "fix-round": "修复轮次",
+    "branch-review": "分支审查",
+    "real-use": "真实使用",
+    "suite-triage": "测试分诊",
+    "test-truth-audit": "测试真实性审计",
+    "security-audit": "安全审计",
+    "notes-truth": "发布说明核验"
   },
   "referenceTeamPoolKeys": "Alt+上 / Alt+下可在池中移动此条目。",
   "referenceTeamConfiguration": "团队代理和配置连接安装完成之前，角色和代理保持隐藏。",
@@ -6277,6 +6285,7 @@
   "teamAccessModes": {
     "readOnly": "只读",
     "ownBranch": "独立分支",
+    "reviewFix": "审查并修复",
     "inPlace": "原地"
   },
   "teamInPlaceConfirm": "此角色的工作器会直接写入您自己的目录树，与您的编辑并存。只有经您允许的写入者才可如此运行：仓库、项目角色或模板永远不行。",
@@ -6301,7 +6310,16 @@
   "teamReportShapes": {
     "summary": "摘要",
     "review": "评审",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "裁决",
+    "share": "合并分片",
+    "fix": "修复轮次",
+    "real-use": "真实使用",
+    "triage": "测试分诊"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "可合并",
+    "notMergeable": "不可合并"
   },
   "teamPoolFree": "免费",
   "teamAddEntry": "添加条目",

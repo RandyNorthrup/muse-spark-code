@@ -6689,7 +6689,15 @@
     "engineering": "Inżynieria",
     "qa": "Kontrola jakości",
     "code-review": "Przegląd kodu",
-    "docs": "Dokumentacja"
+    "docs": "Dokumentacja",
+    "merge-share": "Część scalania",
+    "fix-round": "Runda poprawek",
+    "branch-review": "Przegląd gałęzi",
+    "real-use": "Rzeczywiste użycie",
+    "suite-triage": "Triaż testów",
+    "test-truth-audit": "Audyt rzetelności testów",
+    "security-audit": "Audyt bezpieczeństwa",
+    "notes-truth": "Weryfikacja notatek"
   },
   "referenceTeamPoolKeys": "Alt+Góra / Alt+Dół przesuwa ten wpis w puli.",
   "referenceTeamConfiguration": "Role i Agenci pozostają ukryte do czasu zainstalowania połączeń agentów zespołu i konfiguracji.",
@@ -6703,6 +6711,7 @@
   "teamAccessModes": {
     "readOnly": "Tylko do odczytu",
     "ownBranch": "Własna gałąź",
+    "reviewFix": "Przegląd i poprawki",
     "inPlace": "W miejscu"
   },
   "teamInPlaceConfirm": "Worker w tej roli pisze we własnym drzewie, obok Twoich zmian. Tylko pisarze, na których zezwolisz, działają w ten sposób: nigdy repozytorium, rola projektu ani szablon.",
@@ -6727,7 +6736,16 @@
   "teamReportShapes": {
     "summary": "Podsumowanie",
     "review": "Przegląd",
-    "qa": "Q&A"
+    "qa": "Q&A",
+    "verdict": "Werdykt",
+    "share": "Część scalania",
+    "fix": "Runda poprawek",
+    "real-use": "Rzeczywiste użycie",
+    "triage": "Triaż testów"
+  },
+  "teamVerdictLabels": {
+    "mergeable": "Gotowe do scalenia",
+    "notMergeable": "Nie do scalenia"
   },
   "teamPoolFree": "Bezpłatny",
   "teamAddEntry": "Dodaj wpis",

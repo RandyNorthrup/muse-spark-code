@@ -179,7 +179,11 @@ export async function stageVsix(root, stage, target) {
     tables.some(([, table]) => JSON.stringify(Object.keys(table)) !== JSON.stringify(keys))
   )
     throw new Error('Translation tables have inconsistent key order')
-  await packRuntimeArchive(root, stage, files, tables)
+  // In the VSIX, dist/extension.js itself already loads through
+  // runtime.bundles.json.br, so the ACP-preflight bundles (providerPolicy,
+  // recorder, validation, wire) gain solid Brotli-11 deduplication inside
+  // the archive instead of shipping loose beside it.
+  await packRuntimeArchive(root, stage, files, tables, undefined, { eager: new Set() })
   // The pinned legal texts ship as one solid brotli archive (VSIXFIT A):
   // NOTICE.md and provenance.json stay loose beside it.
   packLegalDataArchive(stage)
