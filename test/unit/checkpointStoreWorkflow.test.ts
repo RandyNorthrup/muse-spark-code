@@ -320,7 +320,8 @@ describe('CheckpointStore, ShadowGit, WriteRecorder, WriteJournal, and recordRef
     } finally {
       fx.store.dispose()
     }
-  })
+    // Exercises ~20 sequential real git subprocesses (27.5 s measured on Windows).
+  }, 60_000)
 
   it('enforces ShadowGit isolation, path limits, stale lock cleanup, and recordRefs operations', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'muse-shadow-wf-'))

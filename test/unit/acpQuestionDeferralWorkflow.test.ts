@@ -50,11 +50,13 @@ describe('AcpQuestionDeferral with real createRuntimeQuestionRegistry and disk s
     let isReleased = false
     const delivered: QuestionDelivery[] = []
     const timers: (() => void)[] = []
+    let onTimerSet: ((cb: () => void) => void) | undefined
     let nowMs = 1_770_000_000_000
     const clock: QuestionClock = {
       now: () => nowMs,
       setTimer: (_ms, cb) => {
         timers.push(cb)
+        onTimerSet?.(cb)
         return noop
       },
     }
@@ -147,16 +149,19 @@ describe('AcpQuestionDeferral with real createRuntimeQuestionRegistry and disk s
 
     // Third question with a form that stays pending while timer fires deferral, then answers late
     const formGate = Promise.withResolvers<{ action: 'accept'; content: { choice: string } }>()
+    const timerReady = Promise.withResolvers<() => void>()
+    onTimerSet = (cb) => {
+      onTimerSet = undefined
+      timerReady.resolve(cb)
+    }
     const ask3 = deferral.ask(
       makeQuestionEvent('q-3', 'Late choice?'),
       () => formGate.promise,
       'turn-2',
     )
-    // Wait for registration and timer hookup
-    await new Promise((res) => setTimeout(res, 20))
-    const timer = timers.at(-1)
-    timer?.()
-    await new Promise((res) => setTimeout(res, 20))
+    const timer = await timerReady.promise
+    timer()
+    await registry.flush()
     formGate.resolve({ action: 'accept', content: { choice: 'Alpha' } })
     await ask3
 

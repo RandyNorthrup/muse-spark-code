@@ -24,11 +24,14 @@ const silent = (): void => undefined
 
 const activeEngines: Awaited<ReturnType<typeof createScheduleEngine>>[] = []
 const activeHolds: (() => Promise<void>)[] = []
+const pendingRequests: Promise<unknown>[] = []
 
 afterEach(async () => {
   cleanup()
+  await Promise.allSettled(pendingRequests.splice(0))
   for (const release of activeHolds.splice(0)) await release()
   for (const engine of activeEngines.splice(0)) await closeEngine(engine)
+  await Promise.allSettled(pendingRequests.splice(0))
 })
 
 async function createRealSurfaceFixture() {
@@ -67,17 +70,21 @@ async function createRealSurfaceFixture() {
   const listeners = new Set<(message: unknown) => void>()
   const bridge = testScheduleBridge(import.meta.dirname)
   let seq = 0
-  const send = async (req: ScheduleRequest) => {
-    const raw = await engine.runtime.message(
-      {
-        type: 'schedulesRequest',
-        version: SCHEDULE_PROTOCOL_VERSION,
-        requestId: `req-${String(++seq)}`,
-        request: req,
-      },
-      wsDir,
-    )
-    return scheduleResponseMessageSchema.parse(raw).response
+  const send = (req: ScheduleRequest) => {
+    const work = (async () => {
+      const raw = await engine.runtime.message(
+        {
+          type: 'schedulesRequest',
+          version: SCHEDULE_PROTOCOL_VERSION,
+          requestId: `req-${String(++seq)}`,
+          request: req,
+        },
+        wsDir,
+      )
+      return scheduleResponseMessageSchema.parse(raw).response
+    })()
+    pendingRequests.push(work)
+    return work
   }
   const port = createScheduleSurfacePort(
     {
@@ -185,22 +192,31 @@ describe('ScheduleSurface over real disk-backed ScheduleEngine', () => {
       />,
     )
 
-    await waitFor(() => {
-      expect(screen.getByText('Hourly check')).toBeTruthy()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByText('Hourly check')).toBeTruthy()
+      },
+      { timeout: 5000 },
+    )
 
     // Pause schedule through the real ScheduleCard -> ScheduleSurface -> ScheduleEngine path
     const pauseButton = screen.getByRole('button', { name: UI_TEXT.scheduleV2.labels.pause })
     fireEvent.click(pauseButton)
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: UI_TEXT.scheduleV2.labels.resume })).toBeTruthy()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: UI_TEXT.scheduleV2.labels.resume })).toBeTruthy()
+      },
+      { timeout: 5000 },
+    )
 
     // Resume schedule back to active
     fireEvent.click(screen.getByRole('button', { name: UI_TEXT.scheduleV2.labels.resume }))
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: UI_TEXT.scheduleV2.labels.pause })).toBeTruthy()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: UI_TEXT.scheduleV2.labels.pause })).toBeTruthy()
+      },
+      { timeout: 5000 },
+    )
 
     // Failing port displays loadFailed alert and retry button
     const failingPort = {

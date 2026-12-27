@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { webcrypto } from 'node:crypto'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   MILLISECONDS_PER_DAY,
@@ -322,15 +322,12 @@ describe('Node DashboardPage, GitPage/network, and AuditPage real-code UI workfl
     fireEvent.click(screen.getByRole('button', { name: UI_TEXT.gitCancel }))
     fireEvent.click(screen.getByRole('button', { name: UI_TEXT.gitPushAction }))
     fireEvent.click(screen.getByRole('button', { name: UI_TEXT.nodeLabels.stepUp }))
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+    await waitFor(() => {
+      expect(calls).toContain('node/git/push')
     })
     expect(calls).toContain('node/git/stage')
     expect(calls).toContain('node/git/commit')
     expect(calls).toContain('node/git/branch')
-    expect(calls).toContain('node/git/push')
 
     // Direct network.ts guards: stepUpActionDigest determinism, malformed proof, mismatched digest, drifted head
     const digest = await stepUpActionDigest('node/git/fetch', {
