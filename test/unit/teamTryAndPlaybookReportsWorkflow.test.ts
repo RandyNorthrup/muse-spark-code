@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { teamTryConfirmation, tryTeam, type TeamTryDeps } from '../../src/core/team/teamTry'
+import { teamTryConfirmation } from '../../src/core/team/teamTry'
 import {
   collectPlaybookReport,
   collectResidualRegister,
 } from '../../src/core/orchestration/playbookReports'
-import type { AgentHost, ModelSummary } from '../../src/core/agent/agentBackend'
-import type { AgentEvent } from '../../src/shared/agentEvents'
-import type { ResponseAttemptGuard } from '../../src/core/backends/modelapi/client'
-import type { TeamEditorDocument } from '../../src/shared/teamPanel'
-import { DEFAULT_MODEL_ID, TEAM_TRY_MAX_INPUT_TOKENS, UI_TEXT } from '../../src/shared/constants'
+import type { ModelSummary } from '../../src/core/agent/agentBackend'
+import { DEFAULT_MODEL_ID, UI_TEXT } from '../../src/shared/constants'
 import {
   defaultPlaybookSettings,
   playbookOrderReportNote,
@@ -17,66 +14,6 @@ import {
   type PlaybookRecord,
   type PlaybookWhyNote,
 } from '../../src/shared/playbook'
-import { Usd } from '../../src/shared/usd'
-import { modelApiRig } from './helpers/conversationPanel'
-import { fileRoots } from './helpers/tempDirs'
-
-const roots = fileRoots()
-
-function sampleTeamDoc(): TeamEditorDocument {
-  return {
-    roles: [],
-    intensity: 'balanced',
-    template: 'solo',
-  }
-}
-
-function makeTryHost(
-  directory: string,
-  onSend: (guard: ResponseAttemptGuard, emit: (event: AgentEvent) => void) => Promise<void>,
-): {
-  readonly start: (guard: ResponseAttemptGuard) => Promise<AgentHost>
-  readonly getClosed: () => number
-} {
-  let closed = 0
-  return {
-    getClosed: () => closed,
-    start: (guard) => {
-      const rig = modelApiRig(directory)
-      const baseHost = rig.host
-      const origStart = baseHost.startSession.bind(baseHost)
-      const origClose = baseHost.close.bind(baseHost)
-      const wrapped: AgentHost = Object.assign(baseHost, {
-        startSession: async (options: Parameters<AgentHost['startSession']>[0]) => {
-          const baseSession = await origStart(options)
-          const listeners: ((event: AgentEvent) => void)[] = []
-          const emit = (event: AgentEvent) => {
-            for (const listener of listeners) listener(event)
-          }
-          return Object.assign(baseSession, {
-            sendTurn: async () => {
-              await onSend(guard, emit)
-              return { turnId: 't-1', disposition: 'started' }
-            },
-            cancel: () => Promise.resolve(),
-            onEvent: (listener: (event: AgentEvent) => void) => {
-              listeners.push(listener)
-              return () => {
-                const index = listeners.indexOf(listener)
-                if (index !== -1) listeners.splice(index, 1)
-              }
-            },
-          })
-        },
-        close: async () => {
-          closed += 1
-          await origClose()
-        },
-      })
-      return Promise.resolve(wrapped)
-    },
-  }
-}
 
 function makeModel(overrides: Partial<ModelSummary> & { readonly modelId: string }): ModelSummary {
   return {
@@ -89,8 +26,7 @@ function makeModel(overrides: Partial<ModelSummary> & { readonly modelId: string
 }
 
 describe('teamTry and playbookReports real-code workflows', () => {
-  it('enforces key-digest pinning, usage reservation/settlement, capped-turn scrubbing, and confirmation rates in tryTeam', async () => {
-    // 1. teamTryConfirmation prices Meta defaults, custom provider rates, and refuses unpriced models.
+  it('prices Meta defaults, custom provider rates, and refuses unpriced models in teamTryConfirmation', () => {
     const metaConf = teamTryConfirmation(makeModel({ modelId: DEFAULT_MODEL_ID }))
     expect(metaConf.provider).toBe('meta')
     expect(metaConf.rates?.input).toBeGreaterThan(0)
@@ -109,164 +45,6 @@ describe('teamTry and playbookReports real-code workflows', () => {
     expect(() => teamTryConfirmation(makeModel({ modelId: 'custom/unpriced' }))).toThrow(
       UI_TEXT.teamBudgetUnavailable,
     )
-
-    // 2. Happy tryTeam run with billed + ambiguous + released settlements and idempotent settle.
-    const workspaceDir = await roots.fresh('team-try-')
-    const settledLog: { actual: string; isUncertain: boolean | undefined }[] = []
-    const usageCount: number[] = []
-    let dispatches = 0
-    const fakeHost = makeTryHost(workspaceDir, async (guard, emit) => {
-      guard('digest-1')
-      guard.onRequestStarted?.()
-      const settle1 = await guard.reserveUsage?.({
-        costUsd: Usd.from(0.02).toAmount(),
-        inputTokens: 1000,
-        outputTokens: 200,
-      })
-      await settle1?.({
-        kind: 'billed',
-        usage: {
-          inputTokens: 800,
-          outputTokens: 200,
-          cachedTokens: 0,
-          costUsd: Usd.from(0.015).toAmount(),
-        },
-      })
-      // Second settle call is ignored (idempotent).
-      await settle1?.({ kind: 'released' })
-
-      const settle2 = await guard.reserveUsage?.({
-        costUsd: Usd.from(0.01).toAmount(),
-        inputTokens: 500,
-        outputTokens: 100,
-      })
-      await settle2?.({ kind: 'ambiguous' })
-
-      emit({
-        type: 'itemCompleted',
-        item: {
-          kind: 'agentMessage',
-          itemId: 'm1',
-          status: 'completed',
-          text: 'Plan: run unit tests first.',
-        },
-      })
-      emit({ type: 'turnCompleted', turnId: 't-1', terminal: 'completed' })
-    })
-
-    const baseDeps = (overrides?: Partial<TeamTryDeps>): TeamTryDeps => ({
-      isAllowed: () => true,
-      modelId: DEFAULT_MODEL_ID,
-      workspaceRoot: workspaceDir,
-      keyDigest: () => Promise.resolve('digest-1'),
-      consent: () => Promise.resolve(true),
-      noteDispatched: () => {
-        dispatches += 1
-      },
-      noteUsage: (u) => {
-        usageCount.push(u.inputTokens)
-      },
-      reserve: () =>
-        Promise.resolve({
-          check: () => {
-            // Active claim valid.
-          },
-          settle: (actual, isUncertain) => {
-            settledLog.push({ actual, isUncertain })
-            return Promise.resolve()
-          },
-        }),
-      start: fakeHost.start,
-      ...overrides,
-    })
-
-    const output = await tryTeam(
-      baseDeps(),
-      sampleTeamDoc(),
-      'feature-tests',
-      new AbortController().signal,
-    )
-    expect(output).toContain('Plan: run unit tests first.')
-    expect(dispatches).toBe(1)
-    expect(usageCount).toEqual([800])
-    expect(settledLog).toEqual([
-      { actual: Usd.from(0.015).toAmount(), isUncertain: false },
-      { actual: Usd.from(0.01).toAmount(), isUncertain: true },
-    ])
-    expect(fakeHost.getClosed()).toBe(1)
-
-    // 3. Guard refusals: disallowed, consent denied, key rotation during consent/start, and input token cap.
-    await expect(
-      tryTeam(
-        baseDeps({ isAllowed: () => false }),
-        sampleTeamDoc(),
-        'feature-tests',
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow(UI_TEXT.teamBudgetUnavailable)
-
-    await expect(
-      tryTeam(
-        baseDeps({ consent: () => Promise.resolve(false) }),
-        sampleTeamDoc(),
-        'feature-tests',
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow(UI_TEXT.teamTryDenied)
-
-    let digestRead = 0
-    await expect(
-      tryTeam(
-        baseDeps({
-          keyDigest: () => {
-            digestRead += 1
-            return Promise.resolve(digestRead >= 4 ? 'digest-rotated' : 'digest-1')
-          },
-        }),
-        sampleTeamDoc(),
-        'feature-tests',
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow(UI_TEXT.teamTryDenied)
-    expect(fakeHost.getClosed()).toBe(2)
-
-    // Input token ceiling refusal and capped turn scrub.
-    const capHost = makeTryHost(workspaceDir, async (guard, emit) => {
-      await expect(
-        guard.reserveUsage?.({
-          costUsd: Usd.from(0.01).toAmount(),
-          inputTokens: TEAM_TRY_MAX_INPUT_TOKENS + 1,
-          outputTokens: 100,
-        }),
-      ).rejects.toThrow(UI_TEXT.teamBudgetUnavailable)
-      expect(() => {
-        guard('wrong-attempt-digest')
-      }).toThrow(UI_TEXT.teamTryDenied)
-      emit({
-        type: 'itemCompleted',
-        item: {
-          kind: 'agentMessage',
-          itemId: 'm2',
-          status: 'completed',
-          text: 'Truncated partial plan',
-        },
-      })
-      emit({
-        type: 'turnCompleted',
-        turnId: 't-2',
-        terminal: 'completed',
-        errorKind: 'max_turn_requests',
-        reason: 'capped',
-      })
-    })
-    const cappedOut = await tryTeam(
-      baseDeps({ start: capHost.start }),
-      sampleTeamDoc(),
-      'review-branch',
-      new AbortController().signal,
-    )
-    expect(cappedOut).toContain('capped')
-    expect(cappedOut).not.toContain('Truncated partial plan')
   })
 
   it('collects milestone residual registers (open, evidence-bound, legacy, unbound) and orders playbook reports', () => {

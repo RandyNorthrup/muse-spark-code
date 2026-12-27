@@ -110,7 +110,7 @@ describe('MemoryStore, memoryIndex, and memoryLocation real-disk workflows', () 
   let dataDir = ''
 
   beforeAll(async () => {
-    root = await mkdtemp(path.join(tmpdir(), 'muse-memory-wf-'))
+    root = await realpath(await mkdtemp(path.join(tmpdir(), 'muse-memory-wf-')))
     workspaceDir = path.join(root, 'My Proj.v2')
     dataDir = path.join(root, 'xdg-data', 'muse', 'memory')
     await mkdir(workspaceDir, { recursive: true })

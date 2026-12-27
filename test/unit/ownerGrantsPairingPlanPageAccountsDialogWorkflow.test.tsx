@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { NODE_PROTOCOL_VERSION, UI_TEXT } from '../../src/shared/constants'
+import { UI_TEXT } from '../../src/shared/constants'
 import type { DeviceOwnerGrants } from '../../src/shared/devicesPanel'
 import type { AccountsPolicyQuestion, AccountsRequest } from '../../src/shared/hostApi/accounts'
 import { Usd } from '../../src/shared/usd'
@@ -11,13 +11,10 @@ import {
   grantRefusalText,
   OwnerGrants,
 } from '../../src/webview/models/sections/devices/grants/OwnerGrants'
-import { NodeBrowserAuth } from '../../src/webview/node/auth/client'
-import { NodePairing } from '../../src/webview/node/auth/Pairing'
 import { PlanPage } from '../../src/webview/presentation/PlanPage'
 
 const PAIR_ID = '0123456789abcdef0123456789abcdef'
 const NOOP_PROMISE = () => Promise.resolve()
-const EXPIRED_RESPONDER = () => Promise.resolve(Response.json({ code: 'expired' }, { status: 401 }))
 
 afterEach(() => {
   cleanup()
@@ -171,88 +168,6 @@ describe('OwnerGrants, NodePairing, PlanPage, and AccountsConfirmationDialog rea
     expect(revokeButtons.length).toBe(3)
     fireEvent.click(revokeButtons[0]!)
     expect(revoked).toEqual([['owner-alpha', '0123456789abcdef0123456789abcdef']])
-  })
-
-  it('enforces NodePairing certificate URL validation, fingerprint confirmation, enrollment, sign-in, and error classes', async () => {
-    const fingerprint = 'a'.repeat(64)
-    let nextResponder: () => Promise<Response> = EXPIRED_RESPONDER
-    const fetchedBodies: string[] = []
-
-    const auth = new NodeBrowserAuth('https://muse-home.local', (_url, init) => {
-      if (typeof init?.body === 'string') fetchedBodies.push(init.body)
-      return nextResponder()
-    })
-
-    // Cross-origin certificate URL throws forbidden
-    expect(() =>
-      render(
-        <NodePairing
-          fingerprint={fingerprint}
-          name="muse-home.local"
-          certificateUrl="https://evil.example/ca.pem"
-          auth={auth}
-          signedIn={() => undefined}
-        />,
-      ),
-    ).toThrow(UI_TEXT.nodeErrors.forbidden)
-    cleanup()
-
-    render(
-      <NodePairing
-        fingerprint={fingerprint}
-        name="muse-home.local"
-        certificateUrl="/ca.pem"
-        auth={auth}
-        signedIn={() => undefined}
-      />,
-    )
-    const checkbox = screen.getByRole('checkbox')
-    const enrollBtn = screen.getByRole('button', { name: UI_TEXT.nodeLabels.enroll })
-    const signInBtn = screen.getByRole('button', { name: UI_TEXT.nodeLabels.signin })
-    expect(enrollBtn.hasAttribute('disabled')).toBe(true)
-    expect(signInBtn.hasAttribute('disabled')).toBe(true)
-
-    fireEvent.click(checkbox)
-    const input = screen.getByLabelText(UI_TEXT.nodeLabels.setupCode)
-    const validSetupCode = 'A'.repeat(43)
-    fireEvent.change(input, { target: { value: validSetupCode } })
-    expect(enrollBtn.hasAttribute('disabled')).toBe(false)
-
-    // Protocol error maps to nodeErrors[code]
-    fireEvent.click(enrollBtn)
-    await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toBe(UI_TEXT.nodeErrors.expired)
-    })
-    expect(fetchedBodies.at(-1)).toContain(validSetupCode)
-
-    // Transport (TypeError), malformed JSON (SyntaxError), and insecure-context Error
-    const failureResponders: (() => Promise<Response>)[] = [
-      () => Promise.reject(new TypeError('network')),
-      () => Promise.resolve(new Response('{bad-json', { status: 200 })),
-      () =>
-        Promise.resolve(
-          Response.json(
-            {
-              v: NODE_PROTOCOL_VERSION,
-              id: 'challenge-id-12345',
-              purpose: 'signin',
-              challenge: 'abc123def456',
-              rpId: 'muse-home.local',
-              origin: 'https://muse-home.local',
-              issuedAt: 1_700_000_000_000,
-              expiresAt: 1_700_000_060_000,
-            },
-            { status: 200 },
-          ),
-        ),
-    ]
-    for (const responder of failureResponders) {
-      nextResponder = responder
-      fireEvent.click(signInBtn)
-      await waitFor(() => {
-        expect(screen.getByRole('alert').textContent).toBe(UI_TEXT.nodeAuth.trustRequired)
-      })
-    }
   })
 
   it('drives PlanPage across empty state, reading, stale-response superseding, carrier failure, open, and implement', async () => {

@@ -105,7 +105,16 @@ describe('SshRunner command construction, policy-refusal markers, trust/length/l
     await runnerTestGit(repo, 'init')
     await writeFile(path.join(repo, 'README.md'), 'hello\n')
     await runnerTestGit(repo, 'add', 'README.md')
-    await runnerTestGit(repo, 'commit', '-m', 'init')
+    await runnerTestGit(
+      repo,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '-m',
+      'init',
+    )
 
     let isTrusted = false
     const ssh = new SshRunner({

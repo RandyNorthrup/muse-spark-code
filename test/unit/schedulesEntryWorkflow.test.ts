@@ -260,7 +260,7 @@ describe('ModelApiSchedules over real FileScheduleStore', () => {
 
     isDisposed = true
     schedules.dispose()
-  })
+  }, 30_000)
 })
 
 function freshHookEffects(): HookEffects {

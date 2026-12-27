@@ -2,14 +2,8 @@ import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  createModelScanner,
-  diffScans,
-  scanDiffLines,
-  type ModelScan,
-  type ScanStore,
-} from '../../src/host/providers/modelScans'
-import type { ProviderEntry, ProviderModelRow } from '../../src/host/providers/providerPorts'
+import { diffScans, scanDiffLines } from '../../src/host/providers/modelScans'
+import type { ProviderModelRow } from '../../src/host/providers/providerPorts'
 import {
   confinedGlob,
   costField,
@@ -45,30 +39,6 @@ function makeRow(id: string, priceFingerprint: string): ProviderModelRow {
   }
 }
 
-function makeProvider(id: string): ProviderEntry {
-  return {
-    id,
-    preset: 'openrouter',
-    address: 'https://openrouter.ai/api/v1',
-    auth: 'apiKey',
-    models: ['meta/muse'],
-  }
-}
-
-function makeStore(initial: readonly ModelScan[] = []): ScanStore & {
-  readSaved: () => readonly ModelScan[]
-} {
-  let stored: readonly ModelScan[] = [...initial]
-  return {
-    load: () => Promise.resolve(stored),
-    save: (scans) => {
-      stored = [...scans]
-      return Promise.resolve()
-    },
-    readSaved: () => stored,
-  }
-}
-
 function makeToolContext(
   workspaceRoot: string,
   realPathOverride?: ToolContext['io']['realPath'],
@@ -95,7 +65,7 @@ function makeToolContext(
 }
 
 describe('modelScans and acpAssist real-code workflows', () => {
-  it('diffs scans, serves fresh caches, joins concurrent scans, invalidates on staleness/catalogue, and cancels safely', async () => {
+  it('diffs scans and formats scan diff lines accurately', () => {
     const rowA = makeRow('alpha', '1:2')
     const rowB = makeRow('beta', '3:4')
     const rowBRepriced = makeRow('beta', '5:6')
@@ -105,85 +75,6 @@ describe('modelScans and acpAssist real-code workflows', () => {
     expect(diff).toEqual({ added: ['gamma'], removed: ['alpha'], repriced: ['beta'] })
     expect(scanDiffLines(diff)).toHaveLength(3)
     expect(scanDiffLines({ added: [], removed: [], repriced: [] })).toEqual([])
-
-    const store = makeStore()
-    let nowMs = 10_000
-    let fetchCalls = 0
-    let currentRows: readonly ProviderModelRow[] = [rowA, rowB]
-    let releaseFetch: (() => void) | undefined
-    let shouldFailFetch = false
-
-    const scanner = createModelScanner({
-      store,
-      now: () => nowMs,
-      staleMs: 5000,
-      credentialFor: () => Promise.resolve('secret-key'),
-      fetch: {
-        fetchModels: async (_entry, _cred, signal) => {
-          fetchCalls += 1
-          if (releaseFetch !== undefined) {
-            await new Promise<void>((resolve, reject) => {
-              const finish = releaseFetch
-              releaseFetch = () => {
-                finish?.()
-                resolve()
-              }
-              signal?.addEventListener(
-                'abort',
-                () => {
-                  reject(new DOMException('Aborted', 'AbortError'))
-                },
-                { once: true },
-              )
-            })
-          }
-          if (shouldFailFetch) throw new Error('upstream 503')
-          return { rows: currentRows }
-        },
-      },
-    })
-
-    const provider = makeProvider('prov-1')
-
-    // 1. Initial scan fetches, saves, and has no diff.
-    const first = await scanner.scan(provider, { catalogue: 'cat-1' })
-    expect(first).toEqual({ rows: [rowA, rowB], diff: undefined, fromCache: false })
-    expect(fetchCalls).toBe(1)
-
-    // 2. Fresh cache hit does not fetch again.
-    nowMs = 12_000
-    const cached = await scanner.scan(provider, { catalogue: 'cat-1' })
-    expect(cached).toEqual({ rows: [rowA, rowB], diff: undefined, fromCache: true })
-    expect(fetchCalls).toBe(1)
-
-    // 3. Catalogue mismatch stales cache and computes diff against previous rows.
-    currentRows = [rowBRepriced, rowC]
-    const updated = await scanner.scan(provider, { catalogue: 'cat-2' })
-    expect(updated.fromCache).toBe(false)
-    expect(updated.diff).toEqual({ added: ['gamma'], removed: ['alpha'], repriced: ['beta'] })
-    expect(fetchCalls).toBe(2)
-
-    // 4. Refresh forces a live scan even while fresh; concurrent calls join the same running scan.
-    let didRelease = false
-    releaseFetch = () => {
-      didRelease = true
-    }
-    const pendingA = scanner.scan(provider, { refresh: true, catalogue: 'cat-2' })
-    const pendingB = scanner.scan(provider, { refresh: true, catalogue: 'cat-2' })
-    expect(pendingA).toBe(pendingB)
-    expect(scanner.cancelScan('missing-provider')).toBe(false)
-    // Cancel in-flight scan -> returns previous cached rows without overwriting store.
-    expect(scanner.cancelScan(provider.id)).toBe(true)
-    const cancelledOutcome = await pendingA
-    expect(cancelledOutcome.fromCache).toBe(true)
-    expect(cancelledOutcome.rows).toEqual([rowBRepriced, rowC])
-    expect(didRelease).toBe(false)
-
-    // 5. Uncancelled fetch failure propagates honestly after staleness expiry.
-    releaseFetch = undefined
-    nowMs = 50_000
-    shouldFailFetch = true
-    await expect(scanner.scan(provider, { catalogue: 'cat-2' })).rejects.toThrow('upstream 503')
   })
 
   it('formats pathRefusal, confines globs with alias realPath fallback, and settles/folds cost tallies', async () => {

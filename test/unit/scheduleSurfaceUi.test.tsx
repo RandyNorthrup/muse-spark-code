@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createScheduleEngine } from '../../src/runtime/schedules/engine'
 import {
@@ -26,6 +26,7 @@ const activeEngines: Awaited<ReturnType<typeof createScheduleEngine>>[] = []
 const activeHolds: (() => Promise<void>)[] = []
 
 afterEach(async () => {
+  cleanup()
   for (const release of activeHolds.splice(0)) await release()
   for (const engine of activeEngines.splice(0)) await closeEngine(engine)
 })

@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ideWebFetchTools,
   isIdeWebFetchOffered,
   oneQuestionPerUrl,
   unlessCancelled,
 } from '../../src/host/ide/webFetchTool'
-import { checkPageUrl } from '../../src/core/web/pageUrl'
 import {
   connectionFailureCodes,
   describeNetworkFailure,
@@ -14,9 +12,7 @@ import {
   networkFailureCodes,
   networkFailureMessage,
 } from '../../src/core/networkFailure'
-import type { WebFetchResult } from '../../src/core/web/webFetch'
-import { MODEL_TEXT, SANDBOX_NETWORK_DENIED, UI_TEXT } from '../../src/shared/constants'
-import { webFetchFailure } from '../../src/core/web/fetchFailure'
+import { SANDBOX_NETWORK_DENIED, UI_TEXT } from '../../src/shared/constants'
 
 function codedError(message: string, code?: string, cause?: unknown): Error {
   const err = new Error(message, cause === undefined ? undefined : { cause })
@@ -24,25 +20,8 @@ function codedError(message: string, code?: string, cause?: unknown): Error {
   return err
 }
 
-function sinkLog(infos: string[]) {
-  return {
-    trace: () => {
-      // Sink.
-    },
-    info: (m: string) => {
-      infos.push(m)
-    },
-    warn: () => {
-      // Sink.
-    },
-    error: () => {
-      // Sink.
-    },
-  }
-}
-
 describe('webFetchTool and networkFailure real-code workflows', () => {
-  it('enforces trust/sandbox offers, URL deduplication, cancellation, confirmation, and offset clamping in ideWebFetchTools', async () => {
+  it('enforces trust/sandbox offers, URL deduplication, and cancellation guards', async () => {
     expect(isIdeWebFetchOffered(true, 'default')).toBe(true)
     expect(isIdeWebFetchOffered(false, 'default')).toBe(false)
     expect(isIdeWebFetchOffered(true, SANDBOX_NETWORK_DENIED)).toBe(false)
@@ -81,95 +60,6 @@ describe('webFetchTool and networkFailure real-code workflows', () => {
     )
     midAbort.abort()
     await expect(pending).rejects.toThrow('mid-cancelled')
-
-    // ideWebFetchTools returns empty list when not offered.
-    const infos: string[] = []
-    let isOffered = false
-    let isConfirmed = true
-    let shouldDropOfferDuringConfirm = false
-    let shouldDropOfferDuringFetch = false
-    let fetchOutcome: WebFetchResult = {
-      kind: 'moved',
-      location: 'https://example.com/a',
-      text: 'Page body',
-      visibleText: 'Page body',
-    }
-    let receivedOffset: number | undefined
-
-    const deps = {
-      isOffered: () => isOffered,
-      checkUrl: checkPageUrl,
-      confirm: () => {
-        if (shouldDropOfferDuringConfirm) isOffered = false
-        return Promise.resolve(isConfirmed)
-      },
-      fetchPage: (
-        _url: string,
-        _signal: AbortSignal,
-        _isStillOffered?: () => boolean,
-        offset?: number,
-      ) => {
-        receivedOffset = offset
-        if (shouldDropOfferDuringFetch) isOffered = false
-        return Promise.resolve(fetchOutcome)
-      },
-      log: sinkLog(infos),
-    }
-
-    expect(ideWebFetchTools(deps)).toEqual([])
-    isOffered = true
-    const [tool] = ideWebFetchTools(deps)
-    expect(tool).toBeDefined()
-    if (tool === undefined) return
-
-    const ctrl = new AbortController()
-    // Invalid args and invalid/private URL fail before confirmation.
-    await expect(tool.call({ url: 123 }, ctrl.signal)).rejects.toThrow('invalid arguments')
-    await expect(tool.call({ url: 'http://127.0.0.1/secret' }, ctrl.signal)).rejects.toThrow()
-
-    // Declined modal throws webFetchDeclined and logs host.
-    isConfirmed = false
-    await expect(tool.call({ url: 'https://example.com/a' }, ctrl.signal)).rejects.toThrow(
-      MODEL_TEXT.webFetchDeclined,
-    )
-    expect(infos.some((line) => line.includes('example.com'))).toBe(true)
-
-    // Trust revoked while modal open throws webFetchNotOffered.
-    isConfirmed = true
-    shouldDropOfferDuringConfirm = true
-    await expect(tool.call({ url: 'https://example.com/a' }, ctrl.signal)).rejects.toThrow(
-      MODEL_TEXT.webFetchNotOffered,
-    )
-    shouldDropOfferDuringConfirm = false
-
-    // Trust revoked during fetch throws webFetchNotOffered.
-    isOffered = true
-    shouldDropOfferDuringFetch = true
-    await expect(tool.call({ url: 'https://example.com/a' }, ctrl.signal)).rejects.toThrow(
-      MODEL_TEXT.webFetchNotOffered,
-    )
-    shouldDropOfferDuringFetch = false
-
-    // Fetch failure propagates reason; happy path clamps offset and returns text.
-    isOffered = true
-    fetchOutcome = { kind: 'failed', failure: webFetchFailure('tooLarge') }
-    await expect(tool.call({ url: 'https://example.com/a' }, ctrl.signal)).rejects.toThrow()
-
-    fetchOutcome = {
-      kind: 'moved',
-      location: 'https://example.com/a',
-      text: 'Fetched content',
-      visibleText: 'Fetched content',
-    }
-    expect(await tool.call({ url: 'https://example.com/a', offset: 12.9 }, ctrl.signal)).toBe(
-      'Fetched content',
-    )
-    expect(receivedOffset).toBe(12)
-
-    expect(await tool.call({ url: 'https://example.com/a', offset: -5 }, ctrl.signal)).toBe(
-      'Fetched content',
-    )
-    expect(receivedOffset).toBe(0)
   })
 
   it('classifies TLS, proxy 407/403, unreachable, and generic network error cause chains with redaction', () => {

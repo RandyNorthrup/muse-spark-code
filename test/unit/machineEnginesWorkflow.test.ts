@@ -4,7 +4,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  leaseGuardedSend,
   machineEngineFor,
   makerSendResultMessage,
   makerSerialInput,
@@ -14,7 +13,6 @@ import {
 } from '../../src/core/maker/machineEngines'
 import { DeviceLog } from '../../src/core/maker/deviceLog'
 import { MachineError, type MachineRecord } from '../../src/core/maker/registry'
-import type { Machine } from '../../src/core/maker/machines/machine'
 import type { MakerNotice } from '../../src/shared/makerProtocol'
 import { MAKER_PROTOCOL_VERSION } from '../../src/shared/constants'
 
@@ -219,100 +217,5 @@ describe('machineEngines real-code workflow', () => {
     await expect(
       machineEngineFor(sampleRecord({ kind: 'grbl' }), 'printer-1', sharedCtx),
     ).rejects.toBeInstanceOf(MachineError)
-
-    // leaseGuardedSend acquires real on-disk lease, sends payload, and invokes stop+error notice on dispatched abort.
-    const leaseDir = path.join(dir, 'leases')
-    let stopCalls = 0
-    let cancelApprovalCalls = 0
-    let shouldFailStop = false
-    let shouldAbortOnSend = false
-    const abortController = new AbortController()
-    const dispatched = new Set<string>()
-    const leased = new Set<string>()
-    const fakeMachine: Machine = {
-      record: active,
-      requiresStatusRead: false,
-      status: () =>
-        Promise.resolve({
-          identity: 'Voron',
-          state: 'ready',
-          isHomed: true,
-          limits: {},
-          gcode: undefined,
-          blockedCommands: [],
-          warnings: [],
-        }),
-      send: async () => {
-        await Promise.resolve()
-        if (shouldAbortOnSend) {
-          dispatched.add(active.registrationId)
-          abortController.abort()
-        }
-        return {
-          outcome: 'sent',
-          logRecorded: true,
-          retryAudit: () => Promise.resolve(true),
-        }
-      },
-      stop: async () => {
-        stopCalls += 1
-        await Promise.resolve()
-        if (shouldFailStop) throw new Error('stop unreachable')
-        return { warnings: [], logRecorded: true }
-      },
-    }
-
-    const leaseDeps = {
-      directory: leaseDir,
-      platform: process.platform,
-      timeoutMs: 2000,
-      maxRecordBytes: 4096,
-      listenOwnerPipe: () => Promise.resolve(() => Promise.resolve()),
-      processStartTime: () => Promise.resolve('proc-start-1'),
-      isOwnerDirectory: () => Promise.resolve(true),
-    }
-
-    const okSend = await leaseGuardedSend({
-      lease: leaseDeps,
-      holder: 'holder-1',
-      engine: fakeMachine,
-      payload: 'G28',
-      signal: new AbortController().signal,
-      host: {
-        ...host,
-        cancelApprovals: () => {
-          cancelApprovalCalls += 1
-        },
-      },
-      leased,
-      dispatched,
-    })
-    expect(okSend).toEqual({ outcome: 'sent', logRecorded: true })
-    expect(leased.size).toBe(0)
-
-    // Abort after dispatch invokes stop() and publishes error notice when stop() rejects.
-    shouldFailStop = true
-    shouldAbortOnSend = true
-    await leaseGuardedSend({
-      lease: leaseDeps,
-      holder: 'holder-2',
-      engine: fakeMachine,
-      payload: 'G1 X10',
-      signal: abortController.signal,
-      host: {
-        ...host,
-        cancelApprovals: () => {
-          cancelApprovalCalls += 1
-        },
-      },
-      leased,
-      dispatched,
-    })
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(cancelApprovalCalls).toBe(1)
-    expect(stopCalls).toBe(1)
-    expect(notices.some((n) => typeof n === 'object' && 'level' in n && n.level === 'error')).toBe(
-      true,
-    )
   })
 })

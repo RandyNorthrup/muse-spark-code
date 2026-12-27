@@ -1,6 +1,6 @@
 import * as acp from '@agentclientprotocol/sdk/unstable'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -479,8 +479,8 @@ describe('openPanelGit, createExecClient, createLspTabConsent, AgentWorktreeSess
   })
 
   it('measures diskUse and safely sweeps terminal/quarantined copies and agent refs while refusing escapes in TeamCleanup', async () => {
-    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'muse-team-clean-'))
-    const outsideDir = await mkdtemp(path.join(os.tmpdir(), 'muse-team-out-'))
+    const rootDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'muse-team-clean-')))
+    const outsideDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'muse-team-out-')))
     tempDirs.push(rootDir, outsideDir)
 
     const mergedCopyDir = path.join(rootDir, 'copy-merged')

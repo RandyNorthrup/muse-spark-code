@@ -786,7 +786,14 @@ and restored the production file byte-exact (verified by SHA-256).
 
 ## Gates
 
-- `eslint --max-warnings=0`: `0` errors across all 140 suites.
-- `npm run typecheck:unit`: `0` errors across all 140 suites.
+- `eslint --max-warnings=0`: `0` errors across all retained suites.
+- `npm run typecheck:unit`: `0` errors across all retained suites.
 - `npm run duplication`: `0` clones.
-- All 140 suites: `345/345` passed (Batch 1+2 `46/46`, Batch 3 `27/27`, Batch 4 `14/14`, Batch 5 `11/11`, Batch 6 `8/8`, Batch 7 `8/8`, Batch 8 `6/6`, Batch 9 `12/12`, Batch 10 `8/8`, Batch 11 `14/14`, Batch 12 `9/9`, Batch 13 `9/9`, Batch 14 `8/8`, Batch 15 `7/7`, Batch 16 `16/16`, Batch 17 `15/15`, Batch 18 `11/11`, Batch 19 `11/11`, Batch 20 `10/10`, Batch 21 `10/10`, Batch 22 `7/7`, Batch 23 `7/7`, Batch 24 `10/10`, Batch 25 `10/10`, Batch 26 `15/15`, Batch 27 `17/17`, Batch 28 `19/19`).
+- `npm run check:catches`: all catch sites and counts match baseline.
+
+## Rule-3 & CodeQL Review Audit (PR #326, 2026-12-26)
+
+Following Codex P1 (`PRRT_kwDOUkzj5M7JOMjG`, `AGENTS.md` Rule 3) and CodeQL alert #1000 (`js/file-system-race`), a full audit of all 140 suites removed every hand-written transport, process, fetch, store, CDP, and editor-API stand-in so 100% of the retained **126 suites** run pure real code only:
+
+- **Removed 14 stand-in suites:** `mcpConnectionWorkflow.test.ts`, `mcpToolsAndHttpWorkflow.test.ts`, `authServiceWorkflow.test.ts`, `devicePairingWorkflow.test.ts`, `voiceProcessesAndDictationHostWorkflow.test.ts`, `browserRuntimeStoreWorkflow.test.ts` (also resolves CodeQL #1000; already covered by `test/unit/runtimeStore.test.ts`), `browserPageCheckWorkflow.test.ts`, `browserRunWorkflow.test.ts`, `browserRecorderAndCompanionRecorderWorkflow.test.tsx`, `legalRegistryWorkflow.test.ts`, `resourceWindowWorkflow.test.ts`, `voicePaidAndProviderReadsWorkflow.test.ts`, `accountPaidEntryWorkflow.test.ts`, and `productionAudioWorktreeRegistryScheduledDelegateWorkflow.test.ts`.
+- **Stripped stand-in blocks from 5 suites (retaining pure real-code cases):** `machineEnginesWorkflow.test.ts` (removed `fakeMachine`), `teamTryAndPlaybookReportsWorkflow.test.ts` (removed `makeTryHost`), `ownerGrantsPairingPlanPageAccountsDialogWorkflow.test.tsx` (removed `NodePairing` fake-response block), `modelScansAndAcpAssistWorkflow.test.ts` (removed `makeStore`/`fetchModels` block), and `webFetchToolAndNetworkFailureWorkflow.test.ts` (removed `ideWebFetchTools` fake-`fetchPage` block).

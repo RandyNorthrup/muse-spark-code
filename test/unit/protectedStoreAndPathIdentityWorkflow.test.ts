@@ -1,5 +1,15 @@
 import { Buffer } from 'node:buffer'
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -64,7 +74,7 @@ function refuseStore(): Error {
 }
 
 async function makeTempRoot(prefix: string): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), prefix))
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)))
   tempRoots.push(dir)
   return dir
 }
