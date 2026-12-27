@@ -30,7 +30,15 @@ const CODE_ARCHIVE = 'runtime.bundles.json.br'
 const digest = (text) => createHash('sha256').update(text).digest('hex')
 const compressBrotli = promisify(brotliCompress)
 
-export async function packRuntimeArchive(root, stage, files, tables, compressionQuality) {
+export async function packRuntimeArchive(
+  root,
+  stage,
+  files,
+  tables,
+  compressionQuality,
+  options = {},
+) {
+  const eager = options.eager ?? EAGER
   const orderedTables = tables.toSorted(([left], [right]) => left.localeCompare(right, 'en'))
   const {
     EN,
@@ -52,7 +60,6 @@ export async function packRuntimeArchive(root, stage, files, tables, compression
     format: 1,
     locales: orderedTables.map(([locale]) => locale),
     values: orderedTables.map(([, table]) => packTable(layout, table).values),
-    english: {},
   }
   const codeArchive = { version: 1, bundles: {} }
   // The CommonJS compiler preserves relative requires, exports and stack paths.
@@ -61,7 +68,7 @@ export async function packRuntimeArchive(root, stage, files, tables, compression
   for (const file of orderedFiles) {
     if (
       !/^dist\/[^/]+\.js$/.test(file) ||
-      EAGER.has(path.basename(file)) ||
+      eager.has(path.basename(file)) ||
       path.basename(file).startsWith('uiText')
     )
       continue
@@ -86,9 +93,12 @@ export async function packRuntimeArchive(root, stage, files, tables, compression
     codeArchive.bundles[path.basename(file)] = source
     writeFileSync(
       path.join(stage, file),
-      `${declarations}\nconst packedRequire=require('node:module').createRequire(__filename);\nmodule._compile((packedRequire('./uiText.js'),packedRequire.cache[packedRequire.resolve('./uiText.js')].readPackedRuntime('bundles',${JSON.stringify(path.basename(file))},'${digest(source)}')),__filename);\n`,
+      `${declarations}\nconst packedRequire=require('node:module').createRequire(__filename);\nmodule._compile((packedRequire('./uiText.js'),packedRequire.cache[packedRequire.resolve('./uiText.js')].readPackedRuntime(${JSON.stringify(path.basename(file))},'${digest(source)}')),__filename);\n`,
     )
   }
+  // Each English region keeps its own independent Brotli-compressed inline
+  // fallback in dist/uiText*.js; verify every region exports EN without
+  // duplicating its JSON inside l10n/ui.tables.json.br.
   for (const region of UI_TEXT_REGIONS) {
     const file = path.join(root, region.output)
     const source = readFileSync(file, 'utf8')
@@ -99,15 +109,7 @@ export async function packRuntimeArchive(root, stage, files, tables, compression
       require: createRequire(file),
       Buffer,
     })
-    const english = JSON.stringify(module.exports.EN)
-    if (english === undefined) throw new Error(`Missing English region: ${region.output}`)
-    // Preflight reads runtime errors before it needs any archived table.
-    if (EAGER.has(path.basename(region.output))) continue
-    archive.english[region.name] = english
-    writeFileSync(
-      path.join(stage, region.output),
-      `try{const packedRequire=require('node:module').createRequire(__filename);exports.EN=JSON.parse((packedRequire('./uiText.js'),packedRequire.cache[packedRequire.resolve('./uiText.js')].readPackedRuntime('english','${region.name}','${digest(english)}')));}catch{\n${source}\n}\n`,
-    )
+    if (module.exports.EN === undefined) throw new Error(`Missing English region: ${region.output}`)
   }
   const text = JSON.stringify(archive)
   // Group larger members first for the solid compressor; source bytes and
@@ -139,20 +141,17 @@ export async function packRuntimeArchive(root, stage, files, tables, compression
     core,
     `${coreSource}
 module.readPackedRuntime=(()=>{
-  const archives={};
-  return (kind,name,digest)=>{
-    let archive=archives[kind];
+  let archive;
+  return (name,digest)=>{
     if(!archive){
-      const file=kind==='bundles'?'${CODE_ARCHIVE}':'../l10n/${L10N_TABLE_ARCHIVE_FILE}';
-      const text=require('node:zlib').brotliDecompressSync(require('node:fs').readFileSync(require('node:path').join(__dirname,file)),{maxOutputLength:${maxOutputLength}}).toString('utf8');
+      const text=require('node:zlib').brotliDecompressSync(require('node:fs').readFileSync(require('node:path').join(__dirname,'${CODE_ARCHIVE}')),{maxOutputLength:${maxOutputLength}}).toString('utf8');
       const parsed=JSON.parse(text);
       if(parsed.version!==1)throw new Error('Invalid runtime archive version');
       archive=parsed;
     }
-    const members=archive[kind];
+    const members=archive.bundles;
     const text=members&&Object.hasOwn(members,name)?members[name]:undefined;
-    if(typeof text!=='string'||require('node:crypto').createHash('sha256').update(text).digest('hex')!==digest){delete archives[kind];throw new Error('Invalid runtime archive member');}
-    archives[kind]=archive;
+    if(typeof text!=='string'||require('node:crypto').createHash('sha256').update(text).digest('hex')!==digest){archive=undefined;throw new Error('Invalid runtime archive member');}
     return text;
   };
 })();
