@@ -1193,7 +1193,8 @@ describe('M131 production wiring in workers and TeamHostService', () => {
     } finally {
       await service.dispose({ waitForWorkers: true })
     }
-  })
+    // Multi-repo real git init/worktree/merge/ancestry checks (inner polls use 30s).
+  }, 30_000)
 
   it('invokes real-use admission before dispatch and settles against M102 usage journal after completion', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'muse-m131-realuse-')))
@@ -1401,5 +1402,6 @@ describe('M131 production wiring in workers and TeamHostService', () => {
     expect(understated.collected.state).toBe('failed')
     expect(understated.collected.failure).toContain('call-count-mismatch')
     expect(understated.collected.failure).toContain('usd-spend-mismatch')
-  })
+    // Real git repo init + four end-to-end TeamHostService real-use scenarios.
+  }, 30_000)
 })
